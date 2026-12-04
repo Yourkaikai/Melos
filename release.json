@@ -1,9 +1,9 @@
 {
-  "version": "V1.01",
-  "title": "Melos V1.01",
-  "installerFilename": "Melos-Setup-V1.01.exe",
-  "portableFilename": "Melos-V1.01-win-x64.zip",
-  "sourceFilename": "Melos-V1.01-source.zip",
+  "version": "V1.00",
+  "title": "Melos V1.00",
+  "installerFilename": "Melos-Setup-V1.00.exe",
+  "portableFilename": "Melos-V1.00-win-x64.zip",
+  "sourceFilename": "Melos-V1.00-source.zip",
   "changelog": [
     "音量和设备菜单可在淡出时重新打开。",
     "专注歌词试播支持独立暂停、继续和退出。",
@@ -16,20 +16,20 @@
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.01/Melos-Setup-V1.01.exe",
-      "size": 127922207,
-      "sha256": "7daff1e5c84d6c9c7bd4dd47df2f6119d6d5b8d3f90131752e2544124cda3f4e"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.00/Melos-Setup-V1.00.exe",
+      "size": 127884213,
+      "sha256": "8fc762ee37cd6d22c123bc6e39678b0f14aaae46ce8714094361f7075acf4614"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.01/Melos-V1.01-win-x64.zip",
-      "size": 150421867,
-      "sha256": "c0e39d459e62bc69c903d3d7c889d27c7a2bad21ff0dbc97b4eda5703f21f680"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.00/Melos-V1.00-win-x64.zip",
+      "size": 150421839,
+      "sha256": "f5fc04a852da6ed0041f6573cfa22132e5dcb2f459b21105cbf67ed17b8af534"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.01/Melos-V1.01-source.zip",
-      "size": 81551734,
-      "sha256": "febda7532ff419c4086623189c4ad3f91c410779e7f0dc0797cd1399b9db2785"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.00/Melos-V1.00-source.zip",
+      "size": 81551729,
+      "sha256": "a33ef347f3c7ea98526eaac734b60023fe5d4b3947cb6893da2bf565bbc0f7a5"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.01/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.00/SHA256SUMS.txt"
   }
 }
