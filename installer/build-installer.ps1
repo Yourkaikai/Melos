@@ -218,7 +218,7 @@ $projectVersions = ($versionProperties -join "`n" | ConvertFrom-Json).Properties
 $appVersion = $projectVersions.Version
 $displayVersion = $projectVersions.ReleaseDisplayVersion
 $numericVersion = [version]$appVersion
-$expectedDisplayVersion = 'V{0}.{1:D2}' -f $numericVersion.Major, $numericVersion.Minor
+$expectedDisplayVersion = 'V{0}.{1}' -f $numericVersion.Major, $numericVersion.Minor
 if ($numericVersion.Build -gt 0 -or $numericVersion.Revision -gt 0) {
     $expectedDisplayVersion += ".$($numericVersion.Build)"
 }

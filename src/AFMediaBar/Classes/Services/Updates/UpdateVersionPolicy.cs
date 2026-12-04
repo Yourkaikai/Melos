@@ -112,7 +112,7 @@ public static class UpdateVersionPolicy
         return string.Join('.', segments);
     }
 
-    /// <summary>面向用户的发布版本，如 V1.00。/ Public release version, such as V1.00.</summary>
+    /// <summary>面向用户的发布版本，如 V1.0。/ Public release version, such as V1.0.</summary>
     public static string FormatDisplay(string? value)
     {
         if (!TryParse(value, out var version))
@@ -120,7 +120,7 @@ public static class UpdateVersionPolicy
             return string.Empty;
         }
 
-        var display = FormattableString.Invariant($"V{version.Major}.{version.Minor:D2}");
+        var display = FormattableString.Invariant($"V{version.Major}.{version.Minor}");
         if (version.Revision > 0)
         {
             return FormattableString.Invariant($"{display}.{version.Build}.{version.Revision}");

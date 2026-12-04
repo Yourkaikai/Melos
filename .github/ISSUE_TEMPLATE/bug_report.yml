@@ -14,8 +14,8 @@ body:
     id: version
     attributes:
       label: Melos 版本 / Melos Version
-      description: 填写发布版本（例如 V1.00），或提供构建所使用的提交哈希。 / Use the release version (for example, V1.00), or provide the commit hash used to build it.
-      placeholder: V1.00
+      description: 填写发布版本（例如 V1.0），或提供构建所使用的提交哈希。 / Use the release version (for example, V1.0), or provide the commit hash used to build it.
+      placeholder: V1.0
     validations:
       required: true
 
