@@ -99,6 +99,9 @@
                         IsMoveToPointEnabled="True"
                         Style="{StaticResource AfAudioFlyoutSliderStyle}"
                         ValueChanged="VolumeSlider_ValueChanged" PreviewMouseWheel="VolumeSlider_PreviewMouseWheel"/>
+                <TextBlock x:Name="VolumeStatusText" Visibility="Collapsed" Margin="0,6,0,0"
+                           AutomationProperties.LiveSetting="Polite" Text="{DynamicResource Loc.Panel.Feedback.VolumeFailed}"
+                           Style="{StaticResource AfSettingsHintTextStyle}" TextWrapping="Wrap" TextAlignment="Center"/>
             </StackPanel>
             </Grid>
                 </ScrollViewer>

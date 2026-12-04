@@ -4,6 +4,7 @@
 
 :root {
   --bg-blur: 0px;
+  --control-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --stage-accent: #6edcff;
   --dock-border: rgba(255, 255, 255, 0.14);
   --dock-rim: rgba(255, 255, 255, 0.22);
@@ -217,8 +218,8 @@ body:has(#stage-gallery:is(:popover-open, .\:popover-open), #lyric-lab:is(:popov
   color: var(--control-ink);
   opacity: 1;
   transition:
-    opacity 280ms ease-out,
-    translate 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 150ms var(--control-ease),
+    translate 170ms var(--control-ease);
 }
 
 body:is([data-polarity="light"], [data-polarity="bright"]) .dock {
@@ -290,7 +291,7 @@ body[data-scene-poster][data-polarity="light"] .dock::before {
 }
 
 .dock button:disabled { opacity: 0.36; cursor: default; }
-.dock button[hidden] { display: none; }
+.dock button[hidden], .dock__group[hidden], .seg-control button[hidden] { display: none; }
 
 .dock button:active {
   transform: scale(0.96);
@@ -435,10 +436,10 @@ body.is-quiet .phrase-thread {
   scale: 0.97;
   transform-origin: bottom center;
   transition:
-    opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    scale 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-    display 0.24s,
-    overlay 0.24s;
+    opacity 140ms var(--control-ease),
+    scale 170ms var(--control-ease),
+    display 170ms,
+    overlay 170ms;
   transition-behavior: allow-discrete;
 }
 
@@ -685,7 +686,6 @@ body.is-quiet .phrase-thread {
 
 .stage-tile:focus-visible,
 .mood-card:focus-visible,
-.mini-pill:focus-visible,
 .mini-link:focus-visible,
 .seg-control button:focus-visible,
 .ink-pill:focus-visible,
@@ -891,61 +891,15 @@ body[data-polarity="light"] .mini-curl {
   line-height: 1.25;
 }
 
-/* Compact 2-switch bar + discreet collapsible fine-tuning link */
+/* Advanced controls stay behind their disclosure. */
 .studio-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: 11px;
   padding-top: 10px;
   border-top: 1px solid var(--dock-divider);
-}
-
-.studio-bar__left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mini-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 29px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--dock-border);
-  background: var(--tile-bg);
-  color: var(--dock-muted);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.mini-pill svg {
-  width: 13px;
-  height: 13px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.mini-pill:hover {
-  background: var(--tile-hover);
-  color: var(--dock-fg);
-}
-
-.mini-pill[aria-pressed="true"] {
-  background: var(--tile-active-bg);
-  border-color: var(--stage-accent);
-  color: var(--dock-fg);
-  font-weight: 600;
 }
 
 .mini-link {
@@ -1520,7 +1474,7 @@ body[data-polarity="light"] .mini-curl {
   .dock button, .banner-step { min-height: 42px; }
   .dock button.is-icon { width: 40px; }
   .lab-form button, .lab-form input { min-height: 42px; }
-  .mini-pill, .mini-link, .ink-pill, .seg-control button { min-height: 32px; }
+  .mini-link, .ink-pill, .seg-control button { min-height: 32px; }
 }
 
 @media (max-width: 380px) {
@@ -1556,6 +1510,9 @@ body[data-polarity="light"] .mini-curl {
     .stage-popover:is(:popover-open, .\:popover-open) {
       scale: 1;
     }
+  }
+  .dock button, .stage-tile, .mood-card, .lab-submit, .lab-random {
+    transform: none !important;
   }
   body.is-quiet .dock {
     translate: -50% 0;

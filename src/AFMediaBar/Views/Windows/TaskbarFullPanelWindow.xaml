@@ -233,10 +233,7 @@
                             <!-- Clickable Full-Height 1:1 Razor-Sharp Album Cover -->
                             <Border x:Name="ArtworkBorder" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                     Background="Transparent" BorderThickness="0"
-                                    ClipToBounds="True" Cursor="Hand" Tag="MediaAction"
-                                    MouseLeftButtonUp="ArtworkBorder_MouseLeftButtonUp"
-                                    MouseEnter="ArtworkBorder_MouseEnter"
-                                    MouseLeave="ArtworkBorder_MouseLeave">
+                                    ClipToBounds="True" Tag="MediaAction">
                                 <Grid ClipToBounds="True">
                                     <Border x:Name="ArtworkImageClipHost" ClipToBounds="True">
                                         <Grid>
@@ -256,6 +253,26 @@
                                                                           Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                     </Border>
+                                    <Button x:Name="ArtworkPlaybackButton" Background="Transparent" BorderThickness="0" Padding="0"
+                                            IsEnabled="{Binding IsEnabled, ElementName=PlayButton}" Click="PlayButton_Click"
+                                            MouseEnter="ArtworkActionInputChanged" MouseLeave="ArtworkActionInputChanged"
+                                            GotKeyboardFocus="ArtworkActionInputChanged" LostKeyboardFocus="ArtworkActionInputChanged"
+                                            IsEnabledChanged="ArtworkActionStateChanged"
+                                            AutomationProperties.Name="{Binding ToolTip, ElementName=PlayButton}">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="HitSurface" Background="Transparent" />
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsEnabled" Value="True">
+                                                        <Setter Property="Cursor" Value="Hand" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsPressed" Value="True">
+                                                        <Setter TargetName="HitSurface" Property="Background" Value="#18000000" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
                                 </Grid>
                             </Border>
 
@@ -610,7 +627,7 @@
                                     <!-- Sleek Dual-Polarity Album-Tinted Frosted Audio Popover -->
                                      <Popup x:Name="AudioFlyoutPopup" PlacementTarget="{Binding ElementName=AudioPopoverButton}"
                                             Placement="Top" HorizontalOffset="-184" VerticalOffset="-10"
-                                            AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
+                                            AllowsTransparency="True" StaysOpen="False">
                                          <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto">
                                              <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="13" IsHitTestVisible="False" SnapsToDevicePixels="False">
                                                  <Border.Effect>
@@ -621,7 +638,8 @@
                                                      BorderThickness="1" CornerRadius="13" Padding="13,10"
                                                      SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled"
                                                      TextElement.FontFamily="{DynamicResource AfSettingsTypeface}" PreviewKeyDown="AudioFlyout_PreviewKeyDown">
-                                                <Border x:Name="AudioControlsSection" Width="232" VerticalAlignment="Center">
+                                                <Border x:Name="AudioControlsSection" Width="232" VerticalAlignment="Center" Focusable="True"
+                                                        KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.IsTabStop="False">
                                                 <StackPanel>
                                                     <Grid Margin="0,0,0,7" VerticalAlignment="Center">
                                                         <Grid.ColumnDefinitions>

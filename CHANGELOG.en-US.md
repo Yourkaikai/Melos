@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.01
+
+- Volume and device menus can reopen during dismissal.
+- Pause, resume or exit a Focus lyric preview independently of your music.
+- Website previews follow real audio playback and support native navigation and reduced motion.
+
 ## V1.00
 
 The first public release of Melos.

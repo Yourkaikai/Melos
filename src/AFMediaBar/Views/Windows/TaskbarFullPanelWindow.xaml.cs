@@ -48,7 +48,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private long _panelExitVersion;
     private int _deviceApplyVersion;
     private int _volumeApplyVersion;
-    private int _sectionAnimationVersion;
     private Rect? _anchor;
     private Size _panelWorkArea = new(double.PositiveInfinity, double.PositiveInfinity);
     private string? _targetMonitorDeviceId;
@@ -243,17 +242,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         RefreshTrackTransitionPolicy();
     }
 
-    private void ArtworkBorder_MouseEnter(object sender, MouseEventArgs e)
-    {
-        if (!_snapshot.IsConnected || !_snapshot.CanPlayPause) return;
-        GlassControlMotion.Animate(ArtworkHoverOverlay, OpacityProperty, 1,
-            TimeSpan.FromMilliseconds(150), ResolvePanelMotion().UseTransitions);
-    }
+    private void ArtworkActionInputChanged(object sender, RoutedEventArgs e) => UpdateArtworkAction((UIElement)sender);
+    private void ArtworkActionStateChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateArtworkAction((UIElement)sender);
 
-    private void ArtworkBorder_MouseLeave(object sender, MouseEventArgs e)
+    private void UpdateArtworkAction(UIElement button)
     {
-        GlassControlMotion.Animate(ArtworkHoverOverlay, OpacityProperty, 0,
-            TimeSpan.FromMilliseconds(190), ResolvePanelMotion().UseTransitions);
+        bool active = button.IsEnabled && (button.IsMouseOver || button.IsKeyboardFocused);
+        GlassControlMotion.Animate(ArtworkHoverOverlay, OpacityProperty, active ? 1 : 0,
+            TimeSpan.FromMilliseconds(active ? 150 : 190), IsVisible && ResolvePanelMotion().UseTransitions);
     }
 
     private void PositionNear(Rect anchor, string targetMonitorDeviceId)
@@ -315,13 +311,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ArtworkPlaceholder.Visibility = snapshot.Artwork is null || _fadeIncomingArtwork ? Visibility.Visible : Visibility.Collapsed;
         SetButtonAvailability(PreviousButton, snapshot.CanSkipPrevious);
         SetButtonAvailability(NextButton, snapshot.CanSkipNext);
-        SetButtonAvailability(PlayButton, snapshot.CanPlayPause);
+        SetButtonAvailability(PlayButton, snapshot.IsConnected && snapshot.CanPlayPause);
         SetButtonAvailability(RepeatButton, snapshot.CanChangeRepeat && MediaRepeatAvailability.IsClickable(snapshot.RepeatMode, snapshot.SourceId));
         UpdatePlaybackModeLabelAndGlyph(snapshot.RepeatMode);
         UpdateRepeatButtonVisual(snapshot.RepeatMode);
         bool displayedPlaying = _toggleLatched ? _latchedPlaying : snapshot.IsPlaying;
-        PanelPlayPauseMorph.IsPlaying = displayedPlaying;
-        ArtworkHoverPlayIcon.IsPlaying = displayedPlaying;
+        ShowPlaybackAction(displayedPlaying);
         UpdatePanelGlowFlow();
         ProgressSlider.IsEnabled = snapshot.CanSeek && snapshot.Duration > 0;
         TimelineAvailable.Visibility = snapshot.Duration > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -532,119 +527,36 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
 
         var settings = SettingsManager.Current.TaskbarExperience.FullPanel.Normalize();
-        var animationVersion = ++_sectionAnimationVersion;
-        var audioBecameVisible = !_audioControlsVisible && settings.AudioControlsVisible;
-        var mediaInfoWasVisible = MediaInfoSection.Visibility == Visibility.Visible;
-        var mediaControlsWereVisible = MediaControlsSection.Visibility == Visibility.Visible;
-        var audioWasVisible = AudioControlsSection.Visibility == Visibility.Visible;
+        bool refreshAudio = settings.AudioControlsVisible && !_audioControlsVisible && IsVisible;
         _audioControlsVisible = settings.AudioControlsVisible;
-
         var motion = ResolvePanelMotion();
-        if (animate && motion.UseTransitions)
-        {
-            var exitingSections = new[]
-            {
-                (Section: (UIElement)MediaInfoSection, ShouldBeVisible: settings.MediaInfoVisible),
-                (Section: (UIElement)MediaControlsSection, ShouldBeVisible: settings.MediaControlsVisible),
-                (Section: (UIElement)AudioControlsSection, ShouldBeVisible: settings.AudioControlsVisible)
-            }
-            .Where(state => !state.ShouldBeVisible && state.Section.Visibility == Visibility.Visible)
-            .Select(state => state.Section)
-            .ToArray();
+        bool transition = animate && IsVisible && motion.UseTransitions;
+        if (!settings.AudioControlsVisible) AudioFlyoutPopup.IsOpen = false;
 
-            if (exitingSections.Length > 0)
-            {
-                var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseInOut };
-                void CompleteExitAnimations()
-                {
-                    if (_isClosing || animationVersion != _sectionAnimationVersion)
-                        return;
-
-                    foreach (var section in exitingSections)
-                    {
-                        section.BeginAnimation(OpacityProperty, null);
-                        section.Visibility = Visibility.Collapsed;
-                        section.Opacity = 1;
-                    }
-
-                    ApplyFullPanelSettings(animate: true);
-                }
-
-                for (var index = 0; index < exitingSections.Length; index++)
-                {
-                    var animation = new DoubleAnimation(0, motion.ExitDuration)
-                    {
-                        EasingFunction = ease,
-                        FillBehavior = FillBehavior.Stop
-                    };
-                    if (index == exitingSections.Length - 1)
-                        animation.Completed += (_, _) => CompleteExitAnimations();
-
-                    exitingSections[index].BeginAnimation(
-                        OpacityProperty,
-                        animation,
-                        HandoffBehavior.SnapshotAndReplace);
-                }
-                return;
-            }
-        }
-
-        MediaInfoSection.Visibility = settings.MediaInfoVisible ? Visibility.Visible : Visibility.Collapsed;
-        MediaControlsSection.Visibility = settings.MediaControlsVisible ? Visibility.Visible : Visibility.Collapsed;
-        AudioControlsSection.Visibility = settings.AudioControlsVisible ? Visibility.Visible : Visibility.Collapsed;
-        TransportButtons.Visibility = settings.MediaControlsVisible ? Visibility.Visible : Visibility.Collapsed;
+        SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible);
+        SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible);
+        SetSectionVisibility(TransportButtons, settings.MediaControlsVisible);
+        SetSectionVisibility(AudioControlsSection, settings.AudioControlsVisible);
         RefreshHeroDeckLayout();
+        if (refreshAudio) _ = RefreshAudioAsync();
 
-        if (animate)
+        void SetSectionVisibility(UIElement section, bool visible)
         {
-            SetSectionEntryState(MediaInfoSection, settings.MediaInfoVisible &&
-                (!mediaInfoWasVisible || MediaInfoSection.Opacity < 0.999));
-            SetSectionEntryState(MediaControlsSection, settings.MediaControlsVisible &&
-                (!mediaControlsWereVisible || MediaControlsSection.Opacity < 0.999));
-            SetSectionEntryState(AudioControlsSection, settings.AudioControlsVisible &&
-                (!audioWasVisible || AudioControlsSection.Opacity < 0.999));
-        }
-
-        if (audioBecameVisible && IsVisible)
-            _ = RefreshAudioAsync();
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-        {
-            UpdateLayout();
-            if (IsVisible && _anchor is Rect anchor && _targetMonitorDeviceId is { } targetMonitorDeviceId)
-                PositionNear(anchor, targetMonitorDeviceId);
-            if (animate)
-                AnimateVisibleSections();
-        }));
-    }
-
-    private void SetSectionEntryState(UIElement section, bool entering)
-    {
-        section.BeginAnimation(OpacityProperty, null);
-        section.Opacity = entering && ResolvePanelMotion().UseTransitions ? 0 : 1;
-    }
-
-    private void AnimateVisibleSections()
-    {
-        var motion = ResolvePanelMotion();
-        if (!motion.UseTransitions)
-            return;
-
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-        foreach (var section in new UIElement[]
-                 {
-                     MediaInfoSection,
-                     MediaControlsSection,
-                     AudioControlsSection
-                 })
-        {
-            if (section.Visibility != Visibility.Visible || section.Opacity >= 1)
-                continue;
-
-            section.BeginAnimation(OpacityProperty, new DoubleAnimation(1, motion.FastDuration)
+            bool wasVisible = section.Visibility == Visibility.Visible;
+            if (!wasVisible && visible)
             {
-                EasingFunction = ease
-            });
+                GlassControlMotion.Animate(section, OpacityProperty, 0, TimeSpan.Zero, false);
+                section.Visibility = Visibility.Visible;
+            }
+            section.IsHitTestVisible = visible;
+            bool fade = transition && section.IsVisible;
+            GlassControlMotion.Animate(section, OpacityProperty, visible ? 1 : 0,
+                visible ? motion.FastDuration : motion.ExitDuration, fade, completed: () =>
+                {
+                    if (visible) return;
+                    section.Visibility = Visibility.Collapsed;
+                    RefreshHeroDeckLayout();
+                });
         }
     }
 
@@ -723,6 +635,18 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private DateTimeOffset _lastToggleSentUtc = DateTimeOffset.MinValue;
     private bool _toggleLatched;
     private bool _latchedPlaying;
+    private bool? _showingPauseAction;
+
+    private void ShowPlaybackAction(bool playing)
+    {
+        PanelPlayPauseMorph.IsPlaying = playing;
+        ArtworkHoverPlayIcon.IsPlaying = playing;
+        if (_showingPauseAction == playing) return;
+        _showingPauseAction = playing;
+        var label = playing ? "Loc.Common.Pause" : "Loc.Common.Play";
+        PlayButton.SetResourceReference(ToolTipProperty, label);
+        PlayButton.SetResourceReference(System.Windows.Automation.AutomationProperties.NameProperty, label);
+    }
 
     /// <summary>
     /// 乐观播放/暂停：意图取自当前呈现的状态（闩锁或快照），图标立即翻转并发送绝对命令。
@@ -733,12 +657,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// </summary>
     private async Task TogglePlaybackOptimisticallyAsync()
     {
+        if (_isClosing || !_snapshot.IsConnected || !_snapshot.CanPlayPause)
+            return;
         var displayedPlaying = _toggleLatched ? _latchedPlaying : _snapshot.IsPlaying;
         _latchedPlaying = !displayedPlaying;
         _toggleLatched = true;
         _lastToggleSentUtc = DateTimeOffset.UtcNow;
-        PanelPlayPauseMorph.IsPlaying = _latchedPlaying;
-        ArtworkHoverPlayIcon.IsPlaying = _latchedPlaying;
+        ShowPlaybackAction(_latchedPlaying);
         var request = _mediaSessionService.SetPlaybackAsync(_latchedPlaying);
         LatchPanelLyricPlayback(_latchedPlaying);
         SyncStandbyVisualState();
@@ -785,18 +710,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
 
     private void PlaybackModeTimer_Tick(object? sender, EventArgs e) => _ = _mediaSessionService.RefreshPlaybackModeAsync();
-
-    private async void ArtworkBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton == MouseButton.Left)
-        {
-            // 面板封面的点击绑定就是播放/暂停：与按钮同一条乐观路径，不能再走盲切换。
-            // The panel artwork's click binding is play/pause: it shares the button's optimistic path and must
-            // not fall back to a blind toggle.
-            await TogglePlaybackOptimisticallyAsync();
-            e.Handled = true;
-        }
-    }
 
     /// <summary>
     /// 下拉展开时只在列表为空时补载（面板刚打开、初始加载还没回来）：绝不能在下拉开着期间重设
@@ -945,9 +858,18 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void AudioPopoverButton_Click(object sender, RoutedEventArgs e)
     {
         if (AudioFlyoutPopup is null) return;
+        AudioFlyoutPopup.PopupAnimation = ResolvePanelMotion().UseTransitions
+            ? System.Windows.Controls.Primitives.PopupAnimation.Fade : System.Windows.Controls.Primitives.PopupAnimation.None;
         AudioFlyoutPopup.IsOpen = !AudioFlyoutPopup.IsOpen;
-        if (AudioFlyoutPopup.IsOpen && DeviceCombo.Items.Count == 0)
-            _ = RefreshAudioAsync();
+        if (AudioFlyoutPopup.IsOpen)
+        {
+            if (DeviceCombo.Items.Count == 0) _ = RefreshAudioAsync();
+            if (InputManager.Current.MostRecentInputDevice is KeyboardDevice)
+            {
+                AudioControlsSection.Focus();
+                AudioControlsSection.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            }
+        }
         e.Handled = true;
     }
 

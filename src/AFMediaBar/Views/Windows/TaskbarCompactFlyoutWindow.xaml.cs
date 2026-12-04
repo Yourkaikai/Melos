@@ -1,12 +1,9 @@
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Resources;
-using Wpf.Ui.Controls;
 using Button = System.Windows.Controls.Button;
 
 namespace AFMediaBar.Views.Windows;
@@ -20,7 +17,10 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     private bool _isOutputDropDownOpen;
     private bool _isHiding;
     private bool _allowClose;
-    private int _animationVersion;
+    private readonly NativeMouseInputMonitor? _mouseInput;
+    private long _dismissalPress;
+    private TrayIconBounds _anchor;
+    internal int PresentationVersion { get; private set; }
 
     public event Action<QuickLaunchEntry>? QuickLaunchSelected;
     public event Action<AudioDeviceOption>? OutputDeviceSelected;
@@ -29,15 +29,23 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     public event Action<int>? VolumeValueRequested;
 
     /// <summary>创建使用统一窗口材质的紧凑菜单。 / Creates a compact menu using the shared window material.</summary>
-    public TaskbarCompactFlyoutWindow(WindowAppearanceService appearanceService)
+    public TaskbarCompactFlyoutWindow(WindowAppearanceService appearanceService, NativeMouseInputMonitor? mouseInput = null)
     {
+        _mouseInput = mouseInput;
         InitializeComponent();
         _preferredMaxHeight = MaxHeight;
         appearanceService.AttachCustomRoundedSurface(this);
     }
 
     /// <summary>判断指定内容当前是否可见。 / Determines whether the requested content is currently visible.</summary>
-    public bool IsShowing(TaskbarCompactFlyoutMode mode) => IsVisible && _mode == mode;
+    public bool IsShowing(TaskbarCompactFlyoutMode mode) => IsVisible && !_isHiding && _mode == mode;
+
+    internal bool ConsumeDismissalPress(TaskbarCompactFlyoutMode mode, long press)
+    {
+        if (press == 0 || _mode != mode || press != _dismissalPress) return false;
+        _dismissalPress = 0;
+        return true;
+    }
 
     /// <summary>按内容宽度显示快速启动列表。 / Shows the quick-launch list sized to its content.</summary>
     public void ShowQuickLaunch(IReadOnlyList<QuickLaunchEntry> entries, TrayIconBounds anchor)
@@ -51,13 +59,15 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     }
 
     /// <summary>显示与托盘面板同宽的输出设备选择器。 / Shows the output-device selector at the tray-panel width.</summary>
-    public void ShowOutputDevices(IReadOnlyList<AudioDeviceOption> devices, AudioDeviceOption? selected, TrayIconBounds anchor)
+    public void ShowOutputDevices(IReadOnlyList<AudioDeviceOption> devices, AudioDeviceOption? selected, TrayIconBounds anchor, bool loading = false)
     {
         _isUpdating = true;
         OutputDeviceComboBox.ItemsSource = devices;
         OutputDeviceComboBox.SelectedItem = selected ?? devices.FirstOrDefault();
         OutputDeviceComboBox.Visibility = devices.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         OutputDeviceEmptyText.Visibility = devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        OutputDeviceEmptyText.SetResourceReference(TextBlock.TextProperty,
+            loading ? "Loc.Panel.Feedback.AudioUpdating" : "Loc.Audio.Device.NoneAvailable");
         _isUpdating = false;
         ShowMode(TaskbarCompactFlyoutMode.OutputDevice, anchor, 320);
     }
@@ -66,7 +76,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     /// 显示竖向媒体音量面板：来源名称、百分比与竖向滑块自上而下排列。
     /// Shows the vertical media-volume panel: source name, percentage, and vertical slider from top to bottom.
     /// </summary>
-    public void ShowVolume(string sourceName, int? volume, TrayIconBounds anchor)
+    public void ShowVolume(string sourceName, int? volume, TrayIconBounds anchor, bool loading = false)
     {
         _isUpdating = true;
         // 文案在每次显示时按当前语言取：窗口长期存在，但可见内容每次都重新填，因此不需要订阅语言变化。
@@ -74,8 +84,14 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         // filled again on each presentation, so no language subscription is needed.
         VolumeSourceText.Text = string.IsNullOrWhiteSpace(sourceName) ? Translations.Get("Panel.Volume.CurrentMedia") : sourceName;
         ApplyVolume(volume);
+        VolumeStatusText.Visibility = Visibility.Collapsed;
+        if (loading)
+        {
+            VolumePercentText.Text = "…";
+            VolumeSlider.Visibility = Visibility.Visible;
+        }
         _isUpdating = false;
-        ShowMode(TaskbarCompactFlyoutMode.Volume, anchor, volume.HasValue ? 100 : 200);
+        ShowMode(TaskbarCompactFlyoutMode.Volume, anchor, loading || volume.HasValue ? 100 : 200);
     }
 
     /// <summary>更新滚轮预览的输出设备。 / Updates the wheel-previewed output device.</summary>
@@ -91,8 +107,23 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         _isUpdating = true;
         ApplyVolume(volume);
+        VolumeStatusText.Visibility = Visibility.Collapsed;
         Width = 100;
         _isUpdating = false;
+    }
+
+    internal void ShowDeviceReadFailure() =>
+        OutputDeviceEmptyText.SetResourceReference(TextBlock.TextProperty, "Loc.Panel.Feedback.ReadFailed");
+
+    internal void ShowVolumeWriteFailure(int? actual)
+    {
+        _isUpdating = true;
+        ApplyVolume(actual);
+        _isUpdating = false;
+        if (actual.HasValue) VolumeStatusText.Visibility = Visibility.Visible;
+        else VolumePercentText.SetCurrentValue(TextBlock.TextProperty, Translations.Get("Panel.Feedback.VolumeFailed"));
+        Width = 200;
+        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, alignRight: false);
     }
 
     private void ApplyVolume(int? volume)
@@ -118,7 +149,9 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
 
     private void ShowMode(TaskbarCompactFlyoutMode mode, TrayIconBounds anchor, double width)
     {
-        _animationVersion++;
+        PresentationVersion++;
+        bool entering = !IsVisible || _isHiding;
+        _anchor = anchor;
         _mode = mode;
         QuickLaunchPanel.Visibility = mode == TaskbarCompactFlyoutMode.QuickLaunch ? Visibility.Visible : Visibility.Collapsed;
         OutputDevicePanel.Visibility = mode == TaskbarCompactFlyoutMode.OutputDevice ? Visibility.Visible : Visibility.Collapsed;
@@ -131,20 +164,16 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         Width = width;
         _isHiding = false;
         ApplyMotionEffects();
-        FlyoutContainer.BeginAnimation(OpacityProperty, null);
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         var motion = MotionPolicy.ResolveCurrent();
-        FlyoutContainer.Opacity = motion.UseTransitions ? 0 : 1;
-        FlyoutScale.ScaleX = FlyoutScale.ScaleY = motion.UseTransitions ? 0.98 : 1;
-        if (!IsVisible) Show();
-        Activate();
+        if (!IsVisible)
+        {
+            FlyoutMotion.PrepareEntrance(FlyoutContainer, FlyoutScale, motion);
+            Show();
+        }
+        FlyoutContainer.IsHitTestVisible = true;
+        if (entering) Activate();
         TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, anchor, MaxWidth, _preferredMaxHeight, alignRight: false);
-        if (!motion.UseTransitions) return;
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-        FlyoutContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
+        if (entering) FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, motion, true);
     }
 
     private void QuickLaunchItem_Click(object sender, RoutedEventArgs e)
@@ -180,8 +209,9 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         if (e.Handled)
             return;
 
-        OutputDeviceWheelRequested?.Invoke(e.Delta);
         e.Handled = true;
+        if (OutputDeviceComboBox.HasItems)
+            OutputDeviceWheelRequested?.Invoke(e.Delta);
     }
 
     /// <summary>菜单任意位置的滚轮都按 2% 调节当前媒体音量。/ Wheel anywhere in the menu adjusts the current media volume by 2%.</summary>
@@ -190,8 +220,9 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         if (e.Handled)
             return;
 
-        VolumeWheelRequested?.Invoke(e.Delta);
         e.Handled = true;
+        if (VolumeSlider.IsEnabled)
+            VolumeWheelRequested?.Invoke(e.Delta);
     }
 
     private void VolumeSlider_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -202,7 +233,8 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_isUpdating) return;
+        if (_isUpdating || !IsShowing(TaskbarCompactFlyoutMode.Volume) || !VolumeSlider.IsEnabled) return;
+        VolumeStatusText.Visibility = Visibility.Collapsed;
         var value = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
         VolumePercentText.Text = $"{value}%";
         VolumeValueRequested?.Invoke(value);
@@ -211,10 +243,16 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     private void OutputDeviceComboBox_DropDownOpened(object? sender, EventArgs e) => _isOutputDropDownOpen = true;
     private void OutputDeviceComboBox_DropDownClosed(object? sender, EventArgs e) => _isOutputDropDownOpen = false;
 
-    private void Window_OnDeactivated(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
+    private void Window_OnDeactivated(object? sender, EventArgs e)
     {
-        if (IsVisible && !_isOutputDropDownOpen && !OutputDeviceComboBox.IsDropDownOpen && !IsActive) BeginHideAnimation();
-    }, DispatcherPriority.ContextIdle);
+        long press = _mouseInput?.ActiveLeftButtonPressId ?? 0;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible || _isHiding || _isOutputDropDownOpen || OutputDeviceComboBox.IsDropDownOpen || IsActive) return;
+            _dismissalPress = press;
+            BeginHideAnimation();
+        }, DispatcherPriority.ContextIdle);
+    }
 
     private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -241,22 +279,14 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         if (_isHiding || !IsVisible) return;
         _isHiding = true;
-        var version = ++_animationVersion;
-        var motion = MotionPolicy.ResolveCurrent();
-        if (!motion.UseTransitions) { Hide(); _isHiding = false; return; }
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseInOut };
-        FlyoutContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, motion.ExitDuration) { EasingFunction = ease });
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, motion.ExitDuration) { EasingFunction = ease });
-        var close = new DoubleAnimation(0.985, motion.ExitDuration) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
-        close.Completed += (_, _) =>
+        PresentationVersion++;
+        if (VolumeSlider.IsMouseCaptureWithin) Mouse.Capture(null);
+        FlyoutContainer.IsHitTestVisible = false;
+        FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, MotionPolicy.ResolveCurrent(), false, () =>
         {
-            if (!IsVisible || version != _animationVersion) return;
-            Hide();
+            if (_isHiding && IsVisible) Hide();
             _isHiding = false;
-            FlyoutContainer.Opacity = 1;
-            FlyoutScale.ScaleX = FlyoutScale.ScaleY = 1;
-        };
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, close, HandoffBehavior.SnapshotAndReplace);
+        });
     }
 
     private void ApplyMotionEffects()

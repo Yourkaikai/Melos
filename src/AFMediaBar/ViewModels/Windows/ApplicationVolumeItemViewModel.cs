@@ -10,9 +10,11 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
     private bool _applyImmediately;
 
     public string ProcessName { get; }
-    public string DisplayName { get; }
-    public bool IsCurrentMedia { get; }
-    public byte[]? IconData { get; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Initial))]
+    private string _displayName;
+    [ObservableProperty] private bool _isCurrentMedia;
+    [ObservableProperty] private byte[]? _iconData;
+    internal int EditVersion { get; private set; }
 
     [ObservableProperty]
     private int _volumePercent;
@@ -24,9 +26,9 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
         Action<ApplicationVolumeItemViewModel, int, bool> volumeChanged)
     {
         ProcessName = snapshot.ProcessName;
-        DisplayName = snapshot.DisplayName;
-        IsCurrentMedia = snapshot.IsCurrentMedia;
-        IconData = snapshot.IconData;
+        _displayName = snapshot.DisplayName;
+        _isCurrentMedia = snapshot.IsCurrentMedia;
+        _iconData = snapshot.IconData;
         _volumePercent = snapshot.VolumePercent;
         _volumeChanged = volumeChanged;
     }
@@ -35,11 +37,21 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
     {
         if (!_isSynchronizing)
         {
+            EditVersion++;
             _volumeChanged(this, Math.Clamp(value, 0, 100), _applyImmediately);
         }
     }
 
     public void SetApplyImmediately(bool applyImmediately) => _applyImmediately = applyImmediately;
+
+    internal void Synchronize(ApplicationVolumeSnapshot snapshot, bool refreshVolume)
+    {
+        DisplayName = snapshot.DisplayName;
+        IsCurrentMedia = snapshot.IsCurrentMedia;
+        if (!ReferenceEquals(IconData, snapshot.IconData) && !(IconData is not null && snapshot.IconData is not null &&
+            IconData.AsSpan().SequenceEqual(snapshot.IconData))) IconData = snapshot.IconData;
+        if (refreshVolume && !_applyImmediately) SynchronizeVolume(snapshot.VolumePercent);
+    }
 
     public void SynchronizeVolume(int value)
     {
