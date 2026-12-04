@@ -2,10 +2,10 @@
   <title>Melos</title>
   <style>
     @media (prefers-color-scheme: dark) {
-      .record { fill: #FF886D; }
-      .sleeve { fill: #BEC1E0; }
+      .record { fill: #E6E5DF; }
+      .sleeve { fill: #93989C; }
     }
   </style>
-  <path class="record" fill="#CC503D" fill-rule="evenodd" d="M49.74 13.20 35.19 61.68A28 28 0 1 1 49.74 13.20ZM37 34a7.75 7.75 0 1 0-15.5 0 7.75 7.75 0 1 0 15.5 0Z"/>
-  <path class="sleeve" fill="#30334E" d="M65.5 3.5h.5a28 28 0 0 1 0 56H51.2c-3.8 0-5.4-2.3-4.4-5.7L60.3 8.2c.9-3 2.5-4.7 5.2-4.7Z"/>
+  <path class="record" fill="#26282A" fill-rule="evenodd" d="M49.74 13.20 35.19 61.68A28 28 0 1 1 49.74 13.20ZM37 34a7.75 7.75 0 1 0-15.5 0 7.75 7.75 0 1 0 15.5 0Z"/>
+  <path class="sleeve" fill="#777979" d="M65.5 3.5h.5a28 28 0 0 1 0 56H51.2c-3.8 0-5.4-2.3-4.4-5.7L60.3 8.2c.9-3 2.5-4.7 5.2-4.7Z"/>
 </svg>

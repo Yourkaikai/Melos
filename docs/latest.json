@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "mandatory": false,
-  "title": "Melos V1.00",
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.00",
+  "title": "Melos V1.02",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.02",
   "changelog": [
-    "音量与设备菜单支持连续开关，切换播放器时清除旧音量操作。",
-    "专注歌词支持独立暂停、继续与退出试播。"
+    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。",
+    "托盘图标随任务栏深浅主题切换，小尺寸保留唱片中心孔和唱片套之间的斜切留白。"
   ],
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.00/Melos-Setup-V1.00.exe",
-      "size": 127884213,
-      "sha256": "8fc762ee37cd6d22c123bc6e39678b0f14aaae46ce8714094361f7075acf4614"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.02/Melos-Setup-V1.02.exe",
+      "size": 127907373,
+      "sha256": "9da65edf7063787a631ff75b82f2983eaca4c926a70c8577ecf6e03d35e6a257"
     }
   ]
 }

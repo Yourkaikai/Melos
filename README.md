@@ -12,7 +12,7 @@
   <p>
     简体中文 · <a href="README.en-US.md">English</a>
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download">安装 V1.00</a> · <a href="RELEASE_NOTES.md">发行说明</a> · <a href="CHANGELOG.md">更新日志</a>
+    <a href="https://yourkaikai.github.io/Melos/#download">安装 V1.02</a> · <a href="RELEASE_NOTES.md">发行说明</a> · <a href="CHANGELOG.md">更新日志</a>
   </p>
 
 </div>
@@ -55,11 +55,11 @@ Melos 通过 Windows 的公开接口读取播放状态和音频信息，任务�
 - 系统要求为 Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。Microsoft 对 .NET 10 的 Windows 10 支持限于仍在生命周期内的 LTSC 和企业版。两种包均自带 .NET 10 运行时。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
 - 专注模式使用 Microsoft Edge WebView2 Runtime。如系统缺少该组件，可到微软官网下载。[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)
 
-从 [Melos 下载页](https://yourkaikai.github.io/Melos/#download)获取 V1.00 对应的文件，可用同页的 `SHA256SUMS.txt` 校验。
+从 [Melos 下载页](https://yourkaikai.github.io/Melos/#download)获取 V1.02 对应的文件，可用同页的 `SHA256SUMS.txt` 校验。
 
-1. **安装版**运行 `Melos-Setup-V1.00.exe`，选择安装位置和安装范围。安装程序会创建开始菜单项，桌面快捷方式可选。
-2. **便携版**解压 `Melos-V1.00-win-x64.zip`，运行 `AFMediaBar.exe`，并保留同目录下的 `Assets` 文件夹。
-3. **源码**见同一下载页的 `Melos-V1.00-source.zip`。
+1. **安装版**运行 `Melos-Setup-V1.02.exe`，选择安装位置和安装范围。安装程序会创建开始菜单项，桌面快捷方式可选。
+2. **便携版**解压 `Melos-V1.02-win-x64.zip`，运行 `AFMediaBar.exe`，并保留同目录下的 `Assets` 文件夹。
+3. **源码**见同一下载页的 `Melos-V1.02-source.zip`。
 
 卸载安装版可打开 Windows「已安装的应用」并选择 Melos。便携版退出后删除解压目录即可。设置和缓存位于 `%LOCALAPPDATA%\AFMediaBar`。可在设置中检查更新。
 
