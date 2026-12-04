@@ -1,0 +1,61 @@
+import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { build, createServer } from 'vite';
+
+const release = JSON.parse(await readFile(new URL('../src/data/release.json', import.meta.url), 'utf8'));
+const artifactDir = new URL(`../../artifacts/${release.version}/`, import.meta.url);
+const dist = new URL('../dist/', import.meta.url);
+const checksumFilename = 'SHA256SUMS.txt';
+const releaseAssets = `https://github.com/Yourkaikai/Melos/releases/download/${release.version}`;
+const checksumFile = new URL(checksumFilename, artifactDir);
+
+let checksumLines;
+try {
+  const checksums = await readFile(checksumFile, 'utf8');
+  checksumLines = checksums.trim().split(/\r?\n/).map((line) => /^([a-f0-9]{64})\s+\*?(.+)$/i.exec(line));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+  throw new Error(`Build the ${release.version} desktop release in artifacts/${release.version}/ before building the download site.`, { cause: error });
+}
+
+async function downloadInfo(filename) {
+  const sha256 = checksumLines.find((entry) => entry?.[2] === filename)?.[1].toLowerCase();
+  const info = await stat(new URL(filename, artifactDir));
+  if (!info.isFile() || info.size === 0 || !sha256) {
+    throw new Error(`Expected a non-empty ${filename} with an entry in ${checksumFilename}.`);
+  }
+  return { href: `${releaseAssets}/${filename}`, size: info.size, sha256 };
+}
+
+const [installer, portable, source] = await Promise.all(
+  [release.installerFilename, release.portableFilename, release.sourceFilename].map(downloadInfo),
+);
+const downloads = { installer, portable, source, checksums: `${releaseAssets}/${checksumFilename}` };
+const define = { __MELOS_DOWNLOADS__: JSON.stringify(downloads) };
+const cacheDir = 'node_modules/.vite-release';
+
+await build({ define, cacheDir });
+
+await writeFile(new URL('release.json', dist), JSON.stringify({ ...release, downloads }, null, 2) + '\n');
+await copyFile(new URL('../../COPYING', import.meta.url), new URL('COPYING.txt', dist));
+
+// Embed the same download links in the HTML served to browsers without JavaScript.
+const server = await createServer({
+  define,
+  cacheDir,
+  appType: 'custom',
+  server: { middlewareMode: true, hmr: false, watch: null },
+  logLevel: 'error',
+});
+try {
+  const { App } = await server.ssrLoadModule('/src/App.tsx');
+  const file = new URL('index.html', dist);
+  const template = await readFile(file, 'utf8');
+  const marker = '<div id="root"></div>';
+  if (!template.includes(marker)) throw new Error('Could not find the page root in the production HTML.');
+  const markup = renderToString(createElement(App));
+  await writeFile(file, template.replace(marker, () => '<div id="root">' + markup + '</div>'));
+} finally {
+  await server.close();
+}

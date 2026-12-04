@@ -105,7 +105,7 @@ public sealed class UpdateManifestClient
             return [overridden.Trim()];
         }
 
-        return [];
+        return ["https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json"];
     }
 
     private static async Task<(string? Content, string? FailureReason)> ReadEndpointAsync(

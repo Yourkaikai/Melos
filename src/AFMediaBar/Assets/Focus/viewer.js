@@ -26,6 +26,7 @@
   const advancedToggleBtn = document.querySelector('#advanced-toggle');
   const advancedDrawer = document.querySelector('#studio-advanced');
   const labTriggerBtn = document.querySelector('#lab-trigger');
+  const previewExit = document.querySelector('#preview-exit');
   const labPopover = document.querySelector('#lyric-lab');
   const labForm = document.querySelector('#lyric-lab-form');
   const labInput = document.querySelector('#custom-lyric-input');
@@ -43,7 +44,7 @@
   const pauseBtn = document.querySelector('#pause-btn');
   const prevLineBtn = document.querySelector('#prev-line');
   const nextLineBtn = document.querySelector('#next-line');
-  const autoRotateBtn = document.querySelector('#auto-rotate');
+  const transport = document.querySelector('.dock__transport');
   const sceneModeButtons = [...document.querySelectorAll('[data-scene-mode]')];
   const fullBtn = document.querySelector('#full');
   const closeBtn = document.querySelector('#close');
@@ -68,6 +69,7 @@
   let lyrics = [];
   let previewLine = null;
   let previewStartedAt = 0;
+  let previewPausedAge = null;
   let customLineText = '';
 
   // 3 visual-first mood presets (1-tap coordinated feel)
@@ -293,7 +295,6 @@
       }
       btn.addEventListener('click', () => {
         setCustomLyric(browsing ? null : item.parts, text);
-        closePopovers();
       });
       fragment.append(btn);
     }
@@ -367,8 +368,11 @@
     galleryActiveNote.textContent = sceneMode === 'song'
       ? songChoice?.note || (media.isConnected && media.title ? '正在为本曲选景' : '等待播放器提供曲目')
       : activeStage.note || `${activeStage.en} · ${activeStage.texture}`;
-    sceneModeButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.sceneMode === sceneMode)));
-    autoRotateBtn.setAttribute('aria-pressed', String(sceneMode === 'rotate'));
+    const effectiveMode = motionQuery.matches && sceneMode === 'rotate' ? 'fixed' : sceneMode;
+    sceneModeButtons.forEach(btn => {
+      btn.hidden = motionQuery.matches && btn.dataset.sceneMode === 'rotate';
+      btn.setAttribute('aria-pressed', String(btn.dataset.sceneMode === effectiveMode));
+    });
     galleryActiveMeta.textContent = `${idx + 1} / ${catalog.STAGES.length}`;
 
     const activePreset = resolveActivePresetKey();
@@ -388,6 +392,8 @@
 
     labTriggerBtn.classList.toggle('is-active', Boolean(customLineText));
     labResetBtn.hidden = !customLineText;
+    previewExit.hidden = !previewLine;
+    labTriggerBtn.hidden = Boolean(previewLine);
     labStatus.textContent = customLineText
       ? `正在试播：「${customLineText}」`
       : '试播结束后会回到实时歌词';
@@ -422,18 +428,27 @@
     const dur = Math.max(3.8, Math.min(5.6, 2.8 + len * 0.16));
     previewLine = { text: joined, parts: list, duration: dur };
     previewStartedAt = performance.now();
+    previewPausedAge = null;
     customLineText = joined;
     lyricDissolve = null;
     labInput.value = joined;
+    closePopovers();
+    stageViewport.focus({ preventScroll: true });
+    syncMediaChrome();
     syncChrome();
     tick();
     wake();
   }
 
   function endPreview() {
+    const restoreFocus = document.activeElement === previewExit ||
+      (document.activeElement === pauseBtn && !media.canPlayPause);
     previewLine = null;
+    previewPausedAge = null;
     customLineText = '';
+    syncMediaChrome();
     syncChrome();
+    if (restoreFocus) labTriggerBtn.focus({ preventScroll: true });
   }
 
   function sizeCanvas(canvas, ctx, scale) {
@@ -455,7 +470,7 @@
 
   function resolvePhrase(stamp) {
     if (previewLine) {
-      const age = Math.max(0, (stamp - previewStartedAt) / 1000);
+      const age = previewPausedAge ?? Math.max(0, (stamp - previewStartedAt) / 1000);
       if (age < previewLine.duration) return { index: 0, line: previewLine, age };
       endPreview();
     }
@@ -657,10 +672,10 @@
     paintFrame(phrase, dt);
     // Sea motion is already composited by the video element. Wake the canvas at the
     // next lyric boundary when there is no ink or transition to animate.
-    if (!motionQuery.matches && (activeStage.engine !== 'sea' || phrase || backgroundDissolve || lyricDissolve)) {
+    if (!motionQuery.matches && (activeStage.engine !== 'sea' || (phrase && (previewLine ? previewPausedAge === null : media.isPlaying)) || backgroundDissolve || lyricDissolve)) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
-      phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
+      if (previewPausedAge === null) phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
     } else if (media.isPlaying && media.playbackRate > 0) {
       const position = timeline.positionAt(media, stamp);
       const nextLine = lyrics[timeline.precedingLine(lyrics, position) + 1];
@@ -777,7 +792,10 @@
 
   function jumpLine(delta) {
     if (!delta) {
-      if (previewLine) previewStartedAt = performance.now();
+      if (previewLine) {
+        previewStartedAt = performance.now();
+        if (previewPausedAge !== null) previewPausedAge = 0;
+      }
       tick();
     } else if (media.canSeek && !previewLine) {
       const position = timeline.positionAt(media, performance.now());
@@ -788,7 +806,16 @@
   }
 
   function togglePause() {
-    if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback' });
+    if (previewLine) {
+      const now = performance.now();
+      if (previewPausedAge === null) previewPausedAge = Math.max(0, (now - previewStartedAt) / 1000);
+      else {
+        previewStartedAt = now - previewPausedAge * 1000;
+        previewPausedAge = null;
+      }
+      syncMediaChrome();
+      tick(now);
+    } else if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback' });
     if (!dockEl.inert) wake();
   }
 
@@ -836,8 +863,7 @@
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
     const changedSong = changedTrack || isConnected !== media.isConnected;
     const fullscreenChanged = Boolean(state.isFullScreen) !== Boolean(media.isFullScreen);
-    const wasPlaying = media.isPlaying;
-    const couldPlayPause = media.canPlayPause;
+    const lastMedia = media;
     const receivedAt = performance.now();
     media = {
       title, artist, trackId, isConnected, isPlaying: isConnected && isPlaying, receivedAt,
@@ -858,19 +884,26 @@
     }
     if (changedSong || Array.isArray(state.lyrics)) selectSongScene();
 
-    if (changedSong || isPlaying !== wasPlaying || media.canPlayPause !== couldPlayPause) syncMediaChrome();
+    if (changedSong || Array.isArray(state.lyrics) || media.isPlaying !== lastMedia.isPlaying ||
+        media.canSeek !== lastMedia.canSeek || media.canPlayPause !== lastMedia.canPlayPause) syncMediaChrome();
     if (fullscreenChanged) handleFullscreenChange();
     if (!animationFrame) tick(receivedAt);
   }
 
   function syncMediaChrome() {
-    const label = media.isPlaying ? '暂停播放' : '继续播放';
+    const trial = Boolean(previewLine);
+    const playing = trial ? previewPausedAge === null : media.isPlaying;
+    const label = trial ? (playing ? '暂停试播' : '继续试播') : (playing ? '暂停播放' : '播放');
+    const canJump = !trial && media.canSeek && lyrics.length > 0;
+    prevLineBtn.hidden = nextLineBtn.hidden = !canJump;
+    pauseBtn.hidden = !trial && !media.canPlayPause;
+    transport.hidden = !canJump && pauseBtn.hidden;
     pauseBtn.setAttribute('aria-label', label);
     pauseBtn.title = label + ' (Space)';
-    pauseBtn.classList.toggle('is-playing', media.isPlaying);
-    pauseBtn.disabled = !media.canPlayPause;
+    pauseBtn.classList.toggle('is-playing', playing);
+    pauseBtn.disabled = pauseBtn.hidden;
 
-    const title = media.isConnected ? (media.title || '当前曲目') : '等待连接播放器';
+    const title = media.isConnected ? (media.title || '当前曲目') : '播放音乐后，歌词会出现在这里';
     const detail = media.isConnected ? [media.artist, '暂无同步歌词'].filter(Boolean).join(' · ') : '';
     if (emptyTitle.textContent !== title) emptyTitle.textContent = title;
     if (emptyDetail.textContent !== detail) emptyDetail.textContent = detail;
@@ -997,10 +1030,6 @@
   prevLineBtn.addEventListener('click', () => { jumpLine(-1); wake(); });
   nextLineBtn.addEventListener('click', () => { jumpLine(1); wake(); });
   pauseBtn.addEventListener('click', togglePause);
-  autoRotateBtn.addEventListener('click', () => {
-    setSceneMode(sceneMode === 'rotate' ? 'fixed' : 'rotate');
-    wake();
-  });
   sceneModeButtons.forEach(btn => btn.addEventListener('click', () => {
     if (sceneMode !== btn.dataset.sceneMode) setSceneMode(btn.dataset.sceneMode);
   }));
@@ -1024,7 +1053,6 @@
     const val = labInput.value.trim();
     if (!val) return;
     setCustomLyric(null, val);
-    closePopovers();
   });
   function readLabInput(event) {
     if (event.isComposing) return;
@@ -1048,10 +1076,8 @@
     renderLabGroup();
   }));
   labMode.querySelector('button').addEventListener('click', () => applyStudioPreset('vivid', true));
-  labRandomBtn.addEventListener('click', () => {
-    playRandomEasterEgg();
-    closePopovers();
-  });
+  labRandomBtn.addEventListener('click', playRandomEasterEgg);
+  previewExit.addEventListener('click', () => { endPreview(); tick(); wake(); });
   labResetBtn.addEventListener('click', () => {
     endPreview();
     tick();
@@ -1135,6 +1161,7 @@
     }
   });
   motionQuery.addEventListener('change', () => {
+    syncChrome();
     scheduleAutoRotate();
     tick();
   });
@@ -1169,6 +1196,7 @@
     }
     if (key === 'Escape') {
       if (isAnyPopoverOpen()) { e.preventDefault(); closePopovers(); }
+      else if (previewLine) { e.preventDefault(); if (!e.repeat) { endPreview(); tick(); wake(); } }
       else if (host) { e.preventDefault(); if (!e.repeat) closeFocus(); }
       return;
     }
@@ -1195,7 +1223,7 @@
     } else if (low === 'a') {
       if (!e.repeat) togglePanelFromKeyboard(studioPopover);
     } else if (low === 'l') {
-      if (!e.repeat) togglePanelFromKeyboard(labPopover);
+      if (!e.repeat && !previewLine) togglePanelFromKeyboard(labPopover);
     }
   });
 

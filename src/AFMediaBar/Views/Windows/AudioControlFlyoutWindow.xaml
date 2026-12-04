@@ -6,6 +6,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:converters="clr-namespace:AFMediaBar.Classes.Converters"
+        xmlns:components="clr-namespace:AFMediaBar.Components"
         Title="{DynamicResource Loc.Common.AudioControl}"
         Width="376"
         MinWidth="0"
@@ -32,6 +33,7 @@
 
         <!-- 刷新圆形轻质按钮样式 -->
         <Style x:Key="FlyoutRefreshButtonStyle" TargetType="{x:Type ui:Button}">
+            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
             <Setter Property="Width" Value="28" />
             <Setter Property="Height" Value="28" />
             <Setter Property="Padding" Value="0" />
@@ -45,7 +47,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ui:Button}">
-                        <Border x:Name="ButtonSurface"
+                        <Border x:Name="Surface"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
@@ -59,23 +61,13 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="1.05" ScaleY="1.05" />
-                                    </Setter.Value>
-                                </Setter>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
-                                <Setter TargetName="ButtonSurface" Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.93" ScaleY="0.93" />
-                                    </Setter.Value>
-                                </Setter>
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
@@ -85,6 +77,11 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter Property="IsEnabled" Value="False" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="AppVolumeRowStyle" TargetType="Border">
@@ -157,11 +154,15 @@
                            FontWeight="Medium" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
                            Margin="0,0,0,6" />
 
-                <TextBlock Grid.Row="2" Text="{DynamicResource Loc.Audio.Device.NoneAvailable}"
+                <TextBlock Grid.Row="2"
                            Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+                            <Setter Property="Text" Value="{DynamicResource Loc.Audio.Device.NoneAvailable}" />
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                    <Setter Property="Text" Value="{DynamicResource Loc.Panel.Feedback.AudioUpdating}" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding HasItems, ElementName=OutputDeviceComboBox}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
@@ -293,6 +294,8 @@
                                                     PreviewMouseLeftButtonUp="ApplicationVolumeSlider_OnPreviewMouseLeftButtonUp"
                                                     LostMouseCapture="ApplicationVolumeSlider_OnLostMouseCapture"
                                                     PreviewKeyDown="ApplicationVolumeSlider_OnPreviewKeyDown"
+                                                    PreviewKeyUp="ApplicationVolumeSlider_OnKeyAdjustmentEnded"
+                                                    LostKeyboardFocus="ApplicationVolumeSlider_OnKeyAdjustmentEnded"
                                                     IsMoveToPointEnabled="True"
                                                     LargeChange="10"
                                                     SmallChange="2"
@@ -310,11 +313,19 @@
                     </ScrollViewer>
                 </Grid>
 
-                <TextBlock Grid.Row="5" Text="{Binding StatusText}" Margin="0,6,0,0"
+                <TextBlock Grid.Row="5" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"
                            Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource AfSettingsHintTextStyle}">
+                            <Setter Property="Text" Value="{Binding StatusText}" />
                             <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsBusy}" Value="True" />
+                                        <Condition Binding="{Binding HasItems, ElementName=OutputDeviceComboBox}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Text" Value="{DynamicResource Loc.Panel.Feedback.AudioUpdating}" />
+                                </MultiDataTrigger>
                                 <Trigger Property="Text" Value="">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </Trigger>

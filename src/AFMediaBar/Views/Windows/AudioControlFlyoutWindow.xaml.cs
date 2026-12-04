@@ -1,7 +1,5 @@
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
-using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -16,6 +14,9 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     private readonly double _preferredMaxHeight;
     private bool _isOutputDeviceDropDownOpen;
     private bool _isHiding;
+    private TrayIconBounds? _anchor;
+    private readonly NativeMouseInputMonitor _mouseInput;
+    private long _dismissalPress;
 
     public AudioControlViewModel ViewModel { get; }
 
@@ -23,49 +24,57 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     /// 创建由注入 ViewModel 驱动的短生命周期音频浮窗，并注册统一窗口外观管理。
     /// Creates the transient audio flyout backed by the injected ViewModel and registers it with shared appearance management.
     /// </summary>
-    public AudioControlFlyoutWindow(AudioControlViewModel viewModel, WindowAppearanceService appearanceService)
+    public AudioControlFlyoutWindow(AudioControlViewModel viewModel, WindowAppearanceService appearanceService, NativeMouseInputMonitor mouseInput)
     {
+        _mouseInput = mouseInput;
         ViewModel = viewModel;
         DataContext = viewModel;
         InitializeComponent();
         _preferredMaxHeight = MaxHeight;
         ApplyMotionEffects();
         appearanceService.AttachCustomRoundedSurface(this);
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible && !_isHiding)
+                PositionAtAnchor();
+        };
     }
 
     /// <summary>
-    /// 在托盘锚点附近切换浮窗；显示前完成一次异步音频状态刷新。
-    /// Toggles the flyout near the tray anchor and refreshes audio state asynchronously before showing it.
+    /// 在托盘锚点附近切换浮窗，并异步读取音频状态。
+    /// Toggles the flyout at the tray anchor while reading audio state asynchronously.
     /// </summary>
     public async Task ToggleAsync(TrayIconBounds? bounds)
     {
-        if (IsVisible)
+        if (_dismissalPress != 0 && _dismissalPress == _mouseInput.LastLeftButtonPressId)
+        {
+            _dismissalPress = 0;
+            return;
+        }
+        if (IsVisible && !_isHiding)
         {
             BeginHideAnimation();
             return;
         }
 
         _isHiding = false;
-        await ViewModel.RefreshAsync();
+        _anchor = bounds;
         ApplyMotionEffects();
-        FlyoutContainer.BeginAnimation(OpacityProperty, null);
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         var motion = MotionPolicy.ResolveCurrent();
-        FlyoutContainer.Opacity = motion.UseTransitions ? 0 : 1;
-        FlyoutScale.ScaleX = motion.UseTransitions ? 0.98 : 1;
-        FlyoutScale.ScaleY = motion.UseTransitions ? 0.98 : 1;
-        Show();
-        Activate();
-        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, bounds, Width, _preferredMaxHeight, alignRight: true);
-        if (motion.UseTransitions)
+        if (!IsVisible)
         {
-            var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut };
-            FlyoutContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
-            FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
-            FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, motion.PanelDuration) { EasingFunction = ease });
+            FlyoutMotion.PrepareEntrance(FlyoutContainer, FlyoutScale, motion);
+            Show();
         }
+        FlyoutContainer.IsHitTestVisible = true;
+        Activate();
+        PositionAtAnchor();
+        FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, motion, true);
+        await ViewModel.RefreshAsync();
     }
+
+    private void PositionAtAnchor() =>
+        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, Width, _preferredMaxHeight, alignRight: true);
 
     private void OutputDevice_OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
@@ -110,10 +119,17 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
 
     private void ApplicationVolumeSlider_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.PageDown or Key.PageUp or Key.Home or Key.End)) return;
         if (sender is Slider { DataContext: ApplicationVolumeItemViewModel application })
         {
             application.SetApplyImmediately(true);
         }
+    }
+
+    private void ApplicationVolumeSlider_OnKeyAdjustmentEnded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Slider { DataContext: ApplicationVolumeItemViewModel application, IsMouseCaptureWithin: false })
+            application.SetApplyImmediately(false);
     }
 
     private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -137,10 +153,12 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     {
         // ComboBox 的下拉列表使用独立 Popup；等 Popup 状态稳定后再判断是否真的点击到了窗口外。
         // The ComboBox list uses a separate Popup; wait for its state to settle before treating deactivation as an outside click.
+        long press = _mouseInput.ActiveLeftButtonPressId;
         Dispatcher.BeginInvoke(() =>
         {
-            if (IsVisible && !_isOutputDeviceDropDownOpen && !OutputDeviceComboBox.IsDropDownOpen && !IsActive)
+            if (IsVisible && !_isHiding && !_isOutputDeviceDropDownOpen && !OutputDeviceComboBox.IsDropDownOpen && !IsActive)
             {
+                _dismissalPress = press;
                 BeginHideAnimation();
             }
         }, DispatcherPriority.ContextIdle);
@@ -163,33 +181,12 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
             return;
 
         _isHiding = true;
-        var motion = MotionPolicy.ResolveCurrent();
-        if (!motion.UseTransitions)
+        FlyoutContainer.IsHitTestVisible = false;
+        FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, MotionPolicy.ResolveCurrent(), false, () =>
         {
-            Hide();
+            if (_isHiding && IsVisible) Hide();
             _isHiding = false;
-            return;
-        }
-
-        var ease = new PowerEase { Power = 3, EasingMode = EasingMode.EaseInOut };
-        FlyoutContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, motion.ExitDuration) { EasingFunction = ease });
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, motion.ExitDuration) { EasingFunction = ease });
-        var closeAnimation = new DoubleAnimation(0.985, motion.ExitDuration)
-        {
-            EasingFunction = ease,
-            FillBehavior = FillBehavior.Stop
-        };
-        closeAnimation.Completed += (_, _) =>
-        {
-            if (!IsVisible)
-                return;
-            Hide();
-            _isHiding = false;
-            FlyoutContainer.Opacity = 1;
-            FlyoutScale.ScaleX = 1;
-            FlyoutScale.ScaleY = 1;
-        };
-        FlyoutScale.BeginAnimation(ScaleTransform.ScaleYProperty, closeAnimation, HandoffBehavior.SnapshotAndReplace);
+        });
     }
 
     private void ApplyMotionEffects()

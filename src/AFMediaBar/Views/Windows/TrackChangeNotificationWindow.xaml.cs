@@ -11,6 +11,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Components;
 using Wpf.Ui.Controls;
 
 namespace AFMediaBar.Views.Windows;
@@ -253,33 +254,15 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
 
         var startsAtTop = position is TrackChangeNotificationPosition.TopLeft or
             TrackChangeNotificationPosition.TopCenter or TrackChangeNotificationPosition.TopRight;
-        EntryTransform.Y = startsAtTop ? -12 : 12;
-        EntryScaleTransform.ScaleX = 0.98;
-        EntryScaleTransform.ScaleY = 0.98;
+        EntryTransform.Y = motion.UseDecorativeEffects ? (startsAtTop ? -12 : 12) : 0;
+        EntryScaleTransform.ScaleX = EntryScaleTransform.ScaleY = motion.UseDecorativeEffects ? 0.98 : 1;
         AnimatedRoot.Opacity = 0;
 
         var duration = motion.StandardDuration;
-        EntryTransform.BeginAnimation(
-            TranslateTransform.YProperty,
-            new DoubleAnimation(0, new Duration(duration))
-            {
-                EasingFunction = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut }
-            });
-        EntryScaleTransform.BeginAnimation(
-            ScaleTransform.ScaleXProperty,
-            new DoubleAnimation(1, new Duration(duration))
-            {
-                EasingFunction = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut }
-            });
-        EntryScaleTransform.BeginAnimation(
-            ScaleTransform.ScaleYProperty,
-            new DoubleAnimation(1, new Duration(duration))
-            {
-                EasingFunction = new PowerEase { Power = 3, EasingMode = EasingMode.EaseOut }
-            });
-        AnimatedRoot.BeginAnimation(
-            OpacityProperty,
-            new DoubleAnimation(1, new Duration(duration)));
+        GlassControlMotion.Animate(EntryTransform, TranslateTransform.YProperty, 0, duration, motion.UseDecorativeEffects);
+        GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleXProperty, 1, duration, motion.UseDecorativeEffects);
+        GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleYProperty, 1, duration, motion.UseDecorativeEffects);
+        GlassControlMotion.Animate(AnimatedRoot, OpacityProperty, 1, duration, true);
     }
 
     private void HideTimer_Tick(object? sender, EventArgs e)
@@ -293,28 +276,22 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             return;
         }
 
-        var animation = new DoubleAnimation(0, new Duration(motion.ExitDuration));
-        animation.Completed += (_, _) =>
+        GlassControlMotion.Animate(AnimatedRoot, OpacityProperty, 0, motion.ExitDuration, true, completed: () =>
         {
             if (version == _presentationVersion && IsVisible)
                 HideImmediately();
-        };
-        AnimatedRoot.BeginAnimation(OpacityProperty, animation);
+        });
     }
 
     private void Window_MouseEnter(object sender, MouseEventArgs e) => HideImmediately();
 
     private void StopAnimations()
     {
-        AnimatedRoot.BeginAnimation(OpacityProperty, null);
-        EntryScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        EntryScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        EntryTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        GlassControlMotion.Animate(AnimatedRoot, OpacityProperty, 1, TimeSpan.Zero, false);
+        GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleXProperty, 1, TimeSpan.Zero, false);
+        GlassControlMotion.Animate(EntryScaleTransform, ScaleTransform.ScaleYProperty, 1, TimeSpan.Zero, false);
+        GlassControlMotion.Animate(EntryTransform, TranslateTransform.YProperty, 0, TimeSpan.Zero, false);
         RecordEntryTransform.BeginAnimation(TranslateTransform.XProperty, null);
-        AnimatedRoot.Opacity = 1;
-        EntryScaleTransform.ScaleX = 1;
-        EntryScaleTransform.ScaleY = 1;
-        EntryTransform.Y = 0;
     }
 
     private void ApplyMotionEffects(MotionProfile motion)

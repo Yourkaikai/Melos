@@ -53,7 +53,10 @@ public sealed class AudioInteractionService
         _volumeService.GetApplications(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
 
     public ApplicationVolumeSnapshot? GetCurrentMediaVolume() =>
-        _volumeService.GetCurrentMediaVolume(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
+        GetMediaVolume(_mediaSessionService.SelectedSourceId, _mediaSessionService.SelectedSourceName);
+
+    internal ApplicationVolumeSnapshot? GetMediaVolume(string? sourceId, string? sourceName) =>
+        _volumeService.GetCurrentMediaVolume(sourceId, sourceName);
 
     public bool SetApplicationVolume(string processName, int volumePercent) =>
         _volumeService.SetApplicationVolume(processName, volumePercent);

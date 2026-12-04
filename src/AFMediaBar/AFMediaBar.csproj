@@ -20,13 +20,13 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>1.0.0</Version>
-    <ReleaseDisplayVersion>V1.00</ReleaseDisplayVersion>
+    <Version>1.1.0</Version>
+    <ReleaseDisplayVersion>V1.01</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>AmorFate</Authors>
     <Copyright>Copyright (c) 2026 AmorFate</Copyright>
-    <RepositoryUrl>https://github.com/Fervent-Tempo/AF-Media-Bar</RepositoryUrl>
+    <RepositoryUrl>https://github.com/Yourkaikai/Melos</RepositoryUrl>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
   </PropertyGroup>
 

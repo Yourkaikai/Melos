@@ -120,9 +120,10 @@ public partial class TaskbarWindow : Window
     private MediaSnapshot _lastSnapshot = MediaSnapshot.Disconnected;
     private IReadOnlyList<AudioDeviceOption> _outputDevices = Array.Empty<AudioDeviceOption>();
     private AudioDeviceOption? _pendingOutputDevice;
+    private int? _outputDeviceMenuVersion;
     private QuickLaunchEntry? _pendingQuickLaunch;
-    private ApplicationVolumeSnapshot? _currentVolume;
-    private int? _pendingVolume;
+    private readonly TaskbarVolumeSession _volume = new();
+    private readonly PanelAudioCommandQueue _volumeWrites = new();
     private int? _lastWheelVolumePercent;
     private DateTime _lastWheelVolumeUtc;
     private int _wheelVolumeGeneration;
@@ -271,9 +272,10 @@ public partial class TaskbarWindow : Window
             _pendingOutputDevice = null;
             if (pending is not null && !_isClosing)
             {
-                await _audioInteractionService.SetOutputDeviceAsync(pending);
-                if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true)
+                if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true &&
+                    _outputDeviceMenuVersion == _compactFlyout.PresentationVersion)
                     _compactFlyout?.Dismiss();
+                await _audioInteractionService.SetOutputDeviceAsync(pending);
             }
         };
         _quickLaunchApplyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AudioApplyPolicy.OutputDevicePreviewDelayMilliseconds) };
@@ -294,13 +296,9 @@ public partial class TaskbarWindow : Window
         _volumeApplyTimer.Tick += async (_, _) =>
         {
             _volumeApplyTimer.Stop();
-            var pending = _pendingVolume;
-            var volume = _currentVolume;
-            _pendingVolume = null;
-            if (pending is not null && volume is not null && !_isClosing)
+            if (_volume.TakePending() is { } write && !_isClosing)
             {
-                await Task.Run(() => _audioInteractionService.SetApplicationVolume(volume.ProcessName, pending.Value));
-                _currentVolume = volume with { VolumePercent = pending.Value, IsMuted = false };
+                await ApplyTaskbarVolumeAsync(write);
             }
         };
         SettingsManager.ExtraFeaturesSettingsChanged += SettingsManager_ExtraFeaturesSettingsChanged;
@@ -914,14 +912,19 @@ public partial class TaskbarWindow : Window
         bool appearanceChanged = wasConnected != snapshot.IsConnected || sourceChanged ||
                                  !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
         _lastSnapshot = snapshot;
-        if (!snapshot.IsConnected || sourceChanged)
+        if (wasConnected != snapshot.IsConnected || sourceChanged)
         {
             _lastWheelVolumePercent = null;
-            _currentVolume = null;
+            _wheelVolumeGeneration++;
+            _volumeApplyTimer.Stop();
+            _volume.Reset();
+            if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true)
+                _compactFlyout.Dismiss();
+            MediaControl.SetVolumeUnavailable();
         }
         if (snapshot.IsConnected && (!wasConnected || sourceChanged))
         {
-            PrefetchCurrentMediaVolumeAsync(++_wheelVolumeGeneration);
+            PrefetchCurrentMediaVolumeAsync(_wheelVolumeGeneration);
         }
         if (snapshot.IsConnected && !wasConnected)
         {
@@ -1265,7 +1268,7 @@ public partial class TaskbarWindow : Window
         _volumeApplyTimer.Stop();
         _pendingOutputDevice = null;
         _pendingQuickLaunch = null;
-        _pendingVolume = null;
+        _volume.Reset();
         _foregroundSamplingSession.Invalidate(clearDecision: false);
         _pendingSizeRequest = null;
         PlayerMenu.IsOpen = false;
@@ -1411,7 +1414,7 @@ public partial class TaskbarWindow : Window
             int signedSteps = WheelInput.GetStepCount(e.Delta) * (e.Delta > 0 ? 1 : -1);
             int? cachedPercent = _lastWheelVolumePercent.HasValue && (DateTime.UtcNow - _lastWheelVolumeUtc) < TimeSpan.FromSeconds(12)
                 ? _lastWheelVolumePercent.Value
-                : _currentVolume?.VolumePercent;
+                : _volume.Current?.VolumePercent;
             if (cachedPercent is int known)
             {
                 int predicted = Math.Clamp(known + signedSteps * 2, 0, 100);
@@ -1435,8 +1438,7 @@ public partial class TaskbarWindow : Window
             {
                 _lastWheelVolumePercent = confirmedVolume;
                 _lastWheelVolumeUtc = DateTime.UtcNow;
-                if (_currentVolume is not null)
-                    _currentVolume = _currentVolume with { VolumePercent = confirmedVolume, IsMuted = false };
+                _volume.ConfirmPercent(confirmedVolume);
 
                 if (optimisticStarted)
                     MediaControl.SyncVolumeWaterConfirmed(confirmedVolume);
@@ -1445,7 +1447,8 @@ public partial class TaskbarWindow : Window
             }
         }
 
-        MediaControl.SetWheelResult(wheelResult);
+        if (!isVolumeWheel || generation == _wheelVolumeGeneration)
+            MediaControl.SetWheelResult(wheelResult);
     }
 
     /// <summary>
@@ -1454,26 +1457,33 @@ public partial class TaskbarWindow : Window
     /// </summary>
     private async void PrefetchCurrentMediaVolumeAsync(int generation)
     {
+        var version = _volume.SourceVersion;
+        var edit = _volume.EditVersion;
+        var volume = await ReadTaskbarVolumeAsync(_lastSnapshot);
+        if (_isClosing || generation != _wheelVolumeGeneration || !_volume.AcceptRefresh(version, edit, volume)) return;
+        _lastWheelVolumePercent = _volume.DisplayedPercent;
+        _lastWheelVolumeUtc = DateTime.UtcNow;
+    }
+
+    private async Task<ApplicationVolumeSnapshot?> ReadTaskbarVolumeAsync(MediaSnapshot source)
+    {
+        if (!source.IsConnected) return null;
         try
         {
-            var volume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume);
-            if (_isClosing || generation != _wheelVolumeGeneration || volume is null)
-                return;
-
-            _currentVolume = volume;
-            _lastWheelVolumePercent = volume.VolumePercent;
-            _lastWheelVolumeUtc = DateTime.UtcNow;
+            return await Task.Run(() => _audioInteractionService.GetMediaVolume(source.SourceId, source.SourceName))
+                .WaitAsync(TimeSpan.FromSeconds(3));
         }
-        catch
+        catch (Exception exception)
         {
-            // Non-critical warmup; normal wheel execution will still query live audio volume directly.
+            Debug.WriteLine($"[TaskbarWindow] Volume read failed: {exception}");
+            return null;
         }
     }
 
     private TaskbarCompactFlyoutWindow GetCompactFlyout()
     {
         if (_compactFlyout is not null) return _compactFlyout;
-        var flyout = new TaskbarCompactFlyoutWindow(_appearanceService);
+        var flyout = new TaskbarCompactFlyoutWindow(_appearanceService, _mouseInputMonitor);
         flyout.IsVisibleChanged += CapsuleInteractionPropertyChanged;
         flyout.QuickLaunchSelected += MediaControl_QuickLaunchRequested;
         flyout.OutputDeviceSelected += MediaControl_OutputDeviceSelected;
@@ -1485,19 +1495,7 @@ public partial class TaskbarWindow : Window
     }
 
     private async void MediaControl_OutputDeviceMenuRequested(object? sender, EventArgs e)
-    {
-        if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true)
-        {
-            _compactFlyout?.Dismiss();
-            return;
-        }
-        _outputDevices = await _audioInteractionService.GetOutputDevicesAsync();
-        if (_isClosing) return;
-        GetCompactFlyout().ShowOutputDevices(
-            _outputDevices,
-            _outputDevices.FirstOrDefault(device => device.IsDefault),
-            MediaControl.GetOutputDeviceAnchor());
-    }
+        => await ShowCompactMenuAsync(TaskbarCompactFlyoutMode.OutputDevice, null);
 
     private async void MediaControl_OutputDeviceWheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
         => await PreviewOutputDeviceAsync(e.Delta, updateFlyout: _compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true);
@@ -1518,7 +1516,7 @@ public partial class TaskbarWindow : Window
         if (_isClosing) return;
         // 每次悬停都重新枚举，避免显示已被系统切换过的旧默认设备。
         // Re-enumerate on every hover so a default device changed elsewhere is not reported stale.
-        _outputDevices = await _audioInteractionService.GetOutputDevicesAsync();
+        _outputDevices = await ReadTaskbarDevicesAsync() ?? [];
         if (_isClosing) return;
         var current = _outputDevices.FirstOrDefault(device => device.IsDefault) ?? _outputDevices.FirstOrDefault();
         if (current is null)
@@ -1532,7 +1530,10 @@ public partial class TaskbarWindow : Window
 
     private async Task PreviewOutputDeviceAsync(int delta, bool updateFlyout)
     {
-        if (_outputDevices.Count == 0) _outputDevices = await _audioInteractionService.GetOutputDevicesAsync();
+        var presentation = updateFlyout ? _compactFlyout?.PresentationVersion : null;
+        if (_outputDevices.Count == 0) _outputDevices = await ReadTaskbarDevicesAsync() ?? [];
+        if (_isClosing || (updateFlyout && (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) != true ||
+            _compactFlyout.PresentationVersion != presentation))) return;
         if (_outputDevices.Count == 0) { MediaControl.SetOutputDeviceUnavailable(); return; }
         var current = _pendingOutputDevice is null
             ? _outputDevices.ToList().FindIndex(device => device.IsDefault)
@@ -1540,10 +1541,21 @@ public partial class TaskbarWindow : Window
         var index = DeferredCircularSelection.Move(current, delta, _outputDevices.Count);
         if (index < 0) return;
         _pendingOutputDevice = _outputDevices[index];
+        _outputDeviceMenuVersion = presentation;
         MediaControl.SetOutputDevicePreview(_pendingOutputDevice);
         if (updateFlyout) _compactFlyout?.SetOutputDevicePreview(_pendingOutputDevice);
         _outputDeviceApplyTimer.Stop();
         _outputDeviceApplyTimer.Start();
+    }
+
+    private async Task<IReadOnlyList<AudioDeviceOption>?> ReadTaskbarDevicesAsync()
+    {
+        try { return await _audioInteractionService.GetOutputDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TaskbarWindow] Device list unavailable: {exception}");
+            return null;
+        }
     }
 
     private async void MediaControl_OutputDeviceSelected(AudioDeviceOption device)
@@ -1555,19 +1567,7 @@ public partial class TaskbarWindow : Window
     }
 
     private async void MediaControl_VolumeMenuRequested(object? sender, EventArgs e)
-    {
-        if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true)
-        {
-            _compactFlyout?.Dismiss();
-            return;
-        }
-        _currentVolume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume);
-        if (_isClosing) return;
-        GetCompactFlyout().ShowVolume(
-            _lastSnapshot.SourceName,
-            _currentVolume?.VolumePercent,
-            MediaControl.GetVolumeAnchor());
-    }
+        => await ShowCompactMenuAsync(TaskbarCompactFlyoutMode.Volume, null);
 
     /// <summary>
     /// 在指定屏幕锚点处打开紧凑菜单（输出设备或当前应用音量）。托盘图标点击走这条入口：菜单内容与按钮点开时完全一致，
@@ -1583,29 +1583,43 @@ public partial class TaskbarWindow : Window
         if (_isClosing || mode is not (TaskbarCompactFlyoutMode.OutputDevice or TaskbarCompactFlyoutMode.Volume))
             return;
 
-        if (_compactFlyout?.IsShowing(mode) == true)
+        var flyout = GetCompactFlyout();
+        var press = anchor.HasValue || InputManager.Current.MostRecentInputDevice is MouseDevice
+            ? _mouseInputMonitor.LastLeftButtonPressId : 0;
+        if (flyout.ConsumeDismissalPress(mode, press)) return;
+        if (flyout.IsShowing(mode))
         {
-            _compactFlyout?.Dismiss();
+            flyout.Dismiss();
             return;
         }
 
         if (mode == TaskbarCompactFlyoutMode.OutputDevice)
         {
-            _outputDevices = await _audioInteractionService.GetOutputDevicesAsync();
-            if (_isClosing) return;
-            GetCompactFlyout().ShowOutputDevices(
-                _outputDevices,
-                _outputDevices.FirstOrDefault(device => device.IsDefault),
-                anchor ?? MediaControl.GetOutputDeviceAnchor());
+            var placement = anchor ?? MediaControl.GetOutputDeviceAnchor();
+            flyout.ShowOutputDevices([], null, placement, loading: true);
+            var version = flyout.PresentationVersion;
+            var devices = await ReadTaskbarDevicesAsync();
+            if (_isClosing || version != flyout.PresentationVersion || !flyout.IsShowing(mode)) return;
+            if (devices is null)
+            {
+                flyout.ShowDeviceReadFailure();
+                return;
+            }
+            _outputDevices = devices;
+            flyout.ShowOutputDevices(devices, devices.FirstOrDefault(device => device.IsDefault), placement);
             return;
         }
 
-        _currentVolume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume);
-        if (_isClosing) return;
-        GetCompactFlyout().ShowVolume(
-            _lastSnapshot.SourceName,
-            _currentVolume?.VolumePercent,
-            anchor ?? MediaControl.GetVolumeAnchor());
+        var volumeAnchor = anchor ?? MediaControl.GetVolumeAnchor();
+        var source = _lastSnapshot;
+        var sourceVersion = _volume.SourceVersion;
+        var editVersion = _volume.EditVersion;
+        flyout.ShowVolume(source.SourceName, null, volumeAnchor, loading: true);
+        var volumeVersion = flyout.PresentationVersion;
+        var volume = await ReadTaskbarVolumeAsync(source);
+        if (_isClosing || volumeVersion != flyout.PresentationVersion || !flyout.IsShowing(mode) ||
+            !_volume.AcceptRefresh(sourceVersion, editVersion, volume)) return;
+        flyout.ShowVolume(source.SourceName, _volume.DisplayedPercent, volumeAnchor);
     }
 
     private async void MediaControl_VolumeWheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
@@ -1618,20 +1632,19 @@ public partial class TaskbarWindow : Window
     /// </summary>
     private async void MediaControl_VolumeInfoRequested(object? sender, EventArgs e)
     {
-        if (_pendingVolume is { } pending)
+        if (_volume.Pending is { } pending)
         {
-            MediaControl.SetVolumePreview(pending);
+            MediaControl.SetVolumePreview(pending.Percent);
             return;
         }
 
         if (_isClosing) return;
-        var volume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume);
-        if (_isClosing) return;
-        _currentVolume = volume;
-        if (volume is null)
-            MediaControl.SetVolumeUnavailable();
-        else
-            MediaControl.SetVolumePreview(volume.VolumePercent);
+        var version = _volume.SourceVersion;
+        var edit = _volume.EditVersion;
+        var volume = await ReadTaskbarVolumeAsync(_lastSnapshot);
+        if (_isClosing || !_volume.AcceptRefresh(version, edit, volume)) return;
+        if (_volume.DisplayedPercent is int value) MediaControl.SetVolumePreview(value);
+        else MediaControl.SetVolumeUnavailable();
     }
 
     private async void CompactFlyout_VolumeWheelRequested(int delta)
@@ -1639,21 +1652,30 @@ public partial class TaskbarWindow : Window
 
     private async Task PreviewVolumeAsync(int delta, bool updateFlyout)
     {
-        _currentVolume ??= await Task.Run(_audioInteractionService.GetCurrentMediaVolume);
-        if (_currentVolume is null) { MediaControl.SetVolumeUnavailable(); return; }
+        var presentation = _compactFlyout?.PresentationVersion;
+        if (_volume.Current is null)
+        {
+            var version = _volume.SourceVersion;
+            var edit = _volume.EditVersion;
+            var read = await ReadTaskbarVolumeAsync(_lastSnapshot);
+            if (_isClosing || !_volume.AcceptRefresh(version, edit, read)) return;
+        }
+        if (_volume.Current is not { } volume) { MediaControl.SetVolumeUnavailable(); return; }
         var steps = Math.Max(1, Math.Abs(delta) / Mouse.MouseWheelDeltaForOneLine) * (delta > 0 ? 1 : -1);
-        var previous = _pendingVolume ?? _currentVolume.VolumePercent;
+        var previous = _volume.DisplayedPercent ?? volume.VolumePercent;
         var value = Math.Clamp(previous + steps * 2, 0, 100);
         _lastWheelVolumePercent = value;
         _lastWheelVolumeUtc = DateTime.UtcNow;
         QueueVolume(value);
         MediaControl.SetVolumePreview(value);
         MediaControl.ShowVolumeWaterFeedback(value, steps, previousPercent: previous);
-        if (updateFlyout) _compactFlyout?.SetVolumePreview(value);
+        if (updateFlyout && _compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
+            presentation == _compactFlyout.PresentationVersion) _compactFlyout.SetVolumePreview(value);
     }
 
     private void MediaControl_VolumeValueRequested(int value)
     {
+        if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) != true || _volume.Current is null) return;
         // 菜单内拖动滑杆同样要刷新按钮提示，与滚轮预览保持一致。
         // Dragging the slider inside the menu refreshes the button tooltip too, matching the wheel preview.
         MediaControl.SetVolumePreview(value);
@@ -1662,10 +1684,43 @@ public partial class TaskbarWindow : Window
 
     private void QueueVolume(int value)
     {
-        if (_currentVolume is null) return;
-        _pendingVolume = Math.Clamp(value, 0, 100);
+        _volume.Queue(value);
         _volumeApplyTimer.Stop();
         _volumeApplyTimer.Start();
+    }
+
+    private async Task ApplyTaskbarVolumeAsync(TaskbarVolumeSession.Write write)
+    {
+        bool success;
+        var presentation = _compactFlyout?.PresentationVersion;
+        try
+        {
+            success = await _volumeWrites.RunAsync(() => Task.Run(() =>
+                _audioInteractionService.SetApplicationVolume(write.ProcessName, write.Percent)),
+                () => !_isClosing && _volume.IsCurrent(write), CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TaskbarWindow] Volume update failed: {exception}");
+            success = false;
+        }
+        if (_isClosing || !_volume.IsCurrent(write)) return;
+        if (success)
+        {
+            _volume.ConfirmPercent(write.Percent);
+            _volume.FinishWrite();
+            return;
+        }
+
+        var actual = await ReadTaskbarVolumeAsync(_lastSnapshot);
+        if (_isClosing || !_volume.IsCurrent(write) || !_volume.AcceptRead(write.SourceVersion, actual)) return;
+        _volume.FinishWrite();
+        _lastWheelVolumePercent = actual?.VolumePercent;
+        if (actual is null) MediaControl.SetVolumeUnavailable();
+        else MediaControl.SetVolumePreview(actual.VolumePercent);
+        if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
+            presentation == _compactFlyout.PresentationVersion)
+            _compactFlyout.ShowVolumeWriteFailure(actual?.VolumePercent);
     }
 
     private async void MediaControl_QuickLaunchRequested(QuickLaunchEntry entry)
@@ -1700,6 +1755,9 @@ public partial class TaskbarWindow : Window
 
     private void MediaControl_QuickLaunchMenuRequested(object? sender, EventArgs e)
     {
+        if (InputManager.Current.MostRecentInputDevice is MouseDevice &&
+            _compactFlyout?.ConsumeDismissalPress(TaskbarCompactFlyoutMode.QuickLaunch, _mouseInputMonitor.LastLeftButtonPressId) == true)
+            return;
         if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.QuickLaunch) == true)
         {
             _compactFlyout?.Dismiss();

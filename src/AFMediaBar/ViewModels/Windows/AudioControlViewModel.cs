@@ -137,24 +137,25 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         {
             var devices = await _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
             _isRefreshing = true;
-            OutputDevices.Clear();
-            foreach (var device in devices)
-            {
-                OutputDevices.Add(device);
-            }
-
+            ReconcileItems(OutputDevices, devices);
             SelectedOutputDevice = devices.FirstOrDefault(device => device.IsDefault) ?? devices.FirstOrDefault();
             _isRefreshing = false;
             RefreshSpatialAudio();
 
+            var editVersions = Applications.Where(row => !_volumeApplyVersions.ContainsKey(row.ProcessName))
+                .ToDictionary(row => row.ProcessName, row => row.EditVersion, StringComparer.OrdinalIgnoreCase);
             var applications = await Task.Run(() => _volumeService.GetApplications(
                 _mediaSessionService.SelectedSourceId,
                 _mediaSessionService.SelectedSourceName)).WaitAsync(TimeSpan.FromSeconds(3));
-            Applications.Clear();
-            foreach (var application in applications)
+            var rows = applications.Select(application =>
             {
-                Applications.Add(new ApplicationVolumeItemViewModel(application, QueueApplicationVolume));
-            }
+                var row = Applications.FirstOrDefault(existing => string.Equals(existing.ProcessName, application.ProcessName, StringComparison.OrdinalIgnoreCase));
+                if (row is null) return new ApplicationVolumeItemViewModel(application, QueueApplicationVolume);
+                row.Synchronize(application, !_volumeApplyVersions.ContainsKey(row.ProcessName) &&
+                    editVersions.TryGetValue(row.ProcessName, out var edit) && row.EditVersion == edit);
+                return row;
+            }).ToArray();
+            ReconcileItems(Applications, rows);
 
             StatusText = applications.Count == 0 ? Translations.Get("Audio.Status.NoSessions") : string.Empty;
             UpdateTooltipFromLoadedState();
@@ -168,6 +169,18 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    internal static void ReconcileItems<T>(ObservableCollection<T> current, IReadOnlyList<T> desired)
+    {
+        for (var i = current.Count - 1; i >= 0; i--)
+            if (!desired.Contains(current[i])) current.RemoveAt(i);
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var index = current.IndexOf(desired[i]);
+            if (index < 0) current.Insert(i, desired[i]);
+            else if (index != i) current.Move(index, i);
         }
     }
 

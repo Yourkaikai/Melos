@@ -1,0 +1,9 @@
+.display-line__punctuation {
+  margin-inline: .09em .14em;
+  font-family: "Melos Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: .66em;
+  line-height: 1;
+  /* Trim the full-width advance while preserving native CJK line breaks. */
+  letter-spacing: -.46em;
+  vertical-align: .055em;
+}
