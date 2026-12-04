@@ -1,15 +1,19 @@
 {
-  "version": "V1.02",
-  "title": "Melos V1.02",
-  "installerFilename": "Melos-Setup-V1.02.exe",
-  "portableFilename": "Melos-V1.02-win-x64.zip",
-  "sourceFilename": "Melos-V1.02-source.zip",
+  "version": "V1.0",
+  "title": "Melos V1.0",
+  "installerFilename": "Melos-Setup-V1.0.exe",
+  "portableFilename": "Melos-V1.0-win-x64.zip",
+  "sourceFilename": "Melos-V1.0-source.zip",
   "changelog": [
-    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。",
-    "托盘图标随任务栏深浅主题切换，小尺寸保留唱片中心孔和唱片套之间的斜切留白。"
+    "音量和设备菜单可在淡出时重新打开。",
+    "专注歌词试播支持独立暂停、继续和退出。",
+    "官网试听跟随音频状态，支持浏览器返回和减少动态效果。",
+    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。"
   ],
   "englishChangelog": [
-    "Melos now uses a charcoal and silver mark across the website and the Windows app.",
-    "The tray icon follows the taskbar theme and preserves the spindle hole and angled gap at small sizes."
+    "Volume and device menus can reopen during dismissal.",
+    "Pause, resume or exit a Focus lyric preview independently of your music.",
+    "Website previews follow real audio playback and support native navigation and reduced motion.",
+    "Melos now uses a charcoal and silver mark across the website and the Windows app."
   ]
 }

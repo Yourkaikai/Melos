@@ -37,7 +37,7 @@ git diff --check
 
 如果改动影响行为，请在 Windows 10 和 Windows 11 上验证相关任务栏流程。音频相关改动应尽量使用至少一个桌面播放器和一个浏览器音源进行检查。
 
-官网在 `website/` 目录运行 `pnpm install` 和 `pnpm dev` 即可开发预览。先将 V1.00 安装包、便携包、源码包和 `SHA256SUMS.txt` 准备在 `artifacts/V1.00/`，再从 `website/` 运行 `pnpm build` 生成可直接托管的 `dist/`。
+官网在 `website/` 目录运行 `pnpm install` 和 `pnpm dev` 即可开发预览。先将 V1.0 安装包、便携包、源码包和 `SHA256SUMS.txt` 准备在 `artifacts/V1.0/`，再从 `website/` 运行 `pnpm build` 生成可直接托管的 `dist/`。
 
 ## 改动准则
 
@@ -91,7 +91,7 @@ git diff --check
 
 For behavior changes, verify the relevant taskbar workflow on Windows 10 and Windows 11. Audio changes should be checked with at least one desktop player and one browser source when possible.
 
-For a site development preview, run `pnpm install` and `pnpm dev` in `website/`. Place the V1.00 installer, portable package, source archive, and `SHA256SUMS.txt` in `artifacts/V1.00/`, then run `pnpm build` in `website/` to produce the static site in `dist/`.
+For a site development preview, run `pnpm install` and `pnpm dev` in `website/`. Place the V1.0 installer, portable package, source archive, and `SHA256SUMS.txt` in `artifacts/V1.0/`, then run `pnpm build` in `website/` to produce the static site in `dist/`.
 
 ## Change Guidelines
 

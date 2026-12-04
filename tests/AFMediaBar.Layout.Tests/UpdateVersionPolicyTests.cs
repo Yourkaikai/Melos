@@ -62,10 +62,10 @@ public sealed class UpdateVersionPolicyTests
     [TestMethod]
     public void FormatDisplay_UsesTheMelosReleaseTagWithoutChangingNumericComparison()
     {
-        Assert.AreEqual("V1.00", UpdateVersionPolicy.FormatDisplay("1.0.0.0"));
-        Assert.AreEqual("V1.02", UpdateVersionPolicy.FormatDisplay("1.2.0"));
-        Assert.AreEqual("V1.02.3", UpdateVersionPolicy.FormatDisplay("1.2.3"));
-        Assert.AreEqual("V1.02.0.4", UpdateVersionPolicy.FormatDisplay("1.2.0.4"));
+        Assert.AreEqual("V1.0", UpdateVersionPolicy.FormatDisplay("1.0.0.0"));
+        Assert.AreEqual("V1.2", UpdateVersionPolicy.FormatDisplay("1.2.0"));
+        Assert.AreEqual("V1.2.3", UpdateVersionPolicy.FormatDisplay("1.2.3"));
+        Assert.AreEqual("V1.2.0.4", UpdateVersionPolicy.FormatDisplay("1.2.0.4"));
         Assert.IsTrue(UpdateVersionPolicy.IsSameVersion("V1.00", "1.0.0"));
         Assert.IsFalse(UpdateVersionPolicy.IsUpdateAvailable("1.0.0.0", "V1.00"));
     }

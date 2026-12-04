@@ -6,7 +6,7 @@
 
 | 版本 | 是否支持 |
 | --- | --- |
-| V1.00 | 是 |
+| V1.0 | 是 |
 
 ## 报告安全漏洞
 
@@ -30,7 +30,7 @@ Melos 以当前用户身份运行，使用本地 Windows 媒体、音频、注�
 
 | Version | Supported |
 | --- | --- |
-| V1.00 | Yes |
+| V1.0 | Yes |
 
 ## Reporting a Vulnerability
 

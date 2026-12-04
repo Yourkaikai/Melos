@@ -107,8 +107,8 @@ public sealed class UpdateScheduleAndInstallPolicyTests
         // Title and action come from the same state, otherwise the entry could say "click to restart" while the
         // click actually checks for updates.
         Assert.AreEqual("检查更新", UpdatePresentationPolicy.ResolveTrayHeader(State(UpdatePhase.Idle)));
-        Assert.AreEqual("发现新版本 V1.02（点击查看）", UpdatePresentationPolicy.ResolveTrayHeader(State(UpdatePhase.Available)));
-        Assert.AreEqual("更新已就绪（V1.02），点击重启安装", UpdatePresentationPolicy.ResolveTrayHeader(State(UpdatePhase.Ready)));
+        Assert.AreEqual("发现新版本 V1.2（点击查看）", UpdatePresentationPolicy.ResolveTrayHeader(State(UpdatePhase.Available)));
+        Assert.AreEqual("更新已就绪（V1.2），点击重启安装", UpdatePresentationPolicy.ResolveTrayHeader(State(UpdatePhase.Ready)));
     }
 
     [TestMethod]
