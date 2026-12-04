@@ -1,0 +1,184 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <!-- Native glass materials; the photographic vinyl is a separate embedded asset. -->
+    <SolidColorBrush x:Key="NocturneTextPrimary" Color="#F5F8FF" />
+    <SolidColorBrush x:Key="NocturneTextSecondary" Color="#B9D1F3" />
+    <SolidColorBrush x:Key="NocturneTextMuted" Color="#94B8F1" />
+    <SolidColorBrush x:Key="NocturneBaseBrush" Color="#03091A" />
+    <LinearGradientBrush x:Key="NocturneFrameBorderBrush" StartPoint="0,0" EndPoint="1,0.85">
+        <GradientStop Color="#D5F6FF" Offset="0" /><GradientStop Color="#158BFF" Offset="0.10" /><GradientStop Color="#2478FF" Offset="0.40" /><GradientStop Color="#A581FF" Offset="0.70" /><GradientStop Color="#FFB57C" Offset="0.95" /><GradientStop Color="#FFF3CD" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneInnerEdgeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#C4EEFF" Offset="0" /><GradientStop Color="#25136ACF" Offset="0.35" /><GradientStop Color="#68436DFF" Offset="0.72" /><GradientStop Color="#FFF1D4" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneCardFillBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F00C1E46" Offset="0" /><GradientStop Color="#F3030A1B" Offset="0.45" /><GradientStop Color="#ED11132D" Offset="0.82" /><GradientStop Color="#E9242437" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneGlassSheen" StartPoint="0,0" EndPoint="0.25,1">
+        <GradientStop Color="#403B71C6" Offset="0" /><GradientStop Color="#053B71C6" Offset="0.30" /><GradientStop Color="#00081530" Offset="0.64" /><GradientStop Color="#1A788BD2" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneDiscFill" StartPoint="0.15,0" EndPoint="0.8,1">
+        <GradientStop Color="#354870" Offset="0" /><GradientStop Color="#101B3A" Offset="0.36" /><GradientStop Color="#080F25" Offset="0.65" /><GradientStop Color="#282749" Offset="1" />
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="NocturneHeroFill" Center="0.62,0.60" GradientOrigin="0.62,0.60" RadiusX="0.74" RadiusY="0.8">
+        <GradientStop Color="#14143B" Offset="0" /><GradientStop Color="#12163F" Offset="0.50" /><GradientStop Color="#323898" Offset="0.76" /><GradientStop Color="#0C63FF" Offset="0.93" /><GradientStop Color="#B3E6FF" Offset="1" />
+    </RadialGradientBrush>
+    <LinearGradientBrush x:Key="NocturneProgressFillBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#078DFF" Offset="0" /><GradientStop Color="#3C5AFF" Offset="0.34" /><GradientStop Color="#B778E7" Offset="0.58" /><GradientStop Color="#FF9D59" Offset="0.82" /><GradientStop Color="#FFE290" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneVolumeFillBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#FF8B3D" Offset="0" /><GradientStop Color="#FFB15D" Offset="0.60" /><GradientStop Color="#FFE8A0" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NocturneTrackBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#34476B" Offset="0" /><GradientStop Color="#203C74" Offset="0.78" /><GradientStop Color="#29225B" Offset="1" />
+    </LinearGradientBrush>
+    <Style x:Key="NocturneCircleButton" TargetType="{x:Type ui:Button}">
+        <Setter Property="Width" Value="48" /><Setter Property="Height" Value="48" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="Foreground" Value="#F8FBFF" />
+        <Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/disc-previous.png" Stretch="Fill" /></Setter.Value></Setter><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="FocusVisualStyle" Value="{DynamicResource AfFocusVisualStyle}" />
+        <Setter Property="Template"><Setter.Value>
+            <ControlTemplate TargetType="{x:Type ui:Button}">
+                <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                    <Border Margin="-3" Background="{TemplateBinding Background}" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"><Border.OpacityMask><RadialGradientBrush RadiusX="0.5" RadiusY="0.5"><GradientStop Color="White" Offset="0.86" /><GradientStop Color="Transparent" Offset="1" /></RadialGradientBrush></Border.OpacityMask></Border>
+                    <Ellipse Margin="1" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="0.7" />
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="1.055" ScaleY="1.055" /></Setter.Value></Setter><Setter Property="BorderBrush" Value="#E5F5FF" /></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.94" ScaleY="0.94" /></Setter.Value></Setter></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48" /></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="White" /></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneHeroButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource NocturneCircleButton}">
+        <Setter Property="Width" Value="66" /><Setter Property="Height" Value="66" /><Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/disc-play.png" Stretch="Fill" /></Setter.Value></Setter>
+        <Setter Property="Template"><Setter.Value>
+            <ControlTemplate TargetType="{x:Type ui:Button}">
+                <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                    <Border Margin="-7" Background="{TemplateBinding Background}" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"><Border.OpacityMask><RadialGradientBrush RadiusX="0.5" RadiusY="0.5"><GradientStop Color="White" Offset="0.82" /><GradientStop Color="Transparent" Offset="1" /></RadialGradientBrush></Border.OpacityMask></Border>
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="1.045" ScaleY="1.045" /></Setter.Value></Setter></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.95" ScaleY="0.95" /></Setter.Value></Setter></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48" /></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneRepeatButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource NocturneCircleButton}"><Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/disc-repeat.png" Stretch="Fill" /></Setter.Value></Setter></Style>
+    <Style x:Key="NocturneNextButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource NocturneCircleButton}"><Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/disc-next.png" Stretch="Fill" /></Setter.Value></Setter></Style>
+    <Style x:Key="NocturneFavoriteButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource NocturneCircleButton}"><Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/disc-favorite.png" Stretch="Fill" /></Setter.Value></Setter></Style>
+    <!-- Zero-width thumb aligns ValueToPoint and the visible dot at both endpoints. -->
+    <Style x:Key="NocturneSliderThumbStyle" TargetType="Thumb">
+        <Setter Property="Width" Value="0" /><Setter Property="Height" Value="0" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+            <Grid Width="9" Height="9" Margin="-4.5" RenderTransformOrigin="0.5,0.5">
+                <Ellipse Fill="#FFFFDB8B" Stroke="#FFFFF7DB" StrokeThickness="0.8"><Ellipse.Effect><DropShadowEffect Color="#FF9C40" BlurRadius="7" ShadowDepth="0" Opacity="1" /></Ellipse.Effect></Ellipse>
+                <Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding IsDragging, RelativeSource={RelativeSource TemplatedParent}}" Value="True"><Setter Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="1.2" ScaleY="1.2" /></Setter.Value></Setter></DataTrigger></Style.Triggers></Style></Grid.Style>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneProgressSlider" TargetType="Slider">
+        <Setter Property="IsSelectionRangeEnabled" Value="True" /><Setter Property="SelectionStart" Value="{Binding Minimum, RelativeSource={RelativeSource Self}}" /><Setter Property="SelectionEnd" Value="{Binding Value, RelativeSource={RelativeSource Self}}" />
+        <Setter Property="Foreground" Value="{StaticResource NocturneProgressFillBrush}" /><Setter Property="FocusVisualStyle" Value="{DynamicResource AfFocusVisualStyle}" /><Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent" Margin="4,0" ClipToBounds="False">
+                <Border Height="3.4" VerticalAlignment="Center" CornerRadius="1.7" Background="{StaticResource NocturneTrackBrush}" BorderBrush="#8D9CABFF" BorderThickness="0.45" />
+                <Border x:Name="PART_SelectionRange" Height="2.8" VerticalAlignment="Center" HorizontalAlignment="Left" CornerRadius="1.4" Background="{TemplateBinding Foreground}" BorderBrush="#99ECF6FF" BorderThickness="0.4"><Border.Effect><DropShadowEffect Color="#4682FF" BlurRadius="5" ShadowDepth="0" Opacity="0.65" /></Border.Effect></Border>
+                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" ClipToBounds="False">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Style="{StaticResource NocturneSliderThumbStyle}" /></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+            <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneVolumeSlider" TargetType="Slider" BasedOn="{StaticResource NocturneProgressSlider}"><Setter Property="Foreground" Value="{StaticResource NocturneVolumeFillBrush}" /></Style>
+    <Style x:Key="NocturneAudioIcon" TargetType="Button">
+        <Setter Property="Width" Value="44" /><Setter Property="Height" Value="36" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="Foreground" Value="#F5F8FF" /><Setter Property="FocusVisualStyle" Value="{DynamicResource AfFocusVisualStyle}" />
+        <Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/device-material.png" Stretch="Fill" /></Setter.Value></Setter>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Border Margin="-1.5" CornerRadius="10" Background="{TemplateBinding Background}" RenderOptions.BitmapScalingMode="HighQuality" />
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Effect"><Setter.Value><DropShadowEffect Color="#427CFF" ShadowDepth="0" BlurRadius="7" Opacity="0.8" /></Setter.Value></Setter></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.94" ScaleY="0.94" /></Setter.Value></Setter></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneMuteButton" TargetType="Button" BasedOn="{StaticResource NocturneAudioIcon}"><Setter Property="Background"><Setter.Value><ImageBrush ImageSource="/AFMediaBar;component/Assets/Nocturne/mute-material.png" Stretch="Fill" /></Setter.Value></Setter></Style>
+    <Style x:Key="NocturneDeviceItem" TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="Margin" Value="0,1.5" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="ItemSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="0" CornerRadius="8" SnapsToDevicePixels="False">
+                <Grid Margin="{TemplateBinding Padding}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}" />
+                    <ui:SymbolIcon x:Name="CheckMark" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                   FontSize="12" Foreground="{DynamicResource AfSettingsPopupHoverTextBrush}" Opacity="0.90"
+                                   Symbol="Checkmark24" Visibility="Collapsed" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                    <Setter Property="FontWeight" Value="Medium" />
+                </Trigger>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                </Trigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsSelected" Value="True" />
+                        <Condition Property="IsHighlighted" Value="True" />
+                    </MultiTrigger.Conditions>
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
+                </MultiTrigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="NocturneDeviceCombo" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="#F5F8FF" /><Setter Property="Background" Value="Transparent" /><Setter Property="ItemContainerStyle" Value="{StaticResource NocturneDeviceItem}" /><Setter Property="FocusVisualStyle" Value="{DynamicResource AfFocusVisualStyle}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+            <Grid>
+                <ToggleButton Style="{x:Null}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"><ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="Surface" Background="Transparent" CornerRadius="7" /><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#1A7B9EFF" /></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template></ToggleButton>
+                <TextBlock Text="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" />
+                <ui:SymbolIcon Symbol="ChevronDown24" FontSize="14" Foreground="#B3D2FF" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,0" IsHitTestVisible="False" />
+                <Popup x:Name="PART_Popup" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Placement="Top" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True" Focusable="False">
+                    <Border Style="{DynamicResource AfPopupGlassBorder}" Padding="4" Margin="0,8,0,5"
+                            MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                        <ScrollViewer Style="{DynamicResource AfPopupScrollViewerStyle}" MinWidth="{TemplateBinding ActualWidth}" MaxWidth="400" Focusable="False"
+                                      VerticalScrollBarVisibility="Auto" CanContentScroll="True">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+</ResourceDictionary>

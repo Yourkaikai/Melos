@@ -1,0 +1,691 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
+using System.Runtime.CompilerServices;
+
+namespace AFMediaBar.Views.Windows;
+
+public partial class TaskbarFullPanelWindow
+{
+    private ImageSource? _paletteArtwork;
+    private bool _hasArtworkPalette;
+    private Color _coverAccent = Color.FromRgb(0xB3, 0xC0, 0xCD);
+    private Color _coverSecondary = Color.FromRgb(0x96, 0xA8, 0xC2);
+    private Color _coverInk = Color.FromRgb(0xC4, 0xCE, 0xD8);
+    private Color _coverHighlight = Color.FromRgb(0xD9, 0xDF, 0xE5);
+    private bool _coverIsChromatic;
+    private bool? _palettePlaying;
+    private bool _focusPalette;
+    private PanelColorFieldPolicy.ColorFieldPalette _activeColorField =
+        PanelColorFieldPolicy.BuildFromColor(Color.FromRgb(0x88, 0x24, 0x38), null, isLightCover: false, isChromatic: true);
+    private double _colorOrb1BaseOpacity = 0.78;
+    private double _colorOrb2BaseOpacity = 0.78;
+    private double _colorOrb3BaseOpacity = 0.67;
+    private double _colorOrbSilkBaseOpacity = 0.28;
+    private double _targetOrb1BaseOpacity = 0.78;
+    private double _targetOrb2BaseOpacity = 0.78;
+    private double _targetOrb3BaseOpacity = 0.67;
+    private double _targetOrbSilkBaseOpacity = 0.28;
+    private double _cardContourBaseOpacity = 0.55;
+    private bool _orbBrushesUpgraded;
+    private GradientStop[]? _orb1Stops;
+    private GradientStop[]? _orb2Stops;
+    private GradientStop[]? _orb3Stops;
+    private GradientStop[]? _orbSilkStops;
+    private GradientStop[]? _seamShadowStops;
+    private GradientStop[]? _topSheenStops;
+    private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedCardPopupPalette;
+    private static readonly ConditionalWeakTable<Animatable, Dictionary<DependencyProperty, long>> PaletteColorVersions = new();
+    private readonly Dictionary<(Animatable Target, DependencyProperty Property), Color> _paletteDestinations = new();
+
+    /// <summary>
+    /// Unified Rectangular Album Color-Field appearance model:
+    /// Extracts the album cover's genuine chromatic field (or luminous warm alabaster for bright gallery covers)
+    /// and harmonises the living 3-orb aurora, feathered jacket melt seam, kinetic lyric wave colors,
+    /// inset translucent micro-controls, Play orb, and bottom-edge optical progress slit.
+    /// </summary>
+    private void ApplyCapsuleGlassAppearance()
+    {
+        var playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
+        bool focus = UsesFocusPalette;
+        bool focusChanged = focus != _focusPalette;
+        bool coverChanged = !_hasArtworkPalette || !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) || focusChanged;
+        bool stateChanged = _palettePlaying != playing;
+        if (!coverChanged && !stateChanged)
+            return;
+
+        bool animate = _hasArtworkPalette && !focusChanged && IsVisible && !_isClosing &&
+            ResolvePanelMotion().UseDecorativeEffects && PanelMotionStrength > 0;
+        bool hadPalette = _hasArtworkPalette;
+        bool previousLightSurface = _activeColorField.IsLightSurface;
+        bool polarityFlip = false;
+        TimeSpan fieldDuration = PaletteMorphDuration(false);
+        TimeSpan detailDuration = DetailMorphDuration(false);
+
+        if (coverChanged)
+        {
+            EnsureSmoothCosineOrbBrushes();
+            StopArtworkPaletteTransitions(settle: false);
+            _paletteArtwork = _snapshot.Artwork;
+            _hasArtworkPalette = true;
+            _focusPalette = focus;
+            var material = PanelPreferences.GetMaterial();
+            bool followArtwork = PanelPreferences.VisualTheme == PlayerVisualTheme.Default || material.FollowArtwork;
+            var palette = !followArtwork
+                ? PanelArtworkPalettePolicy.ResolveAccent(GradFlowMaterialSettings.ParseColor(material.Color1))
+                : PanelArtworkPalettePolicy.Resolve(_snapshot.Artwork);
+            _coverAccent = palette.Accent;
+            _coverHighlight = palette.Highlight;
+            _coverInk = palette.Ink;
+
+            bool useArtworkProgress = BitmapHelper.UseAlbumArtAsAccentColor && followArtwork;
+            var extractedRail = useArtworkProgress && _snapshot.Artwork is not null
+                ? CapsuleGlowPolicy.ExtractArtworkProgressColors(_snapshot.Artwork)
+                : null;
+            Color primaryForRail = extractedRail?.Primary ?? _coverAccent;
+            Color? secondary = extractedRail?.Secondary;
+            bool isChromatic = extractedRail?.IsChromatic
+                ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(primaryForRail).C);
+            _coverSecondary = secondary ?? Mix(_coverAccent, _coverHighlight, 0.45);
+            _coverIsChromatic = isChromatic;
+
+            var field = PanelPreferences.VisualTheme != PlayerVisualTheme.Default
+                ? ResolveMelodyColorField(default)
+                : PanelColorFieldPolicy.Resolve(_snapshot.Artwork, _coverAccent, _coverSecondary, followArtwork,
+                    useAlbumLights: true);
+            if (focus)
+                field = PanelColorFieldPolicy.Soften(field);
+            polarityFlip = hadPalette && field.IsLightSurface != previousLightSurface;
+            fieldDuration = PaletteMorphDuration(polarityFlip);
+            detailDuration = DetailMorphDuration(polarityFlip);
+            _activeColorField = field;
+            var panoramaShade = field.IsLightSurface
+                ? Mix(field.FieldEnd, Colors.White, 0.72)
+                : Mix(field.FieldMid, Color.FromRgb(10, 8, 13), 0.68);
+            AnimateColor(PanoramaTone, SolidColorBrush.ColorProperty, panoramaShade, animate, fieldDuration);
+            if (MediaControlsSection.Width > 0 && HeroDeck.Height > 0)
+                PositionAlbumAccents(MediaControlsSection.Width, HeroDeck.Height, animate);
+
+            // Keep the bottom progress slit and control accents in the same album family as the
+            // color field whenever both samplers disagree sharply on a multi-hue cover.
+            Color alignedRailPrimary = primaryForRail;
+            Color? alignedRailSecondary = secondary;
+            bool alignedChromatic = isChromatic;
+            if (PanelPreferences.VisualTheme == PlayerVisualTheme.Default && followArtwork && _snapshot.Artwork is not null)
+            {
+                if (!field.IsLightSurface)
+                {
+                    var fieldOk = OklchColor.FromColor(field.FieldMid);
+                    var railOk = OklchColor.FromColor(primaryForRail);
+                    if (fieldOk.C >= 0.015)
+                    {
+                        if (!isChromatic || OklchColor.HueDistance(fieldOk.H, railOk.H) > 42.0)
+                        {
+                            alignedRailPrimary = field.LyricSung;
+                            alignedRailSecondary = isChromatic ? primaryForRail : secondary;
+                            alignedChromatic = true;
+                        }
+                    }
+                }
+                else
+                {
+                    // On sunlit paper covers with a gentle focal accent (e.g. terracotta vase on alabaster),
+                    // let the progress rail echo the paper/accent family cleanly.
+                    var peakOk = OklchColor.FromColor(field.LyricPeak);
+                    var railOk = OklchColor.FromColor(primaryForRail);
+                    if (peakOk.C >= 0.030 && (!isChromatic || OklchColor.HueDistance(peakOk.H, railOk.H) > 48.0))
+                    {
+                        alignedRailPrimary = field.LyricPeak;
+                        alignedRailSecondary = secondary;
+                        alignedChromatic = true;
+                    }
+                }
+            }
+
+            // Exact same OKLCH progress-rail pipeline as TaskBarMediaControl.SyncProgressRailColors
+            var rail = CapsuleGlowPolicy.ResolveProgressRailPalette(alignedRailPrimary, alignedRailSecondary, isDarkTheme: true,
+                isChromatic: alignedChromatic, useFocusPalette: focus);
+            var edgeRail = field.IsLightSurface
+                ? CapsuleGlowPolicy.ResolveProgressRailPalette(alignedRailPrimary, alignedRailSecondary, isDarkTheme: false,
+                    isChromatic: alignedChromatic, useFocusPalette: focus)
+                : rail;
+
+            // Shared player controls and volume slider resources.
+            Color Detail(Color color, double maxLightness) => focus
+                ? PanelColorFieldPolicy.SoftenColor(color, 0.62, 0.065, maxLightness: maxLightness)
+                : color;
+            var accent = Detail(_coverAccent, 0.69);
+            var highlight = Detail(_coverHighlight, 0.86);
+            TintSolid("HiFiAccent", Detail(_coverInk, 0.82), animate, detailDuration);
+            TintSolid("HiFiToggleChecked", Alpha(accent, 0x2C), animate, detailDuration);
+            TintSolid("HiFiAccentSoft", highlight, animate, detailDuration);
+
+            var slitTail = focus ? rail.Tail : Mix(rail.Tail, Colors.White, 0.24);
+            var slitBody = focus ? rail.Body : Mix(rail.Body, Colors.White, 0.44);
+            var slitTip = focus ? rail.Tip : Mix(rail.Tip, Colors.White, 0.72);
+            TintGradient("HiFiRailFill", [rail.Tail, rail.Tip], animate, detailDuration);
+            TintGradient("HiFiProgressTrackBrush", [rail.TrackStart, rail.TrackStart, rail.TrackEnd], false);
+            TintGradient("HiFiProgressFill", [Alpha(slitTail, 0xEC), Alpha(slitBody, 0xF6), Alpha(slitTip, 0xFF)], animate, detailDuration);
+            TintGradient("HiFiProgressRimBrush", focus ? [rail.RimStart, rail.RimEnd]
+                : [Alpha(slitBody, 0xD0), Alpha(Colors.White, 0xF0)], animate, detailDuration);
+            TintGradient("HiFiProgressGlowBrush", focus ? [rail.GlowStart, rail.GlowEnd]
+                : [Alpha(Mix(rail.Tail, Colors.White, 0.28), 0x88), Alpha(Mix(rail.Tip, Colors.White, 0.56), 0xD8)], animate, detailDuration);
+            TintGradient("HiFiProgressWideGlowBrush", focus ? [Alpha(rail.Tail, 0x12), Alpha(rail.Tip, 0x24)]
+                : [Alpha(Mix(rail.Tail, Colors.White, 0.16), 0x4C), Alpha(Mix(rail.Tip, Colors.White, 0.40), 0x9A)], animate, detailDuration);
+            var sheen = focus ? rail.TipSheen : Alpha(Colors.White, 0x88);
+            TintGradient("HiFiProgressTipSheenBrush", [Alpha(sheen, 0), sheen], animate, detailDuration);
+            TintSolid("HiFiProgressGlow", slitTip, animate, detailDuration);
+
+            var heroLight = PanelArtworkPalettePolicy.ResolveAmbient(HasActivePlayerPalette ? _coverAccent : null);
+            TintGradient("HiFiHeroAuraBrush",
+                [Alpha(field.IsLightSurface ? field.FieldEnd : Detail(heroLight.Primary, 0.54), 0x36),
+                    Alpha(Detail(heroLight.Secondary, 0.49), 0x10), Alpha(Detail(heroLight.Secondary, 0.49), 0)], animate, fieldDuration);
+            TintGradient("HiFiThumbFill", [Mix(highlight, Colors.White, 0.42), Colors.White], animate, detailDuration);
+            TintSolid("HiFiThumbGlow", accent, animate, detailDuration);
+
+            // Adaptive Color-Field UI Resources (Dark Chromatic vs Light Alabaster)
+            TintSolid("HiFiDockInkBrush", field.DockInk, animate, detailDuration);
+            TintSolid("HiFiDockInkStrongBrush", field.DockInkStrong, animate, detailDuration);
+            TintSolid("HiFiDockHoverBrush", field.DockHover, animate, detailDuration);
+            TintSolid("HiFiDockDividerBrush", field.DockBorder, animate, detailDuration);
+            TintSolid("HiFiContextLyricBrush", field.LyricContext, animate, detailDuration);
+            TintSolid("HiFiWhisperPillBgBrush", field.IsLightSurface ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x11, 0xF0, 0xF5, 0xFF), animate, detailDuration);
+            TintSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x1A, 0xE6, 0xEE, 0xFA), animate, detailDuration);
+
+            // Album-tinted velvet ambient occlusion cast rightward from the physical sleeve seam.
+            // Lightens gracefully on luminous daylight stages (e.g. bright cerulean/coral) so the cover flows cleanly across the join.
+            if (SleeveContactShadow is not null)
+            {
+                var midTone = OklchColor.FromColor(field.FieldMid);
+                double stageBrightness = field.IsLightSurface ? 1.0 : Math.Clamp((midTone.L - 0.26) / 0.17, 0.0, 1.0);
+                var seamTint = field.IsLightSurface
+                    ? new OklchColor(0.30, Math.Min(0.018, midTone.C * 0.55), midTone.H).ToColor()
+                    : new OklchColor(0.055 + 0.115 * stageBrightness, Math.Min(0.048, midTone.C * (0.45 + 0.28 * stageBrightness)), midTone.H).ToColor();
+                byte[] seamAlphas = [0x36, 0x15, 0x05, 0x00];
+                if (_seamShadowStops is { Length: 4 })
+                {
+                    for (int i = 0; i < 4; i++)
+                        AnimateColor(_seamShadowStops[i], GradientStop.ColorProperty, Alpha(seamTint, seamAlphas[i]), animate, fieldDuration);
+                }
+                double seamOpacity = field.IsLightSurface ? 0.28 : (0.96 - 0.38 * stageBrightness);
+                Components.GlassControlMotion.Animate(SleeveContactShadow, UIElement.OpacityProperty,
+                    seamOpacity, fieldDuration, animate);
+            }
+
+            // Pearl-tinted architectural 1px top-lit inner bevel separating dark cards cleanly & keeping light paper crisp.
+            var darkBevelPearl = Mix(field.LyricPeak, Colors.White, 0.52);
+            AnimateColor(CardInnerRimTop, GradientStop.ColorProperty,
+                field.IsLightSurface ? Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF) : Alpha(darkBevelPearl, 0x32), animate, detailDuration);
+            AnimateColor(CardInnerRimMid, GradientStop.ColorProperty,
+                field.IsLightSurface ? Color.FromArgb(0x1E, 0x18, 0x16, 0x14) : Alpha(darkBevelPearl, 0x13), animate, detailDuration);
+            AnimateColor(CardInnerRimBottom, GradientStop.ColorProperty,
+                field.IsLightSurface ? Color.FromArgb(0x14, 0x18, 0x16, 0x14) : Alpha(darkBevelPearl, 0x09), animate, detailDuration);
+
+            TintGradient("HiFiPlayOrbFillBrush", [field.OrbButtonStart, field.OrbButtonEnd], animate, detailDuration);
+            TintGradient("HiFiPlayOrbBorderBrush",
+                field.IsLightSurface
+                    ? [Color.FromArgb(0x72, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x18, 0x18, 0x16, 0x14), Color.FromArgb(0x14, 0x18, 0x16, 0x14)]
+                    : [field.OrbButtonBorder, Alpha(field.OrbButtonBorder, (byte)(field.OrbButtonBorder.A / 3)), Alpha(field.OrbButtonBorder, 0x06)],
+                animate, detailDuration);
+            TintSolid("HiFiPlayOrbInkBrush", field.OrbButtonInk, animate, detailDuration);
+
+            // Bottom-edge optical progress slit mirrors the taskbar capsule's OKLCH progress rail
+            TintSolid("HiFiEdgeTrackBrush", edgeRail.TrackStart, animate, detailDuration);
+            TintGradient("HiFiEdgeProgressFill", [edgeRail.Tail, edgeRail.Body, edgeRail.Tip], animate, detailDuration);
+            TintGradient("HiFiEdgeProgressTipSheen",
+                focus ? [Alpha(edgeRail.Tip, 0), edgeRail.TipSheen] : field.IsLightSurface
+                    ? [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)]
+                    : [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF)],
+                animate, detailDuration);
+            TintSolid("HiFiEdgeProgressGlow", focus ? edgeRail.GlowEnd
+                : Alpha(edgeRail.Tip, field.IsLightSurface ? (byte)0x38 : (byte)0x84), animate, detailDuration);
+            TintSolid("HiFiEdgeHoverPreviewBrush",
+                field.IsLightSurface ? Color.FromArgb(0x18, 0x16, 0x14, 0x13) : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF),
+                animate, detailDuration);
+            TintSolid("HiFiEdgeHoverTipBrush",
+                field.IsLightSurface ? Color.FromArgb(0x3C, 0x16, 0x14, 0x13) : Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF),
+                animate, detailDuration);
+            TintSolid("HiFiEdgeThumbBrush",
+                field.IsLightSurface ? field.DockInkStrong : Mix(edgeRail.Tip, Colors.White, focus ? 0.45 : 0.72),
+                animate, detailDuration);
+
+            bool paperCaptions = field.IsLightSurface && PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
+            var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : Color.FromRgb(7, 6, 9);
+            byte[] captionAlpha = [0x00, 0x12, 0x44, 0x8C, 0xC8, 0xE6];
+            for (int i = 0; i < captionAlpha.Length; i++)
+                AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, captionAlpha[i]), animate, fieldDuration);
+            AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : Color.FromRgb(0xFC, 0xFD, 0xFF), animate, detailDuration);
+            AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : Color.FromRgb(0xE2, 0xE9, 0xF4), animate, detailDuration);
+            Components.GlassControlMotion.Animate(SleeveTitleShadow, DropShadowEffect.OpacityProperty, paperCaptions ? 0.0 : 0.44, detailDuration, animate);
+            Components.GlassControlMotion.Animate(SleeveArtistShadow, DropShadowEffect.OpacityProperty, paperCaptions ? 0.0 : 0.36, detailDuration, animate);
+
+            bool tonal = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !field.IsLightSurface;
+            var targetStartPt = tonal ? new Point(0.55, 0) : new Point(0.30, 0);
+            var targetEndPt = tonal ? new Point(0.61, 1) : new Point(1, 1);
+            AnimatePoint(ColorFieldBaseBrush, LinearGradientBrush.StartPointProperty, targetStartPt, fieldDuration, animate);
+            AnimatePoint(ColorFieldBaseBrush, LinearGradientBrush.EndPointProperty, targetEndPt, fieldDuration, animate);
+            AnimateColor(ColorFieldGradStart, GradientStop.ColorProperty, field.FieldStart, animate, fieldDuration);
+            AnimateColor(ColorFieldGradMid, GradientStop.ColorProperty, field.FieldMid, animate, fieldDuration);
+            AnimateColor(ColorFieldGradEnd, GradientStop.ColorProperty, field.FieldEnd, animate, fieldDuration);
+
+            var orb1Color = field.Orb1Core;
+            var colorLight = field.Orb2Core;
+            var reflectedShade = field.Orb3Core;
+            var silkColor = field.IsLightSurface ? Colors.White : Mix(field.Orb1Core, field.LyricPeak, focus ? 0.16 : tonal ? 0.22 : 0.24);
+            var reflectedLight = Mix(field.Orb1Core, field.CardTopSheen, 0.42);
+            bool richAlbumLight = (tonal || paperCaptions) && !focus && _snapshot.Artwork is not null && !SystemParameters.HighContrast;
+
+            double orb1BaseOpacity = field.IsLightSurface ? 0.86 : (tonal && !focus ? 0.78 : 0.74);
+            double orb2BaseOpacity = field.IsLightSurface ? 0.78 : (tonal && !focus ? 0.84 : 0.76);
+            double orb3BaseOpacity = field.IsLightSurface ? 0.72 : (tonal && !focus ? 0.82 : 0.67);
+            double silkBaseOpacity = field.IsLightSurface ? (richAlbumLight ? 0.48 : 0.30) : (tonal && !focus ? 0.42 : 0.28);
+
+            byte orb1Alpha = field.IsLightSurface ? (byte)0xD4 : (tonal && !focus ? (byte)0xD8 : (byte)0xDC);
+            byte colorLightAlpha = field.IsLightSurface ? (byte)0x8A : (byte)0xDE;
+            byte shadeAlpha = field.IsLightSurface ? (byte)0x8E : (tonal && !focus ? (byte)0xDE : (byte)0xC4);
+            byte silkAlpha = field.IsLightSurface ? (byte)0x8C : (tonal && !focus ? (byte)0x84 : (byte)0x68);
+            byte sheenAlpha = tonal ? (byte)0x26 : (byte)0x76;
+            bool broadWash = false;
+            if (richAlbumLight)
+            {
+                if (tonal)
+                {
+                    var shadeTone = OklchColor.FromColor(reflectedShade);
+                    double shadeDip = shadeTone.L >= 0.36 ? 0.078 : 0.110;
+                    reflectedShade = (shadeTone with
+                    {
+                        L = Math.Max(0.115, shadeTone.L - shadeDip),
+                        C = shadeTone.C * (shadeTone.L >= 0.36 ? 0.92 : 0.88),
+                        H = shadeTone.C >= 0.015 ? (shadeTone.H - 6.0 + 360.0) % 360.0 : shadeTone.H
+                    }).ToColor();
+                    // Evaluate legibility at peak breath+bass opacity modulation so lyrics never lose contrast mid-orbit.
+                    double o1PeakOp = Math.Min(1.0, orb1BaseOpacity * 1.24 * orb1Alpha / 255.0);
+                    double o2PeakOp = Math.Min(1.0, orb2BaseOpacity * 1.24 * colorLightAlpha / 255.0);
+                    double silkPeakOp = Math.Min(1.0, silkBaseOpacity * 1.30 * silkAlpha / 255.0);
+                    (orb1Color, colorLight, silkColor) = GradeDarkAlbumWashes(field, o1PeakOp, o2PeakOp, silkPeakOp);
+                    broadWash = colorLight != field.Orb2Core || orb1Color != field.Orb1Core;
+                }
+                else
+                {
+                    static Color CompositeOver(Color fg, Color bg) => Mix(bg, fg, fg.A / 255.0);
+                    var tone = OklchColor.FromColor(colorLight);
+                    var shapedLight = (tone with { L = Math.Max(0.66, tone.L - 0.040) }).ToColor();
+                    if (PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, shapedLight) >= 6.00 &&
+                        PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, shapedLight), shapedLight) >= 4.50)
+                        colorLight = shapedLight;
+                    var shadeTone = OklchColor.FromColor(reflectedShade);
+                    var deeperShade = (shadeTone with { L = Math.Max(0.64, shadeTone.L - 0.028) }).ToColor();
+                    if (PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, deeperShade) >= 5.60 &&
+                        PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, deeperShade), deeperShade) >= 4.50)
+                        reflectedShade = deeperShade;
+                }
+            }
+            else if (tonal && focus && _snapshot.Artwork is not null && !SystemParameters.HighContrast)
+            {
+                var shadeTone = OklchColor.FromColor(reflectedShade);
+                reflectedShade = (shadeTone with { L = Math.Max(0.13, shadeTone.L - 0.055) }).ToColor();
+            }
+
+            _targetOrb1BaseOpacity = orb1BaseOpacity;
+            _targetOrb2BaseOpacity = orb2BaseOpacity;
+            _targetOrb3BaseOpacity = orb3BaseOpacity;
+            _targetOrbSilkBaseOpacity = broadWash || field.IsLightSurface ? silkBaseOpacity : 0.28;
+            bool willDriveOpacityInMusicLight = animate &&
+                PanelPreferences.VisualTheme == PlayerVisualTheme.Default &&
+                ResolvePanelMotion().UseContinuousMotion &&
+                PanelMotionStrength > 0 &&
+                !SystemParameters.HighContrast;
+            if (!willDriveOpacityInMusicLight && !_musicLightSubscribed)
+            {
+                _colorOrb1BaseOpacity = _targetOrb1BaseOpacity;
+                _colorOrb2BaseOpacity = _targetOrb2BaseOpacity;
+                _colorOrb3BaseOpacity = _targetOrb3BaseOpacity;
+                _colorOrbSilkBaseOpacity = _targetOrbSilkBaseOpacity;
+                Components.GlassControlMotion.Animate(ColorOrb1, UIElement.OpacityProperty, _colorOrb1BaseOpacity, fieldDuration, animate);
+                Components.GlassControlMotion.Animate(ColorOrb2, UIElement.OpacityProperty, _colorOrb2BaseOpacity, fieldDuration, animate);
+                Components.GlassControlMotion.Animate(ColorOrb3, UIElement.OpacityProperty, _colorOrb3BaseOpacity, fieldDuration, animate);
+                Components.GlassControlMotion.Animate(ColorOrbSilk, UIElement.OpacityProperty, _colorOrbSilkBaseOpacity, fieldDuration, animate);
+            }
+
+            // 5-stop cosine ScRGB washes with perceptual OKLCH track crossfade (zero banding, zero gray mud).
+            double[] orb1Falloff = field.IsLightSurface ? [1.0, 0.78, 0.42, 0.13, 0.0] : [1.0, 0.80, 0.44, 0.14, 0.0];
+            double[] orb2Falloff = field.IsLightSurface ? [1.0, 0.76, 0.40, 0.12, 0.0]
+                : broadWash ? [1.0, 0.84, 0.50, 0.16, 0.0] : [1.0, 0.80, 0.45, 0.14, 0.0];
+            double[] orb3Falloff = field.IsLightSurface ? [1.0, 0.76, 0.40, 0.12, 0.0] : [1.0, 0.82, 0.46, 0.15, 0.0];
+            double[] silkFalloff = [1.0, 0.72, 0.34, 0.09, 0.0];
+
+            AnimateOrbStops(_orb1Stops, orb1Color, orb1Alpha, orb1Falloff, animate, fieldDuration);
+            AnimateOrbStops(_orb2Stops, colorLight, colorLightAlpha, orb2Falloff, animate, fieldDuration);
+            AnimateOrbStops(_orb3Stops, reflectedShade, shadeAlpha, orb3Falloff, animate, fieldDuration);
+            AnimateOrbStops(_orbSilkStops, silkColor, silkAlpha, silkFalloff, animate, fieldDuration);
+
+            if (_topSheenStops is { Length: 3 })
+                AnimateOrbStops(_topSheenStops, reflectedLight, sheenAlpha, [1.0, 0.38, 0.0], animate, fieldDuration);
+            else
+                AnimateColor(CardTopSheenStop, GradientStop.ColorProperty, Alpha(reflectedLight, sheenAlpha), animate, fieldDuration);
+
+            // Sync kinetic lyric stage & melody stage palettes along the same perceptual OKLCH curve.
+            KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
+                focus, animate, detailDuration);
+            bool animateMelodyPalette = animate && ResolvePanelMotion().UseContinuousMotion &&
+                !SystemParameters.HighContrast && ShowsMelody && (playing || !EmphasizesNextLyric);
+            MelodyStage?.ConfigurePalette(field, animateMelodyPalette);
+            UpdateMelodyStageRendering();
+
+            if (animate)
+                TriggerColorFieldTrackSwell();
+
+            if (_lastFavoriteState is { } favorite)
+                ApplyFavoriteState(favorite);
+
+            RefreshCardPopupGlass();
+        }
+
+        _palettePlaying = playing;
+
+        // Breathing outer halo & live orb presence between Playing vs Paused
+        bool showRim = ResolvePanelMotion().UseDecorativeEffects && !SystemParameters.HighContrast;
+        double strength = showRim ? Math.Clamp(PanelMotionStrength, 0, 1) : 0;
+        var auraColor = Alpha(_activeColorField.OuterAura,
+            focus ? (playing ? (byte)0x44 : (byte)0x20) : (playing ? (byte)0x78 : (byte)0x3E));
+        AnimateColor(CardContourBrush, SolidColorBrush.ColorProperty, auraColor, animate, coverChanged ? fieldDuration : TimeSpan.FromMilliseconds(320));
+
+        double haloOpacity = (playing ? 0.58 : 0.28) * strength;
+        _cardContourBaseOpacity = haloOpacity;
+        if (!_musicLightSubscribed)
+        {
+            _cardContourCurrentOpacity = haloOpacity;
+            Components.GlassControlMotion.Animate(CardContourGlow, UIElement.OpacityProperty, haloOpacity, TimeSpan.FromMilliseconds(300), animate);
+        }
+
+        if (ColorFieldOrbCanvas is not null)
+            ColorFieldOrbCanvas.Visibility = PanelPreferences.VisualTheme == PlayerVisualTheme.Default ? Visibility.Visible : Visibility.Collapsed;
+        PanelGradFlow.Configure(PanelPreferences.VisualTheme, HasActivePlayerPalette ? _coverAccent : null, false,
+            animate, PanelPreferences.GetMaterial(), focus);
+        UpdateRepeatButtonVisual(_snapshot.RepeatMode, animate, detailDuration);
+    }
+
+    private TimeSpan PaletteMorphDuration(bool polarityFlip)
+    {
+        double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
+        return TimeSpan.FromMilliseconds((polarityFlip ? 620.0 : 840.0) * scale);
+    }
+
+    private TimeSpan DetailMorphDuration(bool polarityFlip)
+    {
+        double scale = 0.65 + 0.35 * Math.Clamp(PanelMotionStrength, 0, 1);
+        return TimeSpan.FromMilliseconds((polarityFlip ? 480.0 : 620.0) * scale);
+    }
+
+    private void EnsureSmoothCosineOrbBrushes()
+    {
+        if (_orbBrushesUpgraded) return;
+        _orbBrushesUpgraded = true;
+
+        static GradientStop[] UpgradeBrush(RadialGradientBrush? brush, Color seed)
+        {
+            if (brush is null) return [];
+            brush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
+            double[] offsets = [0.00, 0.24, 0.50, 0.76, 1.00];
+            var stops = new GradientStop[offsets.Length];
+            brush.GradientStops.Clear();
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                var stop = new GradientStop(Alpha(seed, i == offsets.Length - 1 ? (byte)0 : seed.A), offsets[i]);
+                stops[i] = stop;
+                brush.GradientStops.Add(stop);
+            }
+            return stops;
+        }
+
+        _orb1Stops = UpgradeBrush(ColorOrb1.Fill as RadialGradientBrush, ColorOrb1Stop0.Color);
+        _orb2Stops = UpgradeBrush(ColorOrb2Brush, ColorOrb2Stop0.Color);
+        _orb3Stops = UpgradeBrush(ColorOrb3Brush, ColorOrb3Stop0.Color);
+        _orbSilkStops = UpgradeBrush(ColorOrbSilk.Fill as RadialGradientBrush, ColorOrbSilkStop0.Color);
+
+        if (SleeveContactShadow?.Background is LinearGradientBrush seamBrush && seamBrush.GradientStops.Count == 4)
+        {
+            seamBrush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
+            _seamShadowStops =
+            [
+                seamBrush.GradientStops[0],
+                seamBrush.GradientStops[1],
+                seamBrush.GradientStops[2],
+                seamBrush.GradientStops[3]
+            ];
+        }
+
+        if (SleeveCaptionShade is not null)
+            SleeveCaptionShade.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
+
+        if (PanelBackgroundLayer is not null)
+        {
+            foreach (var child in PanelBackgroundLayer.Children)
+            {
+                if (child is System.Windows.Controls.Border border &&
+                    border.Background is RadialGradientBrush sheenBrush &&
+                    sheenBrush.GradientStops.Contains(CardTopSheenStop))
+                {
+                    sheenBrush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
+                    Color seed = CardTopSheenStop.Color;
+                    CardTopSheenStop.Offset = 0.0;
+                    var midStop = new GradientStop(Alpha(seed, (byte)(seed.A * 0.38)), 0.48);
+                    var outerStop = new GradientStop(Alpha(seed, 0), 1.0);
+                    sheenBrush.GradientStops.Clear();
+                    sheenBrush.GradientStops.Add(CardTopSheenStop);
+                    sheenBrush.GradientStops.Add(midStop);
+                    sheenBrush.GradientStops.Add(outerStop);
+                    _topSheenStops = [CardTopSheenStop, midStop, outerStop];
+                    break;
+                }
+            }
+        }
+    }
+
+    private void AnimateOrbStops(GradientStop[]? stops, Color rgb, byte peakAlpha, double[] weights, bool animate, TimeSpan duration)
+    {
+        if (stops is null || stops.Length != weights.Length) return;
+        for (int i = 0; i < stops.Length; i++)
+        {
+            byte a = (byte)Math.Clamp(Math.Round(peakAlpha * weights[i]), 0, 255);
+            AnimateColor(stops[i], GradientStop.ColorProperty, Alpha(rgb, a), animate, duration);
+        }
+    }
+
+    private static void AnimatePoint(Animatable target, DependencyProperty property, Point destination, TimeSpan duration, bool animate)
+    {
+        var current = (Point)target.GetValue(property);
+        target.BeginAnimation(property, null);
+        if (!animate || current == destination || duration <= TimeSpan.Zero)
+        {
+            target.SetValue(property, destination);
+            return;
+        }
+        target.SetValue(property, current);
+        var anim = new PointAnimation(current, destination, duration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        anim.Completed += (_, _) =>
+        {
+            target.SetValue(property, destination);
+            target.BeginAnimation(property, null);
+        };
+        target.BeginAnimation(property, anim, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    internal void RefreshCardPopupGlass()
+    {
+        if (_isClosing) return;
+
+        var theme = SettingsGlassPalette.ResolveSurfaceTheme(_snapshot.Artwork, followCardPolarity: true);
+        var highContrast = SystemParameters.HighContrast;
+        var key = (theme.Surface, theme.Accent, theme.IsDark, highContrast);
+        if (_appliedCardPopupPalette == key) return;
+
+        _appliedCardPopupPalette = key;
+        SettingsGlassPalette.Apply(Resources, theme.IsDark, theme.Accent, highContrast);
+        SettingsGlassPalette.ApplyPopup(Resources, theme.Surface, theme.Accent, theme.IsDark, highContrast);
+        SettingsGlassPalette.ApplyPopupControls(Resources, theme.Surface, theme.Accent, theme.IsDark, highContrast);
+    }
+
+    private void TintSolid(string key, Color color, bool animate, TimeSpan? duration = null)
+    {
+        var brush = ((SolidColorBrush)FindResource(key)).CloneCurrentValue();
+        AnimateColor(brush, SolidColorBrush.ColorProperty, color, animate, duration);
+        Resources[key] = brush;
+    }
+
+    private void TintGradient(string key, Color[] colors, bool animate, TimeSpan? duration = null)
+    {
+        var brush = ((GradientBrush)FindResource(key)).CloneCurrentValue();
+        int count = Math.Min(colors.Length, brush.GradientStops.Count);
+        for (int index = 0; index < count; index++)
+            AnimateColor(brush.GradientStops[index], GradientStop.ColorProperty, colors[index], animate, duration);
+        Resources[key] = brush;
+    }
+
+    private void AnimateColor(Animatable target, DependencyProperty property, Color color, bool animate, TimeSpan? duration = null)
+    {
+        var previous = (Color)target.GetValue(property);
+        var versions = PaletteColorVersions.GetOrCreateValue(target);
+        long version = versions.TryGetValue(property, out var last) ? last + 1 : 1;
+        versions[property] = version;
+        _paletteDestinations.Remove((target, property));
+        target.BeginAnimation(property, null);
+        target.SetValue(property, animate ? previous : color);
+        if (animate && previous != color)
+        {
+            _paletteDestinations[(target, property)] = color;
+            var animation = PerceptualColorAnimation.CreateTimeline(previous, color, duration ?? TrackTransitionDuration, easeInOut: true);
+            animation.Completed += (_, _) =>
+            {
+                if (versions[property] != version) return;
+                target.SetValue(property, color);
+                target.BeginAnimation(property, null);
+                _paletteDestinations.Remove((target, property));
+            };
+            target.BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
+        }
+    }
+
+    private void StopArtworkPaletteTransitions(bool settle = true)
+    {
+        foreach (var ((target, property), destination) in _paletteDestinations)
+        {
+            var versions = PaletteColorVersions.GetOrCreateValue(target);
+            versions[property] = versions.TryGetValue(property, out long version) ? version + 1 : 1;
+            Color current = (Color)target.GetValue(property);
+            target.SetValue(property, settle ? destination : current);
+            target.BeginAnimation(property, null);
+        }
+        _paletteDestinations.Clear();
+        if (settle)
+            KineticLyricStage?.SettlePaletteTransition();
+    }
+
+    private static Color Alpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
+
+    private static (Color Secondary, Color Primary, Color Silk) GradeDarkAlbumWashes(
+        PanelColorFieldPolicy.ColorFieldPalette field,
+        double orb1PeakOpacity,
+        double orb2PeakOpacity,
+        double silkPeakOpacity)
+    {
+        static double RelativeLuminance(Color c) => PanelArtworkPalettePolicy.ContrastRatio(c, Colors.Black);
+        static Color CompositeOver(Color fg, Color bg) => Mix(bg, fg, fg.A / 255.0);
+
+        bool IsLegible(Color surface, double minContrast) =>
+            PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, surface) >= minContrast &&
+            PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, surface), surface) >= minContrast;
+
+        Color ground = field.FieldMid;
+        if (RelativeLuminance(field.FieldStart) > RelativeLuminance(ground)) ground = field.FieldStart;
+        if (RelativeLuminance(field.FieldEnd) > RelativeLuminance(ground)) ground = field.FieldEnd;
+
+        var baseTone = OklchColor.FromColor(field.Orb2Core);
+        var orb1Tone = OklchColor.FromColor(field.Orb1Core);
+        bool chromatic = baseTone.C >= 0.015;
+        // Preserve genuine multi-hue cover temperature gradients when present; for single-hue sleeves
+        // introduce a whisper-soft neighbour scatter so orbital blooms breathe naturally inside the album family.
+        bool hasNaturalDualHue = chromatic && orb1Tone.C >= 0.015 && OklchColor.HueDistance(orb1Tone.H, baseTone.H) >= 6.0;
+        bool coolBlueViolet = chromatic && baseTone.H >= 215 && baseTone.H <= 300;
+        double primaryHue = !chromatic
+            ? baseTone.H
+            : hasNaturalDualHue
+                ? baseTone.H
+                : ((coolBlueViolet ? baseTone.H - 12.0 : baseTone.H + 10.0) + 360.0) % 360.0;
+        double secondaryHue = !chromatic
+            ? orb1Tone.H
+            : hasNaturalDualHue
+                ? orb1Tone.H
+                : ((coolBlueViolet ? baseTone.H + 12.0 : baseTone.H - 11.0) + 360.0) % 360.0;
+
+        double primaryTargetL = Math.Min(0.60, baseTone.L + 0.132);
+        double secondaryTargetL = Math.Min(0.56, baseTone.L + 0.105);
+        double silkTargetL = Math.Min(0.68, baseTone.L + 0.195);
+
+        double primaryChroma = chromatic
+            ? Math.Min(baseTone.C * 1.08, OklchColor.MaxSrgbChroma(primaryTargetL, primaryHue) * (coolBlueViolet ? 0.86 : 0.92))
+            : 0;
+        double secondaryChroma = chromatic
+            ? Math.Min(Math.Max(orb1Tone.C, baseTone.C * 0.90), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * (coolBlueViolet ? 0.80 : 0.86))
+            : 0;
+        double silkChroma = chromatic
+            ? Math.Min(baseTone.C * 0.92, OklchColor.MaxSrgbChroma(silkTargetL, primaryHue) * 0.68)
+            : 0;
+
+        Color fullPrimary = new OklchColor(primaryTargetL, primaryChroma, primaryHue).ToColor();
+        Color fullSecondary = new OklchColor(secondaryTargetL, secondaryChroma, secondaryHue).ToColor();
+        Color fullSilk = new OklchColor(silkTargetL, silkChroma, primaryHue).ToColor();
+
+        Color primary = field.Orb2Core;
+        for (int step = 12; step > 0; step--)
+        {
+            Color candidate = Mix(field.Orb2Core, fullPrimary, step / 12.0);
+            if (IsLegible(Mix(ground, candidate, orb2PeakOpacity), 4.60))
+            {
+                primary = candidate;
+                break;
+            }
+        }
+
+        Color secondary = field.Orb1Core;
+        for (int step = 12; step > 0; step--)
+        {
+            Color candidate = Mix(field.Orb1Core, fullSecondary, step / 12.0);
+            Color single = Mix(ground, candidate, orb1PeakOpacity);
+            Color overlap = Mix(Mix(ground, primary, orb2PeakOpacity * 0.65), candidate, orb1PeakOpacity * 0.65);
+            if (IsLegible(single, 4.55) && IsLegible(overlap, 4.50))
+            {
+                secondary = candidate;
+                break;
+            }
+        }
+
+        Color underSilk = Mix(Mix(ground, primary, orb2PeakOpacity * 0.65), secondary, orb1PeakOpacity * 0.55);
+        Color silk = Mix(field.Orb1Core, primary, 0.50);
+        for (int step = 12; step > 0; step--)
+        {
+            Color candidate = Mix(primary, fullSilk, step / 12.0);
+            Color peak = Mix(underSilk, candidate, silkPeakOpacity);
+            if (IsLegible(peak, 4.50))
+            {
+                silk = candidate;
+                break;
+            }
+        }
+
+        return (secondary, primary, silk);
+    }
+
+    private static Color Mix(Color first, Color second, double amount) => Color.FromRgb(
+        (byte)Math.Round(first.R + (second.R - first.R) * amount),
+        (byte)Math.Round(first.G + (second.G - first.G) * amount),
+        (byte)Math.Round(first.B + (second.B - first.B) * amount));
+}

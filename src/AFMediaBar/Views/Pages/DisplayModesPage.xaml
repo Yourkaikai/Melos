@@ -1,0 +1,844 @@
+<Page
+    x:Class="AFMediaBar.Views.Pages.DisplayModesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="clr-namespace:AFMediaBar.Components"
+    xmlns:settings="clr-namespace:AFMediaBar.Classes.Settings"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+    FontFamily="{DynamicResource AfSettingsTypeface}"
+    ScrollViewer.CanContentScroll="False">
+
+    <!--
+        ScrollViewer.CanContentScroll="False" 必须显式保留在 Page 上。
+        WPF-UI 的 NavigationViewContentPresenter 会据此决定是否给页面再包一层 DynamicScrollViewer：
+        取 True 时会包装，于是页面被以无限高度测量，页面自带的滚动器长到内容高度、固定页头随之被滚走；
+        取 False 时不包装，页面自己拿到有界视口。这正是本页页头能够固定的前提。
+        ScrollViewer.CanContentScroll="False" must stay explicit on the Page. WPF-UI's
+        NavigationViewContentPresenter uses it to decide whether to wrap the page in another DynamicScrollViewer:
+        True wraps it, so the page is measured with infinite height, its own scroller grows to the content
+        height, and the pinned header scrolls away; False leaves the page with a bounded viewport, which is
+        exactly what lets this page pin its header.
+    -->
+
+    <Page.Resources>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
+        <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+
+        <!--
+            模式卡片：四个选项各自需要模式名、状态徽章和一行说明，因此用卡片网格而不是行。
+            这是本页唯一允许偏离“一行一个选项”的地方：它选的是整页的上下文，不是某个参数。
+            Mode cards: four choices each need a name, a status badge, and a caption, so they are a card grid
+            rather than rows. This is the one place the page may deviate from "one option per row", because the
+            choice selects the context for the whole page rather than setting a parameter.
+        -->
+        <Style
+            x:Key="ModeChoiceStyle"
+            BasedOn="{StaticResource AfSettingsChoiceCardStyle}"
+            TargetType="RadioButton">
+            <Setter Property="MinHeight" Value="96" />
+            <Setter Property="Padding" Value="16,14" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+        </Style>
+
+        <Style x:Key="ModeTitleStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,0,8,2" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextStrongFontWeight}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="ModeCaptionStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="LineHeight" Value="17.5" />
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        </Style>
+
+        <!--  The "current mode" badge appears only when the taskbar really is the running host.  -->
+        <Style
+            x:Key="TaskbarModeRowStyle"
+            BasedOn="{StaticResource {x:Type components:SettingsRow}}"
+            TargetType="{x:Type components:SettingsRow}">
+            <Setter Property="Badge" Value="" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.IsTaskbarHostingActive}" Value="True">
+                    <Setter Property="Badge" Value="{DynamicResource Loc.DisplayModes.Mode.Current}" />
+                    <Setter Property="BadgeTone" Value="Accent" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="RowSliderStyle" BasedOn="{StaticResource AfSettingsRowSliderStyle}" TargetType="{x:Type Slider}" />
+        <Style x:Key="RowValueStyle" BasedOn="{StaticResource AfSettingsRowValueStyle}" TargetType="{x:Type TextBlock}" />
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <components:SettingsGroupStrip
+            x:Name="Strip"
+            Grid.Row="0"
+            Visibility="Collapsed"
+            MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
+            PageIcon="{ui:SymbolIcon Desktop24}"
+            ShowGroupLinks="False"
+            Target="{Binding ElementName=PageScroll}"
+            Title="{DynamicResource Loc.Common.Page.DisplayModes}" />
+
+        <ScrollViewer
+            x:Name="PageScroll"
+            Grid.Row="1"
+            Margin="{DynamicResource AfSettingsViewportInset}"
+            Style="{StaticResource AfSettingsScrollStyle}"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel
+                x:Name="PageRoot"
+                Margin="0,0,0,0"
+                MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
+                Loaded="OnPageLoaded"
+                Unloaded="OnPageUnloaded">
+
+                <ui:Button x:Name="OpenPanelPreferencesButton" Margin="0,0,0,10" HorizontalAlignment="Left"
+                           Style="{StaticResource AfSettingsButtonStyle}" Icon="{ui:SymbolIcon Settings24}"
+                           Content="{DynamicResource Loc.Panel.Utility.Settings}" Click="OpenPanelPreferences_Click" />
+
+                <!--  ============ 任务栏模式 ============  -->
+                <StackPanel
+                    x:Name="TaskbarModeSection"
+                    Visibility="{Binding ViewModel.IsTaskbarMode, Converter={StaticResource BooleanToVisibilityConverter}}">
+
+                    <components:SettingsGroup
+                        Header="{DynamicResource Loc.Settings.Capsule.Taskbar}"
+                        Style="{StaticResource AfSettingsVisualGroupStyle}">
+                        <StackPanel>
+                            <Border x:Name="PreviewStage" Height="112" Margin="0,1,0,10" CornerRadius="14"
+                                    Background="{DynamicResource AfSettingsPreviewBrush}"
+                                    BorderBrush="{DynamicResource AfSettingsDividerBrush}" BorderThickness="1"
+                                    IsHitTestVisible="False"
+                                    AutomationProperties.Name="{DynamicResource Loc.Settings.Capsule.Preview}">
+                                <Grid x:Name="WidthPreviewTrack" Margin="16,0" MaxWidth="536">
+                                    <Border x:Name="WidthPreview" Width="{Binding ViewModel.TaskbarWidthPreviewDip}"
+                                            MaxWidth="{Binding ActualWidth, ElementName=WidthPreviewTrack}"
+                                            Height="70" Padding="8,0,18,0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            CornerRadius="35" Background="{DynamicResource AfSettingsCapsuleBrush}"
+                                            BorderBrush="{DynamicResource AfSettingsSelectionStrokeBrush}" BorderThickness="1">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="MinWidth" Value="280" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ViewModel.UsesFixedTaskbarLength}" Value="True">
+                                                        <Setter Property="MinWidth" Value="0" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="54" Height="54" VerticalAlignment="Center">
+                                                <Ellipse Fill="{DynamicResource AfSettingsWellBrush}" />
+                                                <Ellipse Margin="6" Stroke="{DynamicResource AfSettingsSubtleTextBrush}" StrokeThickness="0.7" />
+                                                <Ellipse Margin="11" Stroke="{DynamicResource AfSettingsSubtleTextBrush}" StrokeThickness="0.6" />
+                                                <Ellipse Margin="20" Fill="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                <Ellipse RenderOptions.BitmapScalingMode="HighQuality">
+                                                    <Ellipse.Fill>
+                                                        <ImageBrush Stretch="UniformToFill"
+                                                                    ImageSource="{Binding Preview.PreviewArtwork, RelativeSource={RelativeSource AncestorType=Page}}" />
+                                                    </Ellipse.Fill>
+                                                </Ellipse>
+                                                <Ellipse Stroke="{DynamicResource AfSettingsStrokeBrush}" StrokeThickness="1" />
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" Margin="12,0,14,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="PreviewTrackTitle" FontSize="19" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AfSettingsSelectedTextBrush}" TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="{Binding Preview.PreviewTitle, RelativeSource={RelativeSource AncestorType=Page}}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Preview.PreviewTitle, RelativeSource={RelativeSource AncestorType=Page}}" Value="{x:Null}">
+                                                                    <Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Track}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock x:Name="PreviewTrackArtist" FontSize="12" Margin="0,1,0,0" Opacity="0.78"
+                                                           Foreground="{DynamicResource AfSettingsSelectedTextBrush}" TextTrimming="CharacterEllipsis"
+                                                           Text="{Binding Preview.PreviewArtist, RelativeSource={RelativeSource AncestorType=Page}}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Style.Triggers>
+                                                                <Trigger Property="Text" Value="">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </Trigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <StackPanel.Resources>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Width" Value="3" />
+                                                        <Setter Property="Margin" Value="1.5,0" />
+                                                        <Setter Property="CornerRadius" Value="1.5" />
+                                                        <Setter Property="Background" Value="{DynamicResource AfSettingsAccentIndicatorBrush}" />
+                                                    </Style>
+                                                </StackPanel.Resources>
+                                                <Border Height="8" />
+                                                <Border Height="17" />
+                                                <Border Height="25" />
+                                                <Border Height="14" />
+                                                <Border Height="7" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <components:SettingsRow Title="{DynamicResource Loc.Common.Group.MediaBarWidth}">
+                                <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                                    <UniformGrid Columns="2" MinWidth="164">
+                                        <RadioButton
+                                            x:Name="AutomaticWidthOption"
+                                            Content="{DynamicResource Loc.Settings.Capsule.AutoWidth}"
+                                            GroupName="TaskbarWidth"
+                                            IsChecked="{Binding ViewModel.TaskbarWidthMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FollowContent}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                        <RadioButton
+                                            x:Name="FixedWidthOption"
+                                            Content="{DynamicResource Loc.Settings.Capsule.FixedWidth}"
+                                            GroupName="TaskbarWidth"
+                                            IsChecked="{Binding ViewModel.TaskbarWidthMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Fixed}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                    </UniformGrid>
+                                </Border>
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                IsNested="True"
+                                Title="{DynamicResource Loc.DisplayModes.Width.Row.Fixed.Title}"
+                                Visibility="{Binding ViewModel.UsesFixedTaskbarLength, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider
+                                        x:Name="FixedWidthSlider"
+                                        AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Width.Row.Fixed.Title}"
+                                        Maximum="{Binding ViewModel.FixedTaskbarLengthMaximum}"
+                                        Minimum="{Binding ViewModel.FixedTaskbarLengthMinimum}"
+                                        Style="{StaticResource RowSliderStyle}"
+                                        ToolTip="{Binding ViewModel.FixedTaskbarLengthRangeText}"
+                                        Value="{Binding ViewModel.FixedTaskbarLengthDip, Mode=TwoWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.FixedTaskbarLengthDip, StringFormat={}{0:0} DIP}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                        </StackPanel>
+                    </components:SettingsGroup>
+
+                    <Grid Margin="0,0,0,13">
+                    <Border Style="{StaticResource AfSettingsSurfaceCardStyle}" Padding="0,2">
+                        <StackPanel>
+                            <components:SettingsGroup
+                                Description="{DynamicResource Loc.Search.DisplayModes.ScreenAndPlacement.Description}"
+                                Header="{DynamicResource Loc.Common.Group.ScreenAndPlacement}"
+                                Icon="{ui:SymbolIcon Desktop24}"
+                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                <StackPanel>
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Lock.Description}"
+                                        Icon="{ui:SymbolIcon LockClosed24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.Lock.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.IsTaskbarPositionLocked, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Reset.Description}"
+                                        Icon="{ui:SymbolIcon ArrowReset24}"
+                                        Title="{DynamicResource Loc.Common.ResetPosition}">
+                                        <ui:Button
+                                            Command="{Binding ViewModel.ResetTaskbarPositionCommand}"
+                                            Content="{DynamicResource Loc.DisplayModes.Placement.ResetAction}"
+                                            Icon="{ui:SymbolIcon ArrowReset24}"
+                                            Style="{StaticResource AfSettingsButtonStyle}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Monitor.Description}"
+                                        Icon="{ui:SymbolIcon Desktop24}"
+                                        Title="{DynamicResource Loc.Common.TargetMonitor}">
+                                        <ItemsControl
+                                            ItemsSource="{Binding ViewModel.TaskbarMonitorOptions}"
+                                            MinWidth="210">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
+                                                        Margin="0,3"
+                                                        Content="{Binding DisplayName}"
+                                                        IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                        IsEnabled="{Binding CanToggle}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Orientation.Description}"
+                                        Icon="{ui:SymbolIcon Orientation24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.Orientation.Title}">
+                                        <ComboBox
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.Orientation, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Orientation.Auto}" Tag="{x:Static settings:LayoutOrientationMode.Auto}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Orientation.Horizontal}" Tag="{x:Static settings:LayoutOrientationMode.Horizontal}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Orientation.Vertical}" Tag="{x:Static settings:LayoutOrientationMode.Vertical}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.AvoidIcons.Description}"
+                                        Icon="{ui:SymbolIcon ArrowMinimize24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.AvoidIcons.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.IsTaskbarAvoidingIcons, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Offset.Description}"
+                                        Icon="{ui:SymbolIcon ArrowMove24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.Offset.Title}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Slider
+                                                IsSnapToTickEnabled="True"
+                                                Maximum="20"
+                                                Minimum="-20"
+                                                Style="{StaticResource RowSliderStyle}"
+                                                TickFrequency="1"
+                                                Value="{Binding ViewModel.TaskbarCrossAxisOffsetDip, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.TaskbarCrossAxisOffsetDip, StringFormat={}{0:0} DIP}" />
+                                        </StackPanel>
+                                    </components:SettingsRow>
+
+                                </StackPanel>
+                            </components:SettingsGroup>
+
+                            <components:SettingsGroup
+                                Description="{DynamicResource Loc.Search.DisplayModes.RestLayer.Description}"
+                                Header="{DynamicResource Loc.Settings.Capsule.Content}"
+                                Icon="{ui:SymbolIcon Layer24}"
+                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                <StackPanel>
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Description}"
+                                        Icon="{ui:SymbolIcon PaddingLeft24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Title}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Slider
+                                                Maximum="32"
+                                                Minimum="4"
+                                                Style="{StaticResource RowSliderStyle}"
+                                                IsSnapToTickEnabled="True"
+                                                TickFrequency="1"
+                                                Value="{Binding ViewModel.ComponentSpacingDip, Mode=TwoWay}" />
+                                            <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.ComponentSpacingDip, StringFormat={}{0:0} DIP}" />
+                                        </StackPanel>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.Density.Description}"
+                                        Icon="{ui:SymbolIcon TextAlignJustify24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.Density.Title}">
+                                        <ComboBox
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.Density, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Rest.Density.Minimal}" Tag="{x:Static settings:TaskbarInformationDensity.Minimal}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Rest.Density.Balanced}" Tag="{x:Static settings:TaskbarInformationDensity.Balanced}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Rest.Density.Information}" Tag="{x:Static settings:TaskbarInformationDensity.Information}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Description}"
+                                        Icon="{ui:SymbolIcon TextAlignLeft24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}">
+                                        <ComboBox
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.MediaTextAlignment, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.Common.AlignLeft}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Left}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.Common.AlignCenter}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Center}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.Common.AlignRight}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Right}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Description}"
+                                        Icon="{ui:SymbolIcon Sparkle24}"
+                                        Title="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Title}">
+                                        <ComboBox
+                                            x:Name="CapsuleMotionModeCombo"
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.CapsuleMotionMode, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Quiet}" Tag="{x:Static settings:CapsuleMotionMode.Quiet}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.KineticStage}" Tag="{x:Static settings:CapsuleMotionMode.KineticStage}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rhythm.Description}"
+                                        Icon="{ui:SymbolIcon MusicNote224}"
+                                        IsEnabled="{Binding ViewModel.IsQuietCapsuleMode}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rhythm.Title}">
+                                        <ui:ToggleSwitch x:Name="RhythmModeToggle" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rhythm.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RhythmModeEnabled, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Intensity.Description}"
+                                        Icon="{ui:SymbolIcon TopSpeed24}"
+                                        IsEnabled="{Binding ViewModel.IsKineticStageMode}"
+                                        Title="{DynamicResource Loc.DisplayModes.CapsuleMotion.Intensity.Title}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Slider
+                                                x:Name="CapsuleMotionIntensitySlider"
+                                                AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleMotion.Intensity.Title}"
+                                                IsSnapToTickEnabled="True"
+                                                Maximum="150"
+                                                Minimum="30"
+                                                Style="{StaticResource RowSliderStyle}"
+                                                TickFrequency="10"
+                                                Value="{Binding ViewModel.CapsuleMotionIntensityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleMotionIntensityText}" />
+                                        </StackPanel>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.Progress.Description}"
+                                        Icon="{ui:SymbolIcon Play24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.Progress.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RestProgressVisible, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.Entry.Description}"
+                                        Icon="{ui:SymbolIcon ChevronUp24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.Entry.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FullPanelEntryVisible, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.DeviceButton.Description}"
+                                        Icon="{ui:SymbolIcon Speaker224}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.DeviceButton.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RestOutputDeviceVisible, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Rest.Row.VolumeButton.Description}"
+                                        Icon="{ui:SymbolIcon Speaker124}"
+                                        Title="{DynamicResource Loc.DisplayModes.Rest.Row.VolumeButton.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RestVolumeVisible, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <!--
+                                        静置层组件在这里有两张列表，刻意分开：一张管顺序、一张管"没有媒体时显示什么"。
+                                        合成一张时，用户想调顺序会看到一排显隐开关，想调显隐又会看到上下移按钮。
+                                        顺序列表的前两行是固定在最前面的封面与媒体文字（没有上下移按钮）：它们是这条媒体栏的主干，
+                                        排到别处只会让界面错乱，因此不再参与排序。
+                                        The rest layer has two lists here on purpose: one owns the order and one owns what is shown while there is no media.
+                                        Merged into one, a user arranging components would face a row of visibility switches, and a user switching visibility
+                                        would face move buttons. The first two rows of the order list are the artwork and the media text pinned to the front
+                                        (no move buttons): they are the backbone of the bar, moving them only broke the layout, and they no longer take part in
+                                        ordering.
+                                    -->
+                                    <ui:CardExpander
+                                        Style="{StaticResource AfSettingsExpanderStyle}"
+                                        Icon="{ui:SymbolIcon ArrowSort24}"
+                                        IsExpanded="True">
+                                        <ui:CardExpander.Header>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.DisplayModes.Rest.Order.Expander.Title}" />
+                                                <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.DisplayModes.Rest.Order.Expander.Description}" />
+                                            </StackPanel>
+                                        </ui:CardExpander.Header>
+
+                                        <StackPanel>
+                                            <components:SettingsCallout
+                                                Margin="0,0,0,4"
+                                                Symbol="Info24"
+                                                Text="{DynamicResource Loc.DisplayModes.Rest.Order.Notice}" />
+
+                                            <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.RestOrderEntries}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <components:SettingsRow
+                                                            Description="{Binding Description}"
+                                                            IsNested="True"
+                                                            Title="{Binding DisplayName}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <!--
+                                                                    固定在最前面的两行没有按钮：它们在提示条里说明了不参与排序，而一个点不动的按钮比没有按钮更难懂。
+                                                                    The two pinned rows carry no buttons: the callout says they take no part in ordering, and a button that does
+                                                                    nothing is harder to understand than no button at all.
+                                                                -->
+                                                                <ui:Button
+                                                                    Margin="8,0,0,0"
+                                                                    Command="{Binding DataContext.ViewModel.MoveRestComponentUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Icon="{ui:SymbolIcon ArrowUp24}"
+                                                                    Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                                    ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveUp}"
+                                                                    Visibility="{Binding CanMove, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                                <ui:Button
+                                                                    Margin="4,0,0,0"
+                                                                    Command="{Binding DataContext.ViewModel.MoveRestComponentDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Icon="{ui:SymbolIcon ArrowDown24}"
+                                                                    Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                                    ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveDown}"
+                                                                    Visibility="{Binding CanMove, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                            </StackPanel>
+                                                        </components:SettingsRow>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <components:SettingsRow
+                                                Description="{DynamicResource Loc.DisplayModes.Rest.Order.Reset.Description}"
+                                                Icon="{ui:SymbolIcon ArrowReset24}"
+                                                IsNested="True"
+                                                Title="{DynamicResource Loc.DisplayModes.Rest.Order.Reset.Title}">
+                                                <ui:Button
+                                                    Command="{Binding ViewModel.ResetRestComponentOrderCommand}"
+                                                    Content="{DynamicResource Loc.Lyrics.Sources.Reset.Action}"
+                                                    Icon="{ui:SymbolIcon ArrowReset24}"
+                                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                                            </components:SettingsRow>
+                                        </StackPanel>
+                                    </ui:CardExpander>
+
+                                    <ui:CardExpander
+                                        Style="{StaticResource AfSettingsExpanderStyle}"
+                                        Icon="{ui:SymbolIcon Eye24}"
+                                        IsExpanded="True">
+                                        <ui:CardExpander.Header>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.DisplayModes.Rest.Idle.Expander.Title}" />
+                                                <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.DisplayModes.Rest.Idle.Expander.Description}" />
+                                            </StackPanel>
+                                        </ui:CardExpander.Header>
+
+                                        <StackPanel>
+                                            <components:SettingsCallout
+                                                Margin="0,0,0,4"
+                                                Symbol="Info24"
+                                                Text="{DynamicResource Loc.DisplayModes.Rest.Idle.Notice}" />
+
+                                            <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.IdleComponentEntries}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <components:SettingsRow
+                                                            Description="{Binding Description}"
+                                                            IsNested="True"
+                                                            Title="{Binding DisplayName}">
+                                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding IsVisible, Mode=TwoWay}" />
+                                                        </components:SettingsRow>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </ui:CardExpander>
+
+                                    <components:SettingsCallout
+                                        Margin="0,4,0,0"
+                                        IsAccent="True"
+                                        Symbol="DataHistogram24"
+                                        Text="{DynamicResource Loc.DisplayModes.Rest.Notice}" />
+                                </StackPanel>
+                            </components:SettingsGroup>
+
+                            <components:SettingsGroup
+                                Description="{DynamicResource Loc.Search.DisplayModes.HoverLayer.Description}"
+                                Header="{DynamicResource Loc.Common.HoverLayer}"
+                                Icon="{ui:SymbolIcon HandDraw24}"
+                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                <StackPanel>
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Hover.Row.Enable.Description}"
+                                        Icon="{ui:SymbolIcon HandDraw24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Hover.Row.Enable.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverLayerEnabled, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <StackPanel Visibility="{Binding ViewModel.HoverLayerEnabled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <components:SettingsRow
+                                            Icon="{ui:SymbolIcon Play24}"
+                                            IsNested="True"
+                                            Title="{DynamicResource Loc.Common.PlayPause}">
+                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverPlayPauseVisible, Mode=TwoWay}" />
+                                        </components:SettingsRow>
+                                        <components:SettingsRow
+                                            Icon="{ui:SymbolIcon Previous24}"
+                                            IsNested="True"
+                                            Title="{DynamicResource Loc.Common.PreviousNextTrack}">
+                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverPreviousNextVisible, Mode=TwoWay}" />
+                                        </components:SettingsRow>
+                                        <components:SettingsRow
+                                            Icon="{ui:SymbolIcon Speaker224}"
+                                            IsNested="True"
+                                            Title="{DynamicResource Loc.Common.OutputDevice}">
+                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverOutputDeviceVisible, Mode=TwoWay}" />
+                                        </components:SettingsRow>
+                                        <components:SettingsRow
+                                            Icon="{ui:SymbolIcon Speaker124}"
+                                            IsNested="True"
+                                            Title="{DynamicResource Loc.Common.AudioControl}">
+                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverAudioControlVisible, Mode=TwoWay}" />
+                                        </components:SettingsRow>
+                                        <components:SettingsRow
+                                            Icon="{ui:SymbolIcon DataBarVertical24}"
+                                            IsNested="True"
+                                            Title="{DynamicResource Loc.DisplayModes.Hover.Row.Progress.Title}">
+                                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.HoverProgressVisible, Mode=TwoWay}" />
+                                        </components:SettingsRow>
+                                    </StackPanel>
+                                </StackPanel>
+                            </components:SettingsGroup>
+
+                            <components:SettingsGroup
+                                Description="{DynamicResource Loc.Search.DisplayModes.FullLayer.Description}"
+                                Header="{DynamicResource Loc.Common.FullLayer}"
+                                Icon="{ui:SymbolIcon ProjectionScreen24}"
+                                Style="{StaticResource AfSettingsJoinedFoldoutLastStyle}">
+                                <StackPanel>
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Full.Row.Enable.Description}"
+                                        Icon="{ui:SymbolIcon ProjectionScreen24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Full.Row.Enable.Title}">
+                                        <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FullLayerEnabled, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                </StackPanel>
+                            </components:SettingsGroup>
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AfSettingsCardSheenBrush}"
+                            CornerRadius="15" IsHitTestVisible="False" />
+                    </Grid>
+                </StackPanel>
+
+                <!--  ============ 灵动岛模式 ============  -->
+                <StackPanel
+                    x:Name="DynamicIslandModeSection"
+                    Visibility="{Binding ViewModel.IsDynamicIslandMode, Converter={StaticResource BooleanToVisibilityConverter}}">
+
+                    <components:SettingsGroup
+                        Description="{DynamicResource Loc.DisplayModes.Island.Group.Description}"
+                        Header="{DynamicResource Loc.Common.Group.IslandAppearance}"
+                        Icon="{ui:SymbolIcon Window24}"
+                        StatusText="{DynamicResource Loc.Common.NotImplemented}"
+                        StatusTone="Neutral"
+                        Tint="Muted">
+                        <StackPanel>
+                            <components:SettingsCallout
+                                Margin="0,0,0,12"
+                                IsAccent="False"
+                                Symbol="Info24"
+                                Text="{DynamicResource Loc.DisplayModes.Island.Notice}" />
+
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Island.Row.Surface.Description}"
+                                Icon="{ui:SymbolIcon Square24}"
+                                IsEnabled="False"
+                                Title="{DynamicResource Loc.DisplayModes.Island.Row.Surface.Title}">
+                                <ComboBox
+                                    MinWidth="140"
+                                    SelectedValue="{Binding ViewModel.IslandSurfaceStyle, Mode=OneWay}"
+                                    SelectedValuePath="Tag">
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Island.Surface.Automatic}" Tag="{x:Static settings:PlayerSurfaceStyle.Automatic}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Island.Surface.Solid}" Tag="{x:Static settings:PlayerSurfaceStyle.Solid}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Island.Surface.ThemeTint}" Tag="{x:Static settings:PlayerSurfaceStyle.ThemeTint}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Island.Row.Opacity.Description}"
+                                Icon="{ui:SymbolIcon Eye24}"
+                                IsEnabled="False"
+                                Title="{DynamicResource Loc.DisplayModes.Island.Row.Opacity.Title}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider
+                                        Maximum="100"
+                                        Minimum="0"
+                                        Style="{StaticResource RowSliderStyle}"
+                                        Value="{Binding ViewModel.IslandSurfaceOpacityPercent, Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.IslandSurfaceOpacityPercent, StringFormat={}{0}%}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Island.Row.Corner.Description}"
+                                Icon="{ui:SymbolIcon BorderNone24}"
+                                IsEnabled="False"
+                                Title="{DynamicResource Loc.DisplayModes.Island.Row.Corner.Title}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider
+                                        Maximum="24"
+                                        Minimum="0"
+                                        Style="{StaticResource RowSliderStyle}"
+                                        Value="{Binding ViewModel.IslandSurfaceCornerRadiusDip, Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.IslandSurfaceCornerRadiusDip, StringFormat={}{0:0.#} DIP}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <Expander
+                                Margin="0,6,0,4"
+                                Header="{DynamicResource Loc.Settings.ShowDiagram}"
+                                HorizontalContentAlignment="Stretch">
+                                <components:SettingsDiagram Margin="0,8,0,4" Kind="DynamicIslandSurface" />
+                            </Expander>
+                        </StackPanel>
+                    </components:SettingsGroup>
+                </StackPanel>
+
+                <!--  ============ 桌面卡片 / 悬浮球：未实现 ============  -->
+                <StackPanel
+                    x:Name="DesktopCardModeSection"
+                    Visibility="{Binding ViewModel.IsDesktopCardMode, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <components:SettingsCallout
+                        Margin="0,0,0,4"
+                        IsAccent="False"
+                        Symbol="WindowConsole20"
+                        Text="{DynamicResource Loc.DisplayModes.Unimplemented.DesktopCard}" />
+                </StackPanel>
+
+                <StackPanel
+                    x:Name="FloatingBallModeSection"
+                    Visibility="{Binding ViewModel.IsFloatingBallMode, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <components:SettingsCallout
+                        Margin="0,0,0,4"
+                        IsAccent="False"
+                        Symbol="WindowConsole20"
+                        Text="{DynamicResource Loc.DisplayModes.Unimplemented.FloatingBall}" />
+                </StackPanel>
+
+                <components:SettingsGroup
+                    Description="{DynamicResource Loc.Search.DisplayModes.ChooseDisplayMode.Description}"
+                    Header="{DynamicResource Loc.Settings.Capsule.OtherModes}"
+                    Icon="{ui:SymbolIcon WindowConsole20}"
+                    Style="{StaticResource AfSettingsFoldoutStyle}">
+                    <StackPanel>
+                        <UniformGrid Columns="2">
+                            <RadioButton
+                                GroupName="DisplayMode"
+                                IsChecked="{Binding ViewModel.IsTaskbarMode, Mode=OneWay}"
+                                Command="{Binding ViewModel.SwitchToTaskbarModeCommand}"
+                                Style="{StaticResource ModeChoiceStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <TextBlock
+                                            Style="{StaticResource ModeTitleStyle}"
+                                            Text="{DynamicResource Loc.DisplayModes.Mode.Taskbar}" />
+                                        <ContentControl
+                                            Content="{DynamicResource Loc.DisplayModes.Mode.Current}"
+                                            Style="{StaticResource AfSettingsBadgeAccentStyle}"
+                                            Visibility="{Binding ViewModel.IsTaskbarHostingActive, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                    </WrapPanel>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource ModeCaptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.Mode.Taskbar.Caption}" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton
+                                GroupName="DisplayMode"
+                                IsChecked="{Binding ViewModel.IsDynamicIslandMode, Mode=OneWay}"
+                                Command="{Binding ViewModel.SwitchToDynamicIslandModeCommand}"
+                                Style="{StaticResource ModeChoiceStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <TextBlock
+                                            Style="{StaticResource ModeTitleStyle}"
+                                            Text="{DynamicResource Loc.Common.DynamicIsland}" />
+                                        <ContentControl
+                                            Content="{DynamicResource Loc.Common.NotImplemented}"
+                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
+                                    </WrapPanel>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource ModeCaptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.Mode.DynamicIsland.Caption}" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton
+                                GroupName="DisplayMode"
+                                IsChecked="{Binding ViewModel.IsDesktopCardMode, Mode=OneWay}"
+                                Command="{Binding ViewModel.SwitchToDesktopCardModeCommand}"
+                                Style="{StaticResource ModeChoiceStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <TextBlock
+                                            Style="{StaticResource ModeTitleStyle}"
+                                            Text="{DynamicResource Loc.DisplayModes.Mode.DesktopCard}" />
+                                        <ContentControl
+                                            Content="{DynamicResource Loc.Common.NotImplemented}"
+                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
+                                    </WrapPanel>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource ModeCaptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.Mode.DesktopCard.Caption}" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton
+                                GroupName="DisplayMode"
+                                IsChecked="{Binding ViewModel.IsFloatingBallMode, Mode=OneWay}"
+                                Command="{Binding ViewModel.SwitchToFloatingBallModeCommand}"
+                                Style="{StaticResource ModeChoiceStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <TextBlock
+                                            Style="{StaticResource ModeTitleStyle}"
+                                            Text="{DynamicResource Loc.DisplayModes.Mode.FloatingBall}" />
+                                        <ContentControl
+                                            Content="{DynamicResource Loc.Common.NotImplemented}"
+                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
+                                    </WrapPanel>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource ModeCaptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.Mode.FloatingBall.Caption}" />
+                                </StackPanel>
+                            </RadioButton>
+                        </UniformGrid>
+
+                        <components:SettingsCallout
+                            Margin="0,4,0,0"
+                            IsAccent="False"
+                            Symbol="Info24"
+                            Text="{DynamicResource Loc.DisplayModes.Mode.PreviewNotice}" />
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <ui:Button
+                    Margin="0,16,0,40"
+                    HorizontalAlignment="Left"
+                    Click="ResetButton_Click"
+                    Content="{DynamicResource Loc.Common.ResetPageDefaults}"
+                    Icon="{ui:SymbolIcon ArrowReset24}"
+                    Style="{StaticResource AfSettingsButtonStyle}" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

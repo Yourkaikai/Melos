@@ -1,0 +1,1157 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
+using Windows.Media.Control;
+using Windows.Media;
+using WindowsMediaController;
+using static WindowsMediaController.MediaManager;
+
+namespace AFMediaBar.Classes.Services;
+
+/// <summary>
+/// 协调媒体会话目录、来源选择、快照构建和来源扩展，并向 ViewModel 发布统一状态。
+/// Coordinates the session catalog, source selection, snapshot building, and source enrichers,
+/// publishing a unified state to ViewModels.
+/// </summary>
+public sealed partial class MediaSessionService : IDisposable
+{
+    private readonly MediaSessionCatalog _catalog;
+    private readonly MediaSessionSelectionService _selection;
+    private readonly MediaSnapshotBuilder _snapshotBuilder;
+    private readonly IReadOnlyList<IMediaSourceProvider> _sourceProviders;
+    private readonly MediaSourceActivationService _sourceActivator;
+    private readonly Dispatcher _dispatcher;
+    private readonly object _publishGate = new();
+    private IReadOnlyList<MediaSessionOption> _lastSessionOptions = Array.Empty<MediaSessionOption>();
+    private IReadOnlyList<MediaSourceDescriptor> _lastDiscoveredSources = Array.Empty<MediaSourceDescriptor>();
+    private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
+    private readonly Dictionary<IMediaSourceProvider, MediaSnapshot?> _sourceSnapshots = new();
+    private MediaSnapshot _lastResolvedSnapshot = MediaSnapshot.Disconnected;
+    private MediaSnapshot _lastSnapshot = MediaSnapshot.Disconnected;
+    private readonly DispatcherTimer _startupResyncTimer;
+    private readonly QQMusicPlaybackMonitor _qqPlayback;
+    private readonly QQMusicProcessRecovery _qqOwner = new();
+    private long _lastQQRescan;
+    private readonly QQMusicTrackPreview _qqTrackPreview = new();
+    private readonly DispatcherTimer _qqPlaybackTimer;
+    private readonly MediaPlaybackExpectation _playbackExpectation = new();
+    private readonly PanelAudioCommandQueue _transportCommands = new();
+    private static readonly TimeSpan NormalQQPoll = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan CommandQQPoll = TimeSpan.FromMilliseconds(75);
+    private long _lastQQCommand;
+    private int _playbackIntent;
+    private int _pendingRefresh;
+    private string? _lastRefreshErrorSignature;
+    private bool _isDisposed;
+
+    /// <summary>最近一次写进日志的快照指纹；相同则不再重复记录（时间戳每次轮询都变，否则会刷屏）。/ Signature of the last logged snapshot; an identical one is not logged again, since the timestamp changes on every poll.</summary>
+    private string? _loggedSnapshotSignature;
+
+    /// <summary>最近一次写进日志的播放位置（秒），用于播放中每秒最多记一条进度。/ Playback position of the last logged line, in seconds, used to write at most one progress line per second while playing.</summary>
+    private double _loggedPositionSeconds;
+
+    /// <summary>播放中记录进度所需的最小位置变化（秒）。/ Smallest position change, in seconds, that earns a progress line while playing.</summary>
+    private const double PositionLogStepSeconds = 1;
+
+    /// <summary>最新的媒体快照。 / Latest published media snapshot.</summary>
+    public MediaSnapshot? CurrentSnapshot { get; private set; }
+
+    /// <summary>在 UI 线程上触发。 / Raised on the UI thread.</summary>
+    public event EventHandler<MediaSnapshot>? SnapshotChanged;
+
+    /// <summary>会话列表变化时在 UI 线程触发。 / Raised on the UI thread when the session list changes.</summary>
+    public event Action<IReadOnlyList<MediaSessionOption>>? SessionsChanged;
+    public event Action<IReadOnlyList<MediaSourceDescriptor>>? DiscoveredSourcesChanged;
+
+    public string SelectedSourceId => _lastSnapshot.SourceId;
+    public string SelectedSourceName => _lastSnapshot.SourceName;
+    public IReadOnlyList<MediaSessionOption> CurrentSessionOptions => _lastSessionOptions;
+    public IReadOnlyList<MediaSourceDescriptor> CurrentDiscoveredSources => _lastDiscoveredSources;
+
+    /// <summary>
+    /// 创建媒体协调器并接管目录、选择器和来源提供器的事件订阅；释放本服务时会按相反顺序解除订阅。
+    /// Creates the media coordinator and owns subscriptions to the catalog, selector, and source providers; disposal removes them in reverse ownership order.
+    /// </summary>
+    public MediaSessionService(
+        MediaSessionCatalog catalog,
+        MediaSessionSelectionService selection,
+        MediaSnapshotBuilder snapshotBuilder,
+        IEnumerable<IMediaSourceProvider> sourceProviders,
+        MediaSourceActivationService sourceActivator)
+    {
+        _catalog = catalog;
+        _selection = selection;
+        _snapshotBuilder = snapshotBuilder;
+        _qqPlayback = new QQMusicPlaybackMonitor(trackTimeline: snapshotBuilder.QQTimeline,
+            recoveryCaption: () => _qqOwner.Generation > 0 ? _qqOwner.ReadCaption() : null);
+        _sourceProviders = sourceProviders.ToArray();
+        _sourceActivator = sourceActivator;
+        _dispatcher = Application.Current.Dispatcher;
+        _kugouTimelineTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(1250) };
+        _kugouTimelineTimer.Tick += OnKugouTimelineTick;
+        _startupResyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(1200)
+        };
+        _startupResyncTimer.Tick += OnStartupResyncTick;
+        _qqPlaybackTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = NormalQQPoll
+        };
+        _qqPlaybackTimer.Tick += OnQQPlaybackTick;
+
+        _catalog.AnyMediaPropertyChanged += OnAnyMediaPropertyChanged;
+        _catalog.AnyPlaybackStateChanged += OnAnyPlaybackStateChanged;
+        _catalog.AnySessionOpened += OnAnySessionOpened;
+        _catalog.AnySessionClosed += OnAnySessionClosed;
+        _catalog.FocusedSessionChanged += OnFocusedSessionChanged;
+        _catalog.AnyTimelinePropertyChanged += OnAnyTimelinePropertyChanged;
+        _selection.RefreshRequested += OnSelectionRefreshRequested;
+        _snapshotBuilder.EnrichmentCompleted += OnSnapshotEnrichmentCompleted;
+        SpotifyTransport.Current.ConnectionChanged += OnSpotifyConnectionChanged;
+        SettingsManager.SettingsChanged += OnSettingsChanged;
+        foreach (var provider in _sourceProviders)
+        {
+            provider.SnapshotChanged += OnSourceSnapshotChanged;
+            provider.Start();
+        }
+
+        ScheduleSessionsRefresh();
+        _startupResyncTimer.Start();
+    }
+
+    /// <summary>
+    /// 使用当前稳定会话目录立即重建并发布快照。
+    /// Immediately rebuilds and publishes a snapshot from the current stable session catalog.
+    /// </summary>
+    public void RefreshNow() => RefreshSnapshot();
+
+    /// <summary>
+    /// 强制底层 SMTC 目录刷新，然后同步重建会话列表和当前快照。
+    /// Forces the underlying SMTC catalog to refresh, then rebuilds the session list and current snapshot.
+    /// </summary>
+    public Task ReconnectAsync()
+    {
+        _catalog.ForceUpdate();
+        RefreshSessionList();
+        RefreshSnapshot();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 将有效会话键设为手动选择，并基于同一目录快照重新发布列表和媒体状态。
+    /// Selects a valid session key manually and republishes the list and media state from the same catalog snapshot.
+    /// </summary>
+    public void SelectSession(string key)
+    {
+        if (string.IsNullOrEmpty(key) || !_catalog.TryGetSnapshot(out var sessions))
+        {
+            return;
+        }
+
+        var eligible = FilterSessions(sessions);
+        if (!_selection.Select(key, eligible))
+        {
+            return;
+        }
+
+        PublishSessions(eligible);
+        RefreshSnapshot(eligible);
+    }
+
+    /// <summary>
+    /// 将播放/暂停请求转发给当前选中的 SMTC 会话；会话已消失时安全忽略。
+    /// Forwards play/pause to the selected SMTC session and safely ignores the request if that session has disappeared.
+    /// </summary>
+    public Task TogglePlayPauseAsync() => SendTransportAsync("toggle", s => s.TryTogglePlayPauseAsync().AsTask());
+
+    /// <summary>
+    /// 按"目标状态"下命令而不是盲切换：QQ 音乐的状态上报滞后可达 10 秒，盲切换在旧状态上会把
+    /// "暂停"翻转成"恢复"。TryPauseAsync/TryPlayAsync 是幂等的绝对命令，状态再旧也不会把动作做反。
+    /// Commands the target state instead of blind-toggling: QQ Music's status reporting lags up to 10 s, so a
+    /// blind toggle computed on the stale state turns "pause" into "resume". TryPauseAsync/TryPlayAsync are
+    /// idempotent absolute commands and can never invert, however stale the state is.
+    /// </summary>
+    public Task SetPlaybackAsync(bool play) => SendTransportAsync(play ? "play" : "pause",
+        s => play ? s.TryPlayAsync().AsTask() : s.TryPauseAsync().AsTask(), play);
+
+    private async Task SendTransportAsync(string name, Func<GlobalSystemMediaTransportControlsSession, Task<bool>> send,
+        bool? expectedPlaying = null)
+    {
+        var displayed = CurrentSnapshot is null ? _sessionSnapshot : _lastResolvedSnapshot;
+        var key = _selection.SelectedKey;
+        bool standaloneNetEase = IsStandaloneNetEase();
+        if (!TryGetSelectedControlSession(out var controlSession) && !standaloneNetEase) return;
+        var sourceId = standaloneNetEase ? displayed.SourceId : _selection.SelectedSourceId;
+        bool qq = sourceId == QQMusicPlaybackMonitor.SourceId;
+        if (qq && CheckQQProcess()) return;
+        var ownerGeneration = _qqOwner.Generation;
+        if (qq && _qqOwner.Waiting) return;
+        int intent = _playbackIntent;
+        if (expectedPlaying is { } play)
+        {
+            intent = ++_playbackIntent;
+            _playbackExpectation.Arm(displayed, play, DateTimeOffset.UtcNow);
+        }
+        bool StillSelected() => !_isDisposed && _selection.SelectedKey == key &&
+            (!qq || _qqOwner.Generation == ownerGeneration) && (!standaloneNetEase || IsStandaloneNetEase());
+        long startedAt = Stopwatch.GetTimestamp();
+        long dispatchAt = startedAt, replyAt = startedAt;
+        string route = "smtc";
+        async Task<bool> Dispatch()
+        {
+            dispatchAt = Stopwatch.GetTimestamp();
+            try
+            {
+                if (qq && name is ("previous" or "next") && _qqPlayback.HasUniqueControlSession)
+                {
+                    var before = _qqTrackPreview.Begin(key!, _sessionSnapshot, DateTimeOffset.UtcNow, QQMusicTrackPreviewWindow.Bind());
+                    _snapshotBuilder.QQTimeline.OnSkip(name == "next", before);
+                }
+                if (qq && _qqPlayback.HasUniqueControlSession && await QQMusicTransport.TrySendAsync(name) is { } forwarded)
+                {
+                    route = "qq-client";
+                    return forwarded;
+                }
+                if (NetEaseTransport.IsSource(sourceId) &&
+                    (standaloneNetEase || _catalog.HasUniqueNativeSession(NetEaseTransport.IsSource)))
+                {
+                    var verb = name == "toggle" ? (displayed.IsPlaying ? "pause" : "play") : name;
+                    if (await NetEaseTransport.TrySendAsync(verb) is { } local)
+                    {
+                        route = "netease-client";
+                        return local;
+                    }
+                }
+                if (SpotifyTransport.IsDesktopSource(sourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
+                {
+                    if (!_catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource))
+                    {
+                        route = "spotify-ambiguous";
+                        return false;
+                    }
+                    if (await SpotifyTransport.TrySendAsync(displayed, name,
+                        () => StillSelected() && IsDisplayedRecording(displayed), _spotifyTrack) is { } spotify)
+                    {
+                        route = "spotify-connect";
+                        return spotify;
+                    }
+                }
+                if (standaloneNetEase || !StillSelected()) return false;
+                if (name is "play" or "pause" or "toggle")
+                {
+                    var playback = controlSession.GetPlaybackInfo();
+                    if (playback?.Controls is { } controls)
+                    {
+                        bool playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                        bool target = expectedPlaying ?? !playing;
+                        if (name == "toggle" && !controls.IsPlayPauseToggleEnabled)
+                            return target ? await controlSession.TryPlayAsync() : await controlSession.TryPauseAsync();
+                        if (name != "toggle" && !(target ? controls.IsPlayEnabled : controls.IsPauseEnabled) && controls.IsPlayPauseToggleEnabled)
+                            return target == playing || await controlSession.TryTogglePlayPauseAsync();
+                    }
+                }
+                return await send(controlSession).ConfigureAwait(false);
+            }
+            finally { replyAt = Stopwatch.GetTimestamp(); }
+        }
+        bool accepted = false;
+        try
+        {
+            // Start the command before repainting every subscribed window. The queue orders
+            // rapid reversals and skips only until Windows accepts the previous request.
+            var sent = _transportCommands.RunAsync(Dispatch, StillSelected, CancellationToken.None);
+            if (qq)
+            {
+                _qqPlayback.Invalidate();
+                _lastQQCommand = startedAt;
+                if (_qqPlaybackTimer.Interval != CommandQQPoll)
+                    _qqPlaybackTimer.Interval = CommandQQPoll;
+                if (expectedPlaying.HasValue)
+                    PublishResolved(displayed);
+            }
+            accepted = await sent;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            Debug.WriteLine($"[MediaSessionService] {name}: {ex.Message}");
+        }
+        if (!StillSelected()) return;
+        if (!accepted && expectedPlaying.HasValue && intent == _playbackIntent)
+        {
+            _playbackExpectation.Clear();
+            PublishResolved(ResolveSnapshot(_sessionSnapshot));
+        }
+        AppLogService.Current?.Info("Transport", $"{name} accepted={accepted} source={sourceId} route={route} " +
+            $"queueMs={Stopwatch.GetElapsedTime(startedAt, dispatchAt).TotalMilliseconds:0} " +
+            $"dispatchMs={Stopwatch.GetElapsedTime(dispatchAt, replyAt).TotalMilliseconds:0}");
+        if (qq && _qqPlayback.IsSelected)
+            OnQQPlaybackTick(null, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 将上一首请求转发给当前仍有效的选中会话。
+    /// Forwards the previous-track request to the selected session while it remains valid.
+    /// </summary>
+    public Task SkipPreviousAsync() => SendTransportAsync("previous", s => s.TrySkipPreviousAsync().AsTask());
+
+    /// <summary>
+    /// 将下一首请求转发给当前仍有效的选中会话。
+    /// Forwards the next-track request to the selected session while it remains valid.
+    /// </summary>
+    public Task SkipNextAsync() => SendTransportAsync("next", s => s.TrySkipNextAsync().AsTask());
+
+    /// <summary>跳转到当前媒体的相对播放位置。 / Seeks to a relative position in the selected media item.</summary>
+    public Task SeekAsync(double positionSeconds) => SeekWithReadbackAsync(positionSeconds);
+
+    // True only after the player's verified clock has been published. Other routes
+    // acknowledge asynchronously through their normal timeline updates.
+    internal async Task<bool> SeekWithReadbackAsync(double positionSeconds, Func<bool>? isCurrentRequest = null)
+    {
+        if (!double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed) return false;
+        var key = _selection.SelectedKey;
+        bool StillSelected() => (isCurrentRequest?.Invoke() ?? true) && key == _selection.SelectedKey && IsDisplayedRecording(displayed);
+        if (GetQQSeekOwner(displayed) is { } owner && TryGetSelectedControlSession(out var qqSession))
+        {
+            bool SameQQTrack() => StillSelected() && GetQQSeekOwner(displayed) == owner;
+            QQMusicTrackTimeline.Reading? readback = null;
+            var result = await QQMusicProgress.TrySeekAsync(displayed, positionSeconds, owner, qqSession,
+                    () => !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(SameQQTrack),
+                    sample => readback = sample);
+            AppLogService.Current?.Info("Transport", $"QQ seek target={positionSeconds:F2} native={result?.ToString() ?? "unavailable"} readback={readback?.Position:F2}");
+            if (result.HasValue)
+            {
+                if (result != true || readback is not { } clock || !SameQQTrack() ||
+                    !_qqPlayback.ApplyConfirmedSeek(displayed, clock)) return false;
+                PublishResolved(ResolveSnapshot(_sessionSnapshot));
+                return true;
+            }
+        }
+        if (SpotifyTransport.IsDesktopSource(displayed.SourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
+        {
+            if (!HasUniqueSpotifySession) return false;
+            if (await SpotifyTransport.Current.SeekAsync(displayed, positionSeconds, StillSelected, _spotifyTrack) is not null) return false;
+        }
+        if (NetEaseTransport.IsSource(displayed.SourceId) && (IsStandaloneNetEase() || _catalog.HasUniqueNativeSession(NetEaseTransport.IsSource)) &&
+            _sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault() is { } player &&
+            await player.TrySeekAsync(displayed, positionSeconds, StillSelected) is not null) return false;
+        if (StillSelected()) await SeekSystemAsync(positionSeconds);
+        return false;
+    }
+
+    private QQMusicProcessRecovery.Owner? GetQQSeekOwner(MediaSnapshot displayed) =>
+        displayed.SourceId == QQMusicPlaybackMonitor.SourceId && displayed.Duration > 0 &&
+        !_qqOwner.Waiting && _qqPlayback.HasUniqueControlSession && _snapshotBuilder.QQTimeline.CanSeek(displayed.Duration) &&
+        _qqOwner.Current is { } owner && QQMusicProgress.Supports(owner) ? owner : null;
+
+    private Task SeekSystemAsync(double positionSeconds) => ExecuteOnSelectedAsync(async controlSession =>
+    {
+        var controls = controlSession.GetPlaybackInfo()?.Controls;
+        var timeline = controlSession.GetTimelineProperties();
+        if (timeline is null || controls?.IsPlaybackPositionEnabled != true)
+            return;
+        var duration = Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
+        if (duration <= 0 || (_qqPlayback.IsSelected && !_snapshotBuilder.QQTimeline.CanSeek(duration)))
+        {
+            return;
+        }
+
+        var target = timeline.StartTime + TimeSpan.FromSeconds(Math.Clamp(positionSeconds, 0, duration));
+        await controlSession.TryChangePlaybackPositionAsync(target.Ticks);
+    });
+
+    private Task CycleSystemRepeatModeAsync() => ExecuteOnSelectedAsync(async controlSession =>
+    {
+        var playback = controlSession.GetPlaybackInfo();
+        if (playback is null)
+            return;
+        var current = SystemPlaybackModePolicy.From(playback.AutoRepeatMode, playback.IsShuffleActive);
+        var next = SystemPlaybackModePolicy.Next(current,
+            playback.Controls?.IsRepeatEnabled == true && playback.AutoRepeatMode.HasValue,
+            playback.Controls?.IsShuffleEnabled == true && playback.IsShuffleActive.HasValue);
+        if (next == current) return;
+        if (SystemPlaybackModePolicy.IsShuffle(next) != SystemPlaybackModePolicy.IsShuffle(current))
+            await controlSession.TryChangeShuffleActiveAsync(SystemPlaybackModePolicy.IsShuffle(next));
+        else
+            await controlSession.TryChangeAutoRepeatModeAsync(SystemPlaybackModePolicy.Repeat(next));
+    });
+
+    /// <summary>
+    /// 尝试激活当前媒体来源对应的前台窗口，不存在可用进程时保持无操作。
+    /// Attempts to activate the foreground window for the selected media source and becomes a no-op when no process is available.
+    /// </summary>
+    public void ActivateSelectedSource() => _sourceActivator.Activate(SelectedSourceId);
+
+    /// <summary>
+    /// 幂等停止来源提供器并解除所有目录、选择和补全事件，阻止释放后继续发布状态。
+    /// Idempotently stops source providers and removes catalog, selection, and enrichment subscriptions so no state is published after disposal.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+        _kugouTimelineTimer.Stop();
+        _kugouTimelineTimer.Tick -= OnKugouTimelineTick;
+        _kugouContext?.Cancel();
+        _kugouContext?.Dispose();
+        _startupResyncTimer.Stop();
+        _startupResyncTimer.Tick -= OnStartupResyncTick;
+        _qqPlaybackTimer.Stop();
+        _qqPlaybackTimer.Tick -= OnQQPlaybackTick;
+        _qqTrackPreview.Clear();
+        _qqPlayback.Select(null, MediaSnapshot.Disconnected);
+        _catalog.AnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
+        _catalog.AnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
+        _catalog.AnySessionOpened -= OnAnySessionOpened;
+        _catalog.AnySessionClosed -= OnAnySessionClosed;
+        _catalog.FocusedSessionChanged -= OnFocusedSessionChanged;
+        _catalog.AnyTimelinePropertyChanged -= OnAnyTimelinePropertyChanged;
+        _selection.RefreshRequested -= OnSelectionRefreshRequested;
+        _snapshotBuilder.EnrichmentCompleted -= OnSnapshotEnrichmentCompleted;
+        SpotifyTransport.Current.ConnectionChanged -= OnSpotifyConnectionChanged;
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        foreach (var provider in _sourceProviders)
+        {
+            provider.SnapshotChanged -= OnSourceSnapshotChanged;
+            provider.Dispose();
+        }
+        _selection.Dispose();
+        _catalog.Dispose();
+    }
+
+    /// <summary>
+    /// 解析当前选中会话的控制引用；无目录快照、无选中或引用已清空时失败。命令发送与"可送达"判定共用这一条路径。
+    /// Resolves the selected session's control reference; fails when there is no catalog snapshot, no selection, or the
+    /// reference has been cleared. Command sending and the deliverability check share this one path.
+    /// </summary>
+    private bool IsStandaloneNetEase() => _selection.SelectedKey is null && !_sessionSnapshot.IsConnected &&
+        CurrentSnapshot is { IsConnected: true, CanPlayPause: true } current && NetEaseTransport.IsSource(current.SourceId);
+
+    private bool TryGetSelectedControlSession(out GlobalSystemMediaTransportControlsSession controlSession)
+    {
+        if (_qqOwner.Waiting && _selection.SelectedSourceId == QQMusicPlaybackMonitor.SourceId)
+        {
+            controlSession = null!;
+            return false;
+        }
+        if (_catalog.TryGetSnapshot(out var sessions))
+        {
+            var selected = FilterSessions(sessions).FirstOrDefault(session =>
+                string.Equals(session.Id, _selection.SelectedKey, StringComparison.Ordinal));
+
+            // 会话可能刚被第三方库关闭；此处只取一次引用，后续命令交给该引用，避免读取过程中属性被置空。
+            // The session may have just been closed by the third-party library; capture the reference once and issue commands
+            // through that local so a concurrently cleared property cannot turn the call into a null reference.
+            if ((_qqPlayback.GetFreshControlSession(selected) ?? selected?.ControlSession) is { } control)
+            {
+                controlSession = control;
+                return true;
+            }
+        }
+
+        controlSession = null!;
+        return false;
+    }
+
+    private Task ExecuteOnSelectedAsync(Func<GlobalSystemMediaTransportControlsSession, Task> action) =>
+        TryGetSelectedControlSession(out var session) ? ExecuteOnSessionAsync(session, action) : Task.CompletedTask;
+
+    private static async Task ExecuteOnSessionAsync(GlobalSystemMediaTransportControlsSession controlSession,
+        Func<GlobalSystemMediaTransportControlsSession, Task> action)
+    {
+        try
+        {
+            await action(controlSession);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            Debug.WriteLine($"[MediaSessionService] Media command failed: {ex}");
+        }
+    }
+
+    private void OnAnyMediaPropertyChanged(
+        MediaSession session,
+        GlobalSystemMediaTransportControlsSessionMediaProperties properties) => ScheduleRefresh();
+
+    private void OnAnyPlaybackStateChanged(
+        MediaSession session,
+        GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo) => ScheduleSessionsRefresh();
+
+    private void OnAnySessionOpened(MediaSession session) => ScheduleSessionsRefresh();
+
+    private void OnAnySessionClosed(MediaSession session) => ScheduleSessionsRefresh();
+
+    private void OnFocusedSessionChanged(MediaSession session) => ScheduleSessionsRefresh();
+
+    private void OnAnyTimelinePropertyChanged(
+        MediaSession session,
+        GlobalSystemMediaTransportControlsSessionTimelineProperties properties) => ScheduleRefresh();
+
+    private void OnSelectionRefreshRequested() => ScheduleSessionsRefresh();
+
+    private void OnSnapshotEnrichmentCompleted() => ScheduleRefresh();
+
+    private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppSettings.LyricTimingOffsets) ||
+            (e.PropertyName is null && e.ResetScope is null or SettingsResetScope.Lyrics or SettingsResetScope.All))
+        {
+            if (_dispatcher.CheckAccess())
+                PublishDisplay(_lastResolvedSnapshot);
+            else if (!_dispatcher.HasShutdownStarted)
+                _dispatcher.BeginInvoke(() => PublishDisplay(_lastResolvedSnapshot));
+        }
+
+        if (e.PropertyName != nameof(AppSettings.SmtcSourceFilter) &&
+            e.ResetScope is not SettingsResetScope.ExtraFeatures and not SettingsResetScope.All)
+            return;
+        _selection.ClearSelection();
+        ScheduleSessionsRefresh();
+    }
+
+    private void OnSourceSnapshotChanged(IMediaSourceProvider provider, MediaSnapshot? snapshot)
+    {
+        _sourceSnapshots[provider] = snapshot;
+        PublishResolved(ResolveSnapshot(_sessionSnapshot));
+
+        if (snapshot is null)
+        {
+            TryRequestFallbackLyrics();
+        }
+    }
+
+    /// <summary>Use SMTC metadata when the native source has explicitly reported no readable track.</summary>
+    private void TryRequestFallbackLyrics()
+    {
+        var baseline = _sessionSnapshot;
+        var provider = baseline.IsConnected
+            ? _sourceProviders.FirstOrDefault(candidate => candidate.CanHandle(baseline.SourceId))
+            : null;
+        var providerPublishedNothing = provider is not null &&
+                                       _sourceSnapshots.TryGetValue(provider, out var published) &&
+                                       published is null;
+        if (!MediaEnrichmentFallbackPolicy.ShouldRequestOnlineLyrics(
+                baseline.IsConnected,
+                provider is not null,
+                providerPublishedNothing,
+                baseline.Title))
+        {
+            return;
+        }
+
+        _snapshotBuilder.RequestSelectedOnlineLyrics();
+    }
+
+    private void ScheduleRefresh() => QueueRefresh(includeSessionList: false);
+
+    private void ScheduleSessionsRefresh() => QueueRefresh(includeSessionList: true);
+
+    private void QueueRefresh(bool includeSessionList)
+    {
+        if (_dispatcher.HasShutdownStarted || _isDisposed)
+            return;
+
+        // A single song change can raise metadata, playback and timeline events together.
+        // A session-list refresh already builds the snapshot. Leave room for the next input.
+        var pending = includeSessionList ? Interlocked.Exchange(ref _pendingRefresh, 2)
+            : Interlocked.CompareExchange(ref _pendingRefresh, 1, 0);
+        if (pending != 0) return;
+        _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (Interlocked.Exchange(ref _pendingRefresh, 0) == 2)
+                RefreshSessionList();
+            else
+                RefreshSnapshot();
+        }));
+    }
+
+    private void RefreshSessionList()
+    {
+        if (_isDisposed || !_catalog.TryGetSnapshot(out var sessions))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_qqPlayback.IsSelected || _qqOwner.Waiting) CheckQQProcess();
+            PublishDiscoveredSources(sessions);
+            var eligible = FilterSessions(sessions);
+            if (eligible.Count == 0)
+            {
+                // 浏览器可能是唯一的 SMTC 会话；其重建期间空数组也必须启动恢复缓冲。
+                // The browser may be the only SMTC session; an empty array must also start the recovery grace period.
+                if (sessions.Length == 0 && _selection.TryHoldMissingSession())
+                {
+                    return;
+                }
+
+                _selection.ClearSelection();
+                PublishSessions(eligible);
+                Publish(MediaSnapshot.Disconnected);
+                return;
+            }
+
+            var selected = _selection.Resolve(eligible);
+            if (selected is null && _selection.IsMissingSessionGraceActive)
+            {
+                return;
+            }
+
+            PublishSessions(eligible);
+            RefreshSnapshot(eligible);
+        }
+        catch (Exception ex)
+        {
+            // 本方法是 Dispatcher 回调：第三方会话状态在刷新过程中被改写时只记录并等待下一次刷新，不得让异常终止应用。
+            // This method is a Dispatcher callback: a third-party session changing state mid-refresh is logged and left to
+            // the next refresh instead of tearing down the application.
+            Debug.WriteLine($"[MediaSessionService] Failed to refresh session list: {ex}");
+            LogRefreshError("session-list", ex);
+        }
+    }
+
+    private void OnStartupResyncTick(object? sender, EventArgs e)
+    {
+        _startupResyncTimer.Stop();
+        if (_isDisposed || _lastSnapshot.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            _catalog.ForceUpdate();
+            RefreshSessionList();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[MediaSessionService] Startup resync failed: {ex}");
+            LogRefreshError("startup-resync", ex);
+        }
+    }
+
+    private async void OnQQPlaybackTick(object? sender, EventArgs e)
+    {
+        try
+        {
+            CheckQQProcess();
+            if (_qqOwner.Waiting)
+            {
+                if (_qqOwner.Current is not null) await _qqPlayback.RefreshAsync();
+                if (_isDisposed) return;
+                if (_qqOwner.Waiting && !_qqPlayback.IsSelected && _qqOwner.Current is not null &&
+                    Stopwatch.GetElapsedTime(_lastQQRescan) >= TimeSpan.FromSeconds(1))
+                {
+                    _lastQQRescan = Stopwatch.GetTimestamp();
+                    _catalog.ForceUpdate();
+                }
+                RefreshSessionList();
+                return;
+            }
+            if (_qqTrackPreview.Poll(_selection.SelectedKey, _qqPlayback.HasUniqueControlSession, DateTimeOffset.UtcNow))
+                PublishResolved(ResolveSnapshot(_sessionSnapshot));
+            if (_qqPlaybackTimer.Interval == CommandQQPoll &&
+                Stopwatch.GetElapsedTime(_lastQQCommand) >= TimeSpan.FromSeconds(1))
+                _qqPlaybackTimer.Interval = NormalQQPoll;
+            var changed = await _qqPlayback.RefreshAsync();
+            if (_isDisposed || (!changed && !_playbackExpectation.IsActive))
+                return;
+
+            if (changed && _qqPlayback.NeedsTrackRefresh)
+            {
+                RefreshSnapshot();
+                if (_qqPlayback.StaleSession is MediaSession stale &&
+                    _catalog.TryRecoverReplacedSession(stale, listedByFreshManager: true))
+                {
+                    AppLogService.Current?.Info("Media", "QQ 已切歌，已重新连接仍停在上一首的媒体会话。");
+                    ScheduleSessionsRefresh();
+                }
+                return;
+            }
+
+            var wasPlaying = CurrentSnapshot?.IsPlaying;
+            PublishResolved(ResolveSnapshot(_sessionSnapshot));
+            if (wasPlaying != CurrentSnapshot?.IsPlaying)
+                ScheduleSessionsRefresh();
+            else if (CurrentSnapshot is { Duration: > 0 } snapshot && snapshot.Duration != _sessionSnapshot.Duration)
+                ScheduleRefresh();
+        }
+        catch (Exception ex)
+        {
+            LogRefreshError("qq-playback", ex);
+        }
+    }
+
+    private bool CheckQQProcess()
+    {
+        if (!_qqOwner.ObserveProcess(_sessionSnapshot)) return false;
+        _qqTrackPreview.Clear();
+        _playbackExpectation.Clear();
+        _qqPlayback.Select(null, MediaSnapshot.Disconnected);
+        _snapshotBuilder.Build(null, false); // cancels enrichment bound to the retired recording
+        _snapshotBuilder.QQTimeline.ResetAfterProcessExit();
+        _sessionSnapshot = MediaSnapshot.Disconnected;
+        _lastQQRescan = 0;
+        _qqPlaybackTimer.IsEnabled = true;
+        PublishQQRecoveryPreview();
+        AppLogService.Current?.Info("Media", $"QQ 播放器进程已更换，旧曲目信息已清除。pid={_qqOwner.Current?.Pid}");
+        return true;
+    }
+
+    private MediaSnapshot QQRecoveryPreview() => _qqOwner.Preview(_qqOwner.ReadCaption(),
+        MediaSourceNameFormatter.GetDisplayName(QQMusicPlaybackMonitor.SourceId, Translations.Get("Service.MediaSource.Unknown")));
+
+    private void PublishQQRecoveryPreview()
+    {
+        var allowed = MediaSourceFilterPolicy.IsAllowed(QQMusicPlaybackMonitor.SourceId, SettingsManager.Current.SmtcSourceFilter);
+        var preview = allowed && (_qqPlayback.IsSelected || _qqOwner.WatchWithoutSession(DateTimeOffset.UtcNow))
+            ? QQRecoveryPreview() : MediaSnapshot.Disconnected;
+        if (preview != CurrentSnapshot) PublishDisplay(preview);
+    }
+
+    private void RefreshRestartedQQ(MediaSession selected)
+    {
+        var caption = _qqOwner.ReadCaption();
+        if (_qqPlayback.Latest is { ControlSession: not null } sample &&
+            _qqPlayback.GetFreshControlSession(selected) is not null && _qqOwner.CanAccept(sample, caption))
+        {
+            _snapshotBuilder.QQTimeline.ResetAfterProcessExit();
+            var snapshot = _snapshotBuilder.Build(selected, _catalog.IsStarted, sample.ControlSession);
+            if (snapshot is not null && QQMusicTrackPreview.Track.From(snapshot.Title, snapshot.Artist) ==
+                QQMusicTrackPreview.Track.From(sample.Title, sample.Artist))
+            {
+                _qqPlayback.AdoptRecovered(selected, snapshot, sample);
+                _qqOwner.Complete();
+                Publish(snapshot, selected);
+                TryRequestFallbackLyrics();
+                return;
+            }
+        }
+        // Track the replacement through a new Windows session manager. A bare QQ
+        // baseline keeps the monitor running without feeding old lyrics or clock to the UI.
+        _qqPlayback.Select(selected, MediaSnapshot.Disconnected with { IsConnected = true,
+            SourceId = QQMusicPlaybackMonitor.SourceId });
+        _qqPlaybackTimer.IsEnabled = true;
+        PublishQQRecoveryPreview();
+    }
+
+    private void LogRefreshError(string stage, Exception ex)
+    {
+        var signature = $"{stage}:{ex.GetType().Name}:{ex.Message}";
+        if (string.Equals(_lastRefreshErrorSignature, signature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastRefreshErrorSignature = signature;
+        AppLogService.Current?.Warn("Media", $"媒体刷新异常 ({stage}) / refresh failed: {ex.GetType().Name}: {ex.Message}");
+    }
+
+    private void RefreshSnapshot()
+    {
+        if (_catalog.TryGetSnapshot(out var sessions))
+        {
+            PublishDiscoveredSources(sessions);
+            RefreshSnapshot(FilterSessions(sessions));
+        }
+    }
+
+    private void RefreshSnapshot(IReadOnlyList<MediaSession> sessions)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            var selected = _selection.Resolve(sessions);
+            if (selected is null && _selection.IsMissingSessionGraceActive)
+            {
+                return;
+            }
+
+            if (_selection.TryAutoSwitchToPlaying(sessions, _qqPlayback.GetPlaying(selected)))
+            {
+                selected = sessions.FirstOrDefault(session =>
+                    string.Equals(session.Id, _selection.SelectedKey, StringComparison.Ordinal));
+            }
+
+            if (selected is not null && MediaSessionGuard.GetSourceId(selected) == QQMusicPlaybackMonitor.SourceId)
+            {
+                CheckQQProcess();
+                if (_qqOwner.Waiting)
+                {
+                    RefreshRestartedQQ(selected);
+                    return;
+                }
+            }
+
+            var snapshot = _snapshotBuilder.Build(selected, _catalog.IsStarted, _qqPlayback.GetFreshControlSession(selected));
+            if (snapshot is null)
+            {
+                // 选中会话读不出媒体属性（ControlSession 失效）：QQ 音乐"选中片段播放"会销毁并重建同
+                // AUMId 的 SMTC 会话，第三方目录对此不发出任何事件，旧包装被留下——这正是胶囊冻结在旧
+                // 状态的根因。把这次失败交给目录探测，确认替换后整体重建；本回合不再发布，重建后的
+                // "会话打开"事件会带着初始状态触发下一次刷新。
+                // The selected session fails to read its media properties (dead ControlSession): QQ Music's
+                // "play a selected segment" destroys and re-creates an SMTC session under the same AUMId, the
+                // third-party catalog fires no event for that and leaves the stale wrapper behind — the exact
+                // reason the pill freezes on old state. Hand this failure to the catalog probe, which rebuilds
+                // the catalog once the replacement is confirmed; nothing is published this round, and the
+                // post-rebuild "session opened" events trigger the next refresh carrying fresh state.
+                // （Build 对 null 会话一律返回 Disconnected，因此 snapshot 为 null 时 selected 必不为空。）
+                // (Build returns Disconnected for a null session, so a null snapshot implies a non-null selected.)
+                if (selected is not null)
+                {
+                    _catalog.TryRecoverReplacedSession(selected);
+                }
+
+                return;
+            }
+
+            Publish(snapshot, selected);
+            TryRequestFallbackLyrics();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[MediaSessionService] Failed to refresh snapshot: {ex}");
+            LogRefreshError("snapshot", ex);
+        }
+    }
+
+    private void PublishSessions(IReadOnlyList<MediaSession> sessions)
+    {
+        var occurrences = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var options = sessions.Select(session =>
+        {
+            var sourceId = MediaSessionGuard.GetSourceId(session);
+            occurrences.TryGetValue(sourceId, out var occurrence);
+            occurrence++;
+            occurrences[sourceId] = occurrence;
+            var displayName = MediaSourceNameFormatter.GetDisplayName(sourceId, Translations.Get("Service.MediaSource.Unknown"));
+            if (occurrence > 1)
+            {
+                displayName = $"{displayName} ({occurrence})";
+            }
+
+            return new MediaSessionOption(
+                session.Id,
+                sourceId,
+                displayName,
+                _qqPlayback.GetPlaying(session) ?? IsPlaying(session),
+                string.Equals(session.Id, _selection.SelectedKey, StringComparison.Ordinal));
+        }).ToArray();
+
+        if (options.SequenceEqual(_lastSessionOptions))
+        {
+            return;
+        }
+
+        _lastSessionOptions = options;
+        SessionsChanged?.Invoke(options);
+    }
+
+    private IReadOnlyList<MediaSession> FilterSessions(IReadOnlyList<MediaSession> sessions)
+    {
+        // 会话列表的唯一消费入口：第三方库可能在目录拷贝之后关闭会话，这里再次剔除已失效实例，
+        // 使选择、快照、菜单和命令只面对仍可读取的会话。
+        // The single consumption point for the session list: the third-party library can close a session after the catalog
+        // copied it, so unusable instances are dropped here and selection, snapshots, menus, and commands only ever see
+        // readable sessions.
+        var usable = sessions.Where(MediaSessionGuard.IsUsable);
+        if (_qqOwner.Waiting && _qqOwner.Current is null)
+            usable = usable.Where(s => MediaSessionGuard.GetSourceId(s) != QQMusicPlaybackMonitor.SourceId);
+        var settings = SettingsManager.Current.SmtcSourceFilter;
+        if (!settings.Enabled)
+            return usable.ToArray();
+        return usable.Where(session => MediaSourceFilterPolicy.IsAllowed(
+            MediaSessionGuard.GetSourceId(session),
+            settings)).ToArray();
+    }
+
+    private void PublishDiscoveredSources(IReadOnlyList<MediaSession> sessions)
+    {
+        var sources = sessions
+            .Select(MediaSessionGuard.GetSourceId)
+            .Where(sourceId => !string.IsNullOrWhiteSpace(sourceId))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(_sourceActivator.Describe)
+            .OrderBy(source => source.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        if (sources.SequenceEqual(_lastDiscoveredSources))
+            return;
+        _lastDiscoveredSources = sources;
+        DiscoveredSourcesChanged?.Invoke(sources);
+    }
+
+    private void Publish(MediaSnapshot snapshot, MediaSession? selected = null)
+    {
+        if (_sessionSnapshot.SourceId == QQMusicPlaybackMonitor.SourceId && !snapshot.IsConnected)
+            _qqOwner.LostSession(_sessionSnapshot, DateTimeOffset.UtcNow);
+        else if (snapshot.IsConnected && snapshot.SourceId != QQMusicPlaybackMonitor.SourceId)
+            _qqOwner.Complete();
+        _sessionSnapshot = snapshot;
+        _qqPlayback.Select(selected, snapshot);
+        if (!_qqPlayback.HasUniqueControlSession)
+            _qqTrackPreview.Clear();
+        _qqPlaybackTimer.IsEnabled = _qqPlayback.IsSelected || _qqOwner.WatchWithoutSession(DateTimeOffset.UtcNow);
+        foreach (var provider in _sourceProviders)
+        {
+            provider.UpdateSessionSnapshot(snapshot);
+        }
+        PublishResolved(ResolveSnapshot(snapshot));
+    }
+
+    private MediaSnapshot ResolveSnapshot(MediaSnapshot snapshot)
+    {
+        if (snapshot.IsConnected && !MediaSourceFilterPolicy.IsAllowed(
+                snapshot.SourceId,
+                SettingsManager.Current.SmtcSourceFilter))
+            return MediaSnapshot.Disconnected;
+
+        MediaSnapshot? providerSnapshot;
+        if (snapshot.IsConnected)
+        {
+            var provider = _sourceProviders.FirstOrDefault(candidate => candidate.CanHandle(snapshot.SourceId));
+            providerSnapshot = provider is not null && _sourceSnapshots.TryGetValue(provider, out var matched)
+                ? matched
+                : null;
+        }
+        else
+        {
+            providerSnapshot = _sourceProviders
+                .Select(provider => _sourceSnapshots.GetValueOrDefault(provider))
+                .Where(candidate => candidate is not null && MediaSourceFilterPolicy.IsAllowed(
+                    candidate.SourceId,
+                    SettingsManager.Current.SmtcSourceFilter))
+                .OrderByDescending(candidate => candidate!.IsPlaying)
+                .FirstOrDefault();
+        }
+
+        if (providerSnapshot is null)
+        {
+            return snapshot;
+        }
+
+        if (!snapshot.IsConnected && NetEaseTransport.IsSource(providerSnapshot.SourceId))
+            return providerSnapshot;
+
+        var supportsDirectTransport = NetEaseTransport.IsSource(snapshot.SourceId);
+        return providerSnapshot with
+        {
+            CanPlayPause = snapshot.CanPlayPause || (supportsDirectTransport && providerSnapshot.CanPlayPause),
+            CanSkipPrevious = snapshot.CanSkipPrevious || (supportsDirectTransport && providerSnapshot.CanSkipPrevious),
+            CanSkipNext = snapshot.CanSkipNext || (supportsDirectTransport && providerSnapshot.CanSkipNext),
+            CanSeek = providerSnapshot.Duration > 0 && (snapshot.CanSeek || supportsDirectTransport && providerSnapshot.CanSeek),
+            CanChangeRepeat = snapshot.CanChangeRepeat,
+            RepeatMode = snapshot.RepeatMode,
+            PlaybackRate = snapshot.PlaybackRate
+        };
+    }
+
+    private void PublishResolved(MediaSnapshot snapshot)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+        if (_qqOwner.Waiting && (snapshot.SourceId == QQMusicPlaybackMonitor.SourceId || !snapshot.IsConnected ||
+            (_selection.SelectedKey is null && !snapshot.IsPlaying && _qqOwner.Current is not null &&
+             _qqOwner.WatchWithoutSession(DateTimeOffset.UtcNow) && _qqOwner.ReadCaption() is not null)))
+        {
+            PublishQQRecoveryPreview();
+            return;
+        }
+
+        if (_qqPlayback.HasSample && string.Equals(snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
+        {
+            snapshot = _qqPlayback.Apply(snapshot);
+        }
+        snapshot = _playbackExpectation.Apply(snapshot, !_qqPlayback.WaitingForCommandSample, DateTimeOffset.UtcNow);
+        snapshot = _qqTrackPreview.Apply(snapshot, _sessionSnapshot);
+        if (!snapshot.CanSeek && GetQQSeekOwner(snapshot).HasValue)
+            snapshot = snapshot with { CanSeek = true };
+        PublishDisplay(snapshot);
+    }
+
+    private void PublishDisplay(MediaSnapshot snapshot)
+    {
+        lock (_publishGate)
+        {
+            if (_isDisposed)
+                return;
+
+            // Both transport commands and later adjustments must start from the provider's original times.
+            var previousLyrics = _lastResolvedSnapshot.Lyrics;
+            bool spotify = snapshot.IsConnected && SpotifyTransport.IsDesktopSource(snapshot.SourceId);
+            bool kugou = snapshot.IsConnected && KugouClientControls.IsSource(snapshot.SourceId);
+            if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
+            {
+                _kugouContext?.Cancel();
+                _kugouContext?.Dispose();
+                _kugouContext = kugou ? new CancellationTokenSource() : null;
+                _kugouState = null;
+                _kugouReadAt = default;
+                _kugouTimelineTimer.IsEnabled = kugou;
+                if (kugou)
+                {
+                    _nativeMode = MediaRepeatMode.Unavailable;
+                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
+                }
+            }
+            if (_nativeModeSource != snapshot.SourceId || spotify && !IsDisplayedRecording(snapshot))
+            {
+                _spotifyTrack = null;
+                _spotifyReadAt = default;
+                if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
+                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
+            }
+            _lastResolvedSnapshot = snapshot;
+            if (_nativeModeSource != snapshot.SourceId)
+            {
+                _nativeModeSource = snapshot.SourceId;
+                _nativeMode = MediaRepeatMode.Unavailable;
+            }
+            if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
+                snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
+            if (kugou && _kugouState is { Duration: > 0 } kugouTrack && snapshot.Duration <= 0)
+                snapshot = snapshot with { Position = kugouTrack.Position, Duration = kugouTrack.Duration, TimelineUpdatedAt = kugouTrack.UpdatedAt };
+            if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
+            {
+                if (_spotifyTrack is { } track)
+                {
+                    bool useConnectTimeline = snapshot.Duration <= 0 && track.DurationSeconds > 0 && track.PositionSeconds.HasValue;
+                    snapshot = snapshot with
+                    {
+                        RepeatMode = track.Mode, CanChangeRepeat = track.CanChangeMode,
+                        CanPlayPause = track.CanPlayPause, CanSkipPrevious = track.CanSkipPrevious, CanSkipNext = track.CanSkipNext,
+                        CanSeek = track.CanSeek && (snapshot.Duration > 0 || useConnectTimeline),
+                        Duration = useConnectTimeline ? track.DurationSeconds : snapshot.Duration,
+                        Position = useConnectTimeline ? track.PositionSeconds!.Value : snapshot.Position,
+                        TimelineUpdatedAt = useConnectTimeline ? track.ObservedAt : snapshot.TimelineUpdatedAt
+                    };
+                }
+                else snapshot = snapshot with { RepeatMode = MediaRepeatMode.Unavailable, CanChangeRepeat = false };
+            }
+            int offset = snapshot.LyricTimingKey is { } key ? SettingsManager.GetLyricTimingOffset(key) : 0;
+            if (offset != 0)
+            {
+                var adjusted = ReferenceEquals(previousLyrics, snapshot.Lyrics) && _lastSnapshot.LyricTimingOffsetTenths == offset
+                    ? _lastSnapshot.Lyrics
+                    : LyricTimingPolicy.WithDisplayOffset(snapshot.Lyrics!, offset);
+                snapshot = snapshot with { Lyrics = adjusted, LyricTimingOffsetTenths = offset };
+            }
+
+            if (Equals(_lastSnapshot, snapshot))
+            {
+                return;
+            }
+
+            _lastSnapshot = snapshot;
+            CurrentSnapshot = snapshot;
+            if (snapshot.IsConnected)
+            {
+                _lastRefreshErrorSignature = null;
+                if (_dispatcher.CheckAccess() && _startupResyncTimer.IsEnabled)
+                {
+                    _startupResyncTimer.Stop();
+                }
+            }
+            LogSnapshot(snapshot);
+            SnapshotChanged?.Invoke(this, snapshot);
+        }
+    }
+
+    /// <summary>
+    /// 快照的"有意义变化"指纹：不含时间戳与播放位置。
+    ///
+    /// 播放器每次轮询都会刷新时间轴时间戳（`TimelineUpdatedAt`），因此暂停时快照也会每 240 毫秒重新发布一次；
+    /// 若按发布记录日志，文件与调试输出会被同一行"刷屏"，反而看不清真正发生了什么。轨道、播放状态、控制能力、
+    /// 时长、循环、倍速与歌词来源变化才记一行；播放中另外按每秒最多一行记录进度（只在调试输出里）。
+    /// Fingerprint of a snapshot's meaningful change, without the timestamp or the playback position.
+    ///
+    /// A player refreshes the timeline timestamp (`TimelineUpdatedAt`) on every poll, so even a paused track republishes a snapshot every
+    /// 240 ms; logging per publication would flood the file and the debug output with the same line and hide what actually happened. Only a
+    /// change of track, playback state, control availability, duration, repeat mode, playback rate, or lyric source gets a line, and while
+    /// playing at most one progress line per second, which goes to the debug output only.
+    /// </summary>
+    /// <param name="snapshot">快照。/ The snapshot.</param>
+    private static string BuildLogSignature(MediaSnapshot snapshot) =>
+        $"{snapshot.SourceId}\u001f{snapshot.SourceName}\u001f{snapshot.Title}\u001f{snapshot.Artist}" +
+        $"\u001f{snapshot.IsConnected}\u001f{snapshot.IsPlaying}\u001f{snapshot.Duration:0}" +
+        $"\u001f{snapshot.CanSeek}\u001f{snapshot.CanSkipPrevious}\u001f{snapshot.CanSkipNext}" +
+        $"\u001f{snapshot.RepeatMode}\u001f{snapshot.PlaybackRate:0.##}\u001f{snapshot.Lyrics?.Source}";
+
+    /// <summary>按上面的规则记录一次快照（真正变化才写，播放中每秒最多一条进度）。/ Logs a snapshot by the rule above: only a real change is written, plus at most one progress line per second while playing.</summary>
+    /// <param name="snapshot">快照。/ The snapshot.</param>
+    private void LogSnapshot(MediaSnapshot snapshot)
+    {
+        var log = AppLogService.Current;
+        if (log is null)
+        {
+            return;
+        }
+
+        var signature = BuildLogSignature(snapshot);
+        if (!string.Equals(signature, _loggedSnapshotSignature, StringComparison.Ordinal))
+        {
+            _loggedSnapshotSignature = signature;
+            _loggedPositionSeconds = snapshot.Position;
+            log.Info(
+                "Media",
+                $"快照变化 / snapshot changed: {snapshot.SourceName}({snapshot.SourceId}) " +
+                $"\"{snapshot.Title}\" — \"{snapshot.Artist}\" " +
+                $"connected={snapshot.IsConnected} playing={snapshot.IsPlaying} " +
+                $"pos={snapshot.Position:0.0}/{snapshot.Duration:0.0} rate={snapshot.PlaybackRate:0.##} " +
+                $"lyrics={(snapshot.Lyrics is null ? "none" : snapshot.Lyrics.Source)}");
+            log.Verbose(
+                "Media",
+                $"快照细节 / detail: seek={snapshot.CanSeek} prev={snapshot.CanSkipPrevious} next={snapshot.CanSkipNext} " +
+                $"repeat={snapshot.RepeatMode} timelineAt={snapshot.TimelineUpdatedAt:HH:mm:ss.fff}");
+            return;
+        }
+
+        // 播放中按每秒最多一条记录进度：暂停或卡住时位置不动，因此这里什么都不写——那正是"日志一直刷同一行"的来源。
+        // While playing at most one progress line per second; a paused or stalled track never moves the position, so nothing is written here,
+        // which is exactly what used to flood the log with the same line.
+        if (!snapshot.IsPlaying || Math.Abs(snapshot.Position - _loggedPositionSeconds) < PositionLogStepSeconds)
+        {
+            return;
+        }
+
+        _loggedPositionSeconds = snapshot.Position;
+        log.Verbose("Media", $"进度 / position: {snapshot.Position:0.0}/{snapshot.Duration:0.0}");
+    }
+
+    private static bool IsPlaying(MediaSession session)
+    {
+        // 会话可能在本方法执行期间被第三方库关闭，读取失败一律按“未播放”处理。
+        // The third-party library may close the session while this method runs, so every read failure means "not playing".
+        if (!MediaSessionGuard.IsUsable(session))
+        {
+            return false;
+        }
+
+        try
+        {
+            return session.ControlSession?.GetPlaybackInfo()?.PlaybackStatus ==
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

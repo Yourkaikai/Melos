@@ -1,0 +1,126 @@
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using AFMediaBar.Classes.Models.Layout;
+using AFMediaBar.Classes.Services;
+
+namespace AFMediaBar.Components;
+
+public partial class TaskBarMediaControl
+{
+    private static readonly TimeSpan ArtworkReflectionDuration = TimeSpan.FromMilliseconds(280);
+    private long _artworkSwapGeneration;
+
+    internal void ApplyArtworkSourceWithSwap(ImageSource artwork, MotionProfile motion)
+    {
+        if (ReferenceEquals(SongImage.ImageSource, artwork))
+            return;
+
+        // On a rapid retarget, keep the cover that still dominates the disc as the outgoing layer.
+        var outgoing = SongImageOutgoing.Opacity > 0.5 ? SongImageOutgoingBrush.ImageSource : SongImage.ImageSource;
+        bool reflectionInFlight = SongImageReflection.Opacity > 0;
+        StopArtworkSwap();
+        SongImage.ImageSource = artwork;
+        BackgroundImage.Source = artwork;
+
+        if (outgoing is null || ReferenceEquals(outgoing, artwork) || !CanAnimateArtworkSwap(motion))
+            return;
+
+        var generation = _artworkSwapGeneration;
+        SongImageOutgoingBrush.Stretch = SongImage.Stretch;
+        SongImageOutgoingBrush.ImageSource = outgoing;
+        SongImageOutgoing.Opacity = 1;
+        var dissolve = new DoubleAnimation(1, 0, motion.StandardDuration) { EasingFunction = CreateEaseOut() };
+        dissolve.Completed += (_, _) =>
+        {
+            if (generation == _artworkSwapGeneration)
+                ClearOutgoingArtwork();
+        };
+        SongImageOutgoing.BeginAnimation(OpacityProperty, dissolve);
+
+        if (_currentMode == WindowMode.Taskbar && motion.UseDecorativeEffects && !reflectionInFlight)
+        {
+            SongImageReflection.Opacity = 1;
+            var sweep = new DoubleAnimation(SongImageReflectionShift.X, -SongImageReflectionShift.X, ArtworkReflectionDuration);
+            sweep.Completed += (_, _) =>
+            {
+                if (generation == _artworkSwapGeneration)
+                    ClearArtworkReflection();
+            };
+            SongImageReflectionShift.BeginAnimation(TranslateTransform.XProperty, sweep);
+        }
+    }
+
+    private void UpdateDiscReflection(double entrance)
+    {
+        double radius = Math.Min(SongImageBorder.ActualWidth, SongImageBorder.ActualHeight) / 2;
+        if (radius <= 0 || CapsuleRimGlow.VocalFlow == 0 || !SongImageBorder.IsVisible || SongImage.ImageSource is null)
+        {
+            RestDiscReflection(false);
+            return;
+        }
+
+        var centre = SongImageBorder.TranslatePoint(new Point(SongImageBorder.ActualWidth / 2,
+            SongImageBorder.ActualHeight / 2), CapsuleRimGlow);
+        double gain = CapsuleRimGlow.ArtworkReflectionGain(centre, radius, out var direction) * entrance;
+        if (DiscLightTilt.HasAnimatedProperties)
+        {
+            DiscLightTilt.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            DiscLightTilt.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        }
+        if (DiscLightFace.HasAnimatedProperties) DiscLightFace.BeginAnimation(OpacityProperty, null);
+        if (gain <= 0.001)
+        {
+            RestDiscReflection(false);
+            return;
+        }
+
+        // Foreshorten the lit axis as the near lip lifts. The transparent circular hit surface stays fixed.
+        double bearing = Math.Atan2(direction.Y, direction.X) * 180 / Math.PI;
+        DiscLightUnrotate.Angle = -bearing;
+        DiscLightRotate.Angle = DiscLightAngle.Angle = bearing;
+        DiscLightTilt.CenterX = 1.18 * radius;
+        DiscLightTilt.ScaleX = 1 - 0.052 * gain;
+        DiscLightTilt.ScaleY = 1 + 0.012 * gain;
+        DiscLightFace.Opacity = gain * (_isDarkAppearance ? 0.82 : 0.69);
+    }
+
+    private void RestDiscReflection(bool animate)
+    {
+        if (DiscLightFace is null || DiscLightTilt is null) return;
+        if (animate && DiscLightTilt.HasAnimatedProperties) return;
+        if (DiscLightTilt.ScaleX == 1 && DiscLightFace.Opacity == 0 && !DiscLightTilt.HasAnimatedProperties) return;
+        var duration = TimeSpan.FromMilliseconds(180);
+        GlassControlMotion.Animate(DiscLightTilt, ScaleTransform.ScaleXProperty, 1, duration, animate);
+        GlassControlMotion.Animate(DiscLightTilt, ScaleTransform.ScaleYProperty, 1, duration, animate);
+        GlassControlMotion.Animate(DiscLightFace, OpacityProperty, 0, duration, animate);
+    }
+
+    private bool CanAnimateArtworkSwap(MotionProfile motion) =>
+        motion.UseTransitions && IsLoaded && SongImageBorder.IsVisible && !IsAdvancePruned;
+
+    private void StopArtworkSwap()
+    {
+        _artworkSwapGeneration++;
+        ClearOutgoingArtwork();
+        ClearArtworkReflection();
+    }
+
+    private void ClearOutgoingArtwork()
+    {
+        if (SongImageOutgoingBrush.ImageSource is null)
+            return;
+
+        SongImageOutgoing.BeginAnimation(OpacityProperty, null);
+        SongImageOutgoing.Opacity = 0;
+        SongImageOutgoingBrush.ImageSource = null;
+    }
+
+    private void ClearArtworkReflection()
+    {
+        if (SongImageReflection.Opacity == 0)
+            return;
+
+        SongImageReflectionShift.BeginAnimation(TranslateTransform.XProperty, null);
+        SongImageReflection.Opacity = 0;
+    }
+}

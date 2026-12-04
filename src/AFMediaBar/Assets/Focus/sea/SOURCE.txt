@@ -1,0 +1,8 @@
+海光
+
+摄影　Damir K
+原片　Calm Ocean Water Reflection in Sunlight
+来源　https://www.pexels.com/video/calm-ocean-water-reflection-in-sunlight-33144669/
+许可　Pexels License　https://www.pexels.com/license/
+
+原片为 3840 × 2160、25 帧/秒。成片提取 267 帧原始实拍画面，经 RIFE v4.6 做 4× 光流插帧并叠加 5 帧循环快门平滑与 2.5 秒余弦无缝衔接，输出 801 帧、13.35 秒、60 帧/秒（0.60× 舒缓流速）、BT.709、无 B 帧静音循环；柔化高光细碎反光与中心歌词区起伏，保留清透浅海蓝与舒缓大波纹。1080p 与 4K 两档海报各取对应成片的首帧，前端由原生硬件合成视频层直出播放。

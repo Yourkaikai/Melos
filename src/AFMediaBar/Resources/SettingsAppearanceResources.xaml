@@ -1,0 +1,1674 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="clr-namespace:AFMediaBar.Components"
+    xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <!--
+        设置页外观令牌：字号、间距、版心和动效曲线。
+        这些资源把原本散落在各设置页里的内联 Opacity、字号和列宽收敛到一个位置；
+        设置页只需要引用语义化样式，不再自行决定视觉层级。
+        Settings appearance tokens: type scale, spacing, measure, and easing curves.
+        They replace the inline Opacity, font sizes, and column widths that were previously
+        duplicated per page, so pages express intent instead of raw values.
+    -->
+
+    <!-- 版心与字段宽度 / Content measure and field widths -->
+    <FontFamily x:Key="AfSettingsTypeface">/AFMediaBar;component/Resources/Fonts/#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
+    <sys:Double x:Key="AfSettingsContentMaxWidth">900</sys:Double>
+    <sys:Double x:Key="AfSettingsFieldWidth">380</sys:Double>
+    <sys:Double x:Key="AfSettingsFieldWidthWide">440</sys:Double>
+    <!-- 单个下拉框的最小宽度；以前每页各自写 180/190/200/220/320，读起来像随机值。 -->
+    <!-- Minimum width for a single select; pages previously used 180/190/200/220/320, which read as random. -->
+    <sys:Double x:Key="AfSettingsSelectMinWidth">174</sys:Double>
+
+    <!-- 间距刻度 4/8/12/16/24/32 / Spacing scale -->
+    <Thickness x:Key="AfSettingsPageMargin">20,16,20,24</Thickness>
+    <Thickness x:Key="AfSettingsCardGap">0,0,0,8</Thickness>
+    <Thickness x:Key="AfSettingsCardGapLast">0,0,0,24</Thickness>
+    <Thickness x:Key="AfSettingsSectionGap">0,24,0,0</Thickness>
+    <Thickness x:Key="AfSettingsFieldLabelGap">0,0,0,6</Thickness>
+    <!--
+        固定页头与滚动区域各自的外边距。页头在滚动容器之外，因此它自己带上下留白；
+        以前这两组值分别写在六个页面里，改一处就要改六处。
+        Margins for the pinned header and the scroll area. The header sits outside the scroll container, so it
+        carries its own vertical padding; these values used to be repeated in all six pages.
+    -->
+    <Thickness x:Key="AfSettingsHeaderMargin">18,2,12,10</Thickness>
+    <Thickness x:Key="AfSettingsViewportInset">0</Thickness>
+
+    <!-- 字段标签列宽：以前交互页在 8 处各写 MinWidth="190"，读起来像随机值。 -->
+    <!-- Field label column width; the interaction page previously repeated MinWidth="190" in eight places. -->
+    <sys:Double x:Key="AfSettingsSelectLabelWidth">190</sys:Double>
+
+    <!--
+        行排布令牌 / Row layout tokens
+
+        设置页的每一行都是「一行一个选项、一行一个控件」：控件永远落在同一条竖线上，
+        眼睛只需要沿一列往下扫。行间距取 4 DIP，让同一分组的行贴成一条连续列表；分组之间才用 20 DIP 拉开。
+        Every settings row holds one option and exactly one control, so controls always land on the same vertical
+        line and the eye travels down a single column. A 4 DIP row gap welds the rows of one group into a
+        continuous list; only groups get 20 DIP.
+    -->
+    <Thickness x:Key="AfSettingsRowGap">0,0,0,4</Thickness>
+    <Thickness x:Key="AfSettingsRowGapLast">0,0,0,20</Thickness>
+    <sys:Double x:Key="AfSettingsRowSliderWidth">138</sys:Double>
+    <sys:Double x:Key="AfSettingsRowValueWidth">50</sys:Double>
+
+    <Style x:Key="AfSettingsRowTitleStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="AfSettingsRowDescriptionStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="19" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        <Setter Property="Margin" Value="0,3,0,0" />
+    </Style>
+
+    <!--
+        行内滑杆与数值读出成对出现。读出用固定宽度，拖动时右列不会跟着数字宽度左右跳动；
+        滑杆固定 150 DIP，因此所有滑杆的左右端点都落在同一条竖线上。
+        An in-row slider and its value readout travel in pairs. The readout has a fixed width so the right column
+        does not jitter with the number's width while dragging, and the slider is fixed at 150 DIP so every
+        slider's endpoints land on the same two vertical lines.
+    -->
+    <!--
+        强调色调节条：轨道在滑块之前使用当前强调色，之后保持中性轨道色，滑块是带强调色芯的圆点。
+        音频浮窗沿用同一模板，并从当前播放器的浮窗调色板获取画刷。
+        Accent adjustment bar: the part of the track before the thumb uses the current accent, the remainder keeps
+        the neutral track color, and the thumb is a circle with an accent core. The audio flyouts use the same template
+        with brushes from the active player's popup palette.
+    -->
+    <!--
+        系统强调色由 ApplicationThemeCoordinator 发布为应用级画刷
+        （AfAccentBrush / AfAccentHoverBrush / AfAccentPressedBrush / AfAccentTintBrush / AfOnAccentBrush）。
+        音频浮窗使用 AfSettingsPopupAccentBrush，使轨道、手柄和焦点框与底色来自同一套配色。
+        System accent references use the application-level brushes published by ApplicationThemeCoordinator
+        (AfAccentBrush / AfAccentHoverBrush / AfAccentPressedBrush / AfAccentTintBrush / AfOnAccentBrush).
+        Audio flyouts use AfSettingsPopupAccentBrush so their rails, thumbs and focus frames follow the same palette as their background.
+    -->
+    <Style x:Key="AfAudioFlyoutFocusVisualStyle" TargetType="{x:Type Control}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="0"
+                            BorderBrush="{DynamicResource AfSettingsFocusBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfAccentSliderThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Width" Value="18" />
+        <Setter Property="Foreground" Value="{DynamicResource AfAccentBrush}" />
+        <Setter Property="BorderBrush" Value="#B3FFFFFF" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="ThumbSpring" ScaleX="0" ScaleY="0" />
+                        </Grid.RenderTransform>
+                        <!--
+                            Elastic Slider 的形态：不画常驻手柄，填充右缘就是把手；悬停/拖动时一枚柔边
+                            把手以 BackEase 弹现，松手缩回。18×18 的透明命中区保证拖动灵敏度不变。
+                            Elastic Slider: no standing handle — the fill's edge is the grip; on hover or drag a
+                            soft dot springs in with BackEase. The 18x18 hit area keeps drag precision.
+                        -->
+                        <Ellipse Width="10" Height="10"
+                                 Fill="{TemplateBinding Foreground}"
+                                 Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1.5" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ThumbSpring" Storyboard.TargetProperty="ScaleX"
+                                                         To="1" Duration="0:0:0.25">
+                                            <DoubleAnimation.EasingFunction>
+                                                <BackEase Amplitude="0.4" EasingMode="EaseOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="ThumbSpring" Storyboard.TargetProperty="ScaleY"
+                                                         To="1" Duration="0:0:0.25">
+                                            <DoubleAnimation.EasingFunction>
+                                                <BackEase Amplitude="0.4" EasingMode="EaseOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ThumbSpring" Storyboard.TargetProperty="ScaleX"
+                                                         To="0" Duration="0:0:0.15" />
+                                        <DoubleAnimation Storyboard.TargetName="ThumbSpring" Storyboard.TargetProperty="ScaleY"
+                                                         To="0" Duration="0:0:0.15" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+        填充段由 PART_SelectionRange 承担：它由 Slider 自己按 Value 定尺寸与位置（横向贴滑块左侧、竖向贴滑块下方），
+        Track 的减/增重复按钮只保留翻页点击行为、不再负责画颜色 —— 依赖它们画填充时它们拿到的是 0 宽度，
+        填充因此永远不会出现。
+        The filled segment comes from PART_SelectionRange: the Slider itself sizes and positions it from Value (left of the
+        thumb when horizontal, below it when vertical). The Track's decrease/increase repeat buttons keep only the paging
+        click behavior and no longer paint: when they are expected to paint, the Track gives them zero width and the fill
+        never appears.
+    -->
+    <Style x:Key="AfAccentSliderStyle" TargetType="{x:Type Slider}">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Background" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AfAccentBrush}" />
+        <Setter Property="BorderBrush" Value="#B3FFFFFF" />
+        <Setter Property="IsSelectionRangeEnabled" Value="True" />
+        <Setter Property="SelectionStart" Value="{Binding Minimum, RelativeSource={RelativeSource Self}}" />
+        <Setter Property="SelectionEnd" Value="{Binding Value, RelativeSource={RelativeSource Self}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid Background="Transparent">
+                        <Border Height="6" CornerRadius="3" VerticalAlignment="Center"
+                                Background="{TemplateBinding Background}" />
+                        <Border x:Name="PART_SelectionRange" Height="6" CornerRadius="3"
+                                VerticalAlignment="Center" HorizontalAlignment="Left"
+                                Background="{TemplateBinding Foreground}" />
+                        <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="SliderThumb" Style="{StaticResource AfAccentSliderThumbStyle}"
+                                       Foreground="{TemplateBinding Foreground}"
+                                       BorderBrush="{TemplateBinding BorderBrush}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <!--
+                            禁用的滑杆只让滑块变暗，轨道与填充保持满强度：完整层的进度条在会话不支持跳转时被禁用，
+                            而它旁边的音量条是启用的 —— 整条降透明度会让两个同色组件看起来深浅不一。
+                            A disabled slider only dims its thumb; the track and fill keep full strength. The full panel's progress
+                            slider is disabled while the session cannot seek and the volume slider next to it is enabled, so
+                            fading the whole control made two same-colored components look different.
+                        -->
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="SliderThumb" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <!-- 竖向滑杆需要转置的轨道与填充段，用第二个模板而不是在触发器里改尺寸（嵌套模板里的元素无法被外层 TargetName 命中）。 -->
+            <!-- A vertical slider needs the transposed track and fill; use a second template instead of resizing from a
+                 trigger, because elements inside a nested template cannot be addressed by the outer TargetName. -->
+            <Trigger Property="Orientation" Value="Vertical">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Slider}">
+                            <Grid Background="Transparent">
+                                <Border Width="4" CornerRadius="2" HorizontalAlignment="Center"
+                                        Background="{TemplateBinding Background}" />
+                                <Border x:Name="PART_SelectionRange" Width="4" CornerRadius="2"
+                                        HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                        Background="{TemplateBinding Foreground}" />
+                                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                                    <Border Background="Transparent" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="SliderThumb" Style="{StaticResource AfAccentSliderThumbStyle}"
+                                               Foreground="{TemplateBinding Foreground}"
+                                               BorderBrush="{TemplateBinding BorderBrush}" />
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                                    <Border Background="Transparent" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <!-- 与横向模板一致：禁用只压暗滑块，轨道与填充保持满强度。 -->
+                                <!-- Same as the horizontal template: disabled dims only the thumb, never the track or fill. -->
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="SliderThumb" Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Precision vertical micro-fader pill (horizontal sliders): sleek audio-console index bar instead of a chunky round ball. -->
+    <Style x:Key="AfAudioFlyoutSliderThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Rectangle
+                            x:Name="Knob"
+                            Width="5"
+                            Height="13.5"
+                            RadiusX="2.5"
+                            RadiusY="2.5"
+                            SnapsToDevicePixels="False"
+                            RenderTransformOrigin="0.5,0.5"
+                            Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
+                            Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
+                            StrokeThickness="0.75">
+                            <Rectangle.Effect>
+                                <DropShadowEffect BlurRadius="5" Direction="270" Opacity="0.24" ShadowDepth="1.5" Color="#000000" />
+                            </Rectangle.Effect>
+                        </Rectangle>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.22" ScaleY="1.08" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.10" ScaleY="1.14" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Transposed horizontal micro-fader pill for vertical volume sliders. -->
+    <Style x:Key="AfAudioFlyoutVerticalSliderThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="16" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Rectangle
+                            x:Name="Knob"
+                            Width="13.5"
+                            Height="5"
+                            RadiusX="2.5"
+                            RadiusY="2.5"
+                            SnapsToDevicePixels="False"
+                            RenderTransformOrigin="0.5,0.5"
+                            Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
+                            Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
+                            StrokeThickness="0.75">
+                            <Rectangle.Effect>
+                                <DropShadowEffect BlurRadius="5" Direction="270" Opacity="0.24" ShadowDepth="1.5" Color="#000000" />
+                            </Rectangle.Effect>
+                        </Rectangle>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.08" ScaleY="1.22" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.14" ScaleY="1.10" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfAudioFlyoutSliderStyle" TargetType="{x:Type Slider}" BasedOn="{StaticResource AfAccentSliderStyle}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource AfAudioFlyoutFocusVisualStyle}" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsSliderTrackBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsSliderFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsSliderThumbStrokeBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid Background="Transparent" SnapsToDevicePixels="False">
+                        <Grid Margin="8,0" VerticalAlignment="Center" Height="4">
+                            <Border CornerRadius="2" Background="{TemplateBinding Background}" SnapsToDevicePixels="False" />
+                            <Border x:Name="PART_SelectionRange" CornerRadius="2" HorizontalAlignment="Left"
+                                    Background="{TemplateBinding Foreground}" SnapsToDevicePixels="False" />
+                        </Grid>
+                        <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="SliderThumb" Style="{StaticResource AfAudioFlyoutSliderThumbStyle}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="SliderThumb" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Vertical">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Slider}">
+                            <Grid Background="Transparent" SnapsToDevicePixels="False">
+                                <Grid Margin="0,8" HorizontalAlignment="Center" Width="4">
+                                    <Border CornerRadius="2" Background="{TemplateBinding Background}" SnapsToDevicePixels="False" />
+                                    <Border x:Name="PART_SelectionRange" CornerRadius="2" VerticalAlignment="Bottom"
+                                            Background="{TemplateBinding Foreground}" SnapsToDevicePixels="False" />
+                                </Grid>
+                                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                                    <Border Background="Transparent" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="SliderThumb" Style="{StaticResource AfAudioFlyoutVerticalSliderThumbStyle}" />
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                                    <Border Background="Transparent" />
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="SliderThumb" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!--
+        隐式样式让应用里"剩下的每一个滑杆"（例如屏幕与位置页的长度/粗细/偏移滑杆）都得到同一套双色轨道，
+        不依赖每个页面记得声明；局部显式样式（如行内滑杆的固定宽度）仍然优先。
+        键盘与滚轮的选中调节默认开启：设置页滑杆都要能用，而任务栏表面的滑杆（紧凑菜单竖向音量）
+        在使用处显式关闭，因为那里的滚轮属于播放器与音频手势。
+        The implicit style gives every remaining slider in the application (for example the length/thickness/offset sliders on
+        the screen-and-position page) the same two-tone track without each page having to remember; local explicit styles such
+        as the fixed-width row slider still win. Selection-driven keyboard and wheel adjustment is on by default because every
+        settings slider needs it; the taskbar-surface sliders (the compact menu's vertical volume) opt out where they are used,
+        because the wheel there belongs to the player and audio gestures.
+    -->
+    <Style TargetType="{x:Type Slider}" BasedOn="{StaticResource AfAccentSliderStyle}">
+        <Setter Property="components:SliderInputBehavior.IsEnabled" Value="True" />
+    </Style>
+
+    <!--
+        强调色进度条：只展示进度，没有滑块也不接受输入；高度默认 4 DIP，调用方可以再压薄。
+        Accent progress bar: display only, no thumb and no input; 4 DIP tall by default, callers may go thinner.
+    -->
+    <Style x:Key="AfAccentProgressBarStyle" TargetType="{x:Type ProgressBar}">
+        <Setter Property="Height" Value="4" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ProgressBar}">
+                    <Grid Background="Transparent">
+                        <Border x:Name="PART_Track" CornerRadius="2"
+                                Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                        <Border x:Name="PART_Indicator" CornerRadius="2" HorizontalAlignment="Left"
+                                Background="{DynamicResource AfAccentBrush}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsRowSliderThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Rectangle
+                            x:Name="Knob"
+                            Width="5"
+                            Height="14"
+                            RadiusX="2.5"
+                            RadiusY="2.5"
+                            SnapsToDevicePixels="False"
+                            RenderTransformOrigin="0.5,0.5"
+                            Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
+                            Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
+                            StrokeThickness="0.75">
+                            <Rectangle.Effect>
+                                <DropShadowEffect BlurRadius="5" Direction="270" Opacity="0.24" ShadowDepth="1.5" Color="#000000" />
+                            </Rectangle.Effect>
+                        </Rectangle>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.22" ScaleY="1.08" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Knob" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.10" ScaleY="1.14" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsRowSliderStyle" TargetType="{x:Type Slider}"
+           BasedOn="{StaticResource AfAccentSliderStyle}">
+        <Setter Property="Width" Value="{StaticResource AfSettingsRowSliderWidth}" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="IsMoveToPointEnabled" Value="True" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="components:SliderInputBehavior.IsEnabled" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid Background="Transparent" SnapsToDevicePixels="False">
+                        <!-- The rail starts and ends at the center of the 16-DIP thumb hit box. -->
+                        <Grid Margin="8,0" VerticalAlignment="Center" Height="4">
+                            <Border CornerRadius="2" Background="{DynamicResource AfSettingsSliderTrackBrush}" SnapsToDevicePixels="False" />
+                            <Border
+                                x:Name="PART_SelectionRange"
+                                CornerRadius="2"
+                                HorizontalAlignment="Left"
+                                Background="{DynamicResource AfSettingsSliderFillBrush}"
+                                SnapsToDevicePixels="False" />
+                        </Grid>
+                        <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb x:Name="SliderThumb" Style="{StaticResource AfSettingsRowSliderThumbStyle}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.65" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsRowValueStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="Width" Value="{StaticResource AfSettingsRowValueWidth}" />
+        <Setter Property="Margin" Value="12,0,0,0" />
+        <Setter Property="TextAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+    </Style>
+
+    <!--
+        动效曲线：0.23,1 0.32,1 是强 ease-out，用于入场揭示与选择过渡。
+        WPF 没有任意贝塞尔缓动函数（只有 CubicEase 等具名曲线），因此以 KeySpline 形式提供，
+        由 SettingsRevealAnimator 通过 SplineDoubleKeyFrame 使用。
+        Motion curve: 0.23,1 0.32,1 is the strong ease-out used for the entrance reveal and selection
+        transitions. WPF exposes no arbitrary-bezier easing function, only named curves such as CubicEase, so it
+        is published as a KeySpline and consumed by SettingsRevealAnimator through SplineDoubleKeyFrame.
+    -->
+    <KeySpline x:Key="AfSplineEaseOut">0.23,1 0.32,1</KeySpline>
+
+    <!--
+
+        文本角色 / Text roles
+
+        四个角色必须保持可区分：页面标题 > 分组标题 > 卡片标题 > 说明。
+        以前字段标签、卡片说明和分组提示共用同一套外观，这是“选项主体文字不突出”的直接原因。
+        Four roles must stay distinguishable: page title, section title, card title, description.
+        Field labels, card descriptions, and section hints previously shared one appearance, which is
+        exactly why option labels stopped standing out.
+    -->
+
+    <Style x:Key="AfSettingsFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border
+                        Margin="0"
+                        BorderBrush="{DynamicResource AfSettingsFocusBrush}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsSegmentFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border
+                        Margin="0"
+                        BorderBrush="{DynamicResource AfSettingsFocusBrush}"
+                        BorderThickness="1"
+                        CornerRadius="7"
+                        IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsCardFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border
+                        Margin="0"
+                        BorderBrush="{DynamicResource AfSettingsFocusBrush}"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsToggleFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border
+                        Margin="-2"
+                        BorderBrush="{DynamicResource AfSettingsFocusBrush}"
+                        BorderThickness="1"
+                        CornerRadius="11"
+                        IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsPageTitleStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="22" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+    </Style>
+
+    <Style x:Key="AfSettingsPageSubtitleStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="19" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        <Setter Property="Margin" Value="0,4,0,13" />
+    </Style>
+
+    <Style x:Key="AfSettingsSectionTitleStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="AfSettingsCardTitleStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+    </Style>
+
+    <Style x:Key="AfSettingsCardDescriptionStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="19" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        <Setter Property="Margin" Value="0,4,0,0" />
+    </Style>
+
+    <Style x:Key="AfSettingsFieldLabelStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="AfSettingsFieldValueStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="MinWidth" Value="46" />
+    </Style>
+
+    <Style x:Key="AfSettingsHintTextStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="17.5" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+    </Style>
+
+    <!--
+        分组标题模板：左侧 3 DIP 主色竖条把分组从一长串卡片里分离出来。
+        用法 / Usage: <ContentControl ContentTemplate="{StaticResource AfSettingsSectionHeaderTemplate}" Content="字体" />
+        Section header template: a 3 DIP accent rail separates a group from the surrounding card stack.
+    -->
+    <DataTemplate x:Key="AfSettingsSectionHeaderTemplate">
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border
+                Width="3"
+                Margin="0,2,10,2"
+                VerticalAlignment="Stretch"
+                Background="{DynamicResource AfAccentBrush}"
+                CornerRadius="2" />
+            <TextBlock
+                Grid.Column="1"
+                Style="{StaticResource AfSettingsSectionTitleStyle}"
+                Text="{Binding}" />
+        </Grid>
+    </DataTemplate>
+
+    <!--
+
+        卡片 / Card
+
+        上游 CardControl 模板没有任何 IsMouseOver 或 IsPressed 触发器，四十多张卡片因此完全同质。
+        这里替换模板：主色图标底片、1 DIP 描边、悬停时的描边响应，以及卡片内边距和间距刻度。
+        悬停只改变描边，不做位移或缩放，因为卡片被高频划过，位移会变成噪声。
+        The upstream CardControl template ships without hover or pressed triggers, which made every card
+        look identical. This template adds the accent icon chip, a 1 DIP stroke, and a stroke-only hover
+        response. Hover never moves the card: cards are crossed tens of times per session.
+    -->
+
+    <Style x:Key="AfSettingsCardStyle" TargetType="{x:Type ui:CardControl}">
+        <Setter Property="Background" Value="{DynamicResource CardBackground}" />
+        <Setter Property="Foreground" Value="{DynamicResource CardForeground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="13,11" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ui:CardControl}">
+                    <Border
+                        x:Name="CardBorder"
+                        Padding="{TemplateBinding Padding}"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        SnapsToDevicePixels="True">
+                        <Grid
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!--  图标底片：单独一层低透明度主色，避免把不透明度叠加到图标本体上。  -->
+                            <!--  Icon chip: the tint is its own layer so opacity never washes out the glyph.  -->
+                            <Grid
+                                x:Name="IconChip"
+                                Grid.Column="0"
+                                Width="32"
+                                Height="32"
+                                Margin="0,0,14,0"
+                                VerticalAlignment="Center"
+                                TextElement.Foreground="{DynamicResource AfAccentBrush}">
+                                <Border
+                                    Background="{DynamicResource AfAccentBrush}"
+                                    CornerRadius="8"
+                                    Opacity="0.14" />
+                                <ContentControl
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Content="{TemplateBinding Icon}"
+                                    Focusable="False"
+                                    KeyboardNavigation.IsTabStop="False" />
+                            </Grid>
+
+                            <ContentPresenter
+                                x:Name="HeaderHost"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Content="{TemplateBinding Header}"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
+                            <ContentPresenter
+                                x:Name="ContentHost"
+                                Grid.Column="2"
+                                Margin="14,0,0,0"
+                                VerticalAlignment="Center"
+                                Content="{TemplateBinding Content}"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Icon" Value="{x:Null}">
+                            <Setter TargetName="IconChip" Property="Margin" Value="0" />
+                            <Setter TargetName="IconChip" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Header" Value="{x:Null}">
+                            <Setter TargetName="IconChip" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="Header" Value="">
+                            <Setter TargetName="IconChip" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="Content" Value="{x:Null}">
+                            <Setter TargetName="ContentHost" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="Content" Value="">
+                            <Setter TargetName="ContentHost" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorSecondaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--  隐式应用：设置页里的卡片不再逐一声明样式，LayoutPage 等历史页面共用同一外观。  -->
+    <!--  Implicit application: settings cards declare no style, and the legacy LayoutPage shares the look.  -->
+    <Style BasedOn="{StaticResource AfSettingsCardStyle}" TargetType="{x:Type ui:CardControl}" />
+
+    <!--
+        禁用卡片：用于功能预留和当前模式不可用的分组，让禁用状态看起来是刻意的。
+        只有真的处于禁用状态才降透明度——原实现无条件写死 0.62，于是可交互时也显灰，
+        让这些卡片读起来像坏掉了。
+        Disabled card for reserved features and groups unavailable in the current mode. The dimming applies
+        only while the card really is disabled: the previous version set 0.62 unconditionally, so an
+        interactive card still looked grey and read as broken.
+    -->
+    <Style
+        x:Key="AfSettingsCardDisabledStyle"
+        BasedOn="{StaticResource AfSettingsCardStyle}"
+        TargetType="{x:Type ui:CardControl}">
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.62" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!--
+
+        选项卡片 / Choice card
+
+        同一个 RadioButton 或 ToggleButton 控件、同一套绑定，只替换外观为分段选择样式。
+        选中时主色描边加一层 10% 主色底片；底片用 120ms 透明度过渡而不是关键帧，便于快速切换时重新定向。
+        同一份控件和绑定保持不变，只把外观换成选项卡片。
+        Same RadioButton or ToggleButton control and bindings; only the appearance becomes a segmented
+        choice. Selection paints an accent stroke plus a 10% accent tint. The tint uses a 120ms opacity
+        transition rather than a keyframe so rapid switching retargets smoothly.
+    -->
+
+    <ControlTemplate x:Key="AfSettingsChoiceTemplate" TargetType="{x:Type ToggleButton}">
+        <Grid Cursor="Hand">
+            <Border
+                x:Name="ChoiceShadow"
+                Background="{DynamicResource AfSettingsSelectionBrush}"
+                CornerRadius="12"
+                Opacity="0"
+                IsHitTestVisible="False">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="8" Direction="270" Opacity="0.24" ShadowDepth="2" Color="#000000" />
+                </Border.Effect>
+            </Border>
+            <Border
+                x:Name="ChoiceBorder"
+                Background="{DynamicResource AfSettingsWellBrush}"
+                BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                SnapsToDevicePixels="True">
+                <Grid>
+                    <Border
+                        x:Name="ChoiceSheen"
+                        Margin="1"
+                        BorderThickness="0,1,0,0"
+                        BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
+                        CornerRadius="11"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+                    <ContentPresenter
+                        Margin="{TemplateBinding Padding}"
+                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                        TextElement.Foreground="{TemplateBinding Foreground}" />
+                </Grid>
+            </Border>
+        </Grid>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ChoiceBorder" Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="ChoiceShadow" Property="Opacity" Value="1" />
+                <Setter TargetName="ChoiceSheen" Property="Opacity" Value="0.82" />
+                <Setter TargetName="ChoiceBorder" Property="Background" Value="{DynamicResource AfSettingsSelectionBrush}" />
+                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsSelectionStrokeBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+            </Trigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsChecked" Value="True" />
+                    <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter TargetName="ChoiceBorder" Property="Background" Value="{DynamicResource AfSettingsSelectionHoverBrush}" />
+            </MultiTrigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="ChoiceBorder" Property="Opacity" Value="0.52" />
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <Style x:Key="AfSettingsChoiceCardStyle" TargetType="{x:Type ToggleButton}">
+        <Setter Property="Template" Value="{StaticResource AfSettingsChoiceTemplate}" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="MinHeight" Value="54" />
+        <Setter Property="Margin" Value="0,0,8,8" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+    </Style>
+
+    <!--  RadioButton 是 ToggleButton 的派生类型，因此可以复用同一个模板和基础样式。  -->
+    <!--  RadioButton derives from ToggleButton, so it reuses the same template and base style.  -->
+    <Style
+        x:Key="AfSettingsChoiceRadioStyle"
+        BasedOn="{StaticResource AfSettingsChoiceCardStyle}"
+        TargetType="{x:Type RadioButton}">
+        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+
+    <!--
+
+        行 / Rows
+
+        用于来源列表和快速启动列表；行悬停只改变底色，不改变布局。
+        Used by the source and quick-launch lists; row hover changes only the fill, never the layout.
+    -->
+
+    <Style x:Key="AfSettingsRowStyle" TargetType="{x:Type Border}">
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Dedicated non-overlapping popup scrollbar: reserves its own Auto column so thumbs never cover hover pills or checkmarks. -->
+    <Style x:Key="AfPopupScrollBarThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Border Background="Transparent">
+                        <Border
+                            x:Name="ThumbPill"
+                            Width="4"
+                            Margin="1,0"
+                            HorizontalAlignment="Center"
+                            Background="{DynamicResource AfSettingsScrollThumbBrush}"
+                            CornerRadius="2"
+                            SnapsToDevicePixels="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ThumbPill" Property="Width" Value="5.5" />
+                            <Setter TargetName="ThumbPill" Property="CornerRadius" Value="2.75" />
+                            <Setter TargetName="ThumbPill" Property="Background" Value="{DynamicResource AfSettingsScrollThumbHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="ThumbPill" Property="Width" Value="5.5" />
+                            <Setter TargetName="ThumbPill" Property="CornerRadius" Value="2.75" />
+                            <Setter TargetName="ThumbPill" Property="Background" Value="{DynamicResource AfSettingsScrollThumbHoverBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfPopupScrollBarStyle" TargetType="{x:Type ScrollBar}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Width" Value="8" />
+        <Setter Property="MinWidth" Value="8" />
+        <Setter Property="Margin" Value="4,3,1,3" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ScrollBar}">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource AfPopupScrollBarThumbStyle}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" IsTabStop="False">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Border Background="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfPopupScrollViewerStyle" TargetType="{x:Type ScrollViewer}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ScrollViewer}">
+                    <Grid Background="{TemplateBinding Background}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ScrollContentPresenter
+                            x:Name="PART_ScrollContentPresenter"
+                            Grid.Column="0"
+                            Margin="{TemplateBinding Padding}"
+                            CanContentScroll="{TemplateBinding CanContentScroll}"
+                            CanHorizontallyScroll="False"
+                            CanVerticallyScroll="False"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        <ScrollBar
+                            x:Name="PART_VerticalScrollBar"
+                            Grid.Column="1"
+                            AutomationProperties.AutomationId="VerticalScrollBar"
+                            Maximum="{TemplateBinding ScrollableHeight}"
+                            Minimum="0"
+                            Orientation="Vertical"
+                            Style="{StaticResource AfPopupScrollBarStyle}"
+                            ViewportSize="{TemplateBinding ViewportHeight}"
+                            Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
+                            Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsSelectItemStyle" TargetType="{x:Type ComboBoxItem}">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="Margin" Value="0,1.5" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+                    <Border
+                        x:Name="ItemSurface"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="0"
+                        CornerRadius="8"
+                        SnapsToDevicePixels="False">
+                        <Grid Margin="{TemplateBinding Padding}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                TextElement.Foreground="{TemplateBinding Foreground}" />
+                            <ui:SymbolIcon
+                                x:Name="CheckMark"
+                                Grid.Column="1"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Foreground="{DynamicResource AfSettingsPopupHoverTextBrush}"
+                                Opacity="0.90"
+                                Symbol="Checkmark24"
+                                Visibility="Hidden" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                            <Setter Property="FontWeight" Value="Medium" />
+                            <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                            <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsSelected" Value="True" />
+                                <Condition Property="IsHighlighted" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
+                        </MultiTrigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsSelectStyle" TargetType="{x:Type ComboBox}">
+        <Setter Property="ItemContainerStyle" Value="{StaticResource AfSettingsSelectItemStyle}" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="11,4,28,4" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsControlFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+        <Setter Property="MaxDropDownHeight" Value="320" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ComboBox}">
+                    <Grid SnapsToDevicePixels="False">
+                        <Border
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="10"
+                            IsHitTestVisible="False"
+                            SnapsToDevicePixels="False" />
+                        <ToggleButton
+                            x:Name="ToggleButton"
+                            Style="{x:Null}"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            ClickMode="Press"
+                            Focusable="False"
+                            IsTabStop="False"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="{x:Type ToggleButton}">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+
+                        <ContentPresenter
+                            x:Name="ContentSite"
+                            Margin="{TemplateBinding Padding}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            Content="{TemplateBinding SelectionBoxItem}"
+                            ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                            ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                            ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                            IsHitTestVisible="False"
+                            ClipToBounds="True"
+                            TextElement.Foreground="{TemplateBinding Foreground}"
+                            SnapsToDevicePixels="True" />
+
+                        <Path
+                            x:Name="Chevron"
+                            Margin="0,0,13,0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Data="M 0,0 L 3.8,3.8 L 7.6,0"
+                            IsHitTestVisible="False"
+                            RenderTransformOrigin="0.5,0.5"
+                            Stroke="{DynamicResource AfSettingsMutedTextBrush}"
+                            StrokeEndLineCap="Round"
+                            StrokeLineJoin="Round"
+                            StrokeStartLineCap="Round"
+                            StrokeThickness="1.35" />
+
+                        <Popup
+                            x:Name="PART_Popup"
+                            AllowsTransparency="True"
+                            Focusable="False"
+                            HorizontalOffset="-14"
+                            IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                            Placement="Bottom"
+                            PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                            PopupAnimation="None"
+                            VerticalOffset="-6">
+                            <Grid Margin="14,10,14,18"
+                                  TextOptions.TextFormattingMode="Ideal"
+                                  TextOptions.TextRenderingMode="Auto">
+                                <Border
+                                    Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
+                                    CornerRadius="12"
+                                    SnapsToDevicePixels="False"
+                                    IsHitTestVisible="False">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
+                                    </Border.Effect>
+                                </Border>
+                                <Border
+                                    MinWidth="{TemplateBinding ActualWidth}"
+                                    MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                    Padding="5"
+                                    Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
+                                    BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    SnapsToDevicePixels="False"
+                                    RenderOptions.ClearTypeHint="Enabled">
+                                    <ScrollViewer Style="{StaticResource AfPopupScrollViewerStyle}" CanContentScroll="True" Focusable="False" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    </ScrollViewer>
+                                </Border>
+                            </Grid>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsDropDownOpen" Value="True">
+                            <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                            <Setter TargetName="Chevron" Property="RenderTransform">
+                                <Setter.Value>
+                                    <RotateTransform Angle="180" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+            </Trigger>
+            <Trigger Property="IsDropDownOpen" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AfAudioFlyoutSelectStyle" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource AfSettingsSelectStyle}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource AfAudioFlyoutFocusVisualStyle}" />
+        <Setter Property="Padding" Value="10,0,34,0" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+            </Trigger>
+            <Trigger Property="IsDropDownOpen" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupDividerBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AfAudioFlyoutButtonStyle" TargetType="{x:Type Button}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource AfAudioFlyoutFocusVisualStyle}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="10"
+                            SnapsToDevicePixels="False">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                <Setter Property="Opacity" Value="0.6" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style
+        x:Key="AfSettingsButtonStyle"
+        BasedOn="{StaticResource {x:Type ui:Button}}"
+        TargetType="{x:Type ui:Button}">
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
+        <Setter Property="MouseOverBorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+        <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+        <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ui:Button}">
+                    <Border
+                        x:Name="ButtonSurface"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        SnapsToDevicePixels="False">
+                        <Grid>
+                            <Border
+                                x:Name="ButtonSheen"
+                                Margin="1"
+                                BorderThickness="0,1,0,0"
+                                BorderBrush="{DynamicResource AfSettingsSelectionSheenBrush}"
+                                CornerRadius="9"
+                                Opacity="0.48"
+                                IsHitTestVisible="False" />
+                            <DockPanel Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ContentPresenter
+                                    x:Name="ButtonIcon"
+                                    DockPanel.Dock="Left"
+                                    Margin="0,0,6,0"
+                                    VerticalAlignment="Center"
+                                    Content="{TemplateBinding Icon}"
+                                    TextElement.Foreground="{TemplateBinding Foreground}" />
+                                <ContentPresenter
+                                    VerticalAlignment="Center"
+                                    RecognizesAccessKey="True"
+                                    TextElement.Foreground="{TemplateBinding Foreground}" />
+                            </DockPanel>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Icon" Value="{x:Null}">
+                            <Setter TargetName="ButtonIcon" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Content" Value="{x:Null}">
+                            <Setter TargetName="ButtonIcon" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ButtonSurface" Property="Background"
+                                    Value="{Binding MouseOverBackground, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter TargetName="ButtonSurface" Property="BorderBrush"
+                                    Value="{Binding MouseOverBorderBrush, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter TargetName="ButtonSheen" Property="Opacity" Value="0.72" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="ButtonSurface" Property="Background"
+                                    Value="{Binding PressedBackground, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <Setter Property="Foreground"
+                                    Value="{Binding PressedForeground, RelativeSource={RelativeSource Self}}" />
+                            <Setter TargetName="ButtonSheen" Property="Opacity" Value="0.20" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+                            <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                            <Setter TargetName="ButtonSheen" Property="Opacity" Value="0" />
+                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style
+        x:Key="AfSettingsIconButtonStyle"
+        BasedOn="{StaticResource AfSettingsButtonStyle}"
+        TargetType="{x:Type ui:Button}">
+        <Setter Property="Width" Value="32" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="9" />
+    </Style>
+
+    <!--
+        强调色色块：外观页的色板用它。模板里不使用 WPF-UI 的按钮外观，因为色块的整块面积就是颜色本身；
+        颜色由使用处就地写进 Background（局部值优先于样式触发器），因此悬停与按下的反馈只能落在模板自己的
+        边框画刷与缩放到属性上——那两项不写局部值就不会被覆盖。
+        Accent swatch, used by the appearance page's palette. The template does not use the WPF-UI button look, because the whole
+        area of a swatch is the colour itself. The colour is written into Background at the point of use (a local value outranks
+        style triggers), so hover and press feedback can only live on the template's own border brush and scale — neither of which
+        is overwritten as long as no local value is set for them.
+    -->
+    <Style x:Key="AfSettingsColorSwatchStyle" TargetType="{x:Type Button}">
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border
+                        x:Name="SwatchSurface"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{DynamicResource AfSettingsStrokeHoverBrush}"
+                        BorderThickness="1"
+                        CornerRadius="13"
+                        RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform ScaleX="1" ScaleY="1" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="SwatchSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                            <Setter TargetName="SwatchSurface" Property="BorderThickness" Value="1.5" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="SwatchSurface" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="0.90" ScaleY="0.90" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsInputStyle" TargetType="{x:Type TextBox}">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="11,6" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource AfSettingsSwitchFillBrush}" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type TextBox}">
+                    <Border
+                        x:Name="InputBorder"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="10"
+                        SnapsToDevicePixels="False">
+                        <ScrollViewer
+                            x:Name="PART_ContentHost"
+                            Focusable="False"
+                            HorizontalScrollBarVisibility="Hidden"
+                            VerticalScrollBarVisibility="Hidden" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsStrokeHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="InputBorder" Property="BorderBrush" Value="{DynamicResource AfSettingsFocusBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AfSettingsDialogButtonStyle" TargetType="ui:Button" BasedOn="{StaticResource AfSettingsButtonStyle}">
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
+        <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
+        <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+        <Setter Property="MouseOverBorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+            </Trigger>
+            <Trigger Property="Appearance" Value="Primary">
+                <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsPopupAccentHoverBrush}" />
+                <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupAccentPressedBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="MouseOverBorderBrush" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AfSettingsDialogStyle" TargetType="ui:ContentDialog" BasedOn="{StaticResource {x:Type ui:ContentDialog}}">
+        <Style.Resources>
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
+            <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="Transparent" />
+            <Style TargetType="ui:Button" BasedOn="{StaticResource AfSettingsDialogButtonStyle}" />
+        </Style.Resources>
+        <Setter Property="Background" Value="{DynamicResource AfSettingsDialogSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupRimBrush}" />
+        <Setter Property="Border.CornerRadius" Value="18" />
+        <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
+        <Setter Property="Padding" Value="24,0,24,20" />
+        <Setter Property="DialogMargin" Value="14" />
+    </Style>
+</ResourceDictionary>

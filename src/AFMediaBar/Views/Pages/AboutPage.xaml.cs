@@ -1,0 +1,24 @@
+using System.Windows;
+using System.Windows.Controls;
+using AFMediaBar.Classes.Utils;
+using AFMediaBar.ViewModels.Pages;
+using Wpf.Ui.Abstractions.Controls;
+
+namespace AFMediaBar.Views.Pages
+{
+    /// <summary>显示应用版本及开源致谢的关于页。 / About page showing the application version and open-source credits.</summary>
+    public partial class AboutPage : INavigableView<AboutViewModel>
+    {
+        public AboutViewModel ViewModel { get; }
+
+        public AboutPage(AboutViewModel viewModel)
+        {
+            ViewModel = viewModel;
+            DataContext = this;
+
+            InitializeComponent();
+        }
+
+        private void OnPageLoaded(object sender, RoutedEventArgs e) => SettingsRevealAnimator.Play(sender as Panel);
+    }
+}

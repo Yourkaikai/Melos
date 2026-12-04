@@ -1,0 +1,249 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
+using System.Windows.Shapes;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
+
+namespace AFMediaBar.Components;
+
+/// <summary>在容器范围内绘制 GPU 渐变材质并处理指针交互。 / Renders a GPU gradient material within its container and handles pointer interaction.</summary>
+public sealed partial class GradFlowSurface : Decorator
+{
+    private readonly Rectangle _gpu = new() { Fill = Brushes.White, IsHitTestVisible = false };
+    private GradFlowEffect? _shader;
+    private Color? _accent;
+    private bool _capsule, _configured, _requestedPlayback, _useFocusPalette;
+    private long _lastFrame;
+    private int _paletteVersion;
+    private bool _referenceFrame;
+    internal bool IsRunning { get; private set; }
+    internal double CurrentTime => _shader?.Time ?? 0;
+    internal PlayerVisualTheme Theme { get; private set; }
+    internal bool HardwareSupported => MotionPolicy.SupportsPixelShader3(this);
+
+    public GradFlowSurface()
+    {
+        _moveHandler = Pointer_Move;
+        IsHitTestVisible = false;
+        Child = _gpu;
+        Loaded += (_, _) =>
+        {
+            RenderCapability.TierChanged += OnTierChanged;
+            AttachPointerEvents();
+            OnTierChanged(null, EventArgs.Empty);
+        };
+        Unloaded += (_, _) => { RenderCapability.TierChanged -= OnTierChanged; DetachPointer(); Stop(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) Stop(); else UpdateClock(); };
+        SizeChanged += (_, _) => UpdateGeometry();
+    }
+
+    // Background content never participates in the player's SizeToContent measurement.
+    protected override Size MeasureOverride(Size constraint)
+    {
+        Child?.Measure(new Size(double.IsFinite(constraint.Width) ? constraint.Width : 0,
+            double.IsFinite(constraint.Height) ? constraint.Height : 0));
+        return new Size(0,0);
+    }
+    protected override Size ArrangeOverride(Size size)
+    {
+        Child?.Arrange(new Rect(size));
+        return size;
+    }
+
+    public void Configure(PlayerVisualTheme theme, Color? accent, bool capsule, bool animate = false,
+        GradFlowMaterialSettings? material = null, bool useFocusPalette = false)
+    {
+        if (!Enum.IsDefined(theme)) theme = PlayerVisualTheme.Default;
+        var settings = (material ?? (theme == PlayerVisualTheme.Caustics ? GradFlowMaterialSettings.Caustics : GradFlowMaterialSettings.Aurora)).Normalize();
+        if (_configured && theme == Theme && accent == _accent && capsule == _capsule && settings == _material &&
+            useFocusPalette == _useFocusPalette) return;
+        animate &= useFocusPalette == _useFocusPalette;
+        _useFocusPalette = useFocusPalette;
+        _material = settings;
+        double time = CurrentTime;
+        bool changed = theme != Theme || _shader is null;
+        Theme = theme; _accent = accent; _capsule = capsule; _configured = true;
+        if (theme == PlayerVisualTheme.Default) { Stop(); Visibility = Visibility.Collapsed; return; }
+        Visibility = Visibility.Visible;
+        if (changed)
+        {
+            Stop();
+            _shader = new GradFlowEffect(theme) { Time = time };
+            _gpu.Effect = _shader;
+        }
+        if (_shader is null) return;
+        var colors = ResolveMaterialColors(theme, _material, accent);
+        if (useFocusPalette)
+            colors = (Soften(colors.Item1, 0.65), Soften(colors.Item2, 0.40), Soften(colors.Item3, 0.70));
+        static Point3D Soften(Point3D color, double maxLightness) => Rgb(PanelColorFieldPolicy.SoftenColor(
+            FromPoint(color),
+            0.56, 0.075, maxLightness: maxLightness));
+        _shader.Noise = _material.Noise;
+        if (!_material.FollowPointer || _material.Paused) { _shader.Pointer = new(.5,.5,0); _pointerTarget = new(.5,.5,0); }
+        int version = ++_paletteVersion;
+        SetColor(GradFlowEffect.Color1Property, colors.Item1);
+        SetColor(GradFlowEffect.Color2Property, colors.Item2);
+        SetColor(GradFlowEffect.Color3Property, colors.Item3);
+        UpdateGeometry();
+        UpdateClock();
+        void SetColor(DependencyProperty property, Point3D target)
+        {
+            Point3D current = (Point3D)_shader.GetValue(property);
+            _shader.BeginAnimation(property, null);
+            _shader.SetValue(property, target);
+            if (!animate || changed || current == target || !IsVisible || !HardwareSupported) return;
+            var shader = _shader;
+            var transition = new Point3DAnimation(current, target, TimeSpan.FromMilliseconds(560))
+            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop };
+            transition.Completed += (_, _) =>
+            {
+                if (_paletteVersion != version || !ReferenceEquals(shader, _shader)) return;
+                shader.SetValue(property,target); shader.BeginAnimation(property,null);
+            };
+            shader.BeginAnimation(property, transition);
+        }
+    }
+
+    private static Point3D Rgb(Color color) => new(color.R / 255d, color.G / 255d, color.B / 255d);
+
+    private static Color FromPoint(Point3D p) => Color.FromRgb((byte)Math.Round(p.X * 255),
+        (byte)Math.Round(p.Y * 255), (byte)Math.Round(p.Z * 255));
+
+    private static (Point3D Primary, Point3D Ground, Point3D Crest) ResolveMaterialColors(
+        PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent) =>
+        material.FollowArtwork ? ResolveColors(theme, artworkAccent) :
+            (Rgb(GradFlowMaterialSettings.ParseColor(material.Color1)), Rgb(GradFlowMaterialSettings.ParseColor(material.Color2)),
+             Rgb(GradFlowMaterialSettings.ParseColor(material.Color3)));
+
+    internal static (Color Surface, Color Accent) ResolveSettingsPigments(
+        PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent)
+    {
+        var (first, ground, crest) = ResolveMaterialColors(theme, material, artworkAccent);
+        return (GradFlowReferenceRenderer.SamplePlayerSurface(theme, first, ground, crest, material.Scale), FromPoint(first));
+    }
+
+    // Same album family for both surfaces; missing/neutral art intentionally retains each reference's cool material.
+    internal static PanelColorFieldPolicy.ColorFieldPalette ResolveMaterialField(
+        PlayerVisualTheme theme, GradFlowMaterialSettings material, Color? artworkAccent)
+    {
+        var (first, _, third) = ResolveMaterialColors(theme, material, artworkAccent);
+        return PanelColorFieldPolicy.BuildFromColor(FromPoint(first), FromPoint(third), isLightCover: false, isChromatic: true);
+    }
+
+    internal static (Point3D,Point3D,Point3D) ResolveColors(PlayerVisualTheme theme, Color? accent)
+    {
+        if (accent is not { } color || Math.Max(color.R,Math.Max(color.G,color.B))-Math.Min(color.R,Math.Min(color.G,color.B)) < 22)
+            return theme == PlayerVisualTheme.Caustics
+                ? (new(.078,.588,.745),new(.016,.045,.082),new(.745,1,.96))
+                : (new(.235,.863,.784),new(.016,.031,.075),new(.275,.431,1));
+        var light = PanelArtworkPalettePolicy.ResolveAmbient(color);
+        var p = Rgb(light.Primary); var s = Rgb(light.Secondary); var sheen = Rgb(light.Sheen);
+        var auroraCrest = AuroraCrest(color);
+        return theme == PlayerVisualTheme.Caustics
+            ? (p,new(.020+p.X*.022,.020+p.Y*.022,.024+p.Z*.022),sheen)
+            : (p,new(.016+auroraCrest.X*.02,.020+auroraCrest.Y*.02,.030+auroraCrest.Z*.02),auroraCrest);
+    }
+
+    private static Point3D AuroraCrest(Color color)
+    {
+        double r=color.R/255d,g=color.G/255d,b=color.B/255d;
+        double max=Math.Max(r,Math.Max(g,b)), min=Math.Min(r,Math.Min(g,b)), d=max-min;
+        double hue=d<.001 ? 190 : max==r ? 60*((g-b)/d%6) : max==g ? 60*((b-r)/d+2) : 60*((r-g)/d+4);
+        // A cooler spectral crest makes the curtains distinct while the album remains the primary light.
+        hue=(hue+360-64)%360;
+        const double value=.88, saturation=.62;
+        double c=value*saturation, x=c*(1-Math.Abs(hue/60%2-1)), m=value-c;
+        var v=hue<60 ? new Point3D(c,x,0) : hue<120 ? new Point3D(x,c,0) : hue<180 ? new Point3D(0,c,x)
+            : hue<240 ? new Point3D(0,x,c) : hue<300 ? new Point3D(x,0,c) : new Point3D(c,0,x);
+        return new Point3D(v.X+m,v.Y+m,v.Z+m);
+    }
+
+    public void SetPlayback(bool active, double strength, bool allowInteraction = false)
+    {
+        _requestedPlayback = active && strength >= .4 && !_material.Paused;
+        _interactionAllowed = allowInteraction && strength >= .4 && !_material.Paused;
+        if (!_interactionAllowed && _shader is not null) { _shader.Pointer=new(.5,.5,0); _pointerTarget=new(.5,.5,0); }
+        if (_shader is not null) _shader.Strength = Math.Clamp(strength,0,1);
+        UpdateClock();
+    }
+    private void UpdateClock()
+    {
+        bool want = ((_requestedPlayback && _material.Speed > 0) || PointerNeedsFrame) && !_material.Paused && !_referenceFrame && IsLoaded && IsVisible &&
+            Theme != PlayerVisualTheme.Default && HardwareSupported && !SystemParameters.HighContrast;
+        if (want == IsRunning) return;
+        if (!want) { Stop(); return; }
+        IsRunning = true; _lastFrame = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += Frame;
+    }
+    private void Frame(object? sender, EventArgs args)
+    {
+        if (!IsVisible || !IsLoaded || SystemParameters.HighContrast) { Stop(); return; }
+        long now = Stopwatch.GetTimestamp();
+        double elapsed = (now-_lastFrame)/(double)Stopwatch.Frequency;
+        if (elapsed < 1d/30) return;
+        _lastFrame = now;
+        if (_shader is not null)
+        {
+            if (_requestedPlayback && !_material.Paused) _shader.Time += Math.Min(elapsed,.12) * _material.Speed * (_capsule ? .64 : .90);
+            AdvancePointer(Math.Min(elapsed,.12));
+        }
+        UpdateClock();
+    }
+    public void Stop()
+    {
+        if (IsRunning) CompositionTarget.Rendering -= Frame;
+        IsRunning = false; _lastFrame = 0;
+        if (_shader is null) return;
+        // A hidden panel must not retain color-transition clocks either.
+        foreach (var property in new[] { GradFlowEffect.Color1Property, GradFlowEffect.Color2Property, GradFlowEffect.Color3Property })
+        {
+            _shader.BeginAnimation(property,null);
+        }
+    }
+    private void OnTierChanged(object? sender, EventArgs e)
+    {
+        UpdateGeometry();
+        UpdateClock();
+    }
+
+    private void UpdateGeometry()
+    {
+        if (_shader is null || ActualWidth < 1 || ActualHeight < 1) return;
+        _shader.Layout = new Point4D(ActualWidth/ActualHeight,
+            _material.Scale,_capsule ? 1 : 0,
+            Math.Min(_capsule ? ActualHeight/2 : 19,ActualHeight/2)/ActualHeight);
+        Clip = new RectangleGeometry(new Rect(RenderSize),_capsule ? ActualHeight/2 : 19,_capsule ? ActualHeight/2 : 19);
+        if (!HardwareSupported || _referenceFrame)
+            ShowSoftwareFrame(CurrentTime);
+        else if (!ReferenceEquals(Child, _gpu))
+            Child = _gpu;
+    }
+
+    // PS 3.0 cannot run in WPF software exports. The same formulas provide a static fallback and explicit QA frames.
+    internal void RenderReferenceFrame(double time)
+    {
+        if (_shader is null || ActualWidth < 1 || ActualHeight < 1) return;
+        _referenceFrame = true;
+        ShowSoftwareFrame(time);
+    }
+
+    private void ShowSoftwareFrame(double time)
+    {
+        if (_shader is null) return;
+        Stop();
+        // Keep interactive software layout cheap. Explicit reference frames retain their capture resolution.
+        double scale = _referenceFrame ? 1.75 : Math.Min(1, 256 / Math.Max(ActualWidth, ActualHeight));
+        var image = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false,
+            Source = GradFlowReferenceRenderer.Render(Theme,_shader,(int)Math.Ceiling(ActualWidth*scale),(int)Math.Ceiling(ActualHeight*scale),time) };
+        Child = image;
+    }
+    internal void RestoreHardware()
+    {
+        _referenceFrame = false;
+        OnTierChanged(null, EventArgs.Empty);
+    }
+}

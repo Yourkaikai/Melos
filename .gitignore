@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+artifacts/
+TestResults/
+dist/
+dist-folder/
+*.user
+/docs/RELEASE_CHECKLIST.md
+/todo.md
+/docs/ai-development/
+docs/layout-editor-demo.html
+.vscode
+.backup/
+publish/

@@ -1,0 +1,311 @@
+(() => {
+  'use strict';
+
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
+    : null;
+  const wordSegmenter = segmenter && new Intl.Segmenter('zh-CN', { granularity: 'word' });
+  const whitespace = /^\s+$/u;
+  const latinWordChar = /^(?!.*\u20e3)[\p{Script=Latin}\p{Number}]/u;
+  const wordJoiner = /^['’.‐‑-]$/u;
+  const westernGlyph = /^[\x21-\x7e\p{Script=Latin}\p{Number}]/u;
+  const opening = /^[\p{Ps}\p{Pi}]$/u;
+  const closing = /^[\p{Pe}\p{Pf}、，。；：？！,.!?:;%％…—]$/u;
+  const clauseEnd = /^[、，。；：？！,.!?:;…—]$/u;
+  const emojiPresentation = /\p{Emoji_Presentation}|\p{Emoji}\ufe0f|[#*0-9]\ufe0f?\u20e3|\p{Extended_Pictographic}\u200d/u;
+  const flagSequence = /^(?:\p{Regional_Indicator}{2}|\u{1f3f4}[\u{e0061}-\u{e007a}]+\u{e007f})$/u;
+  const emojiFamily = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",emoji';
+  const flagFamily = '"Focus Lyric Flags",' + emojiFamily;
+
+  let cached = null;
+  let flagFontStarted = false;
+  let flagFontReady = false;
+
+  function loadFlagFont() {
+    if (flagFontStarted || typeof FontFace !== 'function') return;
+    flagFontStarted = true;
+    new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2")').load().then(face => {
+      document.fonts.add(face);
+      flagFontReady = true;
+      window.dispatchEvent(new Event('focus-flag-font-ready'));
+    }).catch(() => { /* The native emoji font remains available offline. */ });
+  }
+
+  function splitGraphemes(text) {
+    if (!text) return [];
+    if (window.focusEmojiCatalog?.splitGraphemes) return window.focusEmojiCatalog.splitGraphemes(text);
+    if (segmenter) return Array.from(segmenter.segment(text), ({ segment }) => segment);
+    return Array.from(text);
+  }
+
+  function resolveTypography(stage, inkStyle) {
+    const stacks = window.focusCatalog?.FONT_STACKS || {
+      serif: '"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif',
+      sans: '"Noto Sans SC","Microsoft YaHei","PingFang SC",sans-serif',
+      star: '"Microsoft YaHei","Noto Sans SC","PingFang SC",sans-serif',
+    };
+    let [familyKey, weight, tracking, heightFrac, centerFrac] = stage?.type || ['sans', 640, 0.082, 0.098, 0.492];
+    if (inkStyle === 'stardust' && weight < 720) {
+      familyKey = familyKey === 'serif' ? 'serif' : 'star';
+      weight = 780;
+      tracking = Math.min(tracking, 0.068);
+    } else if (inkStyle === 'press') {
+      familyKey = 'serif';
+      weight = Math.max(weight, 800);
+    } else if (inkStyle === 'fiber' && weight < 720) {
+      familyKey = 'sans';
+      weight = 760;
+    }
+    return {
+      family: stacks[familyKey] || stacks.sans,
+      weight,
+      tracking,
+      heightFrac,
+      centerFrac,
+    };
+  }
+
+  function classifyBreaks(text, parts, chars, opens, closes) {
+    const phraseEnds = new Set();
+    if (Array.isArray(parts) && parts.join('') === text) {
+      let position = 0;
+      for (const part of parts) {
+        position += part.length;
+        phraseEnds.add(position);
+      }
+    }
+    const wordEnds = new Set();
+    for (const { index } of wordSegmenter?.segment(text) || []) wordEnds.add(index);
+
+    const breaks = [];
+    let offset = 0;
+    for (let i = 1; i < chars.length; i++) {
+      const before = chars[i - 1];
+      const after = chars[i];
+      offset += before.length;
+      if (opens[i - 1] || closes[i] || whitespace.test(after) || /[\u00a0\u202f]/u.test(before)) continue;
+
+      const leftWord = latinWordChar.test(before);
+      const rightWord = latinWordChar.test(after);
+      if ((leftWord && rightWord)
+        || (leftWord && wordJoiner.test(after) && latinWordChar.test(chars[i + 1] || ''))
+        || (rightWord && wordJoiner.test(before) && latinWordChar.test(chars[i - 2] || ''))) continue;
+
+      const strongBreak = phraseEnds.has(offset) || whitespace.test(before) || clauseEnd.test(before);
+      breaks.push({ index: i, penalty: strongBreak ? 0 : wordEnds.has(offset) ? 1 : 2 });
+    }
+    return breaks;
+  }
+
+  function chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, maxHeight) {
+    const whole = measureRow(0, chars.length);
+    const single = { rows: [whole], size: Math.min(preferredSize, safeWidth / Math.max(0.25, whole.emWidth)) };
+    if (single.size >= Math.min(72, preferredSize * 0.84)) return single;
+
+    const breaks = classifyBreaks(text, parts, chars, opens, closes);
+    const wrappedSize = preferredSize * 0.86;
+    const minWrappedSize = Math.min(30, wrappedSize * 0.72);
+    const best = { 2: null, 3: null };
+
+    function consider(rows, penalty) {
+      const widths = rows.map(row => row.emWidth);
+      const narrowest = Math.min(...widths);
+      if (!narrowest) return;
+      const widest = Math.max(...widths);
+      const count = rows.length;
+      const average = widths.reduce((sum, width) => sum + width, 0) / count;
+      const sizeLimit = Math.min(wrappedSize, maxHeight / (1 + (count - 1) * 1.5));
+      const extraWidth = Math.max(0, widest - safeWidth / sizeLimit);
+      const overflowAtMinimum = Math.max(0, widest - safeWidth / minWrappedSize);
+      const score = extraWidth * 0.65 + overflowAtMinimum * 2 + 0.16 * (widest - narrowest) + 0.40 * average * penalty;
+      if (best[count] && best[count].score <= score) return;
+      best[count] = {
+        rows,
+        score,
+        size: Math.min(sizeLimit, safeWidth / widest),
+      };
+    }
+
+    for (const point of breaks) {
+      consider([measureRow(0, point.index), measureRow(point.index, chars.length)], point.penalty);
+    }
+    const two = best[2];
+    if (two && two.size >= minWrappedSize) return two;
+
+    // A very long line can use a third row on a narrow screen if it buys a legible size.
+    for (let i = 0; i < breaks.length - 1; i++) {
+      const left = breaks[i];
+      for (let j = i + 1; j < breaks.length; j++) {
+        const right = breaks[j];
+        consider([
+          measureRow(0, left.index),
+          measureRow(left.index, right.index),
+          measureRow(right.index, chars.length),
+        ], left.penalty + right.penalty);
+      }
+    }
+    const three = best[3];
+    if (three && three.size > (two?.size ?? single.size) * 1.12) return three;
+    return two && two.size > single.size * 1.04 ? two : single;
+  }
+
+  function layout(ctx, frame, stage, inkStyle, reserveStickers = false) {
+    const { w, h, text, parts } = frame;
+    const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+    const stageId = typeof stage === 'string' ? stage : (stage?.id || 'cyber');
+    const styleKey = inkStyle || (typeof stage === 'object' ? stage?.inkStyle : null) || 'silk';
+    if (cached && cached.w === w && cached.h === h && cached.text === text &&
+        cached.stageId === stageId && cached.styleKey === styleKey && cached.density === density &&
+        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers) {
+      if (cached.parts === parts) return cached;
+      if (Array.isArray(parts) && parts.length === cached.parts?.length &&
+          parts.every((part, index) => part === cached.parts[index])) {
+        cached.parts = parts;
+        return cached;
+      }
+    }
+
+    const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
+    const typo = resolveTypography(stageObj, styleKey);
+    const chars = splitGraphemes(text);
+    const faces = chars.map(ch => {
+      if (ch.includes('\ufe0e') || !emojiPresentation.test(ch)) return null;
+      if (!flagSequence.test(ch)) return emojiFamily;
+      loadFlagFont();
+      return flagFontReady ? flagFamily : emojiFamily;
+    });
+
+    ctx.save();
+    const textFont = size => `${typo.weight} ${size}px ${typo.family}`;
+    const glyphFont = (size, face) => face ? `400 ${size}px ${face}` : textFont(size);
+
+    const spaces = chars.map(ch => whitespace.test(ch));
+    const opens = chars.map((ch, i) => opening.test(ch) || (/^["']$/u.test(ch) && (i === 0 || spaces[i - 1] || opening.test(chars[i - 1]))));
+    const closes = chars.map((ch, i) => closing.test(ch) || (/^["']$/u.test(ch) && !opens[i]));
+    const widths = chars.map((ch, i) => {
+      ctx.font = glyphFont(100, faces[i]);
+      return ctx.measureText(ch).width / 100;
+    });
+    const gaps = chars.map((ch, i) => {
+      const next = chars[i + 1];
+      if (!next || spaces[i] || spaces[i + 1]) return 0;
+      if (opens[i] || closes[i + 1] || (!faces[i] && !faces[i + 1] && westernGlyph.test(ch) && westernGlyph.test(next))) return 0.018;
+      return typo.tracking;
+    });
+    const offsets = [0];
+    for (let i = 0; i < chars.length; i++) offsets.push(offsets[i] + widths[i] + gaps[i]);
+
+    function measureRow(start, end) {
+      let textStart = start;
+      let textEnd = end;
+      while (textStart < textEnd && spaces[textStart]) textStart++;
+      while (textEnd > textStart && spaces[textEnd - 1]) textEnd--;
+      const emWidth = textEnd > textStart ? offsets[textEnd] - offsets[textStart] - gaps[textEnd - 1] : 0;
+      return { start, end, textStart, textEnd, emWidth };
+    }
+
+    const safeWidth = Math.min(w * 0.82, h * 1.70);
+    const shortLineLift = offsets.at(-1) <= 5.5 ? 1.07 : 1;
+    const preferredSize = Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145);
+    const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
+    const font = textFont(size);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const metrics = chars.map((ch, i) => {
+      ctx.font = glyphFont(size, faces[i]);
+      return ctx.measureText(ch);
+    });
+    ctx.font = font;
+
+    // The middle line has no outside edge for a sticker. Leave room next to its own word.
+    const middle = rowData.length === 3 ? rowData[1] : null;
+    const hits = reserveStickers && middle ? window.focusEmojiCatalog.select(chars) : null;
+    const needsGap = hits?.some(hit => hit.focusIndex >= middle.start && hit.focusIndex < middle.end);
+    const lineStep = needsGap ? Math.min(size * 1.98, (h * 0.48 - size) / 2) : size * 1.50;
+    const centerX = w * 0.5;
+    const centerY = h * typo.centerFrac;
+    const maxLineWidth = Math.max(...rowData.map(row => row.emWidth)) * size;
+
+    const glyphs = [];
+    const colorGlyphs = [];
+
+    rowData.forEach((row, rowIdx) => {
+      // Preserve the shaping metrics of ordinary rows. Mixed faces share one baseline.
+      const rowMetrics = faces.slice(row.textStart, row.textEnd).some(Boolean)
+        ? metrics.slice(row.textStart, row.textEnd)
+        : [ctx.measureText(chars.slice(row.textStart, row.textEnd).join(''))];
+      const ascent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxAscent));
+      const descent = Math.max(0, ...rowMetrics.map(m => m.actualBoundingBoxDescent));
+      const rowCenterY = centerY + (rowIdx - (rowData.length - 1) * 0.5) * lineStep;
+      const baselineY = rowCenterY + (ascent - descent) * 0.5;
+      const rowWidth = row.emWidth * size;
+      let x = centerX - rowWidth * 0.5;
+
+      for (let index = row.start; index < row.end; index++) {
+        const char = chars[index];
+        // Edge spaces keep their source index so per-glyph motion and motifs stay aligned.
+        const visibleAdvance = index >= row.textStart && index < row.textEnd;
+        const advance = visibleAdvance ? widths[index] * size : 0;
+        const cx = x + advance * 0.5;
+        x += advance + (visibleAdvance && index < row.textEnd - 1 ? gaps[index] * size : 0);
+
+        const m = metrics[index];
+        const pad = 2;
+        const originY = Math.max(size * 1.04, m.actualBoundingBoxAscent + pad);
+        const box = Math.ceil(Math.max(1, size * 1.56, 2 * (Math.max(m.actualBoundingBoxLeft, m.actualBoundingBoxRight) + pad), originY + m.actualBoundingBoxDescent + pad));
+        const mask = document.createElement('canvas');
+        mask.width = mask.height = Math.ceil(box * density);
+        const g = mask.getContext('2d', { willReadFrequently: !faces[index] });
+        g.scale(mask.width / box, mask.height / box);
+        g.font = glyphFont(size, faces[index]);
+        g.textAlign = 'center';
+        g.textBaseline = 'alphabetic';
+        g.fillStyle = '#ffffff';
+        g.fillText(char, box * 0.5, originY);
+
+        const glyph = {
+          char,
+          isColorEmoji: !!faces[index],
+          index,
+          row: rowIdx,
+          cx,
+          cy: rowCenterY,
+          nx: cx / Math.max(w, 1),
+          ny: rowCenterY / Math.max(h, 1),
+          advance,
+          mask,
+          box,
+          originY,
+          left: cx - box * 0.5,
+          top: baselineY - originY,
+          inkBounds: spaces[index] ? null : {
+            left: cx - m.actualBoundingBoxLeft - pad, top: baselineY - m.actualBoundingBoxAscent - pad,
+            right: cx + m.actualBoundingBoxRight + pad, bottom: baselineY + m.actualBoundingBoxDescent + pad,
+          },
+        };
+        glyphs.push(glyph);
+        if (glyph.isColorEmoji) colorGlyphs.push(glyph);
+      }
+    });
+
+    ctx.restore();
+    cached = {
+      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers,
+      w, h,
+      size,
+      font,
+      rows: rowData.length,
+      semanticHits: hits,
+      centerX,
+      centerY,
+      baselineY: centerY,
+      lineWidth: maxLineWidth,
+      halfWidthNorm: Math.min(0.46, Math.max(0.15, (maxLineWidth * 0.5) / Math.max(w, 1))),
+      glyphs,
+      colorGlyphs,
+    };
+    return cached;
+  }
+
+  window.focusStageType = { layout, clear() { cached = null; } };
+})();

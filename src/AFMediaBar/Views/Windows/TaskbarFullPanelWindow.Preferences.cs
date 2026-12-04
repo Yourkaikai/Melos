@@ -1,0 +1,400 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Wpf.Ui.Appearance;
+
+namespace AFMediaBar.Views.Windows;
+
+public partial class TaskbarFullPanelWindow
+{
+    private static FullPanelPreferencesWindow? _panelPreferencesWindow;
+    private FullPanelPresentationSettings _lastPanelPreferences;
+    private bool _preferencesDisposed;
+    private bool _restoreSettingsButtonFocus;
+    private bool _showSquareSleeve;
+
+    internal FullPanelPresentationSettings PanelPreferences => SettingsManager.Current.FullPanelPresentation;
+    internal bool IsPanelPinned => PanelPreferences.StayOpen;
+    private bool KeepsPanelOpen => IsPanelPinned || ReferenceEquals(_panelPreferencesWindow?.Owner, this) ||
+        PanelMenuIsOpen || AudioFlyoutPopup?.IsOpen == true || DeviceCombo?.IsDropDownOpen == true;
+    private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
+    internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
+    private MotionProfile ResolvePanelMotion() => FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
+
+    internal IReadOnlyList<MediaSessionOption> PanelSessionOptions => _mediaSessionService.CurrentSessionOptions;
+    internal event Action<IReadOnlyList<MediaSessionOption>> PanelSessionOptionsChanged
+    {
+        add => _mediaSessionService.SessionsChanged += value;
+        remove => _mediaSessionService.SessionsChanged -= value;
+    }
+
+    internal void SelectPanelSession(string key) => _mediaSessionService.SelectSession(key);
+
+    private void InitializePanelPreferences()
+    {
+        var melodyMenu = MelodyHoverHintButton.ContextMenu;
+        melodyMenu.PlacementTarget = MelodyHoverHintButton;
+        melodyMenu.Resources.MergedDictionaries.Add(Resources);
+        foreach (var style in Enum.GetValues<PanelMelodyStyle>())
+        {
+            var item = new MenuItem { Tag = style, IsCheckable = true };
+            item.SetResourceReference(MenuItem.HeaderProperty, "Loc.Panel.Preferences.MelodyStyle." + style);
+            item.Click += MelodyStyleItem_Click;
+            melodyMenu.Items.Add(item);
+        }
+        _lastPanelPreferences = PanelPreferences;
+        SettingsManager.SettingsChanged += PanelPreferences_Changed;
+        ApplicationThemeManager.Changed += PanelTheme_Changed;
+        SystemParameters.StaticPropertyChanged += PanelSystemParameters_Changed;
+        GlassControlMotion.SetMotionStrength(PanelRoot, PanelMotionStrength);
+        ApplyPanelDensity();
+        PanelGradFlow.AttachPointer(PanelRoot);
+        ApplyPlayerVisualTheme();
+        RefreshCardPopupGlass();
+        UpdatePanelPreferenceButtons();
+    }
+
+    private void PanelPreferences_Changed(object? sender, SettingsChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppSettings.Appearance))
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!_preferencesDisposed && !_isClosing) RefreshCardPopupGlass();
+            });
+            return;
+        }
+        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation)) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_preferencesDisposed || _isClosing) return;
+            var next = PanelPreferences;
+            if (next == _lastPanelPreferences && e.PropertyName is not null) return;
+            bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle;
+            bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
+            bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||
+                next.LyricsVisible != _lastPanelPreferences.LyricsVisible || next.SquareSleeve != _lastPanelPreferences.SquareSleeve;
+            bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
+            bool themeChanged = next.VisualTheme != _lastPanelPreferences.VisualTheme;
+            bool focusPaletteChanged = next.UseFocusPalette != _lastPanelPreferences.UseFocusPalette;
+            bool materialChanged = next.GetMaterial() != _lastPanelPreferences.GetMaterial();
+            var oldMaterial = _lastPanelPreferences.GetMaterial();
+            var material = next.GetMaterial();
+            bool paletteChanged = themeChanged || focusPaletteChanged || material.FollowArtwork != oldMaterial.FollowArtwork ||
+                material.Color1 != oldMaterial.Color1 || material.Color2 != oldMaterial.Color2 || material.Color3 != oldMaterial.Color3;
+            _lastPanelPreferences = next;
+            if (themeChanged || materialChanged || focusPaletteChanged)
+            {
+                if (themeChanged) StopPlaybackMotion();
+                if (paletteChanged)
+                {
+                    _hasArtworkPalette = false;
+                    ApplyCapsuleGlassAppearance();
+                }
+                ApplyPlayerVisualTheme();
+                SyncStandbyVisualState();
+                UpdatePlaybackMotion();
+            }
+            if (motionChanged)
+            {
+                GlassControlMotion.SetMotionStrength(PanelRoot, PanelMotionStrength);
+                StopPlaybackMotion();
+                ApplyMotionEffects();
+                UpdatePlaybackMotion();
+            }
+            if (densityChanged || themeChanged)
+            {
+                ApplyPanelDensity();
+                UpdateLayout();
+                if (IsVisible && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+                    PositionNear(anchor, monitor);
+            }
+            if (pinChanged || e.PropertyName is null) UpdatePanelPreferenceButtons();
+            if (densityChanged || e.PropertyName is null) SyncPanelLyricsToggle();
+            if (densityChanged || melodyChanged || motionChanged || themeChanged || paletteChanged || e.PropertyName is null) UpdateLyrics();
+        });
+    }
+
+    /// <summary>
+    /// Adapts the unified rectangular album color-field geometry cleanly across Normal/Compact density,
+    /// Lyrics on/off, and user section visibility toggles.
+    /// </summary>
+    private void ApplyPanelDensity()
+    {
+        if (HeroDeck is null || MediaInfoSection is null || MediaControlsSection is null || LiveLyricsCard is null || CantileverDockHost is null)
+            return;
+
+        var margin = PanelRoot.Margin;
+        double preferredWidth = PanelPreferences.Compact ? 592 : 636;
+        double availableWidth = Math.Max(1, _panelWorkArea.Width - margin.Left - margin.Right);
+        // Keep a readable two-column layout. Only exceptionally narrow displays scale its controls.
+        double wideCardWidth = Math.Clamp(availableWidth, 568, preferredWidth);
+        bool compact = PanelPreferences.Compact || wideCardWidth <= 592;
+        bool lyricsOn = PanelPreferences.LyricsVisible;
+        bool infoVisible = MediaInfoSection.Visibility == Visibility.Visible;
+        bool controlsVisible = MediaControlsSection.Visibility == Visibility.Visible;
+        bool audioVisible = AudioControlsSection.Visibility == Visibility.Visible;
+        bool transportVisible = TransportButtons.Visibility == Visibility.Visible;
+        bool dockVisible = transportVisible || audioVisible;
+
+        bool showSleeve = !lyricsOn && infoVisible && controlsVisible;
+        _showSquareSleeve = showSleeve && PanelPreferences.SquareSleeve;
+        bool panoramic = showSleeve && !PanelPreferences.SquareSleeve;
+        double cardWidth = _showSquareSleeve ? (compact ? 276 : 292) : wideCardWidth;
+        double cardHeight = infoVisible
+            ? (compact ? 214 : 224)
+            : (lyricsOn ? 186 : 86);
+
+        if (_showSquareSleeve) cardHeight = cardWidth + 82;
+        if (!infoVisible && !controlsVisible)
+            cardHeight = 76;
+
+        double availableHeight = Math.Max(1, _panelWorkArea.Height - margin.Top - margin.Bottom);
+        double fit = Math.Min(1, Math.Min(availableWidth / cardWidth, availableHeight / cardHeight));
+        WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = fit;
+        Width = cardWidth * fit + margin.Left + margin.Right;
+        HeroDeck.Width = cardWidth;
+        HeroDeck.Height = cardHeight;
+        CardClipGeometry.Rect = new Rect(0, 0, cardWidth, cardHeight);
+
+        double coverSide = _showSquareSleeve ? cardWidth : infoVisible ? cardHeight : 0;
+        MediaInfoSection.Width = panoramic ? Math.Round(cardWidth * 0.51) : coverSide;
+        PanoramicPortrait.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        ArtworkImage.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
+        MediaInfoSection.OpacityMask = panoramic ? (Brush)FindResource("PanoramicCoverFade") : null;
+        MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
+        PanoramicBackdrop.Visibility = PanoramicCaption.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        TitleText.FontSize = _showSquareSleeve ? 18 : 15;
+        TitleViewport.Height = TitleText.MaxHeight = _showSquareSleeve ? 26 : 21;
+        PanelMoreButton.Tag = _showSquareSleeve ? "SquareSleeve" : null;
+        MediaInfoSection.Height = panoramic ? cardHeight - 40 : coverSide;
+        MediaInfoSection.VerticalAlignment = VerticalAlignment.Top;
+        if (SleeveContactShadow is not null)
+            SleeveContactShadow.Visibility = infoVisible && !showSleeve ? Visibility.Visible : Visibility.Collapsed;
+        double coverInset = _showSquareSleeve ? 0 : coverSide;
+        double rightWidth = Math.Max(220, cardWidth - coverInset);
+        MediaControlsSection.Margin = new Thickness(panoramic ? 0 : coverInset, _showSquareSleeve ? coverSide : 0, 0, 0);
+        MediaControlsSection.Width = panoramic ? cardWidth : rightWidth;
+        ArrangeAlbumLights(coverInset, rightWidth, cardHeight);
+        ArrangePlaybackTime(_showSquareSleeve, panoramic);
+
+        LyricTheaterRoot.Visibility = lyricsOn && controlsVisible ? Visibility.Visible : Visibility.Collapsed;
+        double readingBottom = lyricsOn ? (compact ? 52 : 56) : Math.Max(5, cardHeight / 2 - 40);
+        ReadingArea.Margin = new Thickness(24, compact ? 12 : 14, 22, readingBottom);
+        LiveLyricsCard.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+        PrevLyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+        // Keep the previous line clear of the 28-DIP settings button.
+        PrevLyricHost.Margin = new Thickness(0, 0, 28, compact ? 6 : 7.5);
+        PanelPrevLyricButton.Visibility = lyricsOn && !string.IsNullOrWhiteSpace(PanelPrevLyric.Text) ? Visibility.Visible : Visibility.Hidden;
+        NextLyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+        NextLyricHost.Margin = compact ? new Thickness(0, 5.5, 0, 0) : new Thickness(0, 7, 0, 0);
+        if (Next2LyricHost is not null)
+        {
+            Next2LyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+            Next2LyricHost.Margin = compact ? new Thickness(0, 3.5, 0, 0) : new Thickness(0, 4.5, 0, 0);
+        }
+
+        CantileverDockHost.Visibility = dockVisible ? Visibility.Visible : Visibility.Collapsed;
+        DockSurface.Visibility = transportVisible ? Visibility.Visible : Visibility.Collapsed;
+        PlayButton.Visibility = transportVisible ? Visibility.Visible : Visibility.Collapsed;
+        AudioTriggerHost.Visibility = audioVisible ? Visibility.Visible : Visibility.Collapsed;
+        DockDivider.Visibility = Visibility.Collapsed;
+
+        // Keep the transport on the bottom rail in both cover layouts.
+        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        if (panoramic)
+            PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 36, 70);
+        CantileverDockHost.Margin = panoramic ? new Thickness(22, 0, 22, 11)
+            : lyricsOn || showSleeve ? new Thickness(18, 0, 15, 16) : new Thickness(18, 0, 15, 4);
+
+        // Span the rail so the clock and optional actions cannot shift its center.
+        Grid.SetColumnSpan(DockSurface, panoramic ? 3 : 1);
+        DockSurface.HorizontalAlignment = panoramic ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        DockSurface.MinWidth = panoramic ? 164 : 0;
+
+        SyncPanelLyricsToggle();
+        SyncStandbyVisualState();
+    }
+
+    private void ArrangePlaybackTime(bool square, bool panoramic)
+    {
+        // The same clock follows the seek bar above the controls on the square sleeve.
+        Panel host = square ? TimelineRow : panoramic ? CantileverDockHost : DockActions;
+        if (PlaybackTimeHost.Parent != host)
+        {
+            ((Panel)PlaybackTimeHost.Parent).Children.Remove(PlaybackTimeHost);
+            host.Children.Insert(0, PlaybackTimeHost);
+            Grid.SetColumn(PlaybackTimeHost, square ? 1 : 0);
+        }
+        PlaybackTimeHost.Margin = square ? new Thickness(12, 0, 0, 0) : default;
+        PlaybackTimeHost.HorizontalAlignment = panoramic ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        TimelineRow.Margin = panoramic ? new Thickness(22, 0, 22, 49)
+            : square ? new Thickness(18, 0, 15, 57) : default;
+        TimelineAvailable.Margin = square ? new Thickness(0, -4, 0, 4) : default;
+    }
+
+    internal void SelectPresentationLayout(bool lyricsVisible, bool squareSleeve)
+    {
+        if (_preferencesDisposed || _isClosing) return;
+
+        var experience = SettingsManager.Current.TaskbarExperience;
+        var sections = experience.FullPanel;
+        var requiredSections = sections with
+        {
+            MediaControlsVisible = true,
+            MediaInfoVisible = !lyricsVisible || sections.MediaInfoVisible
+        };
+        if (requiredSections != sections)
+            SettingsManager.SetTaskbarExperienceSettings(experience with { FullPanel = requiredSections });
+
+        var preferences = PanelPreferences;
+        SettingsManager.SetFullPanelPresentationSettings(preferences with
+        {
+            LyricsVisible = lyricsVisible,
+            SquareSleeve = lyricsVisible ? preferences.SquareSleeve : squareSleeve
+        });
+    }
+
+    internal void OpenFocusLyricsFromPreferences()
+    {
+        if (_isClosing || _preferencesDisposed) return;
+
+        CloseOwnedPanelPreferences();
+        FocusLyricsWindow.Open(_mediaSessionService);
+    }
+
+    private void ReleasePanelPin()
+    {
+        if (IsPanelPinned)
+            SettingsManager.SetFullPanelPresentationSettings(PanelPreferences with { StayOpen = false });
+    }
+
+    internal static bool TryReactivatePanelPreferences()
+    {
+        if (_panelPreferencesWindow is not { } settings) return false;
+
+        settings.ReactivateSheet();
+        return true;
+    }
+
+    internal void OpenPanelPreferences()
+    {
+        if (TryReactivatePanelPreferences() || _preferencesDisposed || _surfaceDisposed || !IsVisible) return;
+        if (_isClosing) ReversePanelClose();
+
+        var settings = new FullPanelPreferencesWindow(this);
+        _panelPreferencesWindow = settings;
+        settings.Closing += PreferencesWindow_Closing;
+        settings.Closed += PreferencesWindow_Closed;
+        AudioFlyoutPopup.IsOpen = false;
+        MelodyHoverHintButton.ContextMenu.IsOpen = false;
+        settings.Show();
+    }
+
+    private void CloseOwnedPanelPreferences()
+    {
+        if (_panelPreferencesWindow is not { } settings || !ReferenceEquals(settings.Owner, this)) return;
+
+        _panelPreferencesWindow = null;
+        settings.Closing -= PreferencesWindow_Closing;
+        settings.Closed -= PreferencesWindow_Closed;
+        settings.Close();
+    }
+
+    private void PreferencesWindow_Closing(object? sender, CancelEventArgs e) =>
+        _restoreSettingsButtonFocus = sender is FullPanelPreferencesWindow { IsActive: true };
+
+    private void PreferencesWindow_Closed(object? sender, EventArgs e)
+    {
+        if (sender is not FullPanelPreferencesWindow settings) return;
+
+        settings.Closing -= PreferencesWindow_Closing;
+        settings.Closed -= PreferencesWindow_Closed;
+        if (ReferenceEquals(_panelPreferencesWindow, settings)) _panelPreferencesWindow = null;
+        bool restoreFocus = _restoreSettingsButtonFocus;
+        _restoreSettingsButtonFocus = false;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_preferencesDisposed || _isClosing || !IsVisible || _panelPreferencesWindow is not null) return;
+
+            if (IsActive || (restoreFocus && Activate())) PanelMoreButton.Focus();
+            else if (!IsMouseOver && !KeepsPanelOpen) RequestClose();
+        }, DispatcherPriority.Background);
+    }
+
+    private void UpdatePanelPreferenceButtons()
+    {
+        if (PanelMoreButton is null) return;
+        MorePinnedDot.Visibility = IsPanelPinned ? Visibility.Visible : Visibility.Collapsed;
+        PanelMoreButton.SetResourceReference(ToolTipProperty, IsPanelPinned
+            ? "Loc.Panel.Utility.SettingsPinned" : "Loc.Panel.Utility.Settings");
+    }
+
+    private void PanelMoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenPanelPreferences();
+    }
+
+    private void PanelMoreButton_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        OpenPanelPreferences();
+    }
+
+    private void PanelMoreButton_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Apps && (e.Key != Key.F10 || Keyboard.Modifiers != ModifierKeys.Shift)) return;
+
+        e.Handled = true;
+        if (!e.IsRepeat) OpenPanelPreferences();
+    }
+
+    private void ReviewPanelFocusAfterPopup()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (!_preferencesDisposed && !_isClosing && !IsActive && !IsMouseOver && !KeepsPanelOpen)
+                RequestClose();
+        }));
+    }
+
+    private void PanelTheme_Changed(ApplicationTheme theme, Color accent) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!_preferencesDisposed && !_isClosing) RefreshCardPopupGlass();
+        });
+
+    private void PanelSystemParameters_Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SystemParameters.HighContrast))
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!_preferencesDisposed && !_isClosing)
+                {
+                    RefreshCardPopupGlass();
+                    SyncStandbyVisualState();
+                }
+            });
+        }
+    }
+
+    private void DisposePanelPreferences()
+    {
+        _preferencesDisposed = true;
+        MelodyHoverHintButton.ContextMenu.IsOpen = false;
+        SettingsManager.SettingsChanged -= PanelPreferences_Changed;
+        ApplicationThemeManager.Changed -= PanelTheme_Changed;
+        SystemParameters.StaticPropertyChanged -= PanelSystemParameters_Changed;
+        HoverTitleMarquee.SetEnabled(TitleText, false);
+        CloseOwnedPanelPreferences();
+    }
+}

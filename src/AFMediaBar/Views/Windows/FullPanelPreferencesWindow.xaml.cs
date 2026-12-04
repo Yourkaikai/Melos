@@ -1,0 +1,433 @@
+using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
+using AFMediaBar.Components;
+using AFMediaBar.Resources;
+using System.ComponentModel;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Wpf.Ui.Appearance;
+
+namespace AFMediaBar.Views.Windows;
+
+/// <summary>完整播放器的非模态偏好窗口，修改后即时保存。 / Modeless preferences window for the expanded player, with changes saved immediately.</summary>
+public partial class FullPanelPreferencesWindow : Window
+{
+    private static readonly DependencyPropertyDescriptor? ArtworkSourceProperty =
+        DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(Image));
+
+    private readonly Window _panelOwner;
+    private TaskbarFullPanelWindow? Player => _panelOwner as TaskbarFullPanelWindow;
+    private bool _refreshingSessions;
+    private readonly Image? _artworkImage;
+    public Image? PreviewArtwork => _artworkImage;
+    private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedPalette;
+    private bool _loading = true;
+    private bool _closed;
+    private bool _userPositioned;
+    private bool _dismissing;
+    private int _refreshQueued;
+    private FullPanelPresentationSettings? _displayed;
+    private TaskbarFullPanelSettings? _displayedSections;
+    private readonly TranslateTransform _sheetOffset = new();
+    private Vector _towardCard = new(0, 6);
+    private double? _openingHeight;
+
+    internal FullPanelPreferencesWindow(Window owner)
+    {
+        _artworkImage = owner.FindName("ArtworkImage") as Image;
+        InitializeComponent();
+        var sheet = (FrameworkElement)Content;
+        sheet.RenderTransform = _sheetOffset;
+        sheet.Opacity = 0;
+        Owner = _panelOwner = owner;
+        if (double.IsFinite(owner.Left)) Left = owner.Left;
+        if (double.IsFinite(owner.Top)) Top = owner.Top;
+        if (_artworkImage is not null)
+            ArtworkSourceProperty?.AddValueChanged(_artworkImage, OnArtworkChanged);
+
+        if (Player is { } player)
+            player.PanelSessionOptionsChanged += Player_SessionsChanged;
+        RefreshSessionOptions();
+        RefreshValues(rebuildPresetOptions: true);
+        PositionBesideCard();
+        Loaded += (_, _) =>
+        {
+            PositionBesideCard();
+            AnimateSheet(open: true, firstShow: true);
+        };
+        SizeChanged += Placement_Changed;
+        owner.LocationChanged += Placement_Changed;
+        owner.SizeChanged += Placement_Changed;
+        SettingsManager.SettingsChanged += Settings_Changed;
+        ApplicationThemeManager.Changed += Theme_Changed;
+        SystemParameters.StaticPropertyChanged += SystemParameters_Changed;
+        Translations.LanguageChanged += Language_Changed;
+        Closed += Window_Closed;
+    }
+
+    private void Placement_Changed(object? sender, EventArgs e) => PositionBesideCard();
+
+    private void PositionBesideCard()
+    {
+        var owner = _panelOwner;
+        if (_closed || !owner.IsLoaded) return;
+        var face = owner.FindName("HeroDeck") as FrameworkElement ?? owner;
+        if (face.ActualWidth <= 0 || face.ActualHeight <= 0 || PresentationSource.FromVisual(face) is null) return;
+        var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(owner).Handle);
+        if (monitor.dpiX == 0 || monitor.dpiY == 0 || monitor.workArea.IsEmpty) return;
+
+        var pixels = monitor.workArea;
+        double sx = monitor.dpiX / 96d, sy = monitor.dpiY / 96d;
+        var work = new Rect(0, 0, pixels.Width / sx, pixels.Height / sy);
+        var first = face.PointToScreen(new Point());
+        var last = face.PointToScreen(new Point(face.ActualWidth, face.ActualHeight));
+        var card = new Rect(new Point((first.X - pixels.Left) / sx, (first.Y - pixels.Top) / sy),
+                            new Point((last.X - pixels.Left) / sx, (last.Y - pixels.Top) / sy));
+        MaxWidth = Math.Max(1, work.Width);
+        double heightLimit = Math.Min(568, work.Height);
+        if (_userPositioned || !work.IntersectsWith(card))
+        {
+            MaxHeight = heightLimit;
+            return;
+        }
+        double width = Math.Min(Width, MaxWidth);
+        var available = ResolveSheetBounds(work, card, new Size(width, heightLimit));
+        MaxHeight = available.Height;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || ActualHeight <= 0) return;
+        var bounds = ResolveSheetBounds(work, card, new Size(width, Math.Min(ActualHeight, MaxHeight)));
+        _openingHeight ??= bounds.Height;
+        if (bounds.Left >= card.Right || bounds.Right <= card.Left)
+            bounds.Y = Math.Clamp(card.Bottom - _openingHeight.Value, work.Top, work.Bottom - bounds.Height);
+        _towardCard = bounds.Left >= card.Right ? new Vector(-7, 0)
+            : bounds.Right <= card.Left ? new Vector(7, 0)
+            : new Vector(0, bounds.Top >= card.Bottom ? -6 : 6);
+        // Use physical screen coordinates here. Neighboring monitors may have different DIP origins.
+        NativeMethods.SetWindowPos(handle, 0,
+            (int)Math.Round(pixels.Left + bounds.Left * sx), (int)Math.Round(pixels.Top + bounds.Top * sy), 0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    internal static Rect ResolveSheetBounds(Rect workArea, Rect card, Size sheet)
+    {
+        const double gap = 4;
+        double width = Math.Min(sheet.Width, workArea.Width), height = Math.Min(sheet.Height, workArea.Height);
+        double x = card.Right + gap, y = card.Bottom - height;
+        if (x + width > workArea.Right)
+        {
+            x = card.Left - gap - width;
+            if (x < workArea.Left)
+            {
+                x = card.Right - width;
+                double above = card.Top - gap - workArea.Top, below = workArea.Bottom - card.Bottom - gap;
+                bool openAbove = above >= height || (below < height && above >= below);
+                double room = openAbove ? above : below;
+                // Keep the header, one row and the footer usable when scrolling on a small monitor.
+                if (room >= 150) height = Math.Min(height, room);
+                y = openAbove ? card.Top - gap - height : card.Bottom + gap;
+            }
+        }
+        return new Rect(Math.Clamp(x, workArea.Left, workArea.Right - width),
+                        Math.Clamp(y, workArea.Top, workArea.Bottom - height), width, height);
+    }
+
+    private void RefreshGlassPalette()
+    {
+        if (_closed) return;
+
+        var theme = SettingsGlassPalette.ResolveSurfaceTheme(_artworkImage?.Source, followCardPolarity: true);
+        var highContrast = SystemParameters.HighContrast;
+        var palette = (theme.Surface, theme.Accent, theme.IsDark, highContrast);
+        if (_appliedPalette == palette) return;
+
+        _appliedPalette = palette;
+        SettingsGlassPalette.ApplyPanelPreferences(Resources, theme, highContrast);
+        SheetShadow.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void RefreshValues(bool rebuildPresetOptions = false, bool reconcileControls = false)
+    {
+        if (_closed) return;
+
+        var preferences = SettingsManager.Current.FullPanelPresentation;
+        var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
+        var previous = _displayed;
+        if (previous == preferences && _displayedSections == sections && !rebuildPresetOptions && !reconcileControls) return;
+        _loading = true;
+        try
+        {
+            bool themeChanged = previous?.VisualTheme != preferences.VisualTheme;
+            if (_displayedSections != sections || reconcileControls)
+                SectionPicker.ShowSections(sections);
+            if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
+                previous?.SquareSleeve != preferences.SquareSleeve || reconcileControls)
+            {
+                bool lyrics = preferences.LyricsVisible && sections.MediaControlsVisible;
+                bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible;
+                LayoutIndicator.Visibility = lyrics || sleeve ? Visibility.Visible : Visibility.Hidden;
+                LyricsLayoutButton.IsChecked = lyrics;
+                WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
+                SquareLayoutButton.IsChecked = sleeve && preferences.SquareSleeve;
+            }
+            if (themeChanged || reconcileControls)
+            {
+                DefaultThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Default;
+                CausticsThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Caustics;
+                AuroraThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Aurora;
+                if (themeChanged) MaterialStatus.Text = string.Empty;
+            }
+            if (previous?.MotionIntensityPercent != preferences.MotionIntensityPercent || reconcileControls)
+            {
+                RefreshControlMotionStrength(preferences);
+                MotionSlider.Value = preferences.MotionIntensityPercent;
+                MotionValue.Text = preferences.MotionIntensityPercent.ToString(CultureInfo.CurrentCulture) + "%";
+            }
+            if (!Equals(MelodyStyleCombo.SelectedValue, preferences.MelodyStyle)) MelodyStyleCombo.SelectedValue = preferences.MelodyStyle;
+            if (FocusPaletteCheckBox.IsChecked != preferences.UseFocusPalette) FocusPaletteCheckBox.IsChecked = preferences.UseFocusPalette;
+            if (CompactCheckBox.IsChecked != preferences.Compact) CompactCheckBox.IsChecked = preferences.Compact;
+            if (StayOpenCheckBox.IsChecked != preferences.StayOpen) StayOpenCheckBox.IsChecked = preferences.StayOpen;
+            if (rebuildPresetOptions) RefreshMaterialPresetOptions();
+            if (themeChanged || reconcileControls || rebuildPresetOptions || previous?.GetMaterial() != preferences.GetMaterial())
+                RefreshMaterialValues(preferences);
+            else if (previous?.UseFocusPalette != preferences.UseFocusPalette && preferences.GetMaterial().FollowArtwork)
+                RefreshMaterialColors(preferences.GetMaterial());
+            RefreshResetAvailability();
+            _displayed = preferences;
+            _displayedSections = sections;
+        }
+        finally { _loading = false; }
+        var oldMaterial = previous?.GetMaterial();
+        var material = preferences.GetMaterial();
+        if (previous?.VisualTheme != preferences.VisualTheme || previous?.UseFocusPalette != preferences.UseFocusPalette ||
+            oldMaterial?.FollowArtwork != material.FollowArtwork || oldMaterial?.Color1 != material.Color1 ||
+            oldMaterial?.Color2 != material.Color2 || oldMaterial?.Color3 != material.Color3 || oldMaterial?.Scale != material.Scale)
+            RefreshGlassPalette();
+    }
+
+    private void Theme_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not RadioButton { Tag: string name } ||
+            !Enum.TryParse<PlayerVisualTheme>(name, out var theme)) return;
+
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { VisualTheme = theme });
+    }
+
+    private void MelodyStyle_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || MelodyStyleCombo.SelectedItem is not ComboBoxItem { Tag: PanelMelodyStyle style }) return;
+
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { MelodyStyle = style });
+    }
+
+    private void Preference_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading) return;
+        int value = (int)e.NewValue;
+        MotionValue.Text = value.ToString(CultureInfo.CurrentCulture) + "%";
+        SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { MotionIntensityPercent = value });
+    }
+
+    private void Preference_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not CheckBox checkBox) return;
+        var current = SettingsManager.Current.FullPanelPresentation;
+        bool value = checkBox.IsChecked == true;
+        if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
+        else if (sender == CompactCheckBox) current = current with { Compact = value };
+        else if (sender == StayOpenCheckBox) current = current with { StayOpen = value };
+        SettingsManager.SetFullPanelPresentationSettings(current);
+    }
+    private void RefreshResetAvailability() =>
+        ResetPreferencesButton.IsEnabled = SettingsManager.Current.FullPanelPresentation != FullPanelPresentationSettings.Default ||
+            SettingsManager.Current.TaskbarExperience.FullPanel != TaskbarFullPanelSettings.Default;
+
+    private void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsManager.SetFullPanelPresentationSettings(FullPanelPresentationSettings.Default);
+        var experience = SettingsManager.Current.TaskbarExperience;
+        if (experience.FullPanel != TaskbarFullPanelSettings.Default)
+            SettingsManager.SetTaskbarExperienceSettings(experience with { FullPanel = TaskbarFullPanelSettings.Default });
+    }
+
+    private void Layout_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        bool lyrics = sender == LyricsLayoutButton, square = sender == SquareLayoutButton;
+        if (Player is { } player)
+            player.SelectPresentationLayout(lyrics, square);
+        else
+        {
+            var current = SettingsManager.Current.FullPanelPresentation;
+            SettingsManager.SetFullPanelPresentationSettings(current with { LyricsVisible = lyrics, SquareSleeve = lyrics ? current.SquareSleeve : square });
+        }
+    }
+
+    private void Layout_Click(object sender, RoutedEventArgs e)
+    {
+        // Clicking an already selected choice can restore sections hidden in More settings.
+        var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
+        if (!sections.MediaControlsVisible || (sender != LyricsLayoutButton && !sections.MediaInfoVisible))
+            Layout_Checked(sender, e);
+    }
+
+    private void OpenFocus_Click(object sender, RoutedEventArgs e) => Player?.OpenFocusLyricsFromPreferences();
+
+    private void Player_SessionsChanged(IReadOnlyList<MediaSessionOption> sessions) => Dispatcher.InvokeAsync(RefreshSessionOptions);
+
+    private void RefreshSessionOptions()
+    {
+        if (_closed) return;
+        var options = Player?.PanelSessionOptions ?? Array.Empty<MediaSessionOption>();
+        _refreshingSessions = true;
+        try
+        {
+            if (!ReferenceEquals(SessionSourceCombo.ItemsSource, options)) SessionSourceCombo.ItemsSource = options;
+            SessionSourceCombo.SelectedValue = options.FirstOrDefault(option => option.IsSelected)?.Key;
+            bool hasChoice = options.Count > 1 || (options.Count == 1 && !options[0].IsSelected);
+            if (!hasChoice) SessionSourceCombo.IsDropDownOpen = false;
+            SessionSourceRow.Visibility = hasChoice ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { _refreshingSessions = false; }
+    }
+
+    private void SessionSource_Opened(object? sender, EventArgs e)
+    {
+        RefreshSessionOptions();
+        Select_DropDownChanged(sender, e);
+    }
+
+    private void SessionSource_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_refreshingSessions && SessionSourceCombo.SelectedItem is MediaSessionOption { IsSelected: false } option)
+            Player?.SelectPanelSession(option.Key);
+    }
+
+    private void Done_Click(object sender, RoutedEventArgs e) => DismissSheet();
+
+    internal void ReactivateSheet()
+    {
+        if (_dismissing)
+        {
+            _dismissing = false;
+            AnimateSheet(open: true);
+        }
+        Activate();
+    }
+
+    private void DismissSheet()
+    {
+        if (_dismissing || _closed) return;
+        _dismissing = true;
+        DismissMaterialColorEditors();
+        AnimateSheet(open: false);
+    }
+
+    private void AnimateSheet(bool open, bool firstShow = false)
+    {
+        var sheet = (FrameworkElement)Content;
+        var motion = FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), SettingsManager.Current.FullPanelPresentation);
+        var offset = motion.Mode == MotionMode.Full ? _towardCard : new Vector();
+        if (firstShow)
+        {
+            _sheetOffset.X = offset.X;
+            _sheetOffset.Y = offset.Y;
+        }
+        sheet.IsHitTestVisible = open;
+        var duration = open ? motion.StandardDuration : motion.ExitDuration;
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.XProperty, open ? 0 : offset.X, duration, motion.UseTransitions);
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.YProperty, open ? 0 : offset.Y, duration, motion.UseTransitions);
+        GlassControlMotion.Animate(sheet, OpacityProperty, open ? 1 : 0, duration, motion.UseTransitions, completed: () =>
+        {
+            if (!open && _dismissing && !_closed) Close();
+        });
+    }
+
+    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left && e.LeftButton == MouseButtonState.Pressed)
+        {
+            var start = new Point(Left, Top);
+            DragMove();
+            if (start != new Point(Left, Top)) _userPositioned = true;
+        }
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+
+        e.Handled = true;
+        if (MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
+            return;
+
+        if (SessionSourceCombo.IsDropDownOpen)
+            SessionSourceCombo.IsDropDownOpen = false;
+        else if (MelodyStyleCombo.IsDropDownOpen)
+            MelodyStyleCombo.IsDropDownOpen = false;
+        else if (MaterialPresetCombo.IsDropDownOpen)
+            MaterialPresetCombo.IsDropDownOpen = false;
+        else
+            DismissSheet();
+    }
+
+    private void Settings_Changed(object? sender, SettingsChangedEventArgs e)
+    {
+        if ((e.PropertyName is null or nameof(AppSettings.FullPanelPresentation) or nameof(AppSettings.TaskbarExperience)) &&
+            Interlocked.Increment(ref _refreshQueued) == 1)
+            Dispatcher.InvokeAsync(() =>
+            {
+                bool multipleChanges = Interlocked.Exchange(ref _refreshQueued, 0) > 1;
+                RefreshValues(reconcileControls: multipleChanges);
+            });
+        if (e.PropertyName is null or nameof(AppSettings.Appearance))
+            Dispatcher.InvokeAsync(RefreshGlassPalette);
+    }
+
+    private void OnArtworkChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+    {
+        if (_closed) return;
+
+        RefreshGlassPalette();
+        RefreshMaterialColors(SettingsManager.Current.FullPanelPresentation.GetMaterial());
+    });
+
+    private void Theme_Changed(ApplicationTheme theme, Color accent) => Dispatcher.InvokeAsync(RefreshGlassPalette);
+
+    private void SystemParameters_Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_closed) return;
+                RefreshGlassPalette();
+                RefreshControlMotionStrength(SettingsManager.Current.FullPanelPresentation);
+            });
+        if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(PositionBesideCard);
+    }
+
+    private void Language_Changed(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() => RefreshValues(rebuildPresetOptions: true));
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        _closed = true;
+        _panelOwner.LocationChanged -= Placement_Changed;
+        _panelOwner.SizeChanged -= Placement_Changed;
+        if (Player is { } player)
+            player.PanelSessionOptionsChanged -= Player_SessionsChanged;
+        if (_artworkImage is not null)
+            ArtworkSourceProperty?.RemoveValueChanged(_artworkImage, OnArtworkChanged);
+        SettingsManager.SettingsChanged -= Settings_Changed;
+        ApplicationThemeManager.Changed -= Theme_Changed;
+        SystemParameters.StaticPropertyChanged -= SystemParameters_Changed;
+        Translations.LanguageChanged -= Language_Changed;
+        Closed -= Window_Closed;
+    }
+}

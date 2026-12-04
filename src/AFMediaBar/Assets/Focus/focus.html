@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:,">
+  <title>AFMediaBar 专注模式</title>
+  <link rel="stylesheet" href="stage.css?v=20261203-song-scene">
+</head>
+<body data-polarity="dark">
+  <main class="stage-viewport" id="stage-viewport" tabindex="-1" aria-label="歌词舞台" aria-description="移到画面底边、点一下画面或按 Tab 可显示播放控件。">
+    <div class="stage-bg-wrap" aria-hidden="true">
+      <canvas id="bg-canvas"></canvas>
+    </div>
+    <canvas id="lyric-canvas" aria-hidden="true"></canvas>
+    <div class="focus-empty" id="focus-empty" aria-hidden="true" hidden>
+      <strong id="focus-title"></strong>
+      <span id="focus-detail"></span>
+    </div>
+    <p class="sr-only" id="lyric" aria-live="polite" aria-atomic="true"></p>
+  </main>
+
+  <section id="stage-gallery" class="stage-popover" popover="auto" aria-label="选择背景">
+    <div class="gallery-banner">
+      <div class="gallery-banner__left">
+        <span class="swatch-chip" id="gallery-active-swatch" aria-hidden="true"></span>
+        <div>
+          <strong id="gallery-active-name">海光</strong>
+          <p id="gallery-active-note">日光穿过清蓝浅海，银白水纹映在海底</p>
+        </div>
+      </div>
+      <div class="gallery-banner__actions">
+        <button type="button" id="prev-stage" class="banner-step" title="上一个背景 ([)" aria-label="上一个背景">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <span class="gallery-banner__meta" id="gallery-active-meta">28 / 28</span>
+        <button type="button" id="next-stage" class="banner-step" title="下一个背景 (])" aria-label="下一个背景">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="studio-row gallery-selection">
+      <span class="studio-row__label" id="scene-mode-label">背景选择</span>
+      <div class="seg-control" role="group" aria-labelledby="scene-mode-label">
+        <button type="button" data-scene-mode="fixed" aria-pressed="true">固定</button>
+        <button type="button" data-scene-mode="song" aria-pressed="false" title="根据歌名和歌词选景，每首歌选一次">随歌曲</button>
+        <button type="button" data-scene-mode="rotate" aria-pressed="false" title="每 16 秒切换到下一个背景">定时轮换</button>
+      </div>
+    </div>
+    <fieldset class="gallery-libraries">
+      <legend class="sr-only">背景系列</legend>
+      <label><input type="radio" id="gallery-tab-curated" name="gallery-library" aria-controls="gallery-curated" checked><span>副屏精选</span><small id="curated-count">7 款</small></label>
+      <label><input type="radio" id="gallery-tab-assistant" name="gallery-library" aria-controls="gallery-assistant"><span>动态光影</span><small id="assistant-count">21 款</small></label>
+    </fieldset>
+    <div class="gallery-scroll">
+      <div class="gallery-grid" id="gallery-curated" role="group" aria-label="副屏精选"></div>
+      <div class="gallery-grid" id="gallery-assistant" role="group" aria-label="动态光影"></div>
+    </div>
+  </section>
+
+  <section id="studio-popover" class="stage-popover stage-popover--studio" popover="auto" aria-label="选择歌词氛围">
+    <div class="gallery-head">
+      <h2>歌词氛围</h2>
+    </div>
+
+    <div class="mood-cards" role="group" aria-label="三种视觉氛围">
+      <button type="button" class="mood-card" data-preset="vivid" aria-pressed="true">
+        <span class="mood-card__preview mood-card__preview--vivid" aria-hidden="true">
+          <span class="mini-sticker mini-sticker--leaf">🍃</span>
+          <span class="mini-sticker mini-sticker--spark">✨</span>
+          <span class="mini-lyric">晚风</span>
+          <span class="mini-curl"></span>
+        </span>
+        <span class="mood-card__name">灵动</span>
+        <span class="mood-card__hint">逐字 · 字间彩蛋</span>
+      </button>
+
+      <button type="button" class="mood-card" data-preset="poetic" aria-pressed="false">
+        <span class="mood-card__preview mood-card__preview--poetic" aria-hidden="true">
+          <span class="mini-halo"></span>
+          <span class="mini-lyric">晚风</span>
+          <span class="mini-curl mini-curl--soft"></span>
+        </span>
+        <span class="mood-card__name">诗意</span>
+        <span class="mood-card__hint">逐字 · 光影呼应</span>
+      </button>
+
+      <button type="button" class="mood-card" data-preset="minimal" aria-pressed="false">
+        <span class="mood-card__preview mood-card__preview--minimal" aria-hidden="true">
+          <span class="mini-lyric mini-lyric--calm">晚风</span>
+        </span>
+        <span class="mood-card__name">纯净</span>
+        <span class="mood-card__hint">整句 · 柔焦背景</span>
+      </button>
+    </div>
+
+    <div class="studio-bar">
+      <div class="studio-bar__left">
+        <button type="button" id="auto-rotate" class="mini-pill" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>每 16 秒换景</span>
+        </button>
+      </div>
+      <button type="button" id="advanced-toggle" class="mini-link" aria-expanded="false" aria-controls="studio-advanced">
+        <span>细调</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+
+    <div id="studio-advanced" class="studio-advanced" hidden>
+      <div class="studio-rows">
+        <div class="studio-row">
+          <span class="studio-row__label">歌词节奏</span>
+          <div class="seg-control" role="group" aria-label="歌词出现节奏">
+            <button type="button" data-mode="letters" aria-pressed="true">逐字流动</button>
+            <button type="button" data-mode="line" aria-pressed="false">整句浮现</button>
+          </div>
+        </div>
+        <div class="studio-row">
+          <span class="studio-row__label">背景景深</span>
+          <div class="seg-control" role="group" aria-label="背景柔焦景深">
+            <button type="button" data-blur="smart" aria-pressed="true">智能适配</button>
+            <button type="button" data-blur="soft" aria-pressed="false">电影柔焦</button>
+            <button type="button" data-blur="crisp" aria-pressed="false">原生清晰</button>
+          </div>
+        </div>
+      </div>
+      <div class="studio-ink">
+        <div class="studio-ink__head">
+          <span>字形笔触</span>
+          <span id="studio-ink-hint">随场景自动匹配 · 织绸流韵</span>
+        </div>
+        <div class="ink-pills" id="ink-pills" role="group" aria-label="字形笔触材质"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="lyric-lab" class="stage-popover stage-popover--lab" popover="auto" aria-label="试一句歌词">
+    <div class="gallery-head lab-head">
+      <h2>试一句歌词</h2>
+      <div class="seg-control lab-views" role="group" aria-label="浏览内容">
+        <button type="button" data-lab-view="samples" aria-pressed="true" aria-controls="lab-presets">例句</button>
+        <button type="button" data-lab-view="emoji" aria-pressed="false" aria-controls="lab-presets">表情库</button>
+      </div>
+    </div>
+    <form id="lyric-lab-form" class="lab-form">
+      <label class="sr-only" for="custom-lyric-input">输入一句歌词</label>
+      <input
+        id="custom-lyric-input"
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="写一句歌词，如「晚风把云吹向海面」"
+      >
+      <button type="submit" class="lab-submit">播放这句</button>
+      <button type="button" id="lab-random" class="lab-random" title="随机播放一句示例歌词">随机一句</button>
+    </form>
+    <div class="lab-detected" id="lab-detected" aria-live="polite" aria-atomic="true"></div>
+    <div class="lab-mode" id="lab-mode" hidden>
+      <span></span><button type="button" class="mini-link">启用灵动表情</button>
+    </div>
+    <fieldset class="lab-collections" id="lab-collections">
+      <legend class="sr-only">表情主题</legend>
+    </fieldset>
+    <div class="lab-presets" id="lab-presets" role="group" aria-label="精选字意彩蛋短句"></div>
+    <div class="lab-footer">
+      <span class="lab-hint" id="lab-status">试播结束后会回到实时歌词</span>
+      <button type="button" id="lab-reset" class="lab-reset" hidden>返回实时歌词</button>
+    </div>
+  </section>
+
+  <nav class="dock" id="dock" aria-label="副屏歌词控制">
+    <button id="stage-trigger" class="dock__stage-trigger" popovertarget="stage-gallery" title="切换动态背景 (G / [ / ])">
+      <span class="dock__stage-swatch" aria-hidden="true"></span>
+      <span id="dock-stage-name">海光</span>
+      <svg class="dock__chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 7.5 3.5-3.5 3.5 3.5"/></svg>
+    </button>
+
+    <div class="dock__group dock__transport" role="group" aria-label="播放控制">
+      <button id="prev-line" class="is-icon" title="上一句 (←)" aria-label="上一句" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <button id="pause-btn" class="is-icon" title="继续播放 (Space)" aria-label="继续播放" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="playback-pause" d="M9 6v12M15 6v12"/><polygon class="playback-play" points="8 5 19 12 8 19 8 5" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button id="next-line" class="is-icon" title="下一句 (→)" aria-label="下一句" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+      <div class="phrase-thread" aria-hidden="true"><div class="phrase-thread__fill" id="phrase-fill"></div></div>
+    </div>
+
+    <div class="dock__group" role="group" aria-label="彩蛋与氛围">
+      <button id="lab-trigger" popovertarget="lyric-lab" title="试一句歌词彩蛋 (L)">试一句</button>
+      <button id="studio-trigger" class="is-icon" popovertarget="studio-popover" title="切换视觉氛围 (A)" aria-label="切换视觉氛围">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+      </button>
+      <button id="full" class="is-icon" title="切换全屏 (F)" aria-label="全屏">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="full-enter" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="full-exit" d="M9 4v5H4m11-5v5h5M4 15h5v5m11-5h-5v5"/></svg>
+      </button>
+      <button id="close" class="is-icon" title="退出专注模式 (Esc)" aria-label="退出专注模式">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <div id="stage-status" class="stage-status" role="status" aria-live="polite"></div>
+
+  <script>
+    // The renderers register their dependencies on window in this order.
+    (async () => {
+      const modules = [
+        'atmosphere/preset.js',
+        'atmosphere/shader.js',
+        'stage-catalog.js',
+        'gradflow-engine.js',
+        'album-background.js',
+        'cover-fields.js',
+        'gold.js',
+        'mist.js',
+        'sea-background.js',
+        'photon.js',
+        'emoji-catalog.js',
+        'gray-lyrics.js',
+        'ink-layers.js',
+        'air-stage.js',
+        'emoji-stickers.js',
+        'semantic-fx.js',
+        'kinetic-stage.js',
+        'media-timeline.js',
+        'song-scene.js',
+        'viewer.js',
+      ];
+      // Classic scripts execute in insertion order while their downloads overlap.
+      await Promise.all(modules.map(name =>
+        new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.async = false;
+          script.src = name + '?v=20261203-focus-perf';
+          script.onload = resolve;
+          script.onerror = () => reject(new Error(name));
+          document.head.append(script);
+        })));
+    })().catch((err) => {
+      console.error('Stage module load failed:', err);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = '重新载入';
+      retry.onclick = () => location.reload();
+      const status = document.querySelector('#stage-status');
+      status.textContent = '舞台资源没有载入。';
+      status.append(retry);
+    });
+  </script>
+</body>
+</html>

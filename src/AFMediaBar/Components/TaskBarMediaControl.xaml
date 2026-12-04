@@ -1,0 +1,1103 @@
+<UserControl x:Class="AFMediaBar.Components.TaskBarMediaControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:local="clr-namespace:AFMediaBar.Components"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             mc:Ignorable="d"
+             FontFamily="{DynamicResource AppPlayerTextFontFamily}"
+             FontWeight="{DynamicResource AppTextFontWeight}"
+             TextOptions.TextRenderingMode="Grayscale" TextOptions.TextFormattingMode="Ideal"
+             TextOptions.TextHintingMode="Animated">
+
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="TaskbarHoverForegroundBrush" Color="White" />
+        <SolidColorBrush x:Key="TaskbarHoverHandleBrush" Color="#B8FFFFFF" />
+        <!--
+            悬停/按下底色的静态回退（取值 = 深色前景档 0x20/0x38）：ApplyTaskbarHoverAppearance 会按
+            TaskbarHoverPalettePolicy 用自适应值覆写这两个键，回退只覆盖发布前的一瞬。
+            Static fallbacks for the hover/pressed fills (dark-foreground tier 0x20/0x38): ApplyTaskbarHoverAppearance
+            overwrites both keys with the adaptive palette; the fallbacks only cover the instant before that.
+        -->
+        <SolidColorBrush x:Key="TaskbarHoverButtonHoverBrush" Color="#18FFFFFF" />
+        <SolidColorBrush x:Key="TaskbarHoverButtonPressedBrush" Color="#2CFFFFFF" />
+        <SolidColorBrush x:Key="TaskbarHoverButtonHoverBorderBrush" Color="#26FFFFFF" />
+        <SolidColorBrush x:Key="TaskbarHoverButtonPressedBorderBrush" Color="#32FFFFFF" />
+        <LinearGradientBrush x:Key="TaskbarHoverButtonRimGradientBrush" StartPoint="0.5,0" EndPoint="0.5,1">
+            <GradientStop Color="#0CFFFFFF" Offset="0" />
+            <GradientStop Color="#00FFFFFF" Offset="0.55" />
+        </LinearGradientBrush>
+        <Style x:Key="TaskbarButtonFocus" TargetType="Control">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Control">
+                        <Border Margin="1" CornerRadius="11" BorderThickness="1"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"
+                                IsHitTestVisible="False" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TaskbarHoverButton" TargetType="Button">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TaskbarHoverForegroundBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Tag" Value="MediaAction" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource TaskbarButtonFocus}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <!-- A transparent surface keeps the full button hit-testable. -->
+                        <Grid SnapsToDevicePixels="True" Background="Transparent">
+                            <!-- 淡磨砂玻璃圆：固定直径、相对字形居中，避免暂停键 26×26 时圆盘偏位。 -->
+                            <Border x:Name="ButtonHoverDisc"
+                                    Width="20"
+                                    Height="20"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="10"
+                                    Background="Transparent"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="1"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"
+                                    SnapsToDevicePixels="True">
+                                <Grid>
+                                    <Border x:Name="ButtonHoverRim"
+                                            Height="5"
+                                            Margin="4,0,4,0"
+                                            VerticalAlignment="Top"
+                                            CornerRadius="7,7,0,0"
+                                            Background="{DynamicResource TaskbarHoverButtonRimGradientBrush}"
+                                            IsHitTestVisible="False"
+                                            Opacity="0.48" />
+                                </Grid>
+                            </Border>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <!--
+                                    悬停/按下底色读自适应色板（TaskbarHoverPalettePolicy 由前景色推导，
+                                    ApplyTaskbarHoverAppearance 发布画刷）：浅色任务栏上不再叠固定白色泛光。
+                                    XAML 里的静态回退只覆盖色板发布前的一瞬，取值与深色前景档一致。
+                                    Hover/pressed fills read the adaptive palette (derived from the resolved
+                                    foreground by TaskbarHoverPalettePolicy, published by ApplyTaskbarHoverAppearance):
+                                    a light taskbar no longer receives a fixed white wash. The static fallbacks below
+                                    only cover the instant before the palette publishes and match the dark-foreground tier.
+                                -->
+                                <Setter TargetName="ButtonHoverDisc" Property="Opacity" Value="1" />
+                                <Setter TargetName="ButtonHoverDisc" Property="Background" Value="{DynamicResource TaskbarHoverButtonHoverBrush}" />
+                                <Setter TargetName="ButtonHoverDisc" Property="BorderBrush" Value="{DynamicResource TaskbarHoverButtonHoverBorderBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonHoverDisc" Property="Opacity" Value="1" />
+                                <Setter TargetName="ButtonHoverDisc" Property="Background" Value="{DynamicResource TaskbarHoverButtonPressedBrush}" />
+                                <Setter TargetName="ButtonHoverDisc" Property="BorderBrush" Value="{DynamicResource TaskbarHoverButtonPressedBorderBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <!--
+                    禁用档统一 0.4（与全屏面板侧键一致）："明显禁用"而非"隐身"，0.32 在深底上接近不可读。
+                    Disabled step unified at 0.4 (matching the full panel's side keys) — "clearly disabled",
+                    not invisible; 0.32 nearly vanishes on the dark body.
+                -->
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TaskbarPlaybackButton" TargetType="Button" BasedOn="{StaticResource TaskbarHoverButton}">
+            <Setter Property="ToolTip" Value="{DynamicResource Loc.Common.Play}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Content.IsPlaying, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="ToolTip" Value="{DynamicResource Loc.Common.Pause}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TaskbarSecondaryHoverButton" TargetType="Button" BasedOn="{StaticResource TaskbarHoverButton}">
+            <Setter Property="Opacity" Value="0.66" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TaskbarTransportGlyph" TargetType="local:HiFiTransportIcon">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TaskbarHoverForegroundBrush}" />
+        </Style>
+        <Style x:Key="TaskbarPlaybackGlyph" TargetType="local:HiFiTransportIcon" BasedOn="{StaticResource TaskbarTransportGlyph}">
+            <Setter Property="Width" Value="17" />
+            <Setter Property="Height" Value="17" />
+        </Style>
+        <!--
+            频谱颜色的默认值。窗口初始化后由 ApplyAppearanceSettings 换成与媒体文字相同的自动前景，
+            因此这里只需要一个与旧观感一致的回退色；四种样式共用同一支画刷，改颜色不会出现某一种样式没跟上。
+            Default spectrum colour. Once the window initializes, ApplyAppearanceSettings replaces it with the same automatic
+            foreground the media text uses, so this only needs to be a fallback matching the previous appearance; the four
+            styles share one brush, so a colour change cannot leave a style behind.
+        -->
+        <SolidColorBrush x:Key="TaskbarSpectrumBrush" Color="#DFFFFFFF" />
+        <LinearGradientBrush x:Key="TaskbarRestProgressTrackBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#1CFFFFFF" Offset="0" />
+            <GradientStop Color="#1CFFFFFF" Offset="0.78" />
+            <GradientStop Color="#0AFFFFFF" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TaskbarRestProgressBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#D69DA5AF" Offset="0" />
+            <GradientStop Color="#E3A3ABB4" Offset="0.8" />
+            <GradientStop Color="#F2B0B7BE" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TaskbarRestProgressGlowBrush" StartPoint="0,0" EndPoint="1,0" Opacity="0.32">
+            <GradientStop Color="#2C9DA5AF" Offset="0" />
+            <GradientStop Color="#46B0B7BE" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TaskbarRestProgressTipSheenBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#00B0B7BE" Offset="0" />
+            <GradientStop Color="#32B0B7BE" Offset="1" />
+        </LinearGradientBrush>
+        <Style x:Key="TaskbarSpectrumBar" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource TaskbarSpectrumBrush}" />
+            <Setter Property="CornerRadius" Value="1" />
+        </Style>
+        <Style x:Key="TaskbarSpectrumPixel" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource TaskbarSpectrumBrush}" />
+            <Setter Property="CornerRadius" Value="0.5" />
+        </Style>
+
+        <Style x:Key="TaskbarRestProgressBarStyle" TargetType="{x:Type ProgressBar}">
+            <Setter Property="Height" Value="1.5" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="ClipToBounds" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ProgressBar}">
+                        <Grid Background="Transparent" ClipToBounds="False">
+                            <Border x:Name="PART_Track" CornerRadius="1"
+                                    Background="{DynamicResource TaskbarRestProgressTrackBrush}" />
+                            <!-- 柔光外框光晕：紧随已播段宽度，像胶囊外框光效一样向四周柔和弥散，不改变任何布局尺寸 -->
+                            <Border x:Name="PART_Glow"
+                                    Width="{Binding ActualWidth, ElementName=PART_Indicator}"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="1.5"
+                                    IsHitTestVisible="False"
+                                    Background="{DynamicResource TaskbarRestProgressGlowBrush}">
+                                <Border.Effect>
+                                    <BlurEffect Radius="2" KernelType="Gaussian" />
+                                </Border.Effect>
+                            </Border>
+                            <!-- A single fine rail carries the album gradient; the tip catches the moving light. -->
+                            <Border x:Name="PART_Indicator"
+                                    CornerRadius="1"
+                                    HorizontalAlignment="Left"
+                                    ClipToBounds="True"
+                                    Background="{DynamicResource TaskbarRestProgressBrush}">
+                                <Border Width="4" HorizontalAlignment="Right" CornerRadius="1" IsHitTestVisible="False"
+                                        Background="{DynamicResource TaskbarRestProgressTipSheenBrush}" />
+                            </Border>
+                            <Grid HorizontalAlignment="Left" ClipToBounds="True" IsHitTestVisible="False"
+                                  Width="{Binding ActualWidth, ElementName=PART_Indicator}">
+                                <Border x:Name="ProgressReflection" Width="28" CornerRadius="1"
+                                        MaxWidth="{Binding ActualWidth, ElementName=PART_Indicator}"
+                                        HorizontalAlignment="Right" Opacity="0">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#00FFFFFF" Offset="0" />
+                                            <GradientStop Color="#28FFFFFF" Offset="0.40" />
+                                            <GradientStop Color="#B8FFFFFF" Offset="0.87" />
+                                            <GradientStop Color="#82FFFFFF" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <!--
+        圆角 20 只是设计器占位：运行时 ResolveCapsuleCornerRadius 按"胶囊 = 高度之半"重写
+        （60 高 → 30）。Bottom 直边与液态进度条都依赖这个值，勿在此处另调。
+        Corner 20 is a designer placeholder: at runtime ResolveCapsuleCornerRadius rewrites it as
+        "capsule = half the height" (60 tall → 30). The flat bottom and the liquid progress bar depend
+        on that value; do not tune it here.
+    -->
+    <Grid ClipToBounds="False">
+    <Grid x:Name="CapsuleRimBreathHost" IsHitTestVisible="False" ClipToBounds="False">
+        <local:CapsuleRimLight x:Name="CapsuleRimGlow" Opacity="0"
+                               Width="{Binding ActualWidth, ElementName=MainBorder}"
+                               Height="{Binding ActualHeight, ElementName=MainBorder}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Grid>
+    <!-- Glass fill, reflection clip and 1-DIP keyline share the fixed capsule contour
+         while MainBorder keeps the logical layout box and hit-test geometry completely steady. -->
+    <Grid x:Name="CapsuleShellHost" IsHitTestVisible="False" ClipToBounds="False"
+          Visibility="Collapsed"
+          Width="{Binding ActualWidth, ElementName=MainBorder}"
+          Height="{Binding ActualHeight, ElementName=MainBorder}"
+          HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Path x:Name="CapsuleShellFill" Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}">
+            <Path.Fill>
+                <RadialGradientBrush x:Name="CapsuleDarkGlass" Center="0.12,0.12" GradientOrigin="0.12,0.12"
+                                     RadiusX="0.92" RadiusY="1.35" Opacity="0.60">
+                    <GradientStop x:Name="ShellAlbumTone" Color="#626262" Offset="0"/>
+                    <GradientStop x:Name="ShellReadingTone" Color="#383838" Offset="0.55"/>
+                    <GradientStop x:Name="ShellEdgeTone" Color="#2D3034" Offset="1"/>
+                </RadialGradientBrush>
+            </Path.Fill>
+        </Path>
+        <Grid x:Name="CapsuleShellInterior"
+              Clip="{Binding ShellGeometry, ElementName=CapsuleRimGlow}"
+              ClipToBounds="False">
+            <Grid x:Name="CapsuleSurfaceReflection" IsHitTestVisible="False" ClipToBounds="False"
+                  Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}">
+                <Grid.OpacityMask>
+                    <RadialGradientBrush x:Name="ReflectionReadingMask" MappingMode="Absolute">
+                        <GradientStop Color="#50FFFFFF" Offset="0" />
+                        <GradientStop Color="#58FFFFFF" Offset="0.62" />
+                        <GradientStop Color="#ABFFFFFF" Offset="0.85" />
+                        <GradientStop Color="White" Offset="1" />
+                    </RadialGradientBrush>
+                </Grid.OpacityMask>
+                <Rectangle Margin="-10"
+                           Fill="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
+                           OpacityMask="{Binding SurfaceReflectionMask, ElementName=CapsuleRimGlow}" />
+            </Grid>
+            <Rectangle x:Name="CapsuleInnerBreathOverlay"
+                       Fill="{Binding InnerBreathBrush, ElementName=CapsuleRimGlow}"
+                       Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
+                       IsHitTestVisible="False" />
+            <Grid x:Name="CapsuleGlowBreathHost" IsHitTestVisible="False" ClipToBounds="False">
+                <Border x:Name="ArtworkAuroraGlow"
+                        Margin="1"
+                        Background="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        CornerRadius="20"
+                        BorderThickness="0"
+                        IsHitTestVisible="False"
+                        Opacity="0">
+                    <Border.OpacityMask>
+                        <RadialGradientBrush x:Name="ArtworkAuroraBrush"
+                                             MappingMode="Absolute"
+                                             Center="22,22" GradientOrigin="22,22"
+                                             RadiusX="22" RadiusY="22">
+                            <GradientStop x:Name="AuroraGlowGradCore" Color="#55FFFFFF" Offset="0"/>
+                            <GradientStop x:Name="AuroraGlowGradInner" Color="#55FFFFFF" Offset="0.55"/>
+                            <GradientStop x:Name="AuroraGlowGradBloom" Color="#28FFFFFF" Offset="0.72"/>
+                            <GradientStop x:Name="AuroraGlowGradEdge" Color="#0AFFFFFF" Offset="0.88"/>
+                            <GradientStop x:Name="AuroraGlowGradFade" Color="#00FFFFFF" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
+
+                <!-- 专辑色氛围微光渐变 — 极简透气的环境微晕，保持黑曜石玻璃深邃纯净底色 -->
+                <Border x:Name="AmbientGlow"
+                        Margin="-6"
+                        Background="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        CornerRadius="20"
+                        BorderThickness="0"
+                        IsHitTestVisible="False"
+                        Opacity="0">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0.2" EndPoint="1,0.8">
+                            <LinearGradientBrush.RelativeTransform>
+                                <!--
+                                    流动漂移挂点：播放中由代码沿对角线往复平移（AmbientGlowFlowPolicy），
+                                    暂停/精简动效/熄屏剪枝下光晕回到原点静止——静止位 = 流动区间的正中，
+                                    光的"休息态"与"流动平均态"是同一个位置。
+                                    Anchor for the flow drift: while playing, code ping-pongs it along the diagonal
+                                    (AmbientGlowFlowPolicy); paused, reduced motion, and pruning bring it home and
+                                    still. The rest position sits exactly at the centre of the flow span, so the
+                                    glow's resting state equals its flowing average.
+                                -->
+                                <TranslateTransform x:Name="AmbientGlowDrift" X="0" Y="0" />
+                            </LinearGradientBrush.RelativeTransform>
+                            <GradientStop x:Name="AmbientGlowGradStart" Color="#14FFFFFF" Offset="0"/>
+                            <GradientStop x:Name="AmbientGlowGradBloom" Color="#06FFFFFF" Offset="0.20"/>
+                            <GradientStop x:Name="AmbientGlowGradMid" Color="#00FFFFFF" Offset="0.40"/>
+                            <GradientStop x:Name="AmbientGlowGradEnd" Color="#00FFFFFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
+            </Grid>
+            <local:CapsuleKineticStage x:Name="CapsuleKineticStageLayer"
+                                       Visibility="Collapsed"
+                                       IsHitTestVisible="False" />
+            <Ellipse x:Name="CapsuleBeatAccent" MaxWidth="64" Height="6" Margin="16,0"
+                     VerticalAlignment="Bottom" Opacity="0" IsHitTestVisible="False">
+                <Ellipse.OpacityMask>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#FFFFFFFF" Offset="0" />
+                        <GradientStop Color="#60FFFFFF" Offset="0.52" />
+                        <GradientStop Color="#00FFFFFF" Offset="1" />
+                    </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+            </Ellipse>
+        </Grid>
+        <Canvas IsHitTestVisible="False">
+            <Path x:Name="CapsuleShellBorder"
+                  Data="{Binding ShellGeometry, ElementName=CapsuleRimGlow}"
+                  StrokeThickness="1"
+                  StrokeLineJoin="Round" />
+        </Canvas>
+        <Grid x:Name="CapsuleWireframeHost" IsHitTestVisible="False"
+              Opacity="{Binding Opacity, ElementName=CapsuleRimBreathHost}">
+            <Rectangle x:Name="CapsuleWireframeLight"
+                       Fill="{Binding WireframeLightBrush, ElementName=CapsuleRimGlow}"
+                       Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
+                       IsHitTestVisible="False" />
+        </Grid>
+    </Grid>
+    <Border Name="MainBorder" CornerRadius="20"
+            BorderThickness="1"
+            ClipToBounds="True">
+        <Border.BorderBrush>
+            <LinearGradientBrush x:Name="CapsuleBorderBrush" StartPoint="0,0" EndPoint="1,1"
+                                 ColorInterpolationMode="ScRgbLinearInterpolation">
+                <GradientStop x:Name="CapsuleBorderStart" Offset="0" Color="#50FFFFFF" />
+                <GradientStop x:Name="CapsuleBorderMid" Offset="0.46" Color="#2CFFFFFF" />
+                <GradientStop x:Name="CapsuleBorderEnd" Offset="1" Color="#24FFFFFF" />
+            </LinearGradientBrush>
+        </Border.BorderBrush>
+        <Border.Background>
+            <SolidColorBrush Color="#3510131B" />
+        </Border.Background>
+        <!--
+            程序内的全局滚轮手势与滚轮提示只属于两个"面"：封面与文字区（提示挂在这两个元素上，不挂在整条媒体栏的根上）。
+            频谱、性能块、输出设备/音量按钮与无媒体时的快速启动音符各自有自己的交互（或将来会有），
+            所以根上 MUST NOT 再挂一个共用的提示：那会让悬停任何一处都弹出滚轮提示，也会让滚轮落进本该由组件自己处理的区域。
+            The in-app global wheel gesture and its tooltip belong to two surfaces only: the artwork and the text region (the tooltip sits
+            on those two elements, not on the bar's root). The spectrum, the performance chip, the output-device/volume buttons, and the
+            quick-launch note without media each own their interactions (or will), so a tooltip shared by the whole bar MUST NOT sit on
+            the root: it would pop up wherever the pointer lands and let the wheel into regions a component is meant to handle itself.
+        -->
+        <Grid Name="InteractionSurface" Background="#01000000"
+              PreviewMouseWheel="InteractionSurface_PreviewMouseWheel"
+              MouseMove="InteractionSurface_MouseMove"
+              MouseEnter="InteractionSurface_MouseEnter"
+              MouseLeave="InteractionSurface_MouseLeave">
+            <Grid x:Name="CapsuleContentStage" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="CapsuleContentStageScale" ScaleX="1" ScaleY="1" />
+                        <TranslateTransform x:Name="CapsuleContentStageTranslate" X="0" Y="0" />
+                    </TransformGroup>
+                </Grid.RenderTransform>
+            <!-- 唱片中心极光微光（Artwork Aurora Glow）— 聚焦于黑胶唱片背后的细腻同心日冕光环 -->
+            <local:GradFlowSurface x:Name="CapsuleGradFlow" Visibility="Collapsed" IsHitTestVisible="False" />
+            <Image x:Name="BackgroundImage" Stretch="UniformToFill" HorizontalAlignment="Center"
+                   VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+            <Rectangle x:Name="BackgroundBlurOverlay" Visibility="Collapsed" IsHitTestVisible="False" />
+            <Border x:Name="TopBorder" CornerRadius="20"
+                    BorderThickness="0"
+                    BorderBrush="{x:Null}"
+                    Background="Transparent">
+                <!-- 使用 Canvas 支持绝对定位，便于布局系统动态调整组件位置 -->
+                <!-- Use Canvas for absolute positioning, allowing layout system to dynamically adjust component positions -->
+                <Canvas Name="MainCanvas">
+                    <!-- 专辑封面组件 Album artwork component -->
+                    <!-- 同心圆黑胶唱片质感封面，外层 Clip 消除方形溢色，内层半透明高光描边与微阴影 -->
+                    <!-- Concentric circular vinyl disc artwork with clipping, translucent highlight ring and subtle depth -->
+                    <Border Name="SongImageBorder"
+                            CornerRadius="16"
+                            Width="32"
+                            Height="32"
+                            BorderBrush="#40FFFFFF"
+                            Cursor="Hand"
+                            Tag="MediaAction"
+                            MouseLeftButtonUp="SongImageBorder_MouseLeftButtonUp"
+                            MouseEnter="SongImageBorder_MouseEnter"
+                            MouseLeave="SongImageBorder_MouseLeave"
+                            ToolTipService.BetweenShowDelay="500"
+                            ToolTipService.InitialShowDelay="1500"
+                            ToolTipService.Placement="Top"
+                            ToolTipService.ShowDuration="10000">
+                        <Grid>
+                            <!-- Keep the circular hit surface at the artwork's layout position. -->
+                            <Path Fill="Transparent" Data="{Binding Clip, ElementName=SongImageDiscArtwork}" />
+                            <Grid IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="SongImageResizeScale" />
+                                        <ScaleTransform x:Name="DiscBeatScale" ScaleX="1" ScaleY="1" />
+                                        <RotateTransform x:Name="SongImageResizeTilt" />
+                                        <TranslateTransform x:Name="SongImageResizeOffset" />
+                                        <RotateTransform x:Name="DiscLightUnrotate" />
+                                        <ScaleTransform x:Name="DiscLightTilt" />
+                                        <RotateTransform x:Name="DiscLightRotate" />
+                                    </TransformGroup>
+                                </Grid.RenderTransform>
+                                <Border x:Name="SongImageDiscArtwork"
+                                        CornerRadius="{Binding CornerRadius, ElementName=SongImageBorder}"
+                                        BorderBrush="{Binding BorderBrush, ElementName=SongImageBorder}"
+                                        BorderThickness="1"
+                                        ClipToBounds="True"
+                                        IsHitTestVisible="False"
+                                        RenderTransformOrigin="0.5,0.5">
+                                    <Border.Clip>
+                                        <EllipseGeometry x:Name="SongImageBorderClip" Center="16,16" RadiusX="16" RadiusY="16"/>
+                                    </Border.Clip>
+                                    <Border.RenderTransform>
+                                        <RotateTransform x:Name="SongImageSpin" />
+                                    </Border.RenderTransform>
+                                    <!--
+                                        投影改由代码按动效策略挂载（ApplyAppearanceSettings）：效果压在持续旋转的封面上
+                                        会每帧重栅格化，XAML 里无条件挂着等于播放全程多一笔固定栅格开销。
+                                        The shadow is mounted from code per the motion policy (ApplyAppearanceSettings): an effect
+                                        on the continuously rotating artwork re-rasterizes every frame, and an unconditional XAML
+                                        effect would add that cost for the whole playback session.
+                                    -->
+                                    <Grid>
+                                        <Border x:Name="SongImageOutgoing"
+                                                CornerRadius="{Binding CornerRadius, ElementName=SongImageDiscArtwork}"
+                                                Opacity="0" IsHitTestVisible="False">
+                                            <Border.Background>
+                                                <ImageBrush x:Name="SongImageOutgoingBrush" Stretch="UniformToFill" />
+                                            </Border.Background>
+                                        </Border>
+                                        <Border x:Name="SongImageReflection"
+                                                CornerRadius="{Binding CornerRadius, ElementName=SongImageDiscArtwork}"
+                                                Opacity="0" IsHitTestVisible="False">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0.1,0.3" EndPoint="0.9,0.7">
+                                                    <LinearGradientBrush.RelativeTransform>
+                                                        <TranslateTransform x:Name="SongImageReflectionShift" X="-0.85" />
+                                                    </LinearGradientBrush.RelativeTransform>
+                                                    <GradientStop Color="#00FFF2D8" Offset="0.31" />
+                                                    <GradientStop Color="#22FFF2D8" Offset="0.44" />
+                                                    <GradientStop Color="#67FFF2D8" Offset="0.50" />
+                                                    <GradientStop Color="#00FFF2D8" Offset="0.64" />
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                        <!-- 保留 SongImagePlaceholder 名称与类型以兼容布局引擎与既有显隐契约，视觉改由下方 Melos 定制徽标呈现 -->
+                                        <ui:SymbolIcon Name="SongImagePlaceholder" Symbol="MusicNote220" FontSize="18"
+                                                       Filled="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Opacity="0" IsHitTestVisible="False" />
+                                        <!-- Melos 无媒体/无封面定制占位徽标：暗夜黑胶弯月 × 暖香槟歌词微光缝（与 Melos 品牌图标同源） -->
+                                        <Grid x:Name="SongImagePlaceholderEmblem"
+                                              IsHitTestVisible="False"
+                                              Visibility="{Binding Visibility, ElementName=SongImagePlaceholder}">
+                                            <Ellipse x:Name="PlaceholderDiscSurface"
+                                                     HorizontalAlignment="Stretch"
+                                                     VerticalAlignment="Stretch">
+                                                <Ellipse.Fill>
+                                                    <RadialGradientBrush GradientOrigin="0.28,0.22" Center="0.5,0.5" RadiusX="0.74" RadiusY="0.74">
+                                                        <GradientStop Color="#FF222733" Offset="0.0" />
+                                                        <GradientStop Color="#FF11141C" Offset="0.58" />
+                                                        <GradientStop Color="#FF080A0F" Offset="1.0" />
+                                                    </RadialGradientBrush>
+                                                </Ellipse.Fill>
+                                            </Ellipse>
+                                            <Ellipse x:Name="PlaceholderVinylGroove"
+                                                     Margin="2.6"
+                                                     Stroke="#16FFFFFF"
+                                                     StrokeThickness="0.6" />
+                                            <Ellipse x:Name="PlaceholderInnerRim"
+                                                     Margin="0.5"
+                                                     StrokeThickness="0.8">
+                                                <Ellipse.Stroke>
+                                                    <LinearGradientBrush StartPoint="0.18,0" EndPoint="0.82,1">
+                                                        <GradientStop Color="#38FFFFFF" Offset="0" />
+                                                        <GradientStop Color="#0AFFFFFF" Offset="1" />
+                                                    </LinearGradientBrush>
+                                                </Ellipse.Stroke>
+                                            </Ellipse>
+                                            <Viewbox Margin="3.2" Stretch="Uniform">
+                                                <Canvas Width="32" Height="32">
+                                                    <!-- 暖香槟微光晕衬底，赋予歌词光缝真实光学呼吸感 -->
+                                                    <Ellipse x:Name="PlaceholderMelosSlitGlow"
+                                                             Canvas.Left="9.0"
+                                                             Canvas.Top="19.0"
+                                                             Width="20.5"
+                                                             Height="5.6"
+                                                             Opacity="0.48">
+                                                        <Ellipse.Fill>
+                                                            <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                                                <GradientStop Color="#D8F3D396" Offset="0.0" />
+                                                                <GradientStop Color="#44E0B56D" Offset="0.55" />
+                                                                <GradientStop Color="#00E0B56D" Offset="1.0" />
+                                                            </RadialGradientBrush>
+                                                        </Ellipse.Fill>
+                                                    </Ellipse>
+                                                    <!-- 渐变收尖黑胶弯月：左侧圆润丰厚，上下弯角自然收细 -->
+                                                    <Path x:Name="PlaceholderMelosCrescent"
+                                                          Data="M 24.92,9.41 A 11.5,11.5 0 1 0 24.92,22.59 A 8.6,8.6 0 1 1 24.92,9.41 Z">
+                                                        <Path.Fill>
+                                                            <LinearGradientBrush StartPoint="0.12,0.08" EndPoint="0.48,0.96">
+                                                                <GradientStop Color="#FFF5F2EC" Offset="0.0" />
+                                                                <GradientStop Color="#FFC6CCD8" Offset="0.56" />
+                                                                <GradientStop Color="#FFE3C590" Offset="1.0" />
+                                                            </LinearGradientBrush>
+                                                        </Path.Fill>
+                                                    </Path>
+                                                    <!-- 歌词微光缝：两端收尖的暖金地平线光刃 -->
+                                                    <Path x:Name="PlaceholderMelosSlit"
+                                                          Data="M 10.4,21.8 Q 19.6,20.35 28.8,21.8 Q 19.6,23.25 10.4,21.8 Z">
+                                                        <Path.Fill>
+                                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                                <GradientStop Color="#90E4BC74" Offset="0.0" />
+                                                                <GradientStop Color="#FFFFF7E2" Offset="0.48" />
+                                                                <GradientStop Color="#FFE8C889" Offset="0.82" />
+                                                                <GradientStop Color="#70D9AE62" Offset="1.0" />
+                                                            </LinearGradientBrush>
+                                                        </Path.Fill>
+                                                    </Path>
+                                                </Canvas>
+                                            </Viewbox>
+                                        </Grid>
+                                        <Border x:Name="SongImageHoverOverlay"
+                                                CornerRadius="16"
+                                                Background="Transparent"
+                                                BorderBrush="Transparent"
+                                                BorderThickness="0"
+                                                IsHitTestVisible="False" />
+                                    </Grid>
+                                    <Border.Background>
+                                        <ImageBrush x:Name="SongImage" Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                                <!-- The grooves catch the shell light in screen space while the cover turns underneath. -->
+                                <Viewbox x:Name="DiscLightFace" Opacity="0">
+                                    <Canvas Width="32" Height="32" RenderTransformOrigin="0.5,0.5">
+                                        <Canvas.RenderTransform>
+                                            <RotateTransform x:Name="DiscLightAngle" />
+                                        </Canvas.RenderTransform>
+                                        <Canvas.OpacityMask>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#00FFFFFF" Offset="0.51" />
+                                                <GradientStop Color="#36FFFFFF" Offset="0.71" />
+                                                <GradientStop Color="#D8FFFFFF" Offset="0.90" />
+                                                <GradientStop Color="White" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Canvas.OpacityMask>
+                                        <Ellipse Width="32" Height="32" Opacity="0.34"
+                                                 Fill="{Binding AccentBrush, ElementName=CapsuleRimGlow}" />
+                                        <Ellipse Width="30.4" Height="30.4" Canvas.Left="0.8" Canvas.Top="0.8"
+                                                 Stroke="#E4FFFFFF" StrokeThickness="0.95" />
+                                        <Ellipse Width="26.8" Height="26.8" Canvas.Left="2.6" Canvas.Top="2.6"
+                                                 Stroke="#750B1424" StrokeThickness="0.8" />
+                                        <Ellipse Width="25" Height="25" Canvas.Left="3.5" Canvas.Top="3.5"
+                                                 Stroke="#BCFFFFFF" StrokeThickness="0.7" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- 歌曲信息组件 Song info component -->
+                    <StackPanel Name="SongInfoStackPanel" Orientation="Vertical"
+                                Width="Auto"
+                                Panel.ZIndex="3"
+                                Background="Transparent"
+                                MouseEnter="SongInfoStackPanel_MouseEnter"
+                                MouseLeave="SongInfoStackPanel_MouseLeave"
+                                ToolTipService.BetweenShowDelay="500"
+                                ToolTipService.InitialShowDelay="1500"
+                                ToolTipService.Placement="Top"
+                                ToolTipService.ShowDuration="10000">
+                        <Grid x:Name="SongInfoSurface"
+                              Background="Transparent"
+                              ClipToBounds="False"
+                              Cursor="Hand"
+                              Tag="MediaAction"
+                              MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp"
+                              Width="{Binding ElementName=SongInfoStackPanel, Path=Width}"
+                              Height="{Binding ElementName=SongInfoStackPanel, Path=Height}">
+                            <StackPanel x:Name="SongMetadataPanel" VerticalAlignment="Center" Margin="0">
+                                <Border x:Name="SongTitleContainer" Height="20" ClipToBounds="True" Cursor="Hand" Tag="MediaAction"
+                                        VerticalAlignment="Center"
+                                        MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp">
+                                    <TextBlock x:Name="SongTitle" Text=""
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               FontFamily="{DynamicResource CapsuleMediaTextFontFamily}"
+                                               FontWeight="{DynamicResource CapsuleMediaTextFontWeight}" />
+                                </Border>
+                                <Border x:Name="SongArtistContainer" Margin="0,-1.5,0,0" Height="18" ClipToBounds="True"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="SongArtist" Text="" Opacity="0.5"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               FontFamily="{DynamicResource CapsuleMediaTextFontFamily}"
+                                               FontWeight="{DynamicResource AppTextFontWeight}" />
+                                </Border>
+                            </StackPanel>
+
+                            <Grid x:Name="SongLyricsPanel" Visibility="Collapsed" VerticalAlignment="Center" Margin="0" ClipToBounds="False">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Border x:Name="SongLyricsContainer"
+                                        SnapsToDevicePixels="True"
+                                        Padding="0"
+                                        Grid.Row="0"
+                                        Grid.RowSpan="2"
+                                        MinHeight="22"
+                                        Height="Auto"
+                                        ClipToBounds="True"
+                                        VerticalAlignment="Center"
+                                        Cursor="Hand"
+                                        Tag="MediaAction"
+                                        MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp">
+                                    <!-- Keep the viewport stationary while the marquee translates its text.
+                                         The natural line height leaves room for tall glyphs. -->
+                                    <Grid x:Name="CapsuleLyricInk">
+                                        <Grid.RenderTransform>
+                                            <TranslateTransform x:Name="CapsuleLyricShift" />
+                                        </Grid.RenderTransform>
+                                        <!-- The viewport and progress rail stay fixed during the phrase handoff. -->
+                                        <TextBlock x:Name="SongLyrics"
+                                                   Text=""
+                                                   HorizontalAlignment="Stretch"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0"
+                                                   TextAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   SnapsToDevicePixels="True"
+                                                   TextOptions.TextFormattingMode="Ideal"
+                                                   TextOptions.TextRenderingMode="Grayscale"
+                                                   FontFamily="{DynamicResource CapsuleMediaTextFontFamily}"
+                                                   FontWeight="{DynamicResource CapsuleMediaTextFontWeight}" />
+                                        <local:CapsuleLyricGlyphLayer x:Name="CapsuleGlyphInk"
+                                                   Height="{Binding ActualHeight, ElementName=SongLyrics}"
+                                                   VerticalAlignment="Center" IsHitTestVisible="False"
+                                                   TextOptions.TextRenderingMode="Grayscale"/>
+                                        <!-- 高亮层同步加同样边距：其裁剪矩形位于元素自身坐标系，两层同步上移 M/2 才能保持擦亮与底层逐字对齐。
+                                             The highlight layer mirrors the same margin: its clip rect lives in the element's own coordinate
+                                             space, so both layers shifting up by M/2 keeps the reveal aligned with the base layer. -->
+                                        <!-- Legacy mirror for marquee registration. -->
+                                        <TextBlock x:Name="SongLyricsHighlight"
+                                                   Text="{Binding ElementName=SongLyrics, Path=Text}"
+                                                   Width="{Binding ElementName=SongLyrics, Path=Width}"
+                                                   HorizontalAlignment="Stretch"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0"
+                                                   TextAlignment="{Binding ElementName=SongLyrics, Path=TextAlignment}"
+                                                   TextTrimming="{Binding ElementName=SongLyrics, Path=TextTrimming}"
+                                                   FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
+                                                   FontFamily="{Binding ElementName=SongLyrics, Path=FontFamily}"
+                                                   FontWeight="{Binding ElementName=SongLyrics, Path=FontWeight}"
+                                                   SnapsToDevicePixels="True"
+                                                   UseLayoutRounding="True"
+                                                   TextOptions.TextFormattingMode="Ideal"
+                                                   TextOptions.TextRenderingMode="Grayscale"
+                                                   IsHitTestVisible="False"
+                                                   Visibility="Collapsed">
+                                            <TextBlock.Clip>
+                                                <RectangleGeometry x:Name="SongLyricsHighlightClip" Rect="-8,-12,0,44" />
+                                            </TextBlock.Clip>
+                                        </TextBlock>
+
+                                        <!-- Retired glow scrub layer; kept for marquee registration only. -->
+                                        <TextBlock x:Name="SongLyricsActiveGlow"
+                                                   Text="{Binding ElementName=SongLyrics, Path=Text}"
+                                                   Width="{Binding ElementName=SongLyrics, Path=Width}"
+                                                   HorizontalAlignment="Stretch"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0"
+                                                   TextAlignment="{Binding ElementName=SongLyrics, Path=TextAlignment}"
+                                                   TextTrimming="{Binding ElementName=SongLyrics, Path=TextTrimming}"
+                                                   FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
+                                                   FontFamily="{Binding ElementName=SongLyrics, Path=FontFamily}"
+                                                   FontWeight="{Binding ElementName=SongLyrics, Path=FontWeight}"
+                                                   SnapsToDevicePixels="True"
+                                                   UseLayoutRounding="True"
+                                                   TextOptions.TextFormattingMode="Ideal"
+                                                   TextOptions.TextRenderingMode="Grayscale"
+                                                   IsHitTestVisible="False"
+                                                   Visibility="Collapsed">
+                                            <TextBlock.Clip>
+                                                <RectangleGeometry x:Name="SongLyricsActiveGlowClip" Rect="-8,-12,0,44" />
+                                            </TextBlock.Clip>
+                                        </TextBlock>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="SongLyricsSecondaryContainer"
+                                        Grid.Row="1"
+                                        Height="{Binding ElementName=SongLyricsContainer, Path=Height}"
+                                        ClipToBounds="True"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed"
+                                        Cursor="Hand"
+                                        Tag="MediaAction"
+                                        MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp">
+                                    <TextBlock x:Name="SongLyricsSecondary"
+                                               Text=""
+                                               HorizontalAlignment="Stretch"
+                                               VerticalAlignment="Center"
+                                               Margin="2,0,0,0"
+                                               TextAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               SnapsToDevicePixels="True"
+                                               UseLayoutRounding="True"
+                                               TextOptions.TextFormattingMode="Ideal"
+                                               TextOptions.TextRenderingMode="Grayscale"
+                                               FontFamily="{DynamicResource CapsuleMediaTextFontFamily}"
+                                               FontWeight="{DynamicResource CapsuleMediaTextFontWeight}"
+                                               FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
+                                               Opacity="0.68" />
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </StackPanel>
+
+                    <Border x:Name="SongInfoHoverOverlay"
+                            Panel.ZIndex="2"
+                            CornerRadius="7"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="0"
+                            IsHitTestVisible="False" />
+
+                </Canvas>
+            </Border>
+
+            <!-- 仅用于横向任务栏静置层；原始 Canvas 仍是唯一的封面和文字布局。 -->
+            <!-- Horizontal-taskbar rest adorners; the original Canvas remains the sole artwork/text layout. -->
+            <!-- The row and quiet rail form one balanced group against the centered artwork.
+                 ApplyTaskbarSectionGeometry supplies the runtime margins; these are designer defaults. -->
+            <ProgressBar x:Name="TaskbarRestProgress"
+                         Margin="48,0,14,12"
+                         VerticalAlignment="Bottom"
+                         HorizontalAlignment="Stretch"
+                         Minimum="0"
+                         Maximum="1"
+                         Panel.ZIndex="8"
+                         Style="{StaticResource TaskbarRestProgressBarStyle}"
+                         Visibility="Collapsed" />
+
+            <!--
+                静置层的四个"小组件"（频谱、性能、输出设备、音量）都是同一种结构：外层悬停表面负责显隐、命中测试与 hover，
+                内层承载真正的外观。位置由 ApplyTaskbarSectionGeometry 按用户在静置层顺序里排的位置写入 Margin.Left，
+                因此这里 MUST 用 Left 对齐：改成 Right 会把它们钉在右边缘，顺序就再也排不出来了。
+                The rest layer's four "widgets" (spectrum, performance, output device, volume) share one shape: an outer hover surface owns
+                visibility, hit testing, and hover, while an inner one carries the actual look. Their position is written into Margin.Left by
+                ApplyTaskbarSectionGeometry according to the user's rest-layer order, so Left alignment is required here: Right alignment
+                would pin them to the right edge and the order could never be expressed.
+            -->
+            <Border x:Name="TaskbarSpectrumHoverSurface"
+                    Panel.ZIndex="4"
+                    Width="16"
+                    Height="32"
+                    Margin="0"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="7"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    MouseEnter="TaskbarSpectrumHoverSurface_MouseEnter"
+                    MouseLeave="TaskbarSpectrumHoverSurface_MouseLeave">
+                <!-- 频谱的画布尺寸、柱数和样式都由 SpectrumPresentationPolicy 决定，视觉子元素在代码中重建。 -->
+                <!-- The spectrum canvas size, bar count, and style all come from SpectrumPresentationPolicy; its visual children are rebuilt in code. -->
+                <Canvas x:Name="TaskbarSpectrum"
+                        Width="14"
+                        Height="21"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        IsHitTestVisible="False" />
+            </Border>
+
+            <!-- 静置层媒体播控按钮组（上一曲、播放/暂停、下一曲） -->
+            <!-- Rest-layer media controls (previous, play/pause, next) -->
+            <Border x:Name="TaskbarMediaControlsHoverSurface"
+                    Panel.ZIndex="4"
+                    Width="76"
+                    Height="32"
+                    Margin="0"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="16"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    MouseEnter="TaskbarSpectrumHoverSurface_MouseEnter"
+                    MouseLeave="TaskbarSpectrumHoverSurface_MouseLeave">
+                <Border x:Name="TaskbarMediaControlsSurface"
+                        Width="76" Height="26"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="13" Background="Transparent"
+                        BorderBrush="Transparent" BorderThickness="0"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button x:Name="TaskbarRestPreviousButton"
+                                Style="{StaticResource TaskbarSecondaryHoverButton}"
+                                Width="24" Height="24" Margin="0,0,1,0"
+                                ToolTip="{DynamicResource Loc.Common.PreviousTrack}"
+                                Click="TaskbarPreviousButton_Click">
+                            <local:HiFiTransportIcon Glyph="Previous" Style="{StaticResource TaskbarTransportGlyph}" />
+                        </Button>
+                        <Button x:Name="TaskbarRestPlayPauseButton"
+                                Style="{StaticResource TaskbarPlaybackButton}"
+                                Width="24" Height="24" Margin="0"
+                                Click="TaskbarPlayPauseButton_Click">
+                            <local:HiFiTransportIcon x:Name="TaskbarRestPlayPauseMorph"
+                                                     Glyph="Playback" Style="{StaticResource TaskbarPlaybackGlyph}" />
+                        </Button>
+                        <Button x:Name="TaskbarRestNextButton"
+                                Style="{StaticResource TaskbarSecondaryHoverButton}"
+                                Width="24" Height="24" Margin="1,0,0,0"
+                                ToolTip="{DynamicResource Loc.Common.NextTrack}"
+                                Click="TaskbarNextButton_Click">
+                            <local:HiFiTransportIcon Glyph="Next" Style="{StaticResource TaskbarTransportGlyph}" />
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Border>
+
+            <Border x:Name="TaskbarPerformanceHoverSurface"
+                    Panel.ZIndex="4"
+                    Width="76"
+                    Height="32"
+                    Margin="0"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="16"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    Cursor="Arrow"
+                    MouseEnter="TaskbarPerformanceHoverSurface_MouseEnter"
+                    MouseLeave="TaskbarPerformanceHoverSurface_MouseLeave">
+                <Border x:Name="TaskbarPerformanceSurface"
+                        Width="74" Height="24"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="12" Background="#12FFFFFF"
+                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        Cursor="Arrow" Visibility="Collapsed">
+                    <TextBlock x:Name="TaskbarPerformanceText" Text="MEM —" FontSize="11"
+                               FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                </Border>
+            </Border>
+
+            <Border x:Name="TaskbarOutputDeviceHoverSurface"
+                    Panel.ZIndex="4"
+                    Width="26"
+                    Height="32"
+                    Margin="0"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="16"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    MouseEnter="TaskbarSpectrumHoverSurface_MouseEnter"
+                    MouseLeave="TaskbarSpectrumHoverSurface_MouseLeave">
+                <Border x:Name="TaskbarOutputDeviceSurface"
+                        Width="24" Height="24"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="12" Background="#12FFFFFF"
+                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        Cursor="Hand" Tag="MediaAction" Visibility="Collapsed"
+                        MouseEnter="TaskbarOutputDeviceSurface_MouseEnter"
+                        PreviewMouseWheel="TaskbarOutputDeviceSurface_PreviewMouseWheel"
+                        MouseLeftButtonUp="TaskbarOutputDeviceSurface_MouseLeftButtonUp">
+                    <TextBlock x:Name="TaskbarOutputDeviceGlyph" Text="&#xE7F5;"
+                               FontFamily="{DynamicResource AppIconFontFamily}" FontSize="14"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsHitTestVisible="False" />
+                </Border>
+            </Border>
+            <Border x:Name="TaskbarVolumeHoverSurface"
+                    Panel.ZIndex="4"
+                    Width="26"
+                    Height="32"
+                    Margin="0"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="16"
+                    Background="Transparent"
+                    BorderBrush="Transparent"
+                    BorderThickness="0"
+                    Visibility="Collapsed"
+                    MouseEnter="TaskbarSpectrumHoverSurface_MouseEnter"
+                    MouseLeave="TaskbarSpectrumHoverSurface_MouseLeave">
+                <Border x:Name="TaskbarVolumeSurface"
+                        Width="24" Height="24"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="12" Background="#12FFFFFF"
+                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        Cursor="Hand" Tag="MediaAction" Visibility="Collapsed"
+                        MouseEnter="TaskbarVolumeSurface_MouseEnter"
+                        PreviewMouseWheel="TaskbarVolumeSurface_PreviewMouseWheel"
+                        MouseLeftButtonUp="TaskbarVolumeSurface_MouseLeftButtonUp">
+                    <TextBlock x:Name="TaskbarVolumeGlyph" Text="&#xE767;"
+                               FontFamily="{DynamicResource AppIconFontFamily}" FontSize="14"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsHitTestVisible="False" />
+                </Border>
+            </Border>
+
+            <!-- 悬停层只覆盖中间文字区域，不替换或重新排列下方静置层。 -->
+            <!-- The hover layer covers only the middle text region without replacing the rest layer below it. -->
+            <Grid x:Name="HoverRevealHost"
+                  Panel.ZIndex="6"
+                  Width="0"
+                  Height="42"
+                  Margin="52,1,0,1"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Center"
+                  ClipToBounds="True"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False"
+                  MouseEnter="TaskbarHoverLayer_MouseEnter"
+                  MouseLeave="TaskbarHoverLayer_MouseLeave">
+                <Grid.Clip>
+                    <RectangleGeometry x:Name="HoverRevealClip" Rect="0,0,0,42" />
+                </Grid.Clip>
+                <Border x:Name="TaskbarHoverLayer"
+                        Width="276"
+                        Height="40"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        CornerRadius="7"
+                        ClipToBounds="True">
+                    <Grid>
+                        <Grid x:Name="TaskbarHoverContent" Margin="5,5,6,3">
+                            <StackPanel x:Name="TaskbarHoverActions"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center">
+                                <StackPanel x:Name="TaskbarTransportButtons" Orientation="Horizontal">
+                                    <Button x:Name="TaskbarPreviousButton"
+                                            Style="{StaticResource TaskbarSecondaryHoverButton}"
+                                            ToolTip="{DynamicResource Loc.Common.PreviousTrack}"
+                                            Click="TaskbarPreviousButton_Click">
+                                        <local:HiFiTransportIcon Glyph="Previous" Style="{StaticResource TaskbarTransportGlyph}" />
+                                    </Button>
+                                    <Button x:Name="TaskbarPlayPauseButton"
+                                            Style="{StaticResource TaskbarPlaybackButton}"
+                                            Click="TaskbarPlayPauseButton_Click">
+                                        <local:HiFiTransportIcon x:Name="TaskbarPlayPauseMorph"
+                                                                 Glyph="Playback" Style="{StaticResource TaskbarPlaybackGlyph}" />
+                                    </Button>
+                                    <Button x:Name="TaskbarNextButton"
+                                            Style="{StaticResource TaskbarSecondaryHoverButton}"
+                                            ToolTip="{DynamicResource Loc.Common.NextTrack}"
+                                            Click="TaskbarNextButton_Click">
+                                        <local:HiFiTransportIcon Glyph="Next" Style="{StaticResource TaskbarTransportGlyph}" />
+                                    </Button>
+                                </StackPanel>
+                                <Button x:Name="TaskbarDeviceButton"
+                                        Style="{StaticResource TaskbarHoverButton}"
+                                        Margin="4,0,1,0"
+                                        ToolTip="{DynamicResource Loc.Common.SwitchOutputDevice}"
+                                        ToolTipService.InitialShowDelay="200"
+                                        Click="TaskbarDeviceButton_Click"
+                                        MouseEnter="TaskbarDeviceButton_MouseEnter"
+                                        PreviewMouseWheel="TaskbarDeviceButton_PreviewMouseWheel">
+                                    <TextBlock Text="&#xE7F5;" FontFamily="{DynamicResource AppIconFontFamily}" FontSize="14" />
+                                </Button>
+                                <Button x:Name="TaskbarVolumeButton"
+                                        Style="{StaticResource TaskbarHoverButton}"
+                                        ToolTip="{DynamicResource Loc.Panel.Volume.Tooltip}"
+                                        ToolTipService.InitialShowDelay="200"
+                                        Click="TaskbarVolumeButton_Click"
+                                        MouseEnter="TaskbarVolumeButton_MouseEnter"
+                                        PreviewMouseWheel="TaskbarVolumeButton_PreviewMouseWheel">
+                                    <TextBlock Text="&#xE767;" FontFamily="{DynamicResource AppIconFontFamily}" FontSize="14" />
+                                </Button>
+                                <!-- 悬停层进度只展示播放位置：没有滑块、不可拖动，与静置层共用液头线。 -->
+                                <!-- The hover-layer progress only displays playback position: it shares the pill's liquid line. -->
+                                <ProgressBar x:Name="TaskbarHoverProgress"
+                                             Width="96"
+                                             Height="2"
+                                             Margin="10,0,0,0"
+                                             VerticalAlignment="Center"
+                                             Minimum="0"
+                                             Maximum="1"
+                                             Style="{StaticResource TaskbarRestProgressBarStyle}"
+                                             Visibility="Collapsed" />
+                            </StackPanel>
+                            <Button x:Name="TaskbarFullPanelHandle"
+                                    Width="44"
+                                    Height="8"
+                                    Padding="0"
+                                    Margin="0,-5,0,0"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Top"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Tag="MediaAction"
+                                    ToolTip="{DynamicResource Loc.Common.OpenFullPanel}"
+                                    Click="TaskbarFullPanelHandle_Click">
+                                <Border Width="28" Height="4" CornerRadius="2" Background="{DynamicResource TaskbarHoverHandleBrush}" />
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 关闭悬停层但保留完整层时，在文字区顶部提供同款拉杆入口。 -->
+            <!-- When Hover is disabled but Full remains enabled, expose the same pull handle over the text region. -->
+            <Button x:Name="TaskbarDirectFullPanelHandle"
+                    Panel.ZIndex="7"
+                    Width="0"
+                    Height="8"
+                    Padding="0"
+                    Margin="52,1,0,0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Opacity="0"
+                    Visibility="Collapsed"
+                    Tag="MediaAction"
+                    ToolTip="{DynamicResource Loc.Common.OpenFullPanel}"
+                    MouseEnter="TaskbarDirectFullPanelHandle_MouseEnter"
+                    MouseLeave="TaskbarDirectFullPanelHandle_MouseLeave"
+                    Click="TaskbarFullPanelHandle_Click">
+                <Border Width="28" Height="4" CornerRadius="2" Background="{DynamicResource TaskbarHoverHandleBrush}" />
+            </Button>
+
+            </Grid>
+        </Grid>
+    </Border>
+    <!-- 全胶囊音量液态水流覆盖层：与 MainBorder/CapsuleShellHost 共享同心胶囊几何，滚轮调音量时整根胶囊化作光学玻璃水腔。 -->
+    <local:CapsuleVolumeWaterOverlay x:Name="CapsuleVolumeWaterLayer"
+                                     IsHitTestVisible="False"
+                                     Visibility="Collapsed"
+                                     Width="{Binding ActualWidth, ElementName=MainBorder}"
+                                     Height="{Binding ActualHeight, ElementName=MainBorder}"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" />
+    </Grid>
+</UserControl>

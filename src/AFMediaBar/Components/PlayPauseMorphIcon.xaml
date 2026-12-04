@@ -1,0 +1,18 @@
+<UserControl x:Class="AFMediaBar.Components.PlayPauseMorphIcon"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Width="14" Height="14"
+             Focusable="False" IsHitTestVisible="False">
+    <!--
+        暂停↔播放形变图标：几何由 MorphFrameTable 的弹簧帧表逐帧重建（morphicons 离线生成），
+        单 Path 描边渲染，Lucide 几何（ISC）。描边色由 GlyphBrush 决定：任务栏胶囊传自适应的
+        TaskbarHoverForegroundBrush，全屏面板传 AfOnAccentBrush——同一形状语言在两种底色上都成立。
+    -->
+    <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Path x:Name="GlyphPath"
+              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Stroke="{Binding GlyphBrush, ElementName=Root}"
+              Fill="{Binding GlyphBrush, ElementName=Root}" />
+    </Viewbox>
+</UserControl>

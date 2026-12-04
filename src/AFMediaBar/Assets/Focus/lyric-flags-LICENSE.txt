@@ -1,0 +1,15 @@
+Focus Lyric Flags
+
+The flag and regional-indicator artwork in lyric-flags.woff2 is adapted
+from Twemoji, copyright (c) 2018 Twitter, Inc and other contributors.
+The artwork is licensed under Creative Commons Attribution 4.0 International.
+
+Original artwork: https://github.com/twitter/twemoji
+Source of the vector artwork used here: Twemoji Mozilla 0.7.0,
+https://github.com/mozilla/twemoji-colr
+License: https://creativecommons.org/licenses/by/4.0/
+Legal text: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Changes: selected the flag and regional-indicator artwork and its palette
+from the font distributed with Firefox. Rebuilt a separately named WOFF2
+font with those outlines, a reduced palette and flag-only shaping rules.

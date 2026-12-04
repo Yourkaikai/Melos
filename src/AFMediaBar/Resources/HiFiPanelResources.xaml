@@ -1,0 +1,697 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                    xmlns:components="clr-namespace:AFMediaBar.Components">
+    <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="NocturnePanelResources.xaml" /></ResourceDictionary.MergedDictionaries>
+    <components:HiFiDeviceLabelConverter x:Key="HiFiDeviceLabel" />
+    <SolidColorBrush x:Key="HiFiPrimary" Color="#F7F9FD" />
+    <SolidColorBrush x:Key="HiFiSecondary" Color="#C4CEDE" />
+    <SolidColorBrush x:Key="HiFiMuted" Color="#909CB0" />
+    <SolidColorBrush x:Key="HiFiTertiary" Color="#B0BCCE" />
+    <SolidColorBrush x:Key="HiFiToggleChecked" Color="#34B3C0CD" />
+    <SolidColorBrush x:Key="HiFiTrack" Color="#28FFFFFF" />
+    <SolidColorBrush x:Key="HiFiDivider" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="HiFiAccent" Color="#B3C0CD" />
+    <SolidColorBrush x:Key="HiFiAccentSoft" Color="#E4EBF5" />
+    <SolidColorBrush x:Key="HiFiThumbGlow" Color="#B3C0CD" />
+
+    <!-- Intertextual Capsule-Twin Progress & Volume Rail Brushes -->
+    <LinearGradientBrush x:Key="HiFiRailFill" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#C49DA5AF" Offset="0" />
+        <GradientStop Color="#E8C6D0DC" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressTrackBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#22FFFFFF" Offset="0" />
+        <GradientStop Color="#22FFFFFF" Offset="0.88" />
+        <GradientStop Color="#16FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressFill" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#D69DA5AF" Offset="0" />
+        <GradientStop Color="#E3A8B2BE" Offset="0.78" />
+        <GradientStop Color="#F4C4CEDB" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressRimBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#A89DA5AF" Offset="0" />
+        <GradientStop Color="#D0C4CEDB" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressGlowBrush" StartPoint="0,0" EndPoint="1,0" Opacity="0.88">
+        <GradientStop Color="#66B6CCE2" Offset="0" />
+        <GradientStop Color="#BCE4F0FF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressWideGlowBrush" StartPoint="0,0" EndPoint="1,0" Opacity="0.46">
+        <GradientStop Color="#38A8C0DC" Offset="0" />
+        <GradientStop Color="#84D8EAFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressTipSheenBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#00C4CEDB" Offset="0" />
+        <GradientStop Color="#38C4CEDB" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="HiFiProgressGlow" Color="#B3C0CD" />
+
+    <LinearGradientBrush x:Key="HiFiThumbFill" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#E4EAF2" Offset="0" />
+        <GradientStop Color="#FFFFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiArtworkEdgeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#38FFFFFF" Offset="0" />
+        <GradientStop Color="#1CFFFFFF" Offset="0.45" />
+        <GradientStop Color="#10FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiButtonEdgeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#44FFFFFF" Offset="0" />
+        <GradientStop Color="#1EFFFFFF" Offset="0.48" />
+        <GradientStop Color="#10FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiButtonFillBrush" StartPoint="0,0" EndPoint="0.8,1">
+        <GradientStop Color="#FF1D212A" Offset="0" />
+        <GradientStop Color="#FF14171E" Offset="1" />
+    </LinearGradientBrush>
+    <!-- Crisp matte obsidian ring play/pause button (zero murky fog) -->
+    <LinearGradientBrush x:Key="HiFiHeroFillBrush" StartPoint="0.2,0" EndPoint="0.8,1">
+        <GradientStop Color="#20FFFFFF" Offset="0" />
+        <GradientStop Color="#12FFFFFF" Offset="0.52" />
+        <GradientStop Color="#0BFFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiHeroEdgeBrush" StartPoint="0.15,0" EndPoint="0.85,1">
+        <GradientStop Color="#56FFFFFF" Offset="0" />
+        <GradientStop Color="#2CFFFFFF" Offset="0.48" />
+        <GradientStop Color="#18FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="HiFiHeroAuraBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+        <GradientStop Color="#22B3C0CD" Offset="0" />
+        <GradientStop Color="#0CB3C0CD" Offset="0.62" />
+        <GradientStop Color="#00B3C0CD" Offset="1" />
+    </RadialGradientBrush>
+
+    <!-- Focus visuals -->
+    <Style x:Key="HiFiFocusVisual" TargetType="Control">
+        <Setter Property="Template"><Setter.Value><ControlTemplate><Border Margin="-2" BorderBrush="{DynamicResource HiFiAccentSoft}" BorderThickness="1" CornerRadius="7" /></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="HiFiRoundFocusVisual" TargetType="Control">
+        <Setter Property="Template"><Setter.Value><ControlTemplate><Border Margin="-2" BorderBrush="{DynamicResource HiFiAccentSoft}" BorderThickness="1" CornerRadius="99" /></ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="HiFiSideButton" TargetType="{x:Type ui:Button}">
+        <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="550" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        <Setter Property="Width" Value="30" /><Setter Property="Height" Value="30" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Background" Value="{DynamicResource HiFiButtonFillBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource HiFiButtonEdgeBrush}" /><Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:Button}">
+            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Ellipse Margin="0.5" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="0.8" />
+                <Ellipse x:Name="HoverSheen" Margin="0.5" Fill="#12FFFFFF" Opacity="0" />
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="HiFiNextButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource HiFiSideButton}" />
+
+    <!-- Hero Play/Pause in Cantilever Capsule Dock: crisp architectural matte ring, zero cloudy aura -->
+    <Style x:Key="HiFiHeroButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource HiFiSideButton}">
+        <Setter Property="components:GlassControlMotion.HoverScale" Value="1.05" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.93" />
+        <Setter Property="Width" Value="34" /><Setter Property="Height" Value="34" />
+        <Setter Property="Background" Value="{DynamicResource HiFiHeroFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HiFiHeroEdgeBrush}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:Button}">
+            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5" Background="Transparent">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Ellipse x:Name="PlaybackAura" Margin="-2" Fill="{DynamicResource HiFiHeroAuraBrush}" Opacity="0.28" IsHitTestVisible="False" />
+                <Ellipse x:Name="ButtonFace" Margin="0.5" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1" />
+                <Ellipse x:Name="HoverSheen" Margin="0.5" Fill="#16FFFFFF" Opacity="0" IsHitTestVisible="False" />
+                <Ellipse x:Name="PressedShade" Margin="0.5" Fill="#20000000" Opacity="0" IsHitTestVisible="False" />
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Quiet dock buttons: mirrors taskbar capsule's TaskbarHoverButton matte disc feedback -->
+    <Style x:Key="HiFiQuietButton" TargetType="{x:Type ui:Button}">
+        <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="550" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.08" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.92" />
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="#D2D7E0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:Button}">
+            <Border x:Name="Surface" CornerRadius="14" BorderThickness="0.8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                <Grid ClipToBounds="False">
+                    <Border x:Name="HoverSheen" CornerRadius="14" Background="#16FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="0.8" Opacity="0" IsHitTestVisible="False" />
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="HiFiAudioButton" TargetType="Button">
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        <Setter Property="Width" Value="26" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="Cursor" Value="Hand" /><Setter Property="Background" Value="Transparent" /><Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                <Grid>
+                    <Border x:Name="HoverSheen" CornerRadius="8" Background="{DynamicResource AfSettingsPopupHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35" /></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Volume slider thumb: sleek matte pearl bead -->
+    <Style x:Key="HiFiSliderThumb" TargetType="Thumb">
+        <Setter Property="Width" Value="12" /><Setter Property="Height" Value="12" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+            <Grid Background="Transparent">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource HiFiThumbFill}" Stroke="#90FFFFFF" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Volume slider: matches capsule's translucent glass-rim track aesthetic -->
+    <Style x:Key="HiFiSlider" TargetType="Slider">
+        <Setter Property="IsSelectionRangeEnabled" Value="True" /><Setter Property="SelectionStart" Value="{Binding Minimum, RelativeSource={RelativeSource Self}}" /><Setter Property="SelectionEnd" Value="{Binding Value, RelativeSource={RelativeSource Self}}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent" Margin="0" ClipToBounds="False">
+                <Grid Margin="5,0" VerticalAlignment="Center" Height="2.2">
+                    <Border CornerRadius="1.1" Background="{DynamicResource HiFiTrack}" />
+                    <Border x:Name="PART_SelectionRange" CornerRadius="1.1" HorizontalAlignment="Left"
+                            BorderThickness="0.4" BorderBrush="{DynamicResource HiFiProgressRimBrush}"
+                            Background="{DynamicResource HiFiProgressFill}" />
+                </Grid>
+                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" ClipToBounds="False">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Style="{StaticResource HiFiSliderThumb}" /></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+            <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+        <Style.Triggers><Trigger Property="IsDirectionReversed" Value="True"><Setter Property="SelectionStart" Value="{Binding Value, RelativeSource={RelativeSource Self}}" /><Setter Property="SelectionEnd" Value="{Binding Maximum, RelativeSource={RelativeSource Self}}" /></Trigger></Style.Triggers>
+    </Style>
+
+    <!-- Interactive progress slider: direct intertextual twin of TaskbarRestProgress -->
+    <Style x:Key="HiFiProgressThumb" TargetType="Thumb">
+        <Setter Property="Width" Value="12" /><Setter Property="Height" Value="12" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+            <Grid x:Name="ThumbSurface" RenderTransformOrigin="0.5,0.5" Opacity="0" Background="Transparent">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Ellipse x:Name="ThumbHalo" Margin="-3" Fill="{DynamicResource HiFiHeroAuraBrush}" Opacity="0" IsHitTestVisible="False" />
+                <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource HiFiThumbFill}" Stroke="#B8FFFFFF" StrokeThickness="0.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="HiFiProgressSlider" TargetType="Slider" BasedOn="{StaticResource HiFiSlider}">
+        <Setter Property="components:GlassSliderMotion.Enabled" Value="True" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent" Margin="0" ClipToBounds="False">
+                <Grid x:Name="RailSurface" Margin="6,0" VerticalAlignment="Center" Height="2.6" RenderTransformOrigin="0.5,0.5" ClipToBounds="False">
+                    <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                    <Border CornerRadius="1.3" Background="{DynamicResource HiFiProgressTrackBrush}" />
+                    <!-- Wide soft optical light-slit bloom illuminating lyrics above & below -->
+                    <Border x:Name="ProgressWideHalo"
+                            Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
+                            HorizontalAlignment="Left"
+                            Margin="-2,-2.5,-2,-2.5"
+                            CornerRadius="3"
+                            IsHitTestVisible="False"
+                            Background="{DynamicResource HiFiProgressWideGlowBrush}">
+                        <Border.Effect><BlurEffect Radius="11.5" KernelType="Gaussian" /></Border.Effect>
+                    </Border>
+                    <!-- Tight inner luminous filament halo matching TaskbarRestProgress PART_Glow -->
+                    <Border x:Name="ProgressOuterGlow"
+                            Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
+                            HorizontalAlignment="Left"
+                            Margin="0,-0.9,0,-0.9"
+                            CornerRadius="2"
+                            IsHitTestVisible="False"
+                            Background="{DynamicResource HiFiProgressGlowBrush}">
+                        <Border.Effect><BlurEffect Radius="4.5" KernelType="Gaussian" /></Border.Effect>
+                    </Border>
+                    <!-- Interactive hover/drag luminous lift driven by GlassSliderMotion -->
+                    <Border x:Name="TrackLight"
+                            Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
+                            HorizontalAlignment="Left"
+                            CornerRadius="1.3"
+                            Background="{DynamicResource HiFiProgressGlow}"
+                            Opacity="0.14"
+                            IsHitTestVisible="False">
+                        <Border.Effect><BlurEffect Radius="3.5" /></Border.Effect>
+                    </Border>
+                    <!-- Razor-crisp bright pearl-tinted optical light-slit core -->
+                    <Border x:Name="PART_SelectionRange"
+                            CornerRadius="1.3"
+                            HorizontalAlignment="Left"
+                            ClipToBounds="True"
+                            BorderThickness="0.5"
+                            BorderBrush="{DynamicResource HiFiProgressRimBrush}"
+                            Background="{DynamicResource HiFiProgressFill}">
+                        <Border Width="14" HorizontalAlignment="Right" CornerRadius="1.3" IsHitTestVisible="False"
+                                Background="{DynamicResource HiFiProgressTipSheenBrush}" />
+                    </Border>
+                </Grid>
+                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" ClipToBounds="False">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Style="{StaticResource HiFiProgressThumb}" /></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+            <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Cursor" Value="Arrow" /><Setter TargetName="PART_Track" Property="Opacity" Value="0.65" /></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Clickable surrounding lyric line (seek on click) -->
+    <Style x:Key="HiFiContextLyricButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0,1" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="LineHit" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="0.90" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Cursor" Value="Arrow" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="HiFiDeviceOption" TargetType="ComboBoxItem" BasedOn="{StaticResource NocturneDeviceItem}">
+        <Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="10,6" /><Setter Property="FontSize" Value="12" />
+        <Setter Property="ToolTip" Value="{Binding DisplayName}" />
+    </Style>
+
+    <Style x:Key="HiFiDeviceCombo" TargetType="ComboBox" BasedOn="{StaticResource NocturneDeviceCombo}">
+        <Setter Property="ItemContainerStyle" Value="{StaticResource HiFiDeviceOption}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+            <Grid>
+                <ToggleButton Style="{x:Null}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                    <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Surface" Background="Transparent" CornerRadius="7" />
+                        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" /></Trigger></ControlTemplate.Triggers>
+                    </ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <Grid Margin="4,0,4,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource HiFiDeviceLabel}}" Foreground="{DynamicResource AfSettingsPopupTextBrush}" FontSize="{TemplateBinding FontSize}" FontWeight="Normal" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <ui:SymbolIcon Grid.Column="1" Symbol="ChevronDown24" FontSize="9.5" Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" VerticalAlignment="Center" Margin="5,0,0,0" />
+                </Grid>
+                <Popup x:Name="PART_Popup" HorizontalOffset="-14" VerticalOffset="8" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Placement="Top" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True" Focusable="False">
+                    <Grid Margin="14,14,14,16" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto">
+                        <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
+                            </Border.Effect>
+                        </Border>
+                        <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
+                                BorderThickness="1" CornerRadius="12" Padding="5" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled">
+                            <ScrollViewer Style="{DynamicResource AfPopupScrollViewerStyle}" MinWidth="188" MaxWidth="360" Focusable="False" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter /></ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Popup>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Playback options share the unified dual-polarity dry-matte surface with plush neutral-gray selection state. -->
+    <Style x:Key="HiFiPanelMenuItem" TargetType="MenuItem">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="Margin" Value="0,1.5" />
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+            <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="8" SnapsToDevicePixels="False">
+                <Grid Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
+                    <Grid.Resources>
+                        <Style TargetType="ui:SymbolIcon">
+                            <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
+                        </Style>
+                    </Grid.Resources>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="IconColumn" Width="18" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                    </Grid.ColumnDefinitions>
+                    <ContentPresenter x:Name="IconSite" ContentSource="Icon" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      TextElement.Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                    <TextBlock x:Name="HeaderText" Grid.Column="1" Margin="9,0,12,0" Text="{TemplateBinding Header}" FontSize="12.5"
+                               FontWeight="{TemplateBinding FontWeight}" VerticalAlignment="Center"
+                               Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis" />
+                    <ui:SymbolIcon x:Name="Check" Grid.Column="2" Symbol="Checkmark24" FontSize="12"
+                                   Foreground="{DynamicResource AfSettingsPopupHoverTextBrush}" Opacity="0.90" Visibility="Hidden" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="Icon" Value="{x:Null}">
+                    <Setter TargetName="IconColumn" Property="Width" Value="0" />
+                    <Setter TargetName="IconSite" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="HeaderText" Property="Margin" Value="2,0,14,0" />
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                    <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="IconSite" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                    <Setter Property="FontWeight" Value="Medium" />
+                </Trigger>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                    <Setter TargetName="IconSite" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                </Trigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsChecked" Value="True" />
+                        <Condition Property="IsHighlighted" Value="True" />
+                    </MultiTrigger.Conditions>
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
+                </MultiTrigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                    <Setter Property="Opacity" Value="0.60" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="HiFiPanelOptionsMenu" TargetType="ContextMenu">
+        <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="Background" Value="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" />
+        <Setter Property="Padding" Value="5" /><Setter Property="MinWidth" Value="156" /><Setter Property="MaxWidth" Value="296" /><Setter Property="MaxHeight" Value="400" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource HiFiPanelMenuItem}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+            <Grid Margin="8,5,8,12">
+                <Border Background="{TemplateBinding Background}" CornerRadius="12" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.34" ShadowDepth="6" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Style="{DynamicResource AfPopupGlassBorder}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                    <ScrollViewer Style="{DynamicResource AfPopupScrollViewerStyle}" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" /></ScrollViewer>
+                </Border>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- One-click lyric visibility beside the playback clock. -->
+    <Style x:Key="HiFiLyricsToggle" TargetType="CheckBox">
+        <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.07" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.94" />
+        <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Surface" CornerRadius="12" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                <Grid ClipToBounds="False">
+                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="11" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <Viewbox x:Name="LyricsIconHost" Width="13" Height="13" Margin="0,0,0,1.8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Canvas Width="24" Height="24">
+                            <Path x:Name="LyricsBubble"
+                                  Data="M 6,4.2 H 18 A 3,3 0 0 1 21,7.2 V 14.2 A 3,3 0 0 1 18,17.2 H 10.6 L 6.9,20.0 C 6.4,20.38 5.7,20.02 5.7,19.4 V 17.2 C 4.15,17.08 3,15.78 3,14.2 V 7.2 A 3,3 0 0 1 6,4.2 Z"
+                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.65"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="0.62" />
+                            <Path x:Name="LyricsLines"
+                                  Data="M 7.8,9.2 H 16.2 M 7.8,12.8 H 13.4"
+                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.65"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.62" />
+                        </Canvas>
+                    </Viewbox>
+                    <Ellipse x:Name="Dot" Width="2.0" Height="2.0" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                             Margin="0,0,0,2.2" Fill="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.88" Visibility="Collapsed" IsHitTestVisible="False" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter TargetName="LyricsBubble" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="0.94" />
+                    <Setter TargetName="LyricsLines" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                    <Setter TargetName="LyricsLines" Property="Opacity" Value="0.94" />
+                    <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="LyricsBubble" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="1.0" />
+                    <Setter TargetName="LyricsLines" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                    <Setter TargetName="LyricsLines" Property="Opacity" Value="1.0" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- =========================================================================
+         UNIFIED COLOR-FIELD RECTANGULAR CARD RESOURCES (Adaptive Dark / Light)
+         ========================================================================= -->
+    <SolidColorBrush x:Key="HiFiDockInkBrush" Color="#D6FFE6EC" />
+    <SolidColorBrush x:Key="HiFiDockInkStrongBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="HiFiDockHoverBrush" Color="#22FFFFFF" />
+    <SolidColorBrush x:Key="HiFiDockDividerBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="HiFiContextLyricBrush" Color="#90FFE0E8" />
+    <SolidColorBrush x:Key="HiFiWhisperPillBgBrush" Color="#11F0F5FF" />
+    <SolidColorBrush x:Key="HiFiWhisperPillBorderBrush" Color="#1AE6EEFA" />
+
+
+    <LinearGradientBrush x:Key="HiFiPlayOrbFillBrush" StartPoint="0.2,0" EndPoint="0.8,1">
+        <GradientStop Color="#2CFFF6F8" Offset="0" />
+        <GradientStop Color="#14FFF0F4" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiPlayOrbBorderBrush" StartPoint="0.5,0" EndPoint="0.5,1">
+        <GradientStop Color="#3CFFFFFF" Offset="0" />
+        <GradientStop Color="#12FFFFFF" Offset="0.48" />
+        <GradientStop Color="#04FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="HiFiPlayOrbInkBrush" Color="#FFFFFFFF" />
+
+    <SolidColorBrush x:Key="HiFiEdgeTrackBrush" Color="#24FFFFFF" />
+    <LinearGradientBrush x:Key="HiFiEdgeProgressFill" StartPoint="0,0.5" EndPoint="1,0.5">
+        <GradientStop Color="#D6A4A6A8" Offset="0" />
+        <GradientStop Color="#E3C4C6C8" Offset="0.58" />
+        <GradientStop Color="#F2F0F1F3" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiEdgeProgressTipSheen" StartPoint="0,0.5" EndPoint="1,0.5">
+        <GradientStop Color="#00FFFFFF" Offset="0" />
+        <GradientStop Color="#44FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="HiFiEdgeProgressGlow" Color="#84C4C6C8" />
+    <SolidColorBrush x:Key="HiFiEdgeHoverPreviewBrush" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="HiFiEdgeHoverTipBrush" Color="#4CFFFFFF" />
+    <SolidColorBrush x:Key="HiFiEdgeThumbBrush" Color="#F8FAFF" />
+
+    <!-- Adaptive frameless micro-button on album color field (works on both dark chromatic & light alabaster) -->
+    <Style x:Key="HiFiColorFieldButton" TargetType="{x:Type ui:Button}">
+        <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="420" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.10" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.90" />
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+        <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:Button}">
+            <Border x:Name="Surface" CornerRadius="14" Background="{TemplateBinding Background}" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                <Grid ClipToBounds="False">
+                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="13" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Always reachable; the album field shows through the resting button. -->
+    <Style x:Key="HiFiPanelMoreButton" TargetType="Button">
+        <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
+        <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.12" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.90" />
+        <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" CornerRadius="14" Background="{TemplateBinding Background}" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                <Grid ClipToBounds="False">
+                    <Border x:Name="HoverSheen" Margin="0" CornerRadius="14" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /><Setter TargetName="Surface" Property="BorderThickness" Value="0.8" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Feather-light translucent luminous Play/Pause disc melted directly into the album color field -->
+    <Style x:Key="HiFiPlayOrbButton" TargetType="{x:Type ui:Button}" BasedOn="{StaticResource HiFiColorFieldButton}">
+        <Setter Property="components:GlassControlMotion.HoverScale" Value="1.07" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.92" />
+        <Setter Property="Width" Value="34" /><Setter Property="Height" Value="34" />
+        <Setter Property="Background" Value="{DynamicResource HiFiPlayOrbFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HiFiPlayOrbBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiPlayOrbInkBrush}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:Button}">
+            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5" Background="Transparent" ClipToBounds="False">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Ellipse x:Name="PlaybackAura" Margin="-4" Fill="{DynamicResource HiFiHeroAuraBrush}" Opacity="0.16" IsHitTestVisible="False" />
+                <Ellipse x:Name="ButtonFace" Margin="0.5" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="0.75" />
+                <Ellipse x:Name="HoverSheen" Margin="0.5" Fill="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                <Ellipse x:Name="PressedShade" Margin="0.5" Fill="#16000000" Opacity="0" IsHitTestVisible="False" />
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource HiFiAccentSoft}" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Scheme 1 Signature Bottom-Edge Optical Progress Slit (2.4px at rest -> 3.6px hover / 4.2px drag) -->
+    <Style x:Key="HiFiEdgeProgressThumb" TargetType="Thumb">
+        <Setter Property="Width" Value="0" /><Setter Property="Height" Value="12" /><Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+            <Grid x:Name="ThumbSurface" Width="16" Height="12" Margin="-8,0" Opacity="0" Background="Transparent" ClipToBounds="False">
+                <Ellipse x:Name="ThumbHalo" Width="10" Height="8" Fill="{DynamicResource HiFiEdgeProgressGlow}" Opacity="0" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,-1.5" IsHitTestVisible="False">
+                    <Ellipse.Effect><BlurEffect Radius="4.0" KernelType="Gaussian" /></Ellipse.Effect>
+                </Ellipse>
+                <Border x:Name="ThumbHead" Width="2.4" Height="5.8" CornerRadius="1.2"
+                        Background="{DynamicResource HiFiEdgeThumbBrush}"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0"
+                        RenderTransformOrigin="0.5,1" IsHitTestVisible="False" SnapsToDevicePixels="False">
+                    <Border.RenderTransform><ScaleTransform ScaleX="0.85" ScaleY="0.60" /></Border.RenderTransform>
+                    <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="3.5" ShadowDepth="0" Opacity="0.22" /></Border.Effect>
+                </Border>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="HiFiEdgeProgressSlider" TargetType="Slider" BasedOn="{StaticResource HiFiSlider}">
+        <Setter Property="components:GlassSliderMotion.Enabled" Value="True" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent" Margin="0" ClipToBounds="False">
+                <Grid x:Name="RailSurface" VerticalAlignment="Bottom" Height="2.4" RenderTransformOrigin="0.5,1" ClipToBounds="False">
+                    <Grid.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
+                    <Border CornerRadius="1.2" Background="{DynamicResource HiFiEdgeTrackBrush}" />
+                    <Border x:Name="HoverPreviewBar" Width="0" HorizontalAlignment="Left" CornerRadius="1.2"
+                            Background="{DynamicResource HiFiEdgeHoverPreviewBrush}" Opacity="0" IsHitTestVisible="False">
+                        <Border Width="1.2" HorizontalAlignment="Right" CornerRadius="0,1.2,1.2,0"
+                                Background="{DynamicResource HiFiEdgeHoverTipBrush}" IsHitTestVisible="False" />
+                    </Border>
+                    <Border x:Name="ProgressOuterGlow"
+                            Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
+                            HorizontalAlignment="Left"
+                            Margin="0,-1.0,0,0"
+                            CornerRadius="1.2"
+                            IsHitTestVisible="False"
+                            Background="{DynamicResource HiFiEdgeProgressGlow}"
+                            Opacity="0.36">
+                        <Border.Effect><BlurEffect Radius="3.8" KernelType="Gaussian" /></Border.Effect>
+                    </Border>
+                    <Border x:Name="TrackLight"
+                            Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
+                            HorizontalAlignment="Left"
+                            CornerRadius="1.2"
+                            Background="{DynamicResource HiFiEdgeProgressGlow}"
+                            Opacity="0.08"
+                            IsHitTestVisible="False">
+                        <Border.Effect><BlurEffect Radius="2.2" /></Border.Effect>
+                    </Border>
+                    <Border x:Name="PART_SelectionRange"
+                            CornerRadius="1.2"
+                            HorizontalAlignment="Left"
+                            ClipToBounds="True"
+                            Background="{DynamicResource HiFiEdgeProgressFill}">
+                        <Border Width="18" HorizontalAlignment="Right" CornerRadius="0,1.2,1.2,0" IsHitTestVisible="False"
+                                Background="{DynamicResource HiFiEdgeProgressTipSheen}" />
+                    </Border>
+                </Grid>
+                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" ClipToBounds="False">
+                    <Track.DecreaseRepeatButton><RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+                    <Track.Thumb><Thumb Style="{StaticResource HiFiEdgeProgressThumb}" /></Track.Thumb>
+                    <Track.IncreaseRepeatButton><RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False" IsTabStop="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Cursor" Value="Arrow" />
+                    <Setter TargetName="PART_Track" Property="Opacity" Value="0.65" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Style picker shared by the no-lyrics and interlude layouts: clean smooth matte pill. -->
+    <Style x:Key="HiFiMelodyHintButton" TargetType="Button">
+        <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="Background" Value="{DynamicResource HiFiWhisperPillBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HiFiWhisperPillBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0.85" />
+        <Setter Property="Padding" Value="11,0,9,0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
+        <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border x:Name="PillBg" CornerRadius="14" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                SnapsToDevicePixels="False" />
+                        <Border x:Name="PillActiveFill" CornerRadius="14" Background="{DynamicResource HiFiDockHoverBrush}"
+                                Opacity="0.32" IsHitTestVisible="False" SnapsToDevicePixels="False" />
+                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="PillActiveFill" Property="Opacity" Value="0.86" />
+                            <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                        </Trigger>
+                        <DataTrigger Binding="{Binding ContextMenu.IsOpen, RelativeSource={RelativeSource Self}}" Value="True">
+                            <Setter TargetName="PillActiveFill" Property="Opacity" Value="1.0" />
+                            <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                        </DataTrigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="PillBg" Property="Opacity" Value="0.84" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

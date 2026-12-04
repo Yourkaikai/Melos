@@ -1,0 +1,92 @@
+<windows:LayeredGlassWindow x:Class="AFMediaBar.Views.Windows.TrackChangeNotificationWindow"
+        xmlns:windows="clr-namespace:AFMediaBar.Views.Windows"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:components="clr-namespace:AFMediaBar.Components"
+        Title="{DynamicResource Loc.Panel.Notification.WindowTitle}"
+        MinWidth="0" MinHeight="0" MaxWidth="360" SizeToContent="WidthAndHeight"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        ResizeMode="NoResize" WindowStyle="None"
+        WindowStartupLocation="Manual"
+        AllowsTransparency="True"
+        WindowCornerPreference="DoNotRound"
+        ExtendsContentIntoTitleBar="True" Background="Transparent"
+        FontFamily="{DynamicResource AfSettingsTypeface}"
+        FontWeight="Normal"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Auto"
+        Foreground="{DynamicResource AfSettingsPopupTextBrush}"
+        MouseEnter="Window_MouseEnter">
+    <ui:FluentWindow.Resources>
+        <RadialGradientBrush x:Key="NotificationReflectionMask" Center="0.14,-0.24" GradientOrigin="0.14,-0.24"
+                             RadiusX="0.84" RadiusY="0.79">
+            <GradientStop Color="#FFFFFFFF" Offset="0" />
+            <GradientStop Color="#B0FFFFFF" Offset="0.53" />
+            <GradientStop Color="#00FFFFFF" Offset="1" />
+        </RadialGradientBrush>
+        <RadialGradientBrush x:Key="NotificationArtworkLightMask" Center="0.58,0.5" GradientOrigin="0.58,0.5"
+                             RadiusX="0.48" RadiusY="0.54">
+            <GradientStop Color="#AFFFFFFF" Offset="0" />
+            <GradientStop Color="#55FFFFFF" Offset="0.52" />
+            <GradientStop Color="#00FFFFFF" Offset="1" />
+        </RadialGradientBrush>
+    </ui:FluentWindow.Resources>
+    <Border x:Name="AnimatedRoot" Margin="8" CornerRadius="15" BorderThickness="1"
+            Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}"
+            BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
+            Effect="{DynamicResource AfNotificationShadowEffect}"
+            Opacity="0" RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="EntryScaleTransform" ScaleX="1" ScaleY="1" />
+                <TranslateTransform x:Name="EntryTransform" />
+            </TransformGroup>
+        </Border.RenderTransform>
+        <Grid>
+            <Border Margin="1" CornerRadius="14" BorderThickness="0,1,0,0" IsHitTestVisible="False"
+                    BorderBrush="{DynamicResource AfSettingsPopupSheenBrush}" />
+            <Grid Margin="11,10,14,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="66" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="ArtworkDeck" Height="48" VerticalAlignment="Center">
+                    <Ellipse x:Name="LocalAlbumLight" Margin="-7,-8,-4,-8" IsHitTestVisible="False"
+                             Fill="{DynamicResource AfSettingsPopupAccentBrush}" Visibility="Hidden"
+                             OpacityMask="{StaticResource NotificationArtworkLightMask}" />
+                    <components:MatteVinylDisc x:Name="ArtworkRecord" Width="44" Height="44"
+                                              HorizontalAlignment="Left" Margin="20,0,0,0"
+                                              RimColor="{Binding Fill.Color, ElementName=LocalAlbumLight}">
+                        <components:MatteVinylDisc.RenderTransform>
+                            <TranslateTransform x:Name="RecordEntryTransform" />
+                        </components:MatteVinylDisc.RenderTransform>
+                    </components:MatteVinylDisc>
+                    <Grid Width="48" HorizontalAlignment="Left">
+                        <Border CornerRadius="7" Background="{DynamicResource AfSettingsWellBrush}" />
+                        <ui:SymbolIcon x:Name="ArtworkPlaceholder" Symbol="MusicNote220" FontSize="23"
+                                       Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                        <Rectangle RadiusX="7" RadiusY="7">
+                            <Rectangle.Fill>
+                                <ImageBrush x:Name="ArtworkPaint" Stretch="UniformToFill" />
+                            </Rectangle.Fill>
+                        </Rectangle>
+                        <Border CornerRadius="7" BorderThickness="1" IsHitTestVisible="False" Opacity="0.62"
+                                BorderBrush="{DynamicResource AfSettingsPopupRimBrush}" />
+                    </Grid>
+                </Grid>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="96" MaxWidth="240">
+                    <TextBlock Text="{DynamicResource Loc.Panel.Notification.NowPlaying}" FontSize="11"
+                               Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                    <TextBlock x:Name="TitleText" Margin="0,2,0,0" FontSize="15" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AfSettingsPopupTextBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ArtistText" Margin="0,2,0,0" FontSize="12"
+                               Foreground="{DynamicResource AfSettingsPopupMutedTextBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</windows:LayeredGlassWindow>

@@ -1,0 +1,31 @@
+<UserControl x:Class="AFMediaBar.Components.FullPanelSectionPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <StackPanel>
+        <TextBlock Text="{DynamicResource Loc.Panel.Preferences.VisibleSections}"
+                   Foreground="{DynamicResource AfSettingsMutedTextBrush}" FontSize="11" Margin="2,0,0,4" />
+        <WrapPanel>
+            <WrapPanel.Resources>
+                <Style TargetType="CheckBox">
+                    <EventSetter Event="Checked" Handler="Section_Changed" />
+                    <EventSetter Event="Unchecked" Handler="Section_Changed" />
+                    <Setter Property="Padding" Value="4,4,7,4" />
+                    <Setter Property="Margin" Value="0,0,4,0" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                    <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+                    <Setter Property="Cursor" Value="Hand" />
+                    <Style.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.66" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </WrapPanel.Resources>
+            <CheckBox x:Name="MediaInfo" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaInfo.Title}" />
+            <CheckBox x:Name="Transport" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaControls.Title}" />
+            <CheckBox x:Name="Audio" Content="{DynamicResource Loc.Common.AudioControl}" />
+        </WrapPanel>
+    </StackPanel>
+</UserControl>

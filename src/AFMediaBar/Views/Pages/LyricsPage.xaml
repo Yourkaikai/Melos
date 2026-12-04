@@ -1,0 +1,513 @@
+<Page
+    x:Class="AFMediaBar.Views.Pages.LyricsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="clr-namespace:AFMediaBar.Components"
+    xmlns:settings="clr-namespace:AFMediaBar.Classes.Settings"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+    FontFamily="{DynamicResource AfSettingsTypeface}"
+    ScrollViewer.CanContentScroll="False">
+
+    <!--
+        歌词页 / Lyrics page
+
+        两个分组：显示（开关、双行、第二行内容）与对齐（歌词对齐）。全部是一行一个选项。
+
+        这里的依赖关系由展开器表达：第二行内容只属于双行歌词，因此它住在双行歌词的展开体里，
+        双行歌词关闭时整块收起，不会留下一排点不动的下拉框。
+        对齐卡片的说明与源码一致：歌词对齐只作用于歌词本身，标题与歌手的对齐是显示模式页的另一项设置。
+
+        Two groups: display (switch, two lines, second line) and alignment, every one of them a single row.
+
+        The dependency is expressed by an expander: the second line only exists for two-line lyrics, so it lives
+        inside that expander's body and disappears with it, instead of leaving a row of dead selects behind. The
+        alignment row's description matches the source: lyric alignment affects only the lyrics, while title and
+        artist alignment is a separate setting on the display-modes page.
+    -->
+    <Page.Resources>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
+        <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
+        <Style TargetType="TextBox" BasedOn="{StaticResource AfSettingsInputStyle}" />
+        <!--
+            歌词关闭时双行开关不可用，用徽章说明原因；父项开关就在上方两行处。
+            The two-line switch is unavailable while lyrics are off; a badge states why, and the parent switch is
+            two rows above.
+        -->
+        <Style
+            x:Key="TwoLineRowStyle"
+            BasedOn="{StaticResource {x:Type components:SettingsRow}}"
+            TargetType="{x:Type components:SettingsRow}">
+            <Setter Property="Badge" Value="" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.CanConfigureTwoLine}" Value="False">
+                    <Setter Property="Badge" Value="{DynamicResource Loc.Lyrics.Row.TwoLine.Badge}" />
+                    <Setter Property="BadgeTone" Value="Attention" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!--
+            未唱部分不透明度只在启用逐字擦亮时才有作用对象：关闭时用徽章说明原因，而不是把滑杆静默变灰。
+            The unsung opacity only has a target while syllable highlighting is on: a badge states why when it is off, instead of
+            leaving a silently greyed slider behind.
+        -->
+        <Style
+            x:Key="UnsungOpacityRowStyle"
+            BasedOn="{StaticResource {x:Type components:SettingsRow}}"
+            TargetType="{x:Type components:SettingsRow}">
+            <Setter Property="Badge" Value="" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.CanConfigureUnsungOpacity}" Value="False">
+                    <Setter Property="Badge" Value="{DynamicResource Loc.Lyrics.Row.UnsungOpacity.Badge}" />
+                    <Setter Property="BadgeTone" Value="Attention" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="LyricPreviewTextStyle" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ViewModel.TextAlignment}" Value="{x:Static settings:LyricsTextAlignment.Left}">
+                    <Setter Property="TextAlignment" Value="Left" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ViewModel.TextAlignment}" Value="{x:Static settings:LyricsTextAlignment.Right}">
+                    <Setter Property="TextAlignment" Value="Right" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Page.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <components:SettingsGroupStrip
+            Grid.Row="0"
+            Visibility="Collapsed"
+            MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
+            PageIcon="{ui:SymbolIcon TextQuote24}"
+            ShowGroupLinks="False"
+            Target="{Binding ElementName=PageScroll}"
+            Title="{DynamicResource Loc.Common.Page.Lyrics}" />
+
+        <ScrollViewer
+            x:Name="PageScroll"
+            Grid.Row="1"
+            Margin="{DynamicResource AfSettingsViewportInset}"
+            Style="{StaticResource AfSettingsScrollStyle}"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel
+                x:Name="PageRoot"
+                Margin="0,0,0,0"
+                MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
+                Loaded="OnPageLoaded">
+
+                <components:SettingsGroup
+                    Margin="0,0,0,16"
+                    Header="{DynamicResource Loc.Common.Group.LyricsDisplay}"
+                    Icon="{ui:SymbolIcon TextQuote24}">
+                    <StackPanel>
+                        <Border
+                            Margin="0,0,0,8"
+                            Padding="18,15"
+                            Background="{DynamicResource AfSettingsWellBrush}"
+                            BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="14">
+                            <StackPanel>
+                                <TextBlock
+                                    Margin="0,0,0,8"
+                                    FontSize="11.5"
+                                    FontWeight="Medium"
+                                    Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                    Text="{DynamicResource Loc.Settings.Lyrics.Preview}" />
+                                <TextBlock
+                                    x:Name="LyricPreviewText"
+                                    Style="{StaticResource LyricPreviewTextStyle}"
+                                    Visibility="{Binding ViewModel.LyricsEnabled, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                                    <Run Text="{DynamicResource Loc.Settings.Preview.Sung}" /><Run Text="{DynamicResource Loc.Settings.Preview.Unsung}">
+                                        <Run.Foreground>
+                                            <SolidColorBrush
+                                                Color="{Binding Foreground.Color, ElementName=LyricPreviewText}"
+                                                Opacity="{Binding ViewModel.PreviewUnsungOpacity}" />
+                                        </Run.Foreground>
+                                    </Run>
+                                </TextBlock>
+                                <TextBlock
+                                    FontSize="16"
+                                    FontWeight="Medium"
+                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                    Text="{DynamicResource Loc.Settings.Preview.Track}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="{x:Type TextBlock}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ViewModel.LyricsEnabled}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <!-- Subtle miniature optical progress slit echoing Melos's expanded lyric blade -->
+                                <Grid Height="3" Margin="0,12,0,0" IsHitTestVisible="False">
+                                    <Border CornerRadius="1.5" Background="{DynamicResource AfSettingsSliderTrackBrush}" />
+                                    <Border Width="180" HorizontalAlignment="Left" CornerRadius="1.5" Background="{DynamicResource AfSettingsSliderFillBrush}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.ShowLyrics.Description}"
+                            Icon="{ui:SymbolIcon TextQuote24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.ShowLyrics.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="ShowLyricsToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.ShowLyrics.Title}" IsChecked="{Binding ViewModel.LyricsEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Description}"
+                            Icon="{ui:SymbolIcon TextColor24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="SyllableHighlightToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Title}" IsChecked="{Binding ViewModel.SyllableHighlightEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup
+                    Header="{DynamicResource Loc.Common.Group.LyricsAlignment}"
+                    Style="{StaticResource AfSettingsVisualGroupStyle}">
+                    <StackPanel>
+                        <Border Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                            <UniformGrid Columns="3" MinWidth="258">
+                                <RadioButton
+                                    x:Name="AlignLeftOption"
+                                    AutomationProperties.Name="{DynamicResource Loc.Common.AlignLeft}"
+                                    GroupName="LyricsAlignment"
+                                    IsChecked="{Binding ViewModel.TextAlignment, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Left}"
+                                    Style="{StaticResource AfSettingsCompactOptionStyle}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon FontSize="13" VerticalAlignment="Center" Symbol="TextAlignLeft24" />
+                                        <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="{DynamicResource Loc.Common.AlignLeft}" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton
+                                    x:Name="AlignCenterOption"
+                                    AutomationProperties.Name="{DynamicResource Loc.Common.AlignCenter}"
+                                    GroupName="LyricsAlignment"
+                                    IsChecked="{Binding ViewModel.TextAlignment, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Center}"
+                                    Style="{StaticResource AfSettingsCompactOptionStyle}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon FontSize="13" VerticalAlignment="Center" Symbol="TextAlignCenter24" />
+                                        <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="{DynamicResource Loc.Common.AlignCenter}" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton
+                                    x:Name="AlignRightOption"
+                                    AutomationProperties.Name="{DynamicResource Loc.Common.AlignRight}"
+                                    GroupName="LyricsAlignment"
+                                    IsChecked="{Binding ViewModel.TextAlignment, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Right}"
+                                    Style="{StaticResource AfSettingsCompactOptionStyle}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:SymbolIcon FontSize="13" VerticalAlignment="Center" Symbol="TextAlignRight24" />
+                                        <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="{DynamicResource Loc.Common.AlignRight}" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </UniformGrid>
+                        </Border>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup
+                    Description="{DynamicResource Loc.Search.Lyrics.Sources.Description}"
+                    Header="{DynamicResource Loc.Common.Group.LyricsSources}"
+                    Icon="{ui:SymbolIcon CloudArrowDown24}"
+                    Style="{StaticResource AfSettingsFoldoutStyle}">
+                    <StackPanel>
+                        <components:SettingsCallout
+                            Margin="0,0,0,12"
+                            IsAccent="True"
+                            Symbol="CloudArrowDown24"
+                            Text="{DynamicResource Loc.Lyrics.Sources.Callout}" />
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Description}"
+                            Icon="{ui:SymbolIcon Filter24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Title}">
+                            <ComboBox
+                                MinWidth="160"
+                                SelectedValue="{Binding ViewModel.MatchStrictness, Mode=TwoWay}"
+                                SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Lyrics.Strictness.Balanced}" Tag="{x:Static settings:LyricsMatchStrictness.Balanced}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Lyrics.Strictness.Strict}" Tag="{x:Static settings:LyricsMatchStrictness.Strict}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Lyrics.Strictness.Exact}" Tag="{x:Static settings:LyricsMatchStrictness.Exact}" />
+                            </ComboBox>
+                        </components:SettingsRow>
+
+                        <StackPanel Margin="0,10,0,4">
+                            <TextBlock
+                                Margin="12,0,0,0"
+                                Style="{StaticResource AfSettingsSectionTitleStyle}"
+                                Text="{DynamicResource Loc.Lyrics.Sources.Expander.Title}" />
+                            <TextBlock
+                                Margin="12,3,12,5"
+                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                Text="{DynamicResource Loc.Lyrics.Sources.Expander.Description}" />
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.Lyrics.Sources.Reset.Description}"
+                                Icon="{ui:SymbolIcon ArrowReset24}"
+                                IsNested="True"
+                                Title="{DynamicResource Loc.Lyrics.Sources.Reset.Title}">
+                                <ui:Button
+                                    Command="{Binding ViewModel.ResetSourceOrderCommand}"
+                                    Content="{DynamicResource Loc.Lyrics.Sources.Reset.Action}"
+                                    Icon="{ui:SymbolIcon ArrowReset24}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                            </components:SettingsRow>
+
+                            <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SourceEntries}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <components:SettingsRow
+                                            Description="{DynamicResource Loc.Lyrics.Sources.Row.Description}"
+                                            IsNested="True"
+                                            Title="{Binding DisplayName}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                                <ui:Button
+                                                    Margin="8,0,0,0"
+                                                    Command="{Binding DataContext.ViewModel.MoveSourceUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding}"
+                                                    Icon="{ui:SymbolIcon ArrowUp24}"
+                                                    Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                    ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveUp}" />
+                                                <ui:Button
+                                                    Margin="4,0,0,0"
+                                                    Command="{Binding DataContext.ViewModel.MoveSourceDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding}"
+                                                    Icon="{ui:SymbolIcon ArrowDown24}"
+                                                    Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                    ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveDown}" />
+                                            </StackPanel>
+                                        </components:SettingsRow>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- 全部来源关闭时说明后果：这时不会有任何歌词请求，媒体栏只显示标题与歌手。 -->
+                            <!-- With every source off the callout states the consequence: no lyric request is made at all and the bar shows title and artist only. -->
+                            <components:SettingsCallout Text="{DynamicResource Loc.Lyrics.Sources.AllDisabled.Callout}">
+                                <components:SettingsCallout.Style>
+                                    <Style TargetType="{x:Type components:SettingsCallout}">
+                                        <Setter Property="Margin" Value="0,8,0,0" />
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ViewModel.IsEverySourceDisabled}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </components:SettingsCallout.Style>
+                            </components:SettingsCallout>
+                        </StackPanel>
+
+                        <!--
+                            艺术家分隔符：输入框 + 可删列表。输入框回车即添加（由 AddSeparatorCommand 的
+                            CanExecute 防空），重复项静默忽略——列表里已有，界面不变就是反馈。
+                            Artist separators: an input box plus a deletable list. Enter adds (the command's CanExecute
+                            guards empties); duplicates are ignored silently — it is already in the list, and the
+                            unchanged interface is the feedback.
+                        -->
+                        <ui:CardExpander
+                            Icon="{ui:SymbolIcon PeopleTeam24}"
+                            Style="{StaticResource AfSettingsExpanderStyle}">
+                            <ui:CardExpander.Header>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Separators.Title}" />
+                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Lyrics.Separators.Description}" />
+                                </StackPanel>
+                            </ui:CardExpander.Header>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBox
+                                        Width="220"
+                                        Text="{Binding ViewModel.NewSeparatorText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Enter" Command="{Binding ViewModel.AddSeparatorCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <ui:Button
+                                        Margin="8,0,0,0"
+                                        Command="{Binding ViewModel.AddSeparatorCommand}"
+                                        Content="{DynamicResource Loc.Lyrics.Separators.Add}"
+                                        Icon="{ui:SymbolIcon Add24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </StackPanel>
+                                <TextBlock
+                                    Margin="0,8,0,0"
+                                    Style="{StaticResource AfSettingsHintTextStyle}"
+                                    Text="{DynamicResource Loc.Lyrics.Separators.Hint}" />
+
+                                <ItemsControl Margin="0,4,0,0" ItemsSource="{Binding ViewModel.SeparatorEntries}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <components:SettingsRow
+                                                Description="{DynamicResource Loc.Lyrics.Separators.Row.Description}"
+                                                IsNested="True"
+                                                Title="{Binding Value}">
+                                                <ui:Button
+                                                    Command="{Binding DataContext.ViewModel.RemoveSeparatorCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding}"
+                                                    Icon="{ui:SymbolIcon Delete24}"
+                                                    Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                    ToolTip="{DynamicResource Loc.Lyrics.Separators.Remove}" />
+                                            </components:SettingsRow>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ui:CardExpander>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup
+                    Description="{DynamicResource Loc.Settings.Search.Lyrics.MoreDisplay}"
+                    Header="{DynamicResource Loc.Settings.Lyrics.MoreDisplay}"
+                    Icon="{ui:SymbolIcon TextBulletListSquare24}"
+                    Style="{StaticResource AfSettingsFoldoutStyle}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.UnsungOpacity.Description}"
+                            Icon="{ui:SymbolIcon CircleHalfFill24}"
+                            Style="{StaticResource UnsungOpacityRowStyle}"
+                            Title="{DynamicResource Loc.Lyrics.Row.UnsungOpacity.Title}">
+                            <!--
+                                上下限用 Binding 而不是 x:Static：x:Static 返回装箱的 int，RangeBase.Maximum 需要 double，
+                                标记扩展不做这个转换，而绑定会（与外观页的字重滑杆同一处理）。
+                                The bounds use Binding rather than x:Static because x:Static yields a boxed int, RangeBase.Maximum
+                                wants a double, and the markup extension performs no conversion while the binding engine does —
+                                the same handling as the font-weight slider on the appearance page.
+                            -->
+                            <StackPanel Orientation="Horizontal">
+                                <Slider
+                                    IsEnabled="{Binding ViewModel.CanConfigureUnsungOpacity}"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="{Binding Source={x:Static settings:LyricsUnsungOpacity.MaximumPercent}}"
+                                    Minimum="{Binding Source={x:Static settings:LyricsUnsungOpacity.MinimumPercent}}"
+                                    Style="{StaticResource AfSettingsRowSliderStyle}"
+                                    TickFrequency="{Binding Source={x:Static settings:LyricsUnsungOpacity.StepPercent}}"
+                                    Value="{Binding ViewModel.UnsungOpacityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock
+                                    Style="{StaticResource AfSettingsRowValueStyle}"
+                                    Text="{Binding ViewModel.UnsungOpacityText}" />
+                            </StackPanel>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.InfoLines.Description}"
+                            Icon="{ui:SymbolIcon TextGrammarWand24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.InfoLines.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.InfoLineFilterEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.TwoLine.Description}"
+                            Icon="{ui:SymbolIcon TextAlignJustify24}"
+                            Style="{StaticResource TwoLineRowStyle}"
+                            Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            Title="{DynamicResource Loc.Lyrics.Row.TwoLine.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
+                                IsChecked="{Binding ViewModel.TwoLineLyricsEnabled, Mode=TwoWay}"
+                                IsEnabled="{Binding ViewModel.CanConfigureTwoLine}" />
+                        </components:SettingsRow>
+
+                        <ui:CardExpander
+                            Style="{StaticResource AfSettingsExpanderStyle}"
+                            Icon="{ui:SymbolIcon TextBulletListSquare24}"
+                            Visibility="{Binding ViewModel.SupportsTwoLineLyrics, Converter={StaticResource AfBooleanToVisibilityConverter}}"
+                            IsExpanded="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
+                            <ui:CardExpander.Header>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}" />
+                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Description}" />
+                                </StackPanel>
+                            </ui:CardExpander.Header>
+                            <StackPanel>
+                                <components:SettingsDiagram Margin="0,0,0,12" Kind="LyricsTwoLine" />
+
+                                <components:SettingsRow
+                                    Description="{DynamicResource Loc.Lyrics.Row.SecondLine.Note}"
+                                    Icon="{ui:SymbolIcon TextBulletListSquare24}"
+                                    IsNested="True"
+                                    Title="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}">
+                                    <TextBlock
+                                        MaxWidth="260"
+                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                        Text="{Binding ViewModel.SecondaryLineOrderText}"
+                                        TextWrapping="Wrap" />
+                                </components:SettingsRow>
+
+                                <!--
+                                    顺序即优先级，与来源列表同一套写法：一行一种来源，自带上下移按钮。
+                                    The order is the priority, written exactly like the source list: one source per row with its own move buttons.
+                                -->
+                                <ItemsControl Margin="0,0,0,4" ItemsSource="{Binding ViewModel.SecondaryLineEntries}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <components:SettingsRow
+                                                Description="{DynamicResource Loc.Lyrics.Row.SecondLine.OrderRow.Description}"
+                                                IsNested="True"
+                                                Title="{Binding DisplayName}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Button
+                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineUpCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}"
+                                                        Icon="{ui:SymbolIcon ArrowUp24}"
+                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveUp}" />
+                                                    <ui:Button
+                                                        Margin="4,0,0,0"
+                                                        Command="{Binding DataContext.ViewModel.MoveSecondaryLineDownCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                        CommandParameter="{Binding}"
+                                                        Icon="{ui:SymbolIcon ArrowDown24}"
+                                                        Style="{StaticResource AfSettingsIconButtonStyle}"
+                                                        ToolTip="{DynamicResource Loc.Lyrics.Sources.MoveDown}" />
+                                                </StackPanel>
+                                            </components:SettingsRow>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <components:SettingsRow
+                                    Description="{DynamicResource Loc.Lyrics.SecondLine.Reset.Description}"
+                                    Icon="{ui:SymbolIcon ArrowReset24}"
+                                    IsNested="True"
+                                    Title="{DynamicResource Loc.Lyrics.SecondLine.Reset.Title}">
+                                    <ui:Button
+                                        Command="{Binding ViewModel.ResetSecondaryLineOrderCommand}"
+                                        Content="{DynamicResource Loc.Lyrics.Sources.Reset.Action}"
+                                        Icon="{ui:SymbolIcon ArrowReset24}"
+                                        Style="{StaticResource AfSettingsButtonStyle}" />
+                                </components:SettingsRow>
+                            </StackPanel>
+                        </ui:CardExpander>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <ui:Button
+                    Margin="0,16,0,40"
+                    HorizontalAlignment="Left"
+                    Click="ResetButton_Click"
+                    Content="{DynamicResource Loc.Common.ResetPageDefaults}"
+                    Icon="{ui:SymbolIcon ArrowReset24}"
+                    Style="{StaticResource AfSettingsButtonStyle}" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

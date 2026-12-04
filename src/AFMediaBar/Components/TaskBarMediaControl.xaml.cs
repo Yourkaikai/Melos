@@ -1,0 +1,3640 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Layout;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+
+namespace AFMediaBar.Components
+{
+    /// <summary>播放器表面滚轮及鼠标按键状态。 / Wheel delta and mouse-button state on a player surface.</summary>
+    public sealed class PlayerSurfaceWheelEventArgs(
+        int delta,
+        bool isShiftDown,
+        bool isLeftButtonDown,
+        bool isRightButtonDown) : EventArgs
+    {
+        public int Delta { get; } = delta;
+        public bool IsShiftDown { get; } = isShiftDown;
+        public bool IsLeftButtonDown { get; } = isLeftButtonDown;
+        public bool IsRightButtonDown { get; } = isRightButtonDown;
+    }
+
+    /// <summary>
+    /// 任务栏媒体控制组件：显示当前播放媒体的信息和封面，响应用户交互。
+    /// Taskbar media control component: displays currently playing media info and artwork, responds to user interactions.
+    ///
+    /// 职责 Responsibilities:
+    /// 1. 接收 MediaSnapshot 并更新 UI（标题、艺术家、封面、歌词）
+    ///    Receive MediaSnapshot and update UI (title, artist, artwork, lyrics)
+    /// 2. 根据任务栏方向（横向/竖向）和大小调整布局
+    ///    Adjust layout based on taskbar orientation (horizontal/vertical) and size
+    /// 3. 显示当前歌词行（歌词可用时替换标题）
+    ///    Display current lyric line (replaces title when lyrics are available)
+    /// 4. 处理悬停效果和动画
+    ///    Handle hover effects and animations
+    ///
+    /// ⚠️ 架构约束 Architecture Constraints:
+    /// - 此组件只负责 UI 呈现，不包含业务逻辑
+    ///   This component is responsible for UI presentation only, no business logic
+    /// - 用户操作通过请求事件交给宿主窗口，再由 MainWindowViewModel 执行
+    ///   User actions are raised as request events and executed by the host through MainWindowViewModel
+    /// - 不直接调用服务，媒体快照与音乐光效采样由宿主传入
+    ///   Does not call services directly; the host supplies media snapshots and musical-light samples
+    /// </summary>
+    public partial class TaskBarMediaControl : UserControl
+    {
+        // === 布局渲染引擎 Layout Render Engine ===
+        private LayoutRenderEngine? _layoutEngine;
+        private WindowMode _currentMode = WindowMode.Taskbar;  // 当前窗口模式 Current window mode
+        private double _baseAuroraRadius = 22.0;
+        private Color? _lastRippleColor;
+        private ImageSource? _displayAccentArtwork;
+        private Color _displayArtworkAccent;
+        private (Color Primary, Color Secondary, bool IsChromatic)? _displayArtworkProgressColors;
+
+        /// <summary>
+        /// 初始化共享媒体控件及其组件级悬停、文本覆盖层和尺寸测量状态。
+        /// Initializes the shared media control and its component hover, text-overlay, and size-measurement state.
+        /// </summary>
+        public TaskBarMediaControl()
+        {
+            InitializeComponent();
+
+            WireTransportPressFeedback();
+
+
+
+            _progressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            _progressTimer.Tick += (_, _) => RefreshTaskbarTimeline();
+            _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _hoverOpenTimer.Tick += (_, _) =>
+            {
+                _hoverOpenTimer.Stop();
+                ShowTaskbarHoverLayer();
+            };
+            _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _hoverCloseTimer.Tick += (_, _) =>
+            {
+                _hoverCloseTimer.Stop();
+                HideTaskbarHoverLayer();
+            };
+            // 悬停层收起的兜底：动画回调可能因为渲染时钟停走或动画被顶掉而永远不来，那时悬停层会卡在半途留在屏幕上。
+            // 计时器只依赖 Dispatcher，所以无论渲染是否在跑，状态都会被收干净。
+            // Fallback for collapsing the hover layer: the animation callback may never arrive when the render clock stops or the animation is
+            // replaced, which would leave the layer stuck on screen halfway. The timer only depends on the dispatcher, so the state is
+            // cleaned up whether or not rendering runs.
+            _hoverHideFallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _hoverHideFallbackTimer.Tick += (_, _) =>
+            {
+                _hoverHideFallbackTimer.Stop();
+                FinishTaskbarHoverLayerHide();
+            };
+            // 滚轮提示的按键轮询：只在指针位于媒体栏上时运行，指针一离开就在下一个 tick 自停。
+            // The wheel tooltip's key poll: it only runs while the pointer is over the bar and stops itself on the first tick after
+            // the pointer leaves.
+            _wheelTooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _wheelTooltipTimer.Tick += (_, _) => AdvanceWheelTooltip();
+            // 跑马灯按帧推进：位置是连续的小数，窗口字符串只在整数位置跨过时改写，小数部分由渲染变换补上，
+            // 因此滚动是连续的（不是一个字一个字地跳），也不依赖动画时钟是否被渲染目标驱动。
+            // The marquee advances frame by frame: the position is a continuous fraction, the window string is rewritten only when the
+            // integer position crosses, and the fraction is drawn with a render transform. The scroll is therefore continuous instead of
+            // jumping one character at a time, and it no longer depends on an animation clock being driven by a rendering target.
+            AddMarqueeText(SongTitle);
+            AddMarqueeText(SongArtist);
+            AddMarqueeText(SongLyrics, SongLyricsHighlight, SongLyricsActiveGlow);
+            AddMarqueeText(SongLyricsSecondary);
+            _marqueeTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = MarqueeTiming.FrameInterval };
+            _marqueeTimer.Tick += (_, _) => AdvanceMarqueeStep();
+            // 擦亮视觉层按帧推进；歌词时间轴与跟随滚动独立于开关，关闭擦亮只停这支 33 ms 计时器，不改变滚动轨迹。
+            // The visual highlight layer advances frame by frame. The lyric timeline and follow scroll are independent of the switch,
+            // so hiding the highlight stops only this 33 ms timer without changing the scrolling trajectory.
+            _lyricHighlightTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(LyricHighlightFrameIntervalMilliseconds)
+            };
+            _lyricHighlightTimer.Tick += (_, _) => AdvanceLyricHighlight();
+            // 程序内的全局滚轮提示各挂在一个全局滚轮面上：文字区与封面。两个 ToolTip 实例不能共用（一个实例只属于一个元素），
+            // 因此实例各自独立、**内容**由同一处写入，随手势与结果实时改写。
+            // The in-app global wheel tooltip has one instance per global wheel surface: the text region and the artwork. Two elements
+            // cannot share one ToolTip instance, so the instances stay separate while their **content** is written from a single place
+            // and rewritten live as the gesture and its result change.
+            _wheelTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            _artworkWheelTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            SongInfoStackPanel.ToolTip = _wheelTooltip;
+            // 无媒体时的高频动作是"在音符上滚轮挑播放器"，因此音符另持一个自己的提示实例：只有实例固定，
+            // 内容才能在不关闭气泡的情况下改写（见 SetQuickLaunchPreview）。
+            // With no media the frequent action is "pick a player by wheeling over the note", so the note carries a tooltip instance of its own:
+            // only a fixed instance lets the content change without closing the bubble (see SetQuickLaunchPreview).
+            _quickLaunchTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            ApplyArtworkTooltipOwner();
+            _outputDeviceSurface = TaskbarDeviceButton;
+            _volumeSurface = TaskbarVolumeButton;
+            // 进度条计时器按"当前是否处于剪枝档位"启动：窗口可能在档位已经生效时才加载出来（任务栏在屏幕关闭期间重建），
+            // 那时直接 Start 会让剪枝白做。
+            // The progress timer starts according to whether a prune level is in effect: the window can be loaded while the level already holds —
+            // a taskbar rebuilt during a dark screen, for instance — and starting it outright there would undo the prune.
+            InitializeCapsuleVisualThemes();
+            InitializeCapsuleVolumeWater();
+            Loaded += (_, _) => ResumeBackgroundTimers();
+            IsVisibleChanged += (_, _) =>
+            {
+                if (IsVisible) RefreshTaskbarTimeline();
+                UpdateProgressTimerState();
+                if (SongLyricsPanel.Visibility == Visibility.Visible) RefreshLyricHighlightPresentation();
+                ReapplyLyricMarquee();
+                UpdateArtworkSpin();
+                UpdateAmbientGlowFlow();
+                UpdateArtworkAuroraPulse();
+            };
+            SongImageBorder.IsVisibleChanged += (_, _) =>
+            {
+                if (!SongImageBorder.IsVisible)
+                {
+                    ApplyResizeExpression(0);
+                    StopArtworkSwap();
+                }
+            };
+            IsKeyboardFocusWithinChanged += (_, _) =>
+            {
+                if (IsLoaded) UpdateCapsuleAppearance(InteractionSurface.IsMouseOver);
+            };
+            Unloaded += (_, _) =>
+            {
+                ApplyResizeExpression(0);
+                _progressTimer.Stop();
+                _hoverOpenTimer.Stop();
+                _hoverCloseTimer.Stop();
+                _hoverHideFallbackTimer.Stop();
+                _wheelTooltipTimer.Stop();
+                CloseWheelTooltips();
+                _marqueeTimer.Stop();
+                _lyricHighlightTimer.Stop();
+                ClearCapsuleGlyphs();
+                StopMarqueeAnimations();
+                CancelLyricLineTransition();
+                SettleTaskbarPointerVisuals();
+                StopArtworkSwap();
+                StopArtworkSpinForUnload();
+                StopAmbientGlowFlowForUnload();
+                StopArtworkAuroraPulseForUnload();
+                DismissVolumeWater(immediate: true);
+                CapsuleRimGlow.StopColorTransition();
+                CapsuleRimGlow.StopSecondaryColorTransition();
+                StopCapsuleInnerPaletteTransition();
+                CapsuleRimGlow.BeginAnimation(OpacityProperty, null);
+                CapsuleBorderBrush.BeginAnimation(Brush.OpacityProperty, null);
+            };
+
+            // 计时器必须先于布局初始化；布局会立即应用已持久化的悬停层开关。
+            // Timers must exist before layout initialization, which immediately applies persisted hover settings.
+            InitializeLayoutEngine();
+        }
+
+        // === 内部状态缓存 Internal State Cache ===
+        private string _actualTitle = string.Empty;   // 实际标题（不含歌词）Actual title (without lyrics)
+        private string _actualArtist = string.Empty;  // 实际艺术家 Actual artist
+
+        private bool _isPaused;        // 是否暂停 Whether paused
+        private bool _isConnected;
+        private bool _isVertical;      // 任务栏是否竖向 Whether taskbar is vertical
+        private bool _isSmallTaskbar;  // 是否小任务栏 Whether taskbar is small
+        private bool _canPlayPause;
+        private bool _canSkipPrevious;
+        private bool _canSkipNext;
+        private string _activeLyric = string.Empty;
+        private string _nextLyric = string.Empty;
+        private string _translatedLyric = string.Empty;
+        private string _romanizedLyric = string.Empty;
+        private string _secondaryLyric = string.Empty;
+        private string _lastDisplayedLyric = string.Empty;
+
+        /// <summary>歌词换行过渡在途：为真时快照轮询不发尺寸请求，改由过渡落屏帧发，保证容器跟随已落屏的内容。/ A lyric line transition is in flight: while true the snapshot poll withholds the size request and the transition's landing frame sends it instead, so the container follows content that is on screen.</summary>
+        private bool _lyricTransitionPending;
+        private long _lyricTransitionVersion;
+        private string _pendingPrimaryLyric = string.Empty;
+        private string _pendingSecondaryLyric = string.Empty;
+        private string _lastSizeFingerprint = string.Empty;
+        /// <summary>参与跑马灯的文本元素；没有任何一个在推进时计时器必须停止。/ Text elements taking part in the marquee; the timer must be stopped while none of them is advancing.</summary>
+        private readonly List<MarqueeTextState> _marqueeTexts = [];
+        private readonly DispatcherTimer _marqueeTimer;
+        private const double PreferredConnectedCapsuleLengthDip = 328;
+        private const double MaximumAutomaticLyricLengthDip = 360;
+        private double _minimumPrimaryLength = 120;
+        private readonly DispatcherTimer _progressTimer;
+        private readonly DispatcherTimer _hoverOpenTimer;
+        private readonly DispatcherTimer _hoverCloseTimer;
+        private readonly DispatcherTimer _hoverHideFallbackTimer;
+
+        /// <summary>宿主传达的后台剪枝档位；控件只据此停表，不自行查询电源状态。/ The background prune level the host publishes; the control only stops timers from it and never queries the power state itself.</summary>
+        private MemoryPruneLevel _backgroundPruneLevel = MemoryPruneLevel.None;
+        private bool _isHostVisibilitySuspended;
+
+        /// <summary>宿主探测到的"全屏游戏在前台"：挂起装饰动画但不冻结进度（IsAdvancePruned 一员）。
+        /// The host-detected "a fullscreen game is in the foreground": decorative animations suspend while
+        /// the progress keeps running (a member of IsAdvancePruned).</summary>
+        private bool _isFullscreenGameFocused;
+
+        /// <summary>兜底收起比退出动画多等的余量，确保正常动画回调先跑。/ Extra margin the fallback waits beyond the exit animation, so the normal animation callback runs first.</summary>
+        private static readonly TimeSpan HoverHideFallbackMargin = TimeSpan.FromMilliseconds(150);
+        private readonly DispatcherTimer _wheelTooltipTimer;
+
+        /// <summary>文字区（全局滚轮面之一）的滚轮提示；内容与封面那份由同一处写入。/ The wheel tooltip of the text region, one of the global wheel surfaces; its content is written from the same place as the artwork's.</summary>
+        private readonly ToolTip _wheelTooltip;
+
+        /// <summary>封面（另一个全局滚轮面）的滚轮提示；与文字区那份是两个实例、同一段内容，原因见构造函数。/ The wheel tooltip of the artwork, the other global wheel surface; a separate instance carrying the same text as the text region's, for the reason given in the constructor.</summary>
+        private readonly ToolTip _artworkWheelTooltip;
+
+        /// <summary>音符上的快速启动提示；与滚轮提示一样只改内容、不换实例。/ The quick-launch tooltip on the note; like the wheel tooltip its content changes while the instance stays put.</summary>
+        private readonly ToolTip _quickLaunchTooltip;
+
+        /// <summary>
+        /// 输出设备交互最近落在哪个入口上：悬停层的按钮，或静置层的同名小组件。
+        ///
+        /// 提示与菜单锚点都跟着它走。设备按钮现在有两个入口，而锚点只报一个矩形：写死悬停层那个按钮时，从静置层
+        /// 小组件点开的菜单会锚在一个可能已经收起的元素上——`PointToScreen` 对不可见元素给出的位置会让菜单跑到
+        /// 屏幕角落里。指针进入、滚轮与点击三条路径都会先更新它，因此取到的总是刚刚交互的那一个。
+        /// Which entry the output-device interaction last landed on: the hover layer's button or the rest layer's widget of the same name.
+        ///
+        /// Both the tooltip and the menu anchor follow it. The device button now has two entries while an anchor reports a single rectangle:
+        /// naming the hover layer's button outright would anchor a menu opened from the rest-layer widget on an element that may already be
+        /// collapsed, and `PointToScreen` on an invisible element puts the menu in a corner of the screen. Pointer entry, the wheel, and the
+        /// click all update it first, so what it holds is always the one just interacted with.
+        /// </summary>
+        private FrameworkElement _outputDeviceSurface;
+
+        /// <summary>音量交互最近落在哪个入口上；语义与 <see cref="_outputDeviceSurface"/> 相同。/ Which entry the volume interaction last landed on; the same reasoning as <see cref="_outputDeviceSurface"/>.</summary>
+        private FrameworkElement _volumeSurface;
+        private WheelGestureSlot? _appliedWheelSlot;
+        private bool _wheelResultShown;
+
+        /// <summary>最近一次写入提示的滚轮结果；曲名随媒体变化的结果靠它重新读一次。/ The last wheel result written into the tooltip, used to re-read a title that follows the media.</summary>
+        private WheelTooltipResult? _wheelResult;
+        private MediaSnapshot _snapshot = MediaSnapshot.Disconnected;
+        private bool _isTaskbarHoverVisible;
+        private PlayerForegroundDecision? _adaptiveForegroundDecision;
+        private TaskbarHoverPalette _taskbarHoverPalette = TaskbarHoverPalettePolicy.Resolve(Colors.White);
+        private Color? _appliedTaskbarHoverForeground;
+        private bool _isDarkAppearance = true;
+        private IReadOnlyList<QuickLaunchEntry> _quickLaunchEntries = Array.Empty<QuickLaunchEntry>();
+        private DateTime _suppressSurfaceClickUntilUtc;
+        private const double TaskbarPerformanceWidth = 74;
+        private const double TaskbarMediaControlsWidth = 76;
+        private const double TaskbarCompactTextWidth = 40;
+        // Keep the complete last-button surface comfortably inside the curved end cap.
+        private const double TaskbarTrailingMargin = 14;
+        /// <summary>Extra inset beyond concentric disc math so artwork clears the left end cap.</summary>
+        private const double TaskbarLeadingExtraInset = 2;
+
+        /// <summary>
+        /// 静置层小组件的外层悬停表面在内容四周留出的空白（DIP）。与频谱表面同一个值：四个小组件因此一样大，
+        /// hover 高亮也是一排。
+        /// Padding the rest-layer widgets' outer hover surface keeps around its content, in DIP. It is the same value the spectrum
+        /// surface uses, so all four widgets are the same size and their hover highlights line up.
+        /// </summary>
+        private const double TaskbarWidgetPadding = 0;
+
+        private const double TaskbarCoveredBlurRadius = 4;
+        private const double TaskbarCoveredOpacity = 0.32;
+
+        /// <summary>
+        /// 最近一次几何算出的"静置层一个组件都不显示"。宿主据此把整条媒体栏隐藏：没有媒体又没有保留任何组件时，
+        /// 这条媒体栏没有内容可显示，隐藏整条比留一段空白更合适。
+        /// The most recent geometry verdict that the rest layer shows no component at all. The host hides the whole bar from it: with no media and
+        /// nothing kept the bar has nothing to show, and hiding it beats leaving a blank strip.
+        /// </summary>
+        private bool _isRestLayerEmpty;
+        private double _lastPrimaryLength;
+        private double _lastTextLeft;
+        private double _lastTextWidth;
+
+        /// <summary>最近一次内容实测宽度（DIP）：由尺寸请求路径随内容更新，居中锚定按它收拢留白；0 表示尚未测过。
+        /// Latest measured content width, in DIP: updated with the content by the size-request path; centring anchoring reclaims
+        /// slack by it. Zero means nothing has been measured yet.</summary>
+        private double _measuredMediaTextWidth;
+
+        /// <summary>最近一次生效的居中锚定宽度（DIP）：跑马灯与文本元素的重放路径必须与主几何路径写入同一个宽度，
+        /// 否则文本会在两次重排之间来回跳。0 表示尚未计算，退回面板当前宽度。
+        /// Latest effective centred anchor width, in DIP: the marquee and text replay paths must write the same width as the main
+        /// geometry pass, or the text would jump between relayouts. Zero means not computed yet; fall back to the panel's width.</summary>
+        private double _lastAnchorWidth;
+
+        /// <summary>
+        /// Hide an empty horizontal capsule when nothing is enabled at rest or the taskbar cannot fit a complete item.
+        /// </summary>
+        public bool ShouldHideTaskbarWindow =>
+            SettingsManager.Current.TaskbarBarEnabled &&
+            _currentMode == WindowMode.Taskbar && !_isVertical &&
+            _isRestLayerEmpty;
+
+        /// <summary>
+        /// 最近一次应用设置时频谱是否可见。宿主的频谱采样按它决定是否继续采集：静置层显隐的唯一判据在
+        /// <see cref="TaskbarRestLayoutPolicy"/> 里（它还要看"没有媒体时保留哪些组件"），宿主 MUST NOT 自己再判一次。
+        /// Whether the spectrum is visible as of the last settings application. The host decides whether to keep capturing from it: the only
+        /// authority on rest-layer visibility is <see cref="TaskbarRestLayoutPolicy"/> (which also consults the "components kept without media"
+        /// list), and the host MUST NOT judge that a second time.
+        /// </summary>
+        public bool IsSpectrumComponentVisible { get; private set; }
+
+        /// <summary>
+        /// 最近一次应用设置时性能组件是否可见。宿主的指标采样租约按它决定是否继续订阅：静置层显隐的唯一判据在
+        /// <see cref="TaskbarRestLayoutPolicy"/> 里（它还要看"无媒体时保留哪些组件"），宿主 MUST NOT 自己再判一次。
+        /// Whether the performance component is visible as of the last settings application. The host decides whether to keep its metric-sampling
+        /// lease from it: the only authority on rest-layer visibility is <see cref="TaskbarRestLayoutPolicy"/> (which also consults the
+        /// "components kept without media" list), and the host MUST NOT judge that a second time.
+        /// </summary>
+        public bool IsPerformanceComponentVisible { get; private set; }
+
+        /// <summary>播放/暂停请求：参数是目标状态（true = 应当播放）。发绝对意图而不是盲切换——
+        /// QQ 音乐的状态上报滞后可达 10 秒，盲切换在旧状态上会把动作做反。
+        /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
+        /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
+        /// on the stale state inverts the action.</summary>
+        public event EventHandler<bool>? PlayPauseRequested;
+        public event EventHandler? SkipPreviousRequested;
+        public event EventHandler? SkipNextRequested;
+        public event EventHandler? ActivateSourceRequested;
+        public event EventHandler? OpenFullPanelRequested;
+
+        /// <summary>
+        /// 宿主提供的"这次点击应当被吞掉"查询。组合滚轮（按住鼠标左键或右键再滚动）松键时会合成一次点击，
+        /// 用户按下组合键的意图只是滚轮，因此该点击必须被抑制；判定由全局鼠标钩子完成，控件只负责在点击入口询问。
+        /// Host-supplied query for "this click has to be swallowed". Releasing the button after a chord wheel synthesizes a click
+        /// while the user only meant to scroll, so it has to be suppressed; the global mouse hook makes that call and the control
+        /// merely asks at its click entries.
+        /// </summary>
+        public Func<bool>? SuppressedClickSource { get; set; }
+        public event EventHandler? OutputDeviceMenuRequested;
+        public event EventHandler<PlayerSurfaceWheelEventArgs>? OutputDeviceWheelRequested;
+        public event EventHandler? VolumeMenuRequested;
+        public event EventHandler<PlayerSurfaceWheelEventArgs>? VolumeWheelRequested;
+        public event EventHandler? QuickLaunchMenuRequested;
+        public event EventHandler<PlayerSurfaceWheelEventArgs>? QuickLaunchWheelRequested;
+        public event EventHandler? OpenTaskManagerRequested;
+        public event EventHandler<PlayerSurfaceWheelEventArgs>? WheelRequested;
+        public event EventHandler<MediaBarSizeRequestEventArgs>? DesiredSizeChanged;
+
+        /// <summary>指针进入输出设备按钮，宿主应刷新该按钮提示。 / Pointer entered the output-device button; the host should refresh its tooltip.</summary>
+        public event EventHandler? OutputDeviceInfoRequested;
+
+        /// <summary>指针进入音量按钮，宿主应刷新该按钮提示。 / Pointer entered the volume button; the host should refresh its tooltip.</summary>
+        public event EventHandler? VolumeInfoRequested;
+
+        /// <summary>当前横向任务栏悬停层和固定组件所需的最小长度。 / Current minimum length required by the horizontal taskbar hover layer and fixed components.</summary>
+        public double MinimumPrimaryLength => _minimumPrimaryLength;
+
+        /// <summary>
+        /// 返回当前可见文字表面的物理屏幕像素矩形，供宿主采样实际背景。
+        /// Returns the physical screen-pixel rectangle of the visible text surface for host background sampling.
+        /// </summary>
+        /// <remarks>
+        /// 频谱表面刻意不参与采样：它自己就画在这个矩形里，而频谱取的是同一个自动前景，把画着前景色的区域喂回策略会形成
+        /// 自反馈（亮背景下按白色频谱采样，样本中位数被抬高，决定就会一直停在白色）。性能块参与采样是因为它的底色几乎透明，
+        /// 采样到的仍是它背后的实际背景。
+        /// The spectrum surface deliberately stays out of the sample: the bars are painted inside that very rectangle and the
+        /// spectrum takes the same automatic foreground, so feeding a region covered in the foreground colour back into the
+        /// policy would close a feedback loop (sampling white bars over a bright background lifts the median and pins the
+        /// decision to white). The performance chip does participate because its background is almost transparent, so the
+        /// samples still read the real background behind it.
+        /// </remarks>
+        public bool TryGetForegroundSampleBounds(out Int32Rect bounds)
+        {
+            bounds = Int32Rect.Empty;
+            if (_isTaskbarHoverVisible)
+            {
+                return false;
+            }
+
+            try
+            {
+                var regions = new List<Int32Rect>();
+                if (_isConnected && TryGetPhysicalBounds(SongInfoSurface, out var mediaBounds))
+                    regions.Add(mediaBounds);
+                if (TaskbarPerformanceSurface.IsVisible && TryGetPhysicalBounds(TaskbarPerformanceSurface, out var metricBounds))
+                    regions.Add(metricBounds);
+                if (regions.Count == 0)
+                    return false;
+                var left = regions.Min(region => region.X);
+                var top = regions.Min(region => region.Y);
+                var right = regions.Max(region => region.X + region.Width);
+                var bottom = regions.Max(region => region.Y + region.Height);
+                bounds = new Int32Rect(left, top, right - left, bottom - top);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private static bool TryGetPhysicalBounds(FrameworkElement element, out Int32Rect bounds)
+        {
+            bounds = Int32Rect.Empty;
+            if (!element.IsVisible || element.ActualWidth <= 1 || element.ActualHeight <= 1 || PresentationSource.FromVisual(element) is null)
+                return false;
+            var origin = element.PointToScreen(new Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(element);
+            if (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y)) return false;
+            bounds = new Int32Rect((int)Math.Round(origin.X), (int)Math.Round(origin.Y),
+                (int)Math.Round(element.ActualWidth * dpi.DpiScaleX),
+                (int)Math.Round(element.ActualHeight * dpi.DpiScaleY));
+            return bounds.Width > 1 && bounds.Height > 1;
+        }
+
+        public void ApplyQuickLaunchEntries(IReadOnlyList<QuickLaunchEntry> entries)
+        {
+            _quickLaunchEntries = entries.ToArray();
+        }
+
+        /// <summary>更新音符的快速启动预览提示。 / Updates the note tooltip with the quick-launch preview.</summary>
+        // 文案在指针悬停的这一刻取：控件是可复用的，拿不到依赖注入，而宿主每次悬停都会重新调用这里，
+        // 因此语言变化后提示自然跟着变，不需要控件自己订阅语言事件。
+        // 提示只改**同一个 ToolTip 实例的内容**，并在这里重新打开气泡：给 SongImageBorder.ToolTip 直接赋字符串会先关掉
+        // 已经打开的气泡，而滚轮停下之后指针不会移动，于是"滚一下看候选"的提示根本不会出现（这正是"快速启动没有提示"的原因）。
+        // 实现与整条媒体栏的滚轮提示一致。
+        // The text is read at the moment the pointer hovers: the control is reusable and receives no dependency injection, and
+        // the host calls this again on every hover, so the tooltip follows a language change on its own without the control
+        // subscribing to any language event.
+        // Only the **content of one ToolTip instance** changes, and the bubble is reopened here: assigning a string straight to
+        // SongImageBorder.ToolTip first closes the bubble that is already open, and since the pointer does not move after the wheel stops, the
+        // "scroll once and see the candidate" tooltip never appeared at all — which is exactly why quick launch felt like it had no tooltip.
+        // This matches the wheel tooltip used for the rest of the bar.
+        public void SetQuickLaunchPreview(QuickLaunchEntry entry)
+        {
+            var text = WheelTooltipPolicy.BuildQuickLaunchPreview(entry.DisplayName);
+            if (_quickLaunchTooltip.Content as string != text)
+            {
+                _quickLaunchTooltip.Content = text;
+            }
+
+            ReassertQuickLaunchTooltip();
+        }
+
+        /// <summary>
+        /// 指针仍在音符上时重新打开快速启动提示气泡。
+        ///
+        /// 指针不动就没有新的鼠标事件，气泡在内容改写或鼠标按下之后不会自己回来；滚轮预览因此必须每次主动重申一次。
+        /// Reopens the quick-launch bubble while the pointer is still over the note.
+        ///
+        /// A stationary pointer produces no new mouse events, so the bubble does not come back by itself after its content is rewritten or a mouse
+        /// button is pressed; a wheel preview therefore has to re-assert it on every step.
+        /// </summary>
+        private void ReassertQuickLaunchTooltip()
+        {
+            if (!SongImageBorder.IsMouseOver)
+            {
+                return;
+            }
+
+            _quickLaunchTooltip.PlacementTarget = SongImageBorder;
+            if (!_quickLaunchTooltip.IsOpen)
+            {
+                _quickLaunchTooltip.IsOpen = true;
+            }
+        }
+
+        /// <summary>
+        /// 刷新整条媒体栏的滚轮提示。悬停时说明当前绑定的滚轮动作，按住组合键后换成组合滚轮的动作，
+        /// 滚动之后由 <see cref="SetWheelResult"/> 换成刚刚发生的结果。
+        /// Refreshes the whole bar's wheel tooltip. While hovering it states the bound wheel action, switches to the chord wheel's
+        /// action once the modifier is held, and after a scroll <see cref="SetWheelResult"/> replaces it with the result.
+        /// </summary>
+        public void RefreshWheelTooltip()
+        {
+            var slot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
+            // 刚滚过的结果要留在屏幕上：只有按键状态真正变了（用户准备用另一个槽位）或指针重新进入时才换回提示。
+            // The result of the last scroll stays on screen: the hint only returns once the modifier state actually changed (the user
+            // is preparing the other slot) or the pointer re-enters the bar.
+            if (_wheelResultShown && slot == _appliedWheelSlot)
+                return;
+
+            _appliedWheelSlot = slot;
+            _wheelResultShown = false;
+            var settings = SettingsManager.Current.Interaction.Normalize();
+            SetWheelTooltipText(WheelTooltipPolicy.BuildHint(
+                slot,
+                settings.Modifier,
+                WheelTooltipPolicy.BuildActionName(
+                    slot == WheelGestureSlot.Chord ? settings.ChordWheelAction : settings.PrimaryWheelAction)));
+        }
+
+        /// <summary>把最近一次滚轮动作的结果写入提示。/ Writes the result of the most recent wheel action into the tooltip.</summary>
+        /// <param name="result">滚轮手势结果。/ Wheel gesture result.</param>
+        public void SetWheelResult(WheelTooltipResult result)
+        {
+            _appliedWheelSlot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
+            _wheelResultShown = true;
+            _wheelResult = result;
+            if (IsVolumeWaterActive && result.VolumePercent.HasValue)
+            {
+                CloseWheelTooltips();
+                return;
+            }
+            SetWheelTooltipText(WheelTooltipPolicy.BuildResult(result.ActionName, result.Detail));
+        }
+
+        /// <summary>
+        /// 曲名会随后续快照变化的结果（切歌）在轮询里重新读一次：切歌是异步的，滚动的那一刻会话还没换，
+        /// 因此提示要先显示当时的结果，等新会话到达后再改写成真正的曲名。
+        /// A result whose title follows later snapshots — a skip — is re-read on every poll: the skip is asynchronous and the session has not
+        /// switched yet when the wheel is turned, so the tooltip shows the result right away and rewrites it with the real title once the new
+        /// session arrives.
+        /// </summary>
+        private void RefreshWheelResultDetail()
+        {
+            if (_wheelResult is not { DetailFollowsMedia: true } result)
+            {
+                return;
+            }
+
+            var title = string.IsNullOrWhiteSpace(_snapshot.Title) ? null : _snapshot.Title;
+            if (string.Equals(result.Detail, title, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _wheelResult = result with { Detail = title };
+            SetWheelTooltipText(WheelTooltipPolicy.BuildResult(result.ActionName, title));
+        }
+
+        /// <summary>
+        /// 当前是否按住了共用组合键。组合键可能是 Shift，也可能是鼠标左键或右键；任务栏窗口永远不激活、收不到键盘事件，
+        /// 因此三种情况都读取 WPF 的实时输入状态，判定规则本身与托盘共用一处。
+        /// Whether the shared chord key is currently held. It can be Shift, the left button, or the right button; the taskbar window
+        /// never activates and therefore receives no key events, so all three read WPF's live input state while the rule itself is
+        /// shared with the tray.
+        /// </summary>
+        private bool ChordWheelHeld => GlobalWheelGesturePolicy.IsChordHeld(
+            SettingsManager.Current.Interaction,
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
+            Mouse.LeftButton == MouseButtonState.Pressed,
+            Mouse.RightButton == MouseButtonState.Pressed);
+
+        /// <summary>
+        /// 把滚轮提示写进两个全局滚轮面（文字区与封面）。
+        ///
+        /// 提示里只有手势本身：悬停时说明"滚轮现在会做什么"，滚动后换成刚刚发生的结果。曲名与歌手 MUST NOT 再跟着挂在这里——
+        /// 它们会随指针落在媒体栏任何一处而出现，而"把整首歌的信息看全"是完整层的职责（那里的标题不再被省略）。
+        /// Writes the wheel hint into both global wheel surfaces (the text region and the artwork).
+        ///
+        /// The hint carries the gesture alone: what the wheel does while hovering, and the result that just happened after a scroll.
+        /// The title and the artist MUST NOT ride along any more — they used to appear wherever the pointer landed on the bar, while
+        /// showing the whole track is the full panel's job (its title is no longer trimmed there).
+        /// </summary>
+        private void SetWheelTooltipText(string text)
+        {
+            // 提示开关在设置里关闭时，气泡整体禁用（IsEnabled=false 会让已打开的气泡立即消失），
+            // 内容也不再更新——所有滚轮提示路径都汇入本方法，一处门控即全覆盖。
+            // With the hint toggle off in settings the bubbles are disabled wholesale (IsEnabled=false also
+            // dismisses an open bubble) and their content stops updating — every wheel-hint path funnels
+            // through this method, so one gate covers them all.
+            var hintsEnabled = !SettingsManager.Current.Interaction.DisableWheelHints && !IsVolumeWaterActive;
+            if (_wheelTooltip.IsEnabled != hintsEnabled)
+                _wheelTooltip.IsEnabled = hintsEnabled;
+            if (_artworkWheelTooltip.IsEnabled != hintsEnabled)
+                _artworkWheelTooltip.IsEnabled = hintsEnabled;
+            if (!hintsEnabled)
+                return;
+
+            // 只改 ToolTip 实例的内容：更改 ToolTip 属性本身会先关掉已打开的气泡，而这里恰恰要求
+            // "滚一下就看到结果"——内容变化会立刻反映在已经显示出来的气泡上。
+            // Only the content of the ToolTip instances changes: reassigning the ToolTip property would first close the open bubble,
+            // while what is wanted here is exactly "scroll once and see the result" — a content change shows up in the bubble that is
+            // already on screen.
+            if (_wheelTooltip.Content as string != text)
+                _wheelTooltip.Content = text;
+            if (_artworkWheelTooltip.Content as string != text)
+                _artworkWheelTooltip.Content = text;
+
+            ReassertChordWheelTooltip();
+        }
+
+        /// <summary>
+        /// 组合键是鼠标左键或右键时，按下那一刻会先关掉已经打开的气泡（点击等于"用户要操作了"），
+        /// 于是"按住组合键后提示立刻消失、按住滚动也不再出现"。这里在组合键按住期间重新打开气泡，
+        /// 并在每次内容变化与每次轮询时重申一次，直到指针离开。
+        /// When the chord key is a mouse button, pressing it closes the bubble that was already open (a click means the user is about
+        /// to act), which is why the hint vanished the moment the key was held and never came back while scrolling with it. This
+        /// reopens the bubble while the chord is held and re-asserts it on every content change and every poll tick, until the pointer
+        /// leaves.
+        /// </summary>
+        private void ReassertChordWheelTooltip()
+        {
+            if (!ChordWheelHeld || ResolveGlobalWheelSurface() is not { } surface)
+                return;
+
+            surface.Tooltip.PlacementTarget = surface.Surface;
+            if (!surface.Tooltip.IsOpen)
+                surface.Tooltip.IsOpen = true;
+        }
+
+        /// <summary>收起两个全局滚轮提示的气泡；手动重申过的气泡不会自己关。/ Closes both global wheel bubbles, since one re-asserted by hand does not close itself.</summary>
+        private void CloseWheelTooltips()
+        {
+            _wheelTooltip.IsOpen = false;
+            _artworkWheelTooltip.IsOpen = false;
+        }
+
+        /// <summary>
+        /// 指针是否占据文字区。悬停层与"完整层细杠"都盖在文字区上（它们只覆盖这一块，也只为这一块服务），
+        /// 因此悬停它们时指针算在同一处，滚轮手势与提示照旧成立。
+        /// Whether the pointer occupies the text region. The hover layer and the thin full-panel handle both sit on top of that region
+        /// (they cover it and serve nothing else), so hovering them counts as the same place and the wheel gesture and its hint still hold.
+        /// </summary>
+        private bool IsTextSurfaceHovered =>
+            SongInfoStackPanel.IsMouseOver || HoverRevealHost.IsMouseOver || TaskbarDirectFullPanelHandle.IsMouseOver;
+
+        /// <summary>
+        /// 指针当前所在的全局滚轮面，以及这个面自己的提示实例；指针不在任何一个面上时为 null。
+        ///
+        /// 全局滚轮手势只落在封面与文字区：频谱、性能块、输出设备/音量按钮与无媒体时的音符各自有自己的交互（或将来会有），
+        /// 而目前还没有专属交互的组件也 MUST NOT 落回全局手势——落在频谱上滚一下却切歌，是"组件没有自己的语义"这件事
+        /// 唯一会伤到用户的表现。以后哪个组件有了自己的滚轮，就在这里为它加一条，而不是把根上的老行为改回来。
+        /// The global wheel surface the pointer is on, together with that surface's own tooltip instance, or null when the pointer is on
+        /// none of them.
+        ///
+        /// The global wheel gesture lands on the artwork and the text region only: the spectrum, the performance chip, the
+        /// output-device/volume buttons, and the note without media each have interactions of their own (or will), and a component
+        /// without one MUST NOT fall back to the global gesture either — scrolling over the spectrum and skipping a track is the one
+        /// way "this component has no semantics of its own" hurts the user. A component that later gains a wheel of its own gets an
+        /// entry here rather than an old behaviour restored on the root.
+        /// </summary>
+        private (FrameworkElement Surface, ToolTip Tooltip)? ResolveGlobalWheelSurface()
+        {
+            if (_isConnected && SongImageBorder.IsMouseOver)
+                return (SongImageBorder, _artworkWheelTooltip);
+            return IsTextSurfaceHovered ? (SongInfoStackPanel, _wheelTooltip) : null;
+        }
+
+        /// <summary>
+        /// 封面当前挂哪一个提示：有媒体时是全局滚轮提示，没有媒体时是快速启动预览。
+        ///
+        /// 无媒体时这个元素画的是快速启动小音符，它的滚轮是"挑播放器"而不是播放器的上一首/下一首，因此 MUST NOT 留着全局滚轮提示：
+        /// 一句话说"上一首/下一首"、滚起来却在挑播放器，是这类提示最容易骗人的地方。换实例会先关掉已经打开的气泡
+        /// （见 SetQuickLaunchPreview），所以两个实例都显式收起一次，并且只在归属真的变化时才写 ToolTip。
+        /// Which tooltip the artwork carries: the global wheel hint while there is media, and the quick-launch preview while there is none.
+        ///
+        /// Without media this element draws the quick-launch note, whose wheel picks a player rather than skipping tracks, so it MUST NOT
+        /// keep the global hint: saying "previous/next" while the wheel picks a player is exactly how such a hint misleads. Reassigning the
+        /// property closes the bubble that is open (see SetQuickLaunchPreview), so both instances are closed explicitly and the property is
+        /// written only when the owner really changes.
+        /// </summary>
+        private void ApplyArtworkTooltipOwner()
+        {
+            var owner = _isConnected ? _artworkWheelTooltip : _quickLaunchTooltip;
+            if (ReferenceEquals(SongImageBorder.ToolTip, owner))
+                return;
+
+            CloseWheelTooltips();
+            _quickLaunchTooltip.IsOpen = false;
+            SongImageBorder.ToolTip = owner;
+            // 换过来的实例可能还没有内容（从来没有人滚动过），而提示是按悬停自动打开的：先写一次当前提示，
+            // 否则悬停封面会先弹出一个空气泡。
+            // The instance just swapped in may still be empty when nobody has scrolled yet, and the tooltip opens by itself on hover:
+            // writing the current hint once keeps hovering the artwork from popping an empty bubble.
+            RefreshWheelTooltip();
+        }
+
+        /// <summary>
+        /// 指针移动时维护滚轮提示的轮询：只在指针位于全局滚轮面上时运行，一离开那两个面就立刻停表并收起气泡。
+        ///
+        /// 轮询只做一件事：按键状态变了就把提示换到那个槽位，因为"按住 Shift 不动鼠标"不会产生任何鼠标事件。指针离开后
+        /// 第一个 tick 就会自停。
+        /// Maintains the wheel-tooltip poll as the pointer moves: it runs only while the pointer is on a global wheel surface, and stops the
+        /// timer and closes the bubble the moment the pointer leaves those two surfaces.
+        ///
+        /// The poll does one thing: switch the hint to the slot whose modifier just changed, because "hold Shift without moving the mouse"
+        /// produces no mouse event at all. It also stops itself on the first tick after the pointer leaves.
+        /// </summary>
+        private void InteractionSurface_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (ResolveGlobalWheelSurface() is null)
+            {
+                // 频谱、性能块、快速启动音符与媒体栏的空白处都不参与全局滚轮：立刻收干净，不等到下一个 tick。
+                // The spectrum, the performance chip, the quick-launch note, and the bar's blank areas take no part in the global wheel:
+                // everything is cleaned up right away instead of on the next tick.
+                _wheelTooltipTimer.Stop();
+                CloseWheelTooltips();
+                return;
+            }
+
+            if (!_wheelTooltipTimer.IsEnabled)
+            {
+                // 重新进入时先忘掉上一次的结果，否则会带着旧结果显示给用户。
+                // Forget the previous result on re-entry, otherwise the user is shown a stale one.
+                _appliedWheelSlot = null;
+                _wheelResultShown = false;
+                RefreshWheelTooltip();
+                _wheelTooltipTimer.Start();
+            }
+        }
+
+        private void AdvanceWheelTooltip()
+        {
+            if (ResolveGlobalWheelSurface() is null)
+            {
+                _wheelTooltipTimer.Stop();
+                CloseWheelTooltips();
+                return;
+            }
+
+            RefreshWheelResultDetail();
+            RefreshWheelTooltip();
+            // 组合键按住期间每一次轮询都重申气泡：指针不动时不会有鼠标事件，而按下鼠标键本身会把气泡关掉。
+            // Every poll tick re-asserts the bubble while the chord is held: a stationary pointer produces no mouse events, and pressing
+            // a mouse button itself closes the bubble.
+            ReassertChordWheelTooltip();
+        }
+
+        /// <summary>
+        /// 刷新输出设备按钮提示；文本与托盘图标提示来自同一策略，指针悬停与滚轮预览都经过这里。
+        /// 提示写在最近交互的那个入口上（悬停层按钮或静置层小组件），因此从静置层滚轮预览时提示就出现在指针下面。
+        /// Refreshes the output-device button tooltip; the text comes from the same policy as the tray icon tooltip, and both hover and wheel
+        /// previews go through it. The tooltip lands on the entry last interacted with (the hover-layer button or the rest-layer widget), so a
+        /// preview from a rest-layer wheel appears under the pointer.
+        /// </summary>
+        public void SetOutputDevicePreview(AudioDeviceOption device) =>
+            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(device);
+
+        /// <summary>提示当前没有可用输出设备。 / Indicates that no output device is available.</summary>
+        public void SetOutputDeviceUnavailable() =>
+            _outputDeviceSurface.ToolTip = AudioTooltipPolicy.BuildOutputDevice(null);
+
+        /// <summary>
+        /// 刷新音量按钮提示；滚轮预览的候选值也走这里，因此提示总是先于延迟应用更新。
+        /// Refreshes the volume button tooltip; wheel-preview candidates go through it too, so the tooltip always updates
+        /// before the deferred apply.
+        /// </summary>
+        public void SetVolumePreview(int volume)
+        {
+            // 音量可读但媒体快照暂时没有来源名时给出通用标签，而不是谎报“不可用”。
+            // When the volume is readable but the media snapshot has no source name yet, use a generic label instead of
+            // reporting the value as unavailable.
+            var sourceName = string.IsNullOrWhiteSpace(_snapshot.SourceName)
+                ? Translations.Get("Panel.Volume.CurrentMedia")
+                : _snapshot.SourceName;
+            _volumeSurface.ToolTip = AudioTooltipPolicy.BuildMediaVolume(sourceName, volume);
+        }
+
+        /// <summary>提示当前媒体没有可匹配音频会话。 / Indicates that the current media has no matching audio session.</summary>
+        public void SetVolumeUnavailable() =>
+            _volumeSurface.ToolTip = AudioTooltipPolicy.BuildMediaVolume(null, null);
+
+        /// <summary>返回快速启动菜单的物理屏幕锚点。 / Returns the physical screen anchor for the quick-launch menu.</summary>
+        public TrayIconBounds GetQuickLaunchAnchor() => GetScreenBounds(SongImageBorder);
+
+        /// <summary>返回输出设备菜单的物理屏幕锚点，取自最近交互的那个设备入口。 / Returns the physical screen anchor for the output-device menu, taken from the device entry last interacted with.</summary>
+        public TrayIconBounds GetOutputDeviceAnchor() => GetScreenBounds(_outputDeviceSurface);
+
+        /// <summary>返回音量菜单的物理屏幕锚点，取自最近交互的那个音量入口。 / Returns the physical screen anchor for the volume menu, taken from the volume entry last interacted with.</summary>
+        public TrayIconBounds GetVolumeAnchor() => GetScreenBounds(_volumeSurface);
+
+        private static TrayIconBounds GetScreenBounds(FrameworkElement element)
+        {
+            var point = element.PointToScreen(new Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(element);
+            return new TrayIconBounds(
+                (int)Math.Round(point.X),
+                (int)Math.Round(point.Y),
+                (int)Math.Round(point.X + element.ActualWidth * dpi.DpiScaleX),
+                (int)Math.Round(point.Y + element.ActualHeight * dpi.DpiScaleY));
+        }
+
+        public void ApplyPerformanceText(string text, bool canOpenTaskManager)
+        {
+            TaskbarPerformanceText.Text = text;
+            var cursor = canOpenTaskManager ? Cursors.Hand : Cursors.Arrow;
+            TaskbarPerformanceSurface.Cursor = cursor;
+            TaskbarPerformanceHoverSurface.Cursor = cursor;
+        }
+
+        /// <summary>
+        /// 判断一次命中的元素是否位于性能组件内部。宿主的拖动逻辑按「左键按下是否落在媒体动作上」决定要不要开始拖动，
+        /// 而性能组件本身不是媒体动作，因此它必须能单独被识别出来。
+        /// Reports whether a hit element lies inside the performance component. The host's drag logic decides whether to start
+        /// a drag from whether the press landed on a media action, and the performance component is deliberately not one, so it
+        /// has to be recognisable on its own.
+        /// </summary>
+        /// <param name="source">鼠标事件给出的原始命中元素。/ Original hit element reported by the mouse event.</param>
+        public bool IsPerformanceComponentClick(DependencyObject? source)
+        {
+            while (source is not null)
+            {
+                if (ReferenceEquals(source, TaskbarPerformanceSurface) ||
+                    ReferenceEquals(source, TaskbarPerformanceHoverSurface))
+                {
+                    return true;
+                }
+
+                source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 请求宿主打开任务管理器。抬起事件会被宿主的拖动预览处理器标记为已处理，因此组件自身声明的 MouseLeftButtonUp
+        /// 永远不会执行——这也是该功能此前点不开的原因。
+        /// Requests the host to open Task Manager. The mouse-up event is marked handled by the host's drag preview handler, so a
+        /// MouseLeftButtonUp declared on the component itself never runs, which is why the feature never worked before.
+        /// </summary>
+        public void RequestOpenTaskManager() => OpenTaskManagerRequested?.Invoke(this, EventArgs.Empty);
+
+        /// <summary>
+        /// 应用宿主从实际屏幕背景解析出的自动前景决定；null 恢复主题回退。
+        /// Applies the automatic foreground decision resolved from the real screen background; null restores theme fallback.
+        /// </summary>
+        public void ApplyAdaptiveForegroundDecision(PlayerForegroundDecision? decision)
+        {
+            if (_adaptiveForegroundDecision == decision)
+                return;
+            _adaptiveForegroundDecision = decision;
+            ApplyAppearanceSettings();
+        }
+
+        // === 歌词显示状态 Lyrics Display State ===
+        // 解析后的行缓存 + 当前行下标，避免每个快照重复解析。
+        // Parsed line cache + current line index to avoid re-parsing on every snapshot.
+        private readonly LyricLinePresenter _lyricPresenter = new();
+
+        /// <summary>
+        /// 初始化布局渲染引擎：将 MainBorder 和 BackgroundImage 传入引擎以便动态调整布局。
+        /// Initialize layout render engine: pass MainBorder and BackgroundImage to engine for dynamic layout adjustment.
+        /// </summary>
+        private void InitializeLayoutEngine()
+        {
+            _layoutEngine = new LayoutRenderEngine(
+                mainBorder: MainBorder,
+                contentCanvas: MainCanvas,
+                backgroundImage: BackgroundImage,
+                artworkBorder: SongImageBorder,
+                songInfoPanel: SongInfoStackPanel,
+                artworkPlaceholder: SongImagePlaceholder,
+                songTitle: SongTitle,
+                songArtist: SongArtist,
+                songTitleContainer: SongTitleContainer,
+                songArtistContainer: SongArtistContainer,
+                songLyrics: SongLyrics,
+                songLyricsContainer: SongLyricsContainer
+            );
+
+            // 应用默认布局（任务栏横向）
+            // Apply default layout (taskbar horizontal)
+            ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+        }
+
+        /// <summary>
+        /// 应用布局：根据窗口模式和方向选择并应用对应的布局配置。
+        /// Apply layout: select and apply corresponding layout config based on window mode and orientation.
+        /// </summary>
+        /// <param name="mode">窗口模式（任务栏/灵动岛）/ Window mode (taskbar/dynamic island)</param>
+        /// <param name="orientation">布局方向（横向/竖向）/ Layout orientation (horizontal/vertical)</param>
+        public void ApplyLayout(WindowMode mode, LayoutOrientation orientation)
+        {
+            ApplyLayout(
+                mode,
+                orientation,
+                SettingsManager.Current.LayoutLengthScalePercent,
+                SettingsManager.Current.LayoutThicknessScalePercent);
+        }
+
+        /// <summary>
+        /// 使用宿主解析后的缩放百分比应用布局。
+        /// Applies layout with scale percentages resolved by the host.
+        /// </summary>
+        /// <param name="mode">窗口模式 / Window mode</param>
+        /// <param name="orientation">布局方向 / Layout orientation</param>
+        /// <param name="lengthScalePercent">主轴长度缩放百分比 / Primary-axis length scale percentage</param>
+        /// <param name="thicknessScalePercent">横轴厚度缩放百分比 / Cross-axis thickness scale percentage</param>
+        public void ApplyLayout(
+            WindowMode mode,
+            LayoutOrientation orientation,
+            double lengthScalePercent,
+            double thicknessScalePercent)
+        {
+            bool verticalTaskbar = mode == WindowMode.Taskbar && orientation == LayoutOrientation.Vertical;
+            bool enteringVertical = verticalTaskbar && (_currentMode != mode || !_isVertical);
+            if (enteringVertical)
+            {
+                StopMarqueeAnimations();
+                ClearCapsuleGlyphs();
+                ApplyRestComponentVisibility(new TaskbarRestLayout([], 0));
+                TaskbarRestProgress.Visibility = Visibility.Collapsed;
+            }
+            _currentMode = mode;
+
+            // 从预设中获取布局
+            // Get layout from presets
+            var layout = LayoutPresets.GetLayout(mode, orientation);
+
+            // 字号设置只作用于任务栏静置层的媒体文字；灵动岛沿用预设字号。
+            // The font-size setting only scales taskbar rest-layer media text; the island keeps its preset sizes.
+            var mediaFontScale = mode == WindowMode.Taskbar
+                ? SettingsManager.Current.TaskbarExperience.Normalize().MediaFontSizePercent / 100.0
+                : 1.0;
+
+            // 应用布局
+            // Apply layout
+            _layoutEngine?.ApplyLayout(
+                layout,
+                lengthScalePercent / 100.0,
+                thicknessScalePercent / 100.0,
+                mediaFontScale);
+
+            // 更新内部状态标志以保持兼容
+            // Update internal state flags to maintain compatibility
+            _isVertical = orientation == LayoutOrientation.Vertical;
+            SongInfoSurface.ClipToBounds = verticalTaskbar;
+            SongTitle.TextWrapping = SongLyrics.TextWrapping = verticalTaskbar ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
+            if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
+            ApplyTaskbarExperienceSettings();
+            if (enteringVertical) ApplyLyricPresentation();
+            ApplyTaskbarSectionGeometry(MainBorder.Width);
+            RaiseDesiredSizeChanged();
+        }
+
+        /// <summary>
+        /// 获取当前应用的布局配置。
+        /// Get currently applied layout configuration.
+        /// </summary>
+        public LayoutSchema? CurrentLayout => _layoutEngine?.CurrentLayout;
+
+        /// <summary>
+        /// 应用自动计算的主轴长度。
+        ///
+        /// 布局引擎在这里也会写一遍封面与文字区的 `Visibility`（`LayoutRenderEngine.ApplyArtworkLayout` / `ApplySongInfoLayout`
+        /// 按预设的 `IsVisible` 写，而预设里它恒为 true——预设不知道用户在"没有媒体时显示"里怎么选），并且宿主每次尺寸动画的
+        /// 每一帧、位置计时器的每次重放都会走到这里。因此显隐 MUST 由紧随其后的 `ApplyTaskbarSectionGeometry` 重新断言：
+        /// 漏掉它时，用户关掉小音符之后它会被下一帧尺寸动画显示回来，而断开时的快照是一个常量
+        /// （`MediaSnapshot.Disconnected`）不会重新发布，那次撤销要等到下一次设置变化才被纠正——表现正是"关掉小音符、
+        /// 保持其它组件时音符还在"。
+        /// Applies an auto-calculated primary length.
+        ///
+        /// The layout engine writes the artwork's and the text region's `Visibility` here as well (`LayoutRenderEngine.ApplyArtworkLayout` /
+        /// `ApplySongInfoLayout` write the preset's `IsVisible`, which is always true — the preset knows nothing about the user's "shown without
+        /// media" choices), and the host reaches this method on every frame of a size animation and on every replay by the position timer. The
+        /// visibility therefore MUST be asserted again by the `ApplyTaskbarSectionGeometry` that follows: without it, turning the note off is
+        /// undone by the next size-animation frame, and since the disconnected snapshot is a constant (`MediaSnapshot.Disconnected`) that is never
+        /// republished, the undo survives until the next settings change — which is exactly "the note stays after turning it off while other
+        /// components are kept".
+        /// </summary>
+        public void ApplyPrimaryLength(double primaryLength)
+        {
+            _layoutEngine?.ApplyPrimaryLength(primaryLength, renderComponents: _currentMode != WindowMode.Taskbar || _isVertical);
+            ApplyTaskbarSectionGeometry(primaryLength);
+        }
+
+        /// <summary>
+        /// 在宿主更新方向、缩放或字号状态后强制重新发布尺寸请求。
+        /// 宿主在这里明确要求重算，因此必须绕过内容指纹去重：布局状态变更期间的早期请求可能因为宿主尚未就绪而被丢弃，
+        /// 若被记入指纹，随后这次权威刷新会被去重丢弃，媒体栏就会停在预设画布长度上。
+        /// Force-republishes the size request after the host updates orientation, scale, or font-size state. The host is
+        /// explicitly asking for a recomputation here, so the content fingerprint must not suppress it: an earlier request
+        /// raised while the host was not ready yet can be dropped after being recorded, and this authoritative refresh would
+        /// then leave the bar at its preset canvas length.
+        /// </summary>
+        public void RefreshDesiredSize() => RaiseDesiredSizeChanged(isForcedRefresh: true);
+
+        /// <summary>
+        /// 应用横向任务栏的层级和交互设置，不改变原有封面、文字或布局引擎。
+        /// Applies horizontal-taskbar layer and interaction settings without replacing the original artwork, text, or layout engine.
+        /// </summary>
+        public void ApplyTaskbarExperienceSettings()
+        {
+            var isHorizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
+            ApplyCapsuleTypography();
+            var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+            var metrics = TaskbarDensityMetrics.From(experience.Density);
+            // 频谱的柱数与样式决定它占用的宽度，因此必须在任何宽度计算之前先重建视觉树。
+            // The spectrum's bar count and style decide how much width it occupies, so the visual tree is rebuilt before any
+            // width is computed.
+            ConfigureSpectrum();
+            var progressVisible = _snapshot.Duration > 0;
+            var controls = experience.HoverControls;
+            // 静置层组件的显隐由本方法末尾的 ApplyTaskbarSectionGeometry 按算出的布局落地（那条路径同时覆盖尺寸动画的每一帧）。
+            // The rest layer's visibility is applied by the ApplyTaskbarSectionGeometry at the end of this method from the layout it computed (that
+            // path also covers every frame of a size animation).
+            //
+            // 静置层的设备与音量按钮是可选小组件：内层芯片的尺寸随信息密度走，外层悬停表面的宽度与内层一致（各留 1 DIP）。
+            // The rest layer's device and volume buttons are optional widgets: the inner chip follows the information density and the outer
+            // hover surface matches it with one DIP of padding on each side.
+            TaskbarOutputDeviceSurface.Width = metrics.ButtonSize;
+            TaskbarOutputDeviceSurface.Height = metrics.ButtonSize;
+            TaskbarVolumeSurface.Width = metrics.ButtonSize;
+            TaskbarVolumeSurface.Height = metrics.ButtonSize;
+            // 静置层进度条只在媒体报告了时长、且开关打开时显示；开关是用户对"静置层要不要这条进度"的回答。
+            // The rest-layer progress bar appears only while the session reports a duration and the switch is on; the switch is the
+            // user's answer to "should the rest layer carry this progress line at all".
+            UpdateTaskbarProgress();
+            TaskbarPreviousButton.Visibility = controls.PreviousNextVisible ? Visibility.Visible : Visibility.Collapsed;
+            TaskbarNextButton.Visibility = controls.PreviousNextVisible ? Visibility.Visible : Visibility.Collapsed;
+            TaskbarPlayPauseButton.Visibility = controls.PlayPauseVisible ? Visibility.Visible : Visibility.Collapsed;
+            TaskbarTransportButtons.Visibility = controls.PreviousNextVisible || controls.PlayPauseVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            TaskbarDeviceButton.Visibility = controls.OutputDeviceVisible ? Visibility.Visible : Visibility.Collapsed;
+            TaskbarVolumeButton.Visibility = controls.AudioControlVisible ? Visibility.Visible : Visibility.Collapsed;
+            TaskbarHoverProgress.Visibility = controls.ProgressVisible && progressVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            // 完整层入口开关同时作用于悬停层的完整层按钮与静置层文字区顶部那条细杠：用户看到的只是"要不要这个入口"，
+            // 因此两个入口必须一起消失，否则关掉开关后细杠没了、悬停按钮还留着。
+            // The full-layer entry switch covers both the hover layer's button and the thin bar above the rest-layer text: what the
+            // user asks for is "do I want this entry", so both have to disappear together, otherwise turning it off would remove
+            // the thin bar while leaving the hover button behind.
+            TaskbarFullPanelHandle.Visibility = experience.FullLayerEnabled && experience.FullPanelEntryVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            var directFullPanelHandleVisible = CanShowDirectFullPanelHandle();
+            TaskbarDirectFullPanelHandle.Visibility = directFullPanelHandleVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            TaskbarDirectFullPanelHandle.IsHitTestVisible = directFullPanelHandleVisible;
+            if (!directFullPanelHandleVisible)
+                AnimateDirectFullPanelHandle(false, immediate: true);
+            else
+                AnimateDirectFullPanelHandle(
+                    SongInfoStackPanel.IsMouseOver || TaskbarDirectFullPanelHandle.IsMouseOver,
+                    immediate: true);
+
+            double hoverButtonHeight = metrics.ButtonSize;
+            if (isHorizontalTaskbar)
+            {
+                double contentHeight = ResolveHorizontalTaskbarContentHeight();
+                hoverButtonHeight = Math.Min(hoverButtonHeight, contentHeight);
+                double verticalPadding = Math.Clamp(contentHeight - hoverButtonHeight, 0, 8);
+                double topPadding = Math.Min(5, verticalPadding);
+                TaskbarHoverContent.Margin = new Thickness(5, topPadding, 6, verticalPadding - topPadding);
+                TaskbarFullPanelHandle.Margin = new Thickness(0, -topPadding, 0, 0);
+            }
+            foreach (var button in FindVisualChildren<System.Windows.Controls.Button>(TaskbarHoverActions))
+            {
+                if (ReferenceEquals(button, TaskbarFullPanelHandle))
+                    continue;
+                button.Width = metrics.ButtonSize;
+                button.Height = hoverButtonHeight;
+            }
+            TaskbarHoverProgress.Width = metrics.ProgressWidth;
+            TaskbarHoverLayer.Height = metrics.HoverLayerHeight;
+
+            var lyricsAlignment = SettingsManager.Current.LyricsTextAlignment switch
+            {
+                LyricsTextAlignment.Left => TextAlignment.Left,
+                LyricsTextAlignment.Right => TextAlignment.Right,
+                _ => TextAlignment.Center
+            };
+            SongMetadataPanel.Orientation = Orientation.Vertical;
+            SongArtistContainer.Margin = new Thickness(0, -1.5, 0, 0);
+            var metadataAlignment = _currentMode == WindowMode.Taskbar && _isVertical ? TextAlignment.Center : experience.MediaTextAlignment switch
+            {
+                TaskbarMediaTextAlignment.Center => TextAlignment.Center,
+                TaskbarMediaTextAlignment.Right => TextAlignment.Right,
+                _ => TextAlignment.Left
+            };
+            ApplyConfiguredTextAlignment(SongTitle, metadataAlignment);
+            ApplyConfiguredTextAlignment(SongArtist, metadataAlignment);
+            ApplyConfiguredTextAlignment(SongLyrics, lyricsAlignment);
+            ApplyConfiguredTextAlignment(SongLyricsSecondary, lyricsAlignment);
+            if (isHorizontalTaskbar)
+            {
+                // The capsule has one content row, for both metadata and lyrics.
+                SongTitle.FontSize = SongLyrics.FontSize;
+                SongTitleContainer.ClearValue(FrameworkElement.HeightProperty);
+                SongTitleContainer.MinHeight = 22;
+                SongTitleContainer.ClipToBounds = true;
+                ApplySongTitleText(ResolveCurrentTitleText());
+                SongArtistContainer.Visibility = Visibility.Collapsed;
+                SongLyricsSecondaryContainer.Visibility = Visibility.Collapsed;
+                Grid.SetRowSpan(SongLyricsContainer, 2);
+                ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, dualRow: false);
+            }
+            else
+            {
+                SongTitleContainer.MinHeight = 0;
+                SongTitleContainer.ClipToBounds = true;
+                ApplySongTitleText(_actualTitle);
+            }
+
+            if (!isHorizontalTaskbar || !experience.HoverLayerEnabled)
+                HideTaskbarHoverLayer(immediate: true);
+            if (!isHorizontalTaskbar)
+            {
+                if (!_isVertical || _currentMode != WindowMode.Taskbar) StopMarqueeAnimations();
+                AnimateComponentHover(SongImageHoverOverlay, false);
+                AnimateComponentHover(SongInfoHoverOverlay, false);
+                AnimateComponentHover(TaskbarSpectrumHoverSurface, false);
+            }
+
+            // Settle the single-line presentation before computing positions, even when
+            // unchanged text never triggers another resize.
+            SongTitle.Margin = isHorizontalTaskbar ? SongLyrics.Margin : new Thickness(0);
+            ApplyTaskbarSectionGeometry(MainBorder.Width);
+            if (!IsSpectrumComponentVisible)
+                ApplySpectrum(ReadOnlySpan<float>.Empty);
+            RaiseDesiredSizeChanged();
+
+            // Restore the marquee only after all presentation writes have settled.
+            if (isHorizontalTaskbar)
+                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+
+            if (_currentMode == WindowMode.Taskbar && _isConnected)
+            {
+                UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: false);
+                UpdateArtworkSpin();
+                UpdateArtworkAuroraPulse();
+            }
+        }
+
+        private MarqueeTextState? GetMarqueeState(System.Windows.Controls.TextBlock element)
+        {
+            foreach (var state in _marqueeTexts)
+            {
+                if (ReferenceEquals(state.Element, element))
+                    return state;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// 根据当前显示模式与内容布局设置解析媒体标题显示文本（紧凑单行合并标题与歌手）。
+        /// Resolves the media title display text based on current mode and content layout (compact inline merges title and artist).
+        /// </summary>
+        private string ResolveCurrentTitleText()
+        {
+            var isHorizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
+            if (isHorizontalTaskbar &&
+                !string.IsNullOrEmpty(_actualArtist))
+            {
+                return string.IsNullOrEmpty(_actualTitle)
+                    ? _actualArtist
+                    : $"{_actualTitle} · {_actualArtist}";
+            }
+
+            return _actualTitle;
+        }
+
+        /// <summary>
+        /// 安全应用媒体标题文本：当跑马灯正在平滑滚动且基础文本未改变时避免直接覆盖文本导致跳闪。
+        /// Safely applies media title text, avoiding text overwrite jitter while marquee is actively scrolling identical content.
+        /// </summary>
+        private void ApplySongTitleText(string targetTitle)
+        {
+            var state = GetMarqueeState(SongTitle);
+            if (state is not null && state.Advancing)
+            {
+                if (string.Equals(state.Base, targetTitle, StringComparison.Ordinal))
+                    return;
+            }
+
+            if (!string.Equals(SongTitle.Text, targetTitle, StringComparison.Ordinal))
+            {
+                SongTitle.Text = targetTitle;
+            }
+        }
+
+        /// <summary>
+        /// 按用户在静置层顺序里排的位置，把封面、媒体文字与四个小组件从左到右摆好，并把媒体文字宽度写进文本元素。
+        /// Arranges the artwork, the media text, and the four widgets from left to right at the positions the user gave them in the
+        /// rest-layer order, and writes the media text width into the text elements.
+        /// </summary>
+        private void ApplyTaskbarSectionGeometry(double primaryLength)
+        {
+            // 先按封面自身的比例纠正封面框：下面的文字起点与整条宽度都按封面右缘计算，封面宽度必须是最终值。
+            // The artwork box is corrected to the artwork's own aspect first, because the text start and the whole length below are derived
+            // from the artwork's right edge, which therefore has to be final.
+            ApplyTaskbarArtworkAspect();
+            if (_currentMode == WindowMode.Taskbar && _isVertical)
+            {
+                SetRestComponentVisible(SongImageBorder, true);
+                SetRestComponentVisible(SongInfoStackPanel, _isConnected);
+                // The preset supplies the column width. Each wrapped row takes only its natural height.
+                SongTitleContainer.Height = SongArtistContainer.Height = double.NaN;
+                SongLyricsContainer.Width = SongLyricsSecondaryContainer.Width = SongInfoStackPanel.Width;
+                SongLyricsSecondary.Width = SongInfoStackPanel.Width;
+            }
+            if (_currentMode != WindowMode.Taskbar || _isVertical || !double.IsFinite(primaryLength))
+            {
+                CapsuleSurfaceReflection.OpacityMask = null;
+                // 几何拿不到有效长度时仍然按现有文字宽度重跑一次跑马灯：一次无效的长度不该让正在滚动的文字退回被裁状态，
+                // 而宽度与裁剪方式只由这里和几何写入，跳过就等于把上一次的结果留在屏幕上。
+                // Even without a usable length the marquee is re-applied from the text width currently in place: one invalid length
+                // must not drop a scrolling text back to a cut-off state, because this method and the geometry are the only writers of
+                // that width, and skipping it leaves the previous result on screen.
+                _isRestLayerEmpty = false;
+                if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                    ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                UpdateCapsuleRimSource();
+                return;
+            }
+
+            var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+            var layout = ResolveRestLayout(experience, primaryLength);
+            _isRestLayerEmpty = layout.IsEmpty;
+            // 显隐必须在这里落地，而不是只在 ApplyTaskbarExperienceSettings 里：布局引擎会在每次 ApplyPrimaryLength
+            // （尺寸动画的每一帧、位置计时器的每次重放）把封面的 Visibility 按预设写回 Visible，而几何是那些路径上唯一
+            // 紧随其后的调用。布局本身已经表达了"谁可见"（不可见的组件不在 placements 里），因此这里不再判一次显隐。
+            // Visibility has to land here rather than only inside ApplyTaskbarExperienceSettings: the layout engine writes the artwork's
+            // Visibility back to Visible (from the preset) on every ApplyPrimaryLength — each frame of a size animation and each replay by the
+            // position timer — and the geometry is the only call that follows it on those paths. The layout already expresses who is visible
+            // (an invisible component is absent from the placements), so the decision is not made a second time here.
+            ApplyRestComponentVisibility(layout);
+
+            var barHeight = ResolveHorizontalTaskbarHeight();
+
+            var capsuleRadius = ResolveCapsuleCornerRadius();
+            MainBorder.CornerRadius = capsuleRadius;
+            TopBorder.CornerRadius = capsuleRadius;
+            var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
+            AmbientGlow.CornerRadius = innerRadius;
+            if (ArtworkAuroraGlow is not null)
+            {
+                ArtworkAuroraGlow.CornerRadius = innerRadius;
+            }
+            var textLeft = layout.TextLeft;
+            var textWidth = layout.TextWidth;
+            // Canvas positions and centered Grid children share the same inner height. Using the
+            // outer border height, or a negative Margin on only some of them, gives different axes.
+            var contentHeight = ResolveHorizontalTaskbarContentHeight();
+            // The cover and foreground row share the taskbar centerline even when the progress rail appears.
+            const double rowToRailGap = 4;
+            double railHeight = TaskbarRestProgress.Height;
+            bool lyricsRowVisible = SongLyricsPanel.Visibility == Visibility.Visible;
+            double rowVisualHeight = Math.Max(14, lyricsRowVisible ? SongLyrics.FontSize : SongTitle.FontSize);
+            if (layout.Find(TaskbarRestComponent.Spectrum) is not null)
+                rowVisualHeight = Math.Max(rowVisualHeight, TaskbarSpectrum.Height);
+            if (layout.Find(TaskbarRestComponent.Performance) is not null)
+                rowVisualHeight = Math.Max(rowVisualHeight, TaskbarPerformanceSurface.Height);
+            if (layout.Find(TaskbarRestComponent.OutputDevice) is not null)
+                rowVisualHeight = Math.Max(rowVisualHeight, TaskbarOutputDeviceSurface.Height);
+            if (layout.Find(TaskbarRestComponent.Volume) is not null)
+                rowVisualHeight = Math.Max(rowVisualHeight, TaskbarVolumeSurface.Height);
+            if (layout.Find(TaskbarRestComponent.Artwork) is { } artworkPlacement)
+            {
+                // 封面在垂直与水平方向严格同心对齐于胶囊左侧半圆 (R = barHeight / 2)。
+                // The circular vinyl disc is strictly concentric with the capsule's left semicircular end cap.
+                var discSize = ResolveTaskbarDiscSize(barHeight);
+                Canvas.SetLeft(SongImageBorder, artworkPlacement.Left);
+                var concentricTop = Math.Max(0, (contentHeight - discSize) / 2.0);
+                Canvas.SetTop(SongImageBorder, concentricTop);
+                SongImageBorder.Margin = new Thickness(0);
+
+                if (ArtworkAuroraBrush is not null)
+                {
+                    var r = discSize / 2.0;
+                    var centerX = artworkPlacement.Left + r;
+                    var centerY = concentricTop + r;
+                    var haloRadius = r + 4.5;
+                    _baseAuroraRadius = haloRadius;
+                    ArtworkAuroraBrush.Center = new Point(centerX, centerY);
+                    ArtworkAuroraBrush.GradientOrigin = new Point(centerX, centerY);
+                    if (!_auroraPulsing)
+                    {
+                        ArtworkAuroraBrush.RadiusX = haloRadius;
+                        ArtworkAuroraBrush.RadiusY = haloRadius;
+                    }
+                }
+            }
+
+            UpdateCapsuleRimSource();
+            var shellBorder = MainBorder.BorderThickness;
+            double stageDiscRadius = Math.Max(4, SongImageBorder.Width / 2.0);
+            double stageDiscLeft = Canvas.GetLeft(SongImageBorder);
+            double stageDiscTop = Canvas.GetTop(SongImageBorder);
+            if (!double.IsFinite(stageDiscLeft)) stageDiscLeft = 8;
+            if (!double.IsFinite(stageDiscTop)) stageDiscTop = Math.Max(0, (contentHeight - SongImageBorder.Height) / 2.0);
+            var stageDiscCenter = new Point(stageDiscLeft + stageDiscRadius + shellBorder.Left, stageDiscTop + stageDiscRadius + shellBorder.Top);
+            var stageReadingRect = textWidth > 0
+                ? new Rect(textLeft + shellBorder.Left, shellBorder.Top, textWidth, contentHeight)
+                : Rect.Empty;
+            CapsuleKineticStageLayer.SetStageGeometry(stageDiscCenter, stageDiscRadius, stageReadingRect);
+            Canvas.SetLeft(SongInfoStackPanel, textLeft);
+            // Dim only the reflection behind the reading column. The shell itself
+            // stays transparent, and the light can open fully over the shoulders.
+            var readingCentre = new Point(textLeft + textWidth / 2 + shellBorder.Left, contentHeight / 2 + shellBorder.Top);
+            ReflectionReadingMask.GradientOrigin = ReflectionReadingMask.Center = readingCentre;
+            ReflectionReadingMask.RadiusX = Math.Max(1, textWidth / 2 + 38);
+            ReflectionReadingMask.RadiusY = Math.Max(1, contentHeight * 0.59);
+            CapsuleSurfaceReflection.OpacityMask = textWidth > 0 ? ReflectionReadingMask : null;
+            Canvas.SetTop(SongInfoStackPanel, 0);
+            SongInfoStackPanel.Width = textWidth;
+            SongInfoStackPanel.Height = contentHeight;
+            SongTitleContainer.Width = textWidth;
+            SongTitleContainer.ClearValue(FrameworkElement.HeightProperty);
+            SongTitleContainer.MinHeight = Math.Min(22, contentHeight);
+            SongTitleContainer.ClipToBounds = true;
+            SongArtistContainer.Width = textWidth;
+            SongLyricsContainer.Width = textWidth;
+            SongLyricsSecondaryContainer.Width = textWidth;
+            if (lyricsRowVisible)
+            {
+                ConfigureTaskbarLyricRowGeometry(contentHeight, dualRow: false);
+            }
+            else
+            {
+                SongLyricsPanel.VerticalAlignment = VerticalAlignment.Center;
+                SongLyricsPanel.Margin = new Thickness(0);
+            }
+
+            // 任务栏的媒体文字宽度由本节几何唯一决定：布局引擎按布局 schema 写入的 TextBlock 宽度仍包含
+            // 频谱与性能组件占用的区间，比真实文字区更宽，会让标题按错误宽度裁剪、在容器边缘被硬切；
+            // 悬停路径会通过跑马灯配置重新写回正确宽度，所以这个错误只在设置变更后显现。
+            // This section owns the taskbar media-text width: the layout engine writes TextBlock widths from the layout
+            // schema, which still covers the widget reserve and is wider than the real text area, so the title trims against
+            // the wrong width and is hard-cut at the container edge. The hover path rewrites the correct width through the
+            // marquee configuration, which is why the defect only shows up after a settings change.
+            SongTitle.Width = textWidth;
+            SongArtist.Width = textWidth;
+            SongLyrics.Width = textWidth;
+            SongLyricsSecondary.Width = textWidth;
+
+            Canvas.SetLeft(SongInfoHoverOverlay, textLeft);
+            Canvas.SetTop(SongInfoHoverOverlay, 0);
+            SongInfoHoverOverlay.Width = textWidth;
+            SongInfoHoverOverlay.Height = contentHeight;
+
+            TaskbarRestPreviousButton.MaxHeight = contentHeight;
+            TaskbarRestPlayPauseButton.MaxHeight = contentHeight;
+            TaskbarRestNextButton.MaxHeight = contentHeight;
+            var transportPlacement = layout.Find(TaskbarRestComponent.MediaControls);
+            if (transportPlacement is { } controlsPlacement)
+            {
+                var buttonWidth = controlsPlacement.Width - 2 * TaskbarWidgetPadding;
+                TaskbarMediaControlsSurface.Width = buttonWidth;
+                var skipVisibility = buttonWidth < TaskbarMediaControlsWidth ? Visibility.Collapsed : Visibility.Visible;
+                TaskbarRestPreviousButton.Visibility = TaskbarRestNextButton.Visibility = skipVisibility;
+            }
+            PlaceRestWidget(TaskbarSpectrumHoverSurface, layout.Find(TaskbarRestComponent.Spectrum), contentHeight);
+            PlaceRestWidget(TaskbarMediaControlsHoverSurface, transportPlacement, contentHeight);
+            PlaceRestWidget(TaskbarPerformanceHoverSurface, layout.Find(TaskbarRestComponent.Performance), contentHeight);
+            PlaceRestWidget(TaskbarOutputDeviceHoverSurface, layout.Find(TaskbarRestComponent.OutputDevice), contentHeight);
+            PlaceRestWidget(TaskbarVolumeHoverSurface, layout.Find(TaskbarRestComponent.Volume), contentHeight);
+
+            // 胶囊尺寸在这轮落定后刷新进度条：进度条的显隐随模式与横竖方向变化，填充长度跟着胶囊几何走。
+            // The progress bars are refreshed once this pass's capsule size settles: their visibility varies with the
+            // mode and the horizontal/vertical orientation, and the fill length follows the capsule geometry.
+
+            HoverRevealHost.VerticalAlignment = VerticalAlignment.Top;
+            HoverRevealHost.Margin = new Thickness(textLeft, 0, 0, 0);
+            HoverRevealHost.Height = contentHeight;
+            // One quiet rail ties the single content row together.
+            SongMetadataPanel.Margin = new Thickness(0);
+            SongLyricsPanel.Margin = new Thickness(0);
+            double progressBottom = Math.Max(1, (contentHeight - rowVisualHeight) / 2 - rowToRailGap - railHeight);
+            TaskbarRestProgress.Width = double.NaN;
+            double railRightInset = TaskbarTrailingMargin + 6;
+            if (layout.Placements.LastOrDefault() is { Component: TaskbarRestComponent.MediaControls } transport &&
+                transport.Right > textLeft)
+            {
+                var lastButton = TaskbarRestNextButton.Visibility == Visibility.Visible ? TaskbarRestNextButton : TaskbarRestPlayPauseButton;
+                double inset = (lastButton.Width - ((FrameworkElement)lastButton.Content).Width) / 2 + 4;
+                double innerWidth = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
+                railRightInset = Math.Max(railRightInset, innerWidth - transport.Right + inset);
+            }
+            TaskbarRestProgress.Margin = new Thickness(textLeft, 0, railRightInset, progressBottom);
+            TaskbarHoverLayer.Width = textWidth;
+            TaskbarHoverLayer.Height = contentHeight;
+            TaskbarDirectFullPanelHandle.Width = textWidth;
+            TaskbarDirectFullPanelHandle.VerticalAlignment = VerticalAlignment.Top;
+            TaskbarDirectFullPanelHandle.Margin = new Thickness(textLeft, 0, 0, 0);
+            TaskbarDirectFullPanelHandle.Height = contentHeight;
+            if (HoverRevealHost.Visibility == Visibility.Visible && !CanFitTaskbarHoverLayer(experience))
+                HideTaskbarHoverLayer(immediate: true);
+            else if (HoverRevealHost.Visibility == Visibility.Visible)
+            {
+                HoverRevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
+                HoverRevealHost.Width = textWidth;
+                HoverRevealClip.Rect = new Rect(0, 0, textWidth, HoverRevealHost.Height);
+            }
+
+            UpdateTaskbarProgress();
+            _lastAnchorWidth = UpdateMediaTextCentering(primaryLength, textLeft, textWidth);
+            ApplyMarqueeLayout(_lastAnchorWidth);
+        }
+
+        /// <summary>
+        /// 任务栏胶囊的圆角半径：横向为胶囊高度的一半。
+        /// Taskbar capsule radius: half the capsule height in horizontal mode.
+        /// </summary>
+        private CornerRadius ResolveCapsuleCornerRadius()
+        {
+            if (!_isVertical)
+                return new CornerRadius(ResolveHorizontalTaskbarHeight() / 2);
+
+            return new CornerRadius(Math.Min(MainBorder.Width, MainBorder.Height) / 2);
+        }
+
+        private double ResolveHorizontalTaskbarHeight() => MainBorder.Height > 0
+            ? MainBorder.Height
+            : TaskbarHorizontalLayout.HeightDip;
+
+        private double ResolveHorizontalTaskbarContentHeight() =>
+            Math.Max(0, ResolveHorizontalTaskbarHeight() - MainBorder.BorderThickness.Top - MainBorder.BorderThickness.Bottom);
+
+        private static double ResolveTaskbarDiscSize(double barHeight)
+        {
+            const double ratio = TaskbarHorizontalLayout.ArtworkDiameterDip / TaskbarHorizontalLayout.HeightDip;
+            return Math.Clamp(Math.Round(barHeight * ratio / 2) * 2, 20, 32);
+        }
+
+        /// <summary>跑马灯重放路径应使用的宽度：与主几何路径写入的锚定宽保持一致，尚未计算过时退回面板当前宽度。
+        /// 各重放路径若各写各的宽度，文本就会在两次重排之间来回跳位。
+        /// Width the marquee replay paths should apply: the same anchor the main geometry pass wrote, falling back to the
+        /// panel's current width before the anchor has ever been computed. Replay paths writing widths of their own would make
+        /// the text jump between relayouts.</summary>
+        private double ResolveMarqueeReplayWidth() =>
+            _lastAnchorWidth > 0 ? _lastAnchorWidth : Math.Max(0, SongInfoStackPanel.Width);
+
+        /// <summary>
+        /// 歌词与标题文本的对齐与锚定：
+        /// 容器（点击/命中区域）始终铺满文字区；文本元素按用户的对齐设置渲染，居中时按内容实测收拢留白
+        /// （<see cref="MediaTextAnchorPolicy"/>，封顶每侧 28 DIP），短文本锚向封面一侧，长文本铺满并接入跑马灯系统。
+        /// Alignment and anchoring for the lyric and title text: the containers (click and hit-test areas) always span the
+        /// whole text zone, while the text elements render per the user's alignment; centred lines reclaim slack around the
+        /// measured content (MediaTextAnchorPolicy, 28 DIP per side), anchoring short text towards the artwork, and long text
+        /// fills the zone and joins the marquee.
+        /// </summary>
+        /// <returns>本次生效的居中锚定宽度：对齐方式为居中时按内容实测收拢留白，其余对齐等于文字区宽度。
+        /// 跑马灯必须用它，文本元素的宽度与它一致才不会在两次重排之间跳位。</returns>
+        private double UpdateMediaTextCentering(double primaryLength, double textLeft, double textWidth)
+        {
+            if (_currentMode != WindowMode.Taskbar || _isVertical || !double.IsFinite(primaryLength) || primaryLength <= 0)
+                return textWidth;
+
+            _lastPrimaryLength = primaryLength;
+            _lastTextLeft = textLeft;
+            _lastTextWidth = textWidth;
+            if (textWidth <= 0)
+                return 0;
+
+            var settings = SettingsManager.Current;
+            var experience = settings.TaskbarExperience.Normalize();
+            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+
+            var lyricsAlignment = settings.LyricsTextAlignment switch
+            {
+                LyricsTextAlignment.Left => TextAlignment.Left,
+                LyricsTextAlignment.Right => TextAlignment.Right,
+                _ => TextAlignment.Center
+            };
+
+            var metadataAlignment = experience.MediaTextAlignment switch
+            {
+                TaskbarMediaTextAlignment.Center => TextAlignment.Center,
+                TaskbarMediaTextAlignment.Right => TextAlignment.Right,
+                _ => TextAlignment.Left
+            };
+
+            // 居中模式下容器水平居中，留白在封面与频谱两侧严格对称分配，消除原先靠左锚定导致的左侧过窄、右侧留空巨大的排版失衡；
+            // 左对齐与右对齐按各自极性贴边对齐。
+            // In centered mode, the container is horizontally centered so that margin slack is strictly symmetrical
+            // between the artwork on the left and the spectrum on the right, eliminating the lopsided spacing.
+            var anchorWidth = textWidth;
+            var centring = showLyrics ? lyricsAlignment : metadataAlignment;
+            var anchored = false;
+            if (centring == TextAlignment.Center && !showLyrics)
+            {
+                anchorWidth = MediaTextAnchorPolicy.ResolveCenteredWidth(textWidth, _measuredMediaTextWidth);
+                anchored = anchorWidth < textWidth;
+            }
+
+            var containerAlignment = centring switch
+            {
+                TextAlignment.Center => HorizontalAlignment.Center,
+                TextAlignment.Right => HorizontalAlignment.Right,
+                _ => HorizontalAlignment.Left
+            };
+
+            if (showLyrics)
+            {
+                SongLyricsContainer.HorizontalAlignment = containerAlignment;
+                SongLyricsContainer.Margin = new Thickness(0);
+                SongLyricsContainer.Width = anchorWidth;
+                SongLyrics.Width = anchorWidth;
+                SongLyrics.TextAlignment = lyricsAlignment;
+                SongLyricsHighlight.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, lyricsAlignment);
+                SongLyricsHighlight.SetCurrentValue(FrameworkElement.WidthProperty, anchorWidth);
+                if (SongLyricsActiveGlow is not null)
+                {
+                    SongLyricsActiveGlow.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, lyricsAlignment);
+                    SongLyricsActiveGlow.SetCurrentValue(FrameworkElement.WidthProperty, anchorWidth);
+                }
+
+                SongLyricsSecondaryContainer.HorizontalAlignment = containerAlignment;
+                SongLyricsSecondaryContainer.Margin = new Thickness(0);
+                SongLyricsSecondaryContainer.Width = anchorWidth;
+                SongLyricsSecondary.Width = anchorWidth;
+                SongLyricsSecondary.TextAlignment = lyricsAlignment;
+            }
+            else
+            {
+                SongTitleContainer.HorizontalAlignment = containerAlignment;
+                SongTitleContainer.Margin = new Thickness(0);
+                SongTitleContainer.Width = anchorWidth;
+                SongTitle.Width = anchorWidth;
+                SongTitle.TextAlignment = metadataAlignment;
+
+                SongArtistContainer.HorizontalAlignment = containerAlignment;
+                SongArtistContainer.Margin = new Thickness(0);
+                SongArtistContainer.Width = anchorWidth;
+                SongArtist.Width = anchorWidth;
+                SongArtist.TextAlignment = metadataAlignment;
+            }
+
+            return anchorWidth;
+        }
+
+        /// <summary>
+        /// 按这次算出的布局把静置层各组件与封面的显隐写到视觉树上。
+        ///
+        /// 判据就是布局本身：某个组件不在 <paramref name="layout"/> 的 placements 里，说明这次它不可见（判据只有
+        /// <see cref="TaskbarRestLayoutPolicy.IsVisible"/> 一处，这里 MUST NOT 再判一次，否则两处会漂）。
+        ///
+        /// 单独一个方法是因为布局引擎也会写这些元素的 `Visibility`（`LayoutRenderEngine.ApplyArtworkLayout` 按预设的
+        /// `IsVisible` 写，而预设里它恒为 true），因此每次几何计算都必须重新断言一次，否则一次尺寸动画就会把用户的选择撤销。
+        /// Writes the visibility of the rest-layer components and the artwork into the visual tree from the layout just computed.
+        ///
+        /// The layout is the decision: a component absent from <paramref name="layout"/>'s placements is not visible this time (the only rule is
+        /// <see cref="TaskbarRestLayoutPolicy.IsVisible"/>, and it MUST NOT be judged a second time here or the two would drift).
+        ///
+        /// It is a method of its own because the layout engine writes these elements' `Visibility` as well (`LayoutRenderEngine.ApplyArtworkLayout`
+        /// writes the preset's `IsVisible`, which is always true), so every geometry pass has to assert it again, otherwise one size animation
+        /// undoes the user's choice.
+        /// </summary>
+        /// <param name="layout">这次算出的静置层布局。/ The rest-layer layout computed this time.</param>
+        private void ApplyRestComponentVisibility(TaskbarRestLayout layout)
+        {
+            bool Visible(TaskbarRestComponent component) => layout.Find(component) is not null;
+
+            var spectrumVisible = Visible(TaskbarRestComponent.Spectrum);
+            IsSpectrumComponentVisible = spectrumVisible;
+            var mediaControlsVisible = Visible(TaskbarRestComponent.MediaControls);
+            // 性能组件与频谱同样由"外层悬停表面 + 内层外观"组成：显隐、命中测试与 hover 都落在外层，
+            // 否则悬停表面的 1 DIP 留白点不到，hover 也会在光标移到边缘时闪断。
+            // The performance component is built like the spectrum, with an outer hover surface and an inner look: visibility, hit testing, and
+            // hover all belong to the outer one, otherwise the surface's one-DIP padding is not clickable and hover flickers at the edges.
+            var performanceVisible = Visible(TaskbarRestComponent.Performance);
+            IsPerformanceComponentVisible = performanceVisible;
+            var outputDeviceVisible = Visible(TaskbarRestComponent.OutputDevice);
+            var volumeVisible = Visible(TaskbarRestComponent.Volume);
+
+            SetRestComponentVisible(TaskbarSpectrumHoverSurface, spectrumVisible);
+            NotifyAudioPresentationChanged();
+            SetRestComponentVisible(TaskbarMediaControlsHoverSurface, mediaControlsVisible);
+            SetRestComponentVisible(TaskbarMediaControlsSurface, mediaControlsVisible);
+            SetRestComponentVisible(TaskbarPerformanceHoverSurface, performanceVisible);
+            SetRestComponentVisible(TaskbarPerformanceSurface, performanceVisible);
+            SetRestComponentVisible(TaskbarOutputDeviceHoverSurface, outputDeviceVisible);
+            SetRestComponentVisible(TaskbarOutputDeviceSurface, outputDeviceVisible);
+            SetRestComponentVisible(TaskbarVolumeHoverSurface, volumeVisible);
+            SetRestComponentVisible(TaskbarVolumeSurface, volumeVisible);
+
+            // hover 高亮只收外层悬停表面：内层外观（性能块与两个圆形芯片）自己就带底色，对它跑一次 hover 动画会把底色
+            // 淡成透明，再次显示时那一块就空了。
+            // Only the outer hover surfaces get the hover wind-down: the inner looks (the performance chip and the two round buttons)
+            // carry a background of their own, and running the hover animation on them fades that background to transparent, leaving a
+            // blank spot the next time they are shown.
+            if (!spectrumVisible)
+                AnimateComponentHover(TaskbarSpectrumHoverSurface, false);
+            if (!mediaControlsVisible)
+                AnimateComponentHover(TaskbarMediaControlsHoverSurface, false);
+            if (!performanceVisible)
+                AnimateComponentHover(TaskbarPerformanceHoverSurface, false);
+            if (!outputDeviceVisible)
+                AnimateComponentHover(TaskbarOutputDeviceHoverSurface, false);
+            if (!volumeVisible)
+                AnimateComponentHover(TaskbarVolumeHoverSurface, false);
+
+            // 封面与媒体文字按布局里的那一项决定；"没有媒体时显示"列表里没有勾音符时，封面框整块收起（不留空白框）。
+            // The artwork and the media text follow their entry in the layout; with the note unchecked in the "shown without media" list the whole
+            // box is collapsed rather than left blank.
+            var artworkVisible = Visible(TaskbarRestComponent.Artwork);
+            SetRestComponentVisible(SongImageBorder, artworkVisible);
+            SetRestComponentVisible(SongInfoStackPanel, Visible(TaskbarRestComponent.MediaText));
+            if (!artworkVisible)
+                AnimateComponentHover(SongImageHoverOverlay, false);
+        }
+
+        /// <summary>
+        /// 设置一个静置层组件元素的显隐与命中测试。视觉树里的元素成对出现（外层悬停表面 + 内层外观），因此两者一起写，
+        /// 避免出现"外观点不到但还在吃点击"之类的半状态。
+        /// Sets one rest-layer component element's visibility and hit testing. Elements come as a pair (an outer hover surface and an inner look),
+        /// so both are written together, which rules out half-states such as an invisible look that still swallows clicks.
+        /// </summary>
+        /// <param name="element">组件元素。/ The component element.</param>
+        /// <param name="visible">这次是否可见。/ Whether it is visible this time.</param>
+        private static void SetRestComponentVisible(FrameworkElement element, bool visible)
+        {
+            element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            element.IsHitTestVisible = visible;
+        }
+
+        /// <summary>
+        /// 解析这一次的静置层布局：顺序、显隐与每个组件的固定宽度都由设置与快照决定。
+        /// Resolves this round's rest-layer layout: the order, the visibility, and each component's fixed width all come from the settings
+        /// and the snapshot.
+        /// </summary>
+        /// <param name="experience">已归一化的静置层设置。/ Normalized rest-layer settings.</param>
+        /// <param name="primaryLength">媒体栏当前长度（DIP）。/ Current bar length in DIP.</param>
+        private TaskbarRestLayout ResolveRestLayout(in TaskbarExperienceSettings experience, double primaryLength)
+        {
+            if (primaryLength < ResolveHorizontalTaskbarHeight())
+                return new TaskbarRestLayout([], 0);
+
+            var visibility = ResolveRestVisibility(experience);
+            var metrics = TaskbarDensityMetrics.From(experience.Density);
+            var visible = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder)
+                .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, visibility)).ToList();
+            var availableWidth = Math.Max(0, primaryLength);
+            var leadingInset = GetTaskbarLeadingInset();
+            var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
+            var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
+            var protectedTextWidth = Math.Max(TaskbarCompactTextWidth, hoverMinimum);
+            var settings = SettingsManager.Current;
+            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+            var alignment = showLyrics
+                ? (settings.LyricsTextAlignment switch
+                {
+                    LyricsTextAlignment.Left => TaskbarMediaTextAlignment.Left,
+                    LyricsTextAlignment.Right => TaskbarMediaTextAlignment.Right,
+                    _ => TaskbarMediaTextAlignment.Center
+                })
+                : experience.MediaTextAlignment;
+
+            bool playOnly = false;
+            double WidthOf(TaskbarRestComponent component) => playOnly && component == TaskbarRestComponent.MediaControls
+                ? TaskbarRestPlayPauseButton.Width + 2 * TaskbarWidgetPadding
+                : ResolveRestComponentWidth(component, metrics);
+            var readingMinimum = _measuredMediaTextWidth > 0
+                ? Math.Min(TaskbarCompactTextWidth + 4, _measuredMediaTextWidth + 10)
+                : TaskbarCompactTextWidth + 4;
+
+            double required = TaskbarExperiencePolicy.CalculateRestWidth(visible, leadingInset, readingMinimum,
+                TaskbarTrailingMargin, sectionGap, WidthOf, double.PositiveInfinity);
+            if (required > availableWidth && visible.Contains(TaskbarRestComponent.MediaControls))
+            {
+                double fullControls = WidthOf(TaskbarRestComponent.MediaControls);
+                playOnly = true;
+                required -= fullControls - WidthOf(TaskbarRestComponent.MediaControls);
+            }
+            if (_isConnected && required > availableWidth)
+            {
+                // Remove optional items until the line is readable again. Keep the configured order on screen.
+                if (visible.Remove(TaskbarRestComponent.Spectrum))
+                    required -= WidthOf(TaskbarRestComponent.Spectrum) + sectionGap;
+                for (int i = visible.Count - 1; required > availableWidth && i >= 0; i--)
+                {
+                    var item = visible[i];
+                    if (item is TaskbarRestComponent.Performance or TaskbarRestComponent.OutputDevice or TaskbarRestComponent.Volume)
+                    {
+                        required -= WidthOf(item) + sectionGap;
+                        visible.RemoveAt(i);
+                    }
+                }
+            }
+            if (required > availableWidth || visible.Count == 1)
+            {
+                double innerWidth = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
+                return TaskbarRestLayoutPolicy.ArrangeIcons(visible, WidthOf, innerWidth, sectionGap);
+            }
+
+            var layout = TaskbarRestLayoutPolicy.Arrange(
+                visible, WidthOf, static _ => true,
+                leadingInset,
+                availableWidth,
+                sectionGap,
+                TaskbarTrailingMargin,
+                // In follow-content mode the shell supplies the animated text space. Keep the tail attached
+                // to that space rather than jumping to the new measured width before the shell catches up.
+                showLyrics ? null :
+                    _isConnected && _measuredMediaTextWidth > 0 ? Math.Max(_measuredMediaTextWidth + 10, hoverMinimum) : null,
+                alignment,
+                protectedTextWidth);
+
+            // Keep the lyric/title and their shared rail clear of the record's bright rim.
+            // Consume space inside the text slot so transport widgets keep their anchors.
+            bool hasArtwork = layout.Find(TaskbarRestComponent.Artwork) is not null;
+            if (hasArtwork || showLyrics)
+            {
+                var leading = hasArtwork ? 4.0 : 0;
+                var trailing = 0.0;
+                if (showLyrics)
+                {
+                    // Introduce breathing room progressively so a narrow host keeps its reading width.
+                    var room = Math.Clamp((layout.TextWidth - 80) / 60, 0, 1);
+                    leading += 3 * room;
+                    trailing = 4 * room;
+                }
+                double spare = layout.TextWidth >= hoverMinimum ? layout.TextWidth - hoverMinimum : layout.TextWidth;
+                var inset = Math.Min(leading, spare);
+                trailing = Math.Min(trailing, spare - inset);
+                layout = layout with
+                {
+                    Placements = layout.Placements.Select(placement =>
+                        placement.Component == TaskbarRestComponent.MediaText
+                            ? placement with { Left = placement.Left + inset, Width = Math.Max(0, placement.Width - inset - trailing) }
+                            : placement).ToArray()
+                };
+            }
+            return BalanceSpectrumSpacing(layout, alignment, sectionGap, playOnly);
+        }
+
+        private TaskbarRestLayout BalanceSpectrumSpacing(
+            TaskbarRestLayout layout, TaskbarMediaTextAlignment alignment, double sectionGap, bool playOnly)
+        {
+            const double marqueeClearance = 4;
+            if (_measuredMediaTextWidth <= marqueeClearance)
+                return layout;
+
+            for (int index = 1; index < layout.Placements.Count - 1; index++)
+            {
+                var text = layout.Placements[index - 1];
+                var spectrum = layout.Placements[index];
+                var transport = layout.Placements[index + 1];
+                if (text.Component != TaskbarRestComponent.MediaText || spectrum.Component != TaskbarRestComponent.Spectrum ||
+                    transport.Component != TaskbarRestComponent.MediaControls)
+                    continue;
+
+                var visibleTextWidth = Math.Min(text.Width, _measuredMediaTextWidth - marqueeClearance);
+                var textSlack = text.Width - visibleTextWidth;
+                var textRight = text.Right - (alignment switch
+                {
+                    TaskbarMediaTextAlignment.Center => textSlack / 2,
+                    TaskbarMediaTextAlignment.Right => 0,
+                    _ => textSlack
+                });
+                var slotGap = transport.Left - spectrum.Right;
+                // The frequency bars have 1 DIP of inset while the centered transport glyphs
+                // begin about 9 DIP into their 24-DIP targets, or 8 DIP for play alone.
+                var textGap = spectrum.Left + SpectrumPresentationPolicy.SurfacePaddingDip - textRight;
+                var transportGap = slotGap + SpectrumPresentationPolicy.SurfacePaddingDip + (playOnly ? 8 : 9);
+                var maximumOffset = Math.Max(0, slotGap - Math.Max(0, sectionGap - 2));
+                var offset = Math.Clamp((transportGap - textGap) / 2, 0, maximumOffset);
+                if (offset <= 0)
+                    return layout;
+
+                var placements = layout.Placements.ToArray();
+                placements[index] = spectrum with { Left = spectrum.Left + offset };
+                return layout with { Placements = placements };
+            }
+
+            return layout;
+        }
+
+        private double ResolveHoverLayerMinimumWidth(in TaskbarExperienceSettings experience) =>
+            experience.HoverLayerEnabled
+                ? TaskbarExperiencePolicy.CalculateHoverLayerWidth(
+                    experience.HoverControls,
+                    _snapshot.Duration > 0,
+                    experience.Density,
+                    experience.ComponentSpacingDip)
+                : 0;
+
+        private bool CanFitTaskbarHoverLayer(in TaskbarExperienceSettings experience) =>
+            SongInfoStackPanel.Visibility == Visibility.Visible &&
+            SongInfoStackPanel.Width + 0.01 >= ResolveHoverLayerMinimumWidth(experience);
+
+        /// <summary>把当前设置与快照解析成静置层显隐判定所需的输入。/ Resolves the current settings and snapshot into the rest-layer visibility inputs.</summary>
+        private TaskbarRestLayoutPolicy.Visibility ResolveRestVisibility(in TaskbarExperienceSettings experience) =>
+            new(
+                _isConnected,
+                experience.IdleComponents,
+                // 频谱只看它自己的开关：它采的是"当前输出设备的全部声音"（WASAPI 回环），与前台 SMTC 会话是否在播无关，
+                // 因此断开连接时它照样可以按保留列表显示出来。
+                // The spectrum follows its own switch alone: it samples everything the current output device plays (WASAPI loopback), independent of
+                // whether the foreground SMTC session is playing, so it can just as well be shown while disconnected when the kept list says so.
+                experience.SpectrumVisible,
+                experience.PerformanceVisible,
+                experience.OutputDeviceVisible,
+                experience.VolumeVisible,
+                experience.MediaControlsVisible);
+
+        /// <summary>
+        /// 一个静置层组件占用的固定宽度；媒体文字不吃固定宽度，它取剩余长度。
+        /// The fixed width one rest-layer component occupies; the media text takes no fixed width because it absorbs what is left.
+        /// </summary>
+        private double ResolveRestComponentWidth(TaskbarRestComponent component, in TaskbarDensityMetrics metrics) => component switch
+        {
+            TaskbarRestComponent.Artwork => Math.Max(0, SongImageBorder.Width),
+            TaskbarRestComponent.Spectrum => SpectrumSurfaceWidth,
+            TaskbarRestComponent.MediaControls => TaskbarMediaControlsWidth + TaskbarWidgetPadding * 2,
+            TaskbarRestComponent.Performance => TaskbarPerformanceWidth + TaskbarWidgetPadding * 2,
+            TaskbarRestComponent.OutputDevice => metrics.ButtonSize + TaskbarWidgetPadding * 2,
+            TaskbarRestComponent.Volume => metrics.ButtonSize + TaskbarWidgetPadding * 2,
+            _ => 0
+        };
+
+        private static void PlaceRestWidget(Border surface, TaskbarRestPlacement? placement, double contentHeight)
+        {
+            if (placement is not { } value)
+            {
+                return;
+            }
+
+            surface.Width = value.Width;
+            surface.Height = contentHeight;
+            surface.VerticalAlignment = VerticalAlignment.Top;
+            surface.Margin = new Thickness(value.Left, 0, 0, 0);
+            if (surface.Child is FrameworkElement widget)
+                widget.MaxHeight = contentHeight;
+        }
+
+        /// <summary>
+        /// 第一个组件之前的留白：取自布局预设给封面写的左偏移（`LayoutComponentIds.Artwork` 的 `Bounds.X`）。
+        ///
+        /// MUST NOT 改读封面当前的 `Canvas.Left`：几何自己会把封面写到排出来的位置上，于是"读当前位置、再按它排版"
+        /// 会让整条媒体栏每次重排都整体右移一段——这正是把封面排到文字之后时界面错乱的原因。预设是不变的权威。
+        /// Padding before the first component, taken from the left offset the layout preset writes for the artwork (the `Bounds.X` of
+        /// `LayoutComponentIds.Artwork`).
+        ///
+        /// It MUST NOT read the artwork's current `Canvas.Left` instead: the geometry itself writes the artwork at the position it arranged, so
+        /// "read the current position, then lay out from it" shifts the whole bar further right on every pass — which is exactly what broke the
+        /// layout once the artwork was ordered after the text. The preset is the stable authority.
+        /// </summary>
+        private double GetTaskbarLeadingInset()
+        {
+            if (_currentMode == WindowMode.Taskbar && !_isVertical)
+            {
+                var barHeight = ResolveHorizontalTaskbarHeight();
+                var discSize = ResolveTaskbarDiscSize(barHeight);
+                return Math.Max(0, Math.Round((barHeight - discSize) / 2.0) + TaskbarLeadingExtraInset);
+            }
+
+            var layout = LayoutPresets.GetLayout(_currentMode, LayoutOrientation.Horizontal);
+            var artwork = layout.Components.FirstOrDefault(component =>
+                string.Equals(component.Id, LayoutComponentIds.Artwork, StringComparison.Ordinal));
+            var inset = artwork?.Bounds.X ?? 0;
+            return double.IsFinite(inset) && inset > 0 ? inset : 0;
+        }
+
+        /// <summary>
+        /// 静置层各组件的 hover 块在横轴（横向任务栏就是高度）上的尺寸：与文字区的悬停块一致，
+        /// 取值失败时退回到整条媒体栏的内高，避免 hover 块塌成一条线。
+        /// Cross-axis extent of the rest layer's hover blocks, which for a horizontal taskbar is the height: it matches the text region's
+        /// hover block and falls back to the bar's inner height when the value is unusable, so a hover block never collapses to a line.
+        /// </summary>
+        private double ResolveRestHoverHeight()
+        {
+            var height = SongInfoStackPanel.Height;
+            if (double.IsFinite(height) && height > 0)
+                return height;
+
+            var barHeight = MainBorder.Height;
+            return double.IsFinite(barHeight) && barHeight > 2 ? barHeight - 2 : 0;
+        }
+
+        /// <summary>
+        /// 按封面自身的宽高比调整封面框：高度取布局引擎给的尺寸，宽度按比例算，因此视频类宽封面不再被裁掉左右两边、
+        /// 竖版封面也不再被裁掉上下两边。比例超出允许范围时改用 <see cref="Stretch.Uniform"/>（留白也不裁切）。
+        /// 只作用于任务栏横向模式：其余模式（竖向任务栏、灵动岛）的封面尺寸仍由布局引擎唯一决定。
+        /// Adjusts the artwork box to the artwork's own aspect: the height comes from the layout engine and the width follows the ratio, so a
+        /// wide video cover is no longer cropped left and right and a portrait cover is no longer cropped top and bottom. Beyond the allowed
+        /// range it switches to <see cref="Stretch.Uniform"/>, which letterboxes instead of cropping. This only applies to the horizontal
+        /// taskbar: in the other modes (vertical taskbar, dynamic island) the artwork size stays the layout engine's decision alone.
+        /// </summary>
+        private void ApplyTaskbarArtworkAspect()
+        {
+            if (_currentMode != WindowMode.Taskbar)
+                return;
+
+            var discSize = _isVertical ? SongImageBorder.Width : ResolveTaskbarDiscSize(ResolveHorizontalTaskbarHeight());
+            var radius = discSize / 2.0;
+
+            if (Math.Abs(SongImageBorder.Width - discSize) > 0.01)
+                SongImageBorder.Width = discSize;
+            if (Math.Abs(SongImageBorder.Height - discSize) > 0.01)
+                SongImageBorder.Height = discSize;
+
+            var circleRadius = new CornerRadius(radius);
+            if (SongImageBorder.CornerRadius != circleRadius)
+                SongImageBorder.CornerRadius = circleRadius;
+            if (SongImageHoverOverlay.CornerRadius != circleRadius)
+                SongImageHoverOverlay.CornerRadius = circleRadius;
+
+            if (SongImageBorderClip is not null)
+            {
+                SongImageBorderClip.Center = new Point(radius, radius);
+                SongImageBorderClip.RadiusX = radius;
+                SongImageBorderClip.RadiusY = radius;
+            }
+
+            if (SongImage.Stretch != Stretch.UniformToFill)
+                SongImage.Stretch = Stretch.UniformToFill;
+        }
+
+        /// <summary>当前是否有已连接且正在播放的媒体。/ Indicates whether connected media is currently playing.</summary>
+        public bool IsPlaying => _isConnected && !_isPaused;
+
+        // Keep the clicked playback state and clock together until a source snapshot takes over.
+        private readonly MediaPlaybackExpectation _transportPlayback = new();
+        private MediaSnapshot EffectiveSnapshot => _transportPlayback.Present(_snapshot);
+        private bool BelievedPlaying => _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
+
+        /// <summary>
+        /// 按宿主传达的后台剪枝档位停止或恢复本控件自己的计时器。
+        /// Stops or restores this control's own timers for the background prune level the host publishes.
+        ///
+        /// 控件不认识电源状态，也不去查询它：档位由宿主（任务栏窗口）传进来，和外观、布局设置的传达方式一致。屏幕熄灭时进度条、跑马灯与
+        /// 逐字擦亮都没有人看得到，停掉它们省下的是每分钟几百次唤醒；恢复时从下一帧（最多 250 毫秒）继续推进，用户看不到空档。
+        /// The control neither knows the power state nor asks for it: the host — the taskbar window — passes the level in, exactly as it passes the
+        /// appearance and layout settings. While the display is dark nothing can see the progress bar, the marquee, or the syllable highlight, so
+        /// stopping them saves several hundred wakeups a minute; on restore they advance again from the next frame, at most 250 ms later, which the
+        /// user never notices.
+        /// </summary>
+        /// <param name="level">宿主当前应用的剪枝档位。/ The prune level the host currently applies.</param>
+        public void ApplyBackgroundPruneLevel(MemoryPruneLevel level)
+        {
+            _backgroundPruneLevel = level;
+            ApplyTimerSuspensionState();
+        }
+
+        /// <summary>
+        /// 宿主探测到"全屏游戏/无边框全屏在前台"时挂起装饰动画：旋转、辉光流动、液面起伏、
+        /// 跑马灯与逐字擦亮全部停（IsAdvancePruned），进度条照常推进——游戏吃满合成预算时
+        /// 这些动画没人看，停掉省下的是每秒几十次的 DWM 提交；退出全屏后由同一条过渡逻辑恢复。
+        /// 探测由宿主负责，控件只收布尔值，与剪枝档位、外观设置的传达方式一致。
+        /// Suspends decorative animations while the host detects a fullscreen/borderless game in the
+        /// foreground: spin, glow flow, liquid bob, marquee, and the syllable highlight all stop
+        /// (IsAdvancePruned) while the progress keeps ticking — a game saturates the composition budget and
+        /// nobody watches these, so this saves dozens of DWM submissions a second; the same transition logic
+        /// restores them on exit. The host owns the detection; the control just receives the boolean, exactly
+        /// like the prune level and the appearance settings.
+        /// </summary>
+        /// <param name="suspended">全屏应用是否在前台。/ Whether a fullscreen app is in the foreground.</param>
+        public void SetFullscreenGameSuspension(bool suspended)
+        {
+            if (_isFullscreenGameFocused == suspended)
+                return;
+
+            _isFullscreenGameFocused = suspended;
+            ApplyTimerSuspensionState();
+        }
+
+        /// <summary>
+        /// 在任务栏自动隐藏或显隐动画期间暂停不可见呈现与交互计时器；恢复时按当前媒体状态重新判定。
+        /// Suspends invisible presentation and interaction timers while the taskbar is auto-hidden or moving, then re-evaluates them from the current
+        /// media state when the host becomes visible again.
+        ///
+        /// 进入挂起时悬停层 MUST 立刻收干净：悬停展开会给整块文字区装上 `BlurEffect`（文字被渲染到中间表面再模糊，每帧的合成成本都落在与
+        /// 任务栏动画同一条 DWM 合成管线上），而"收起"原本只依赖 250 毫秒的悬停收起计时器——挂起恰好把它停掉，于是那块模糊会一直留到
+        /// 用户下一次把指针移回媒体栏。指针离开任务栏才会触发自动隐藏，所以这一刻悬停层本来就该收起来，立刻收起既省掉了这段成本，
+/// 也与预期行为一致。
+        /// On suspension the hover layer MUST be collapsed at once: revealing it installs a `BlurEffect` on the whole text area (the text is rendered into
+        /// an intermediate surface and blurred, and that per-frame compositing cost lands on the same DWM pipeline as the taskbar animation), while the
+        /// collapse otherwise depends only on a 250 ms hover-close timer — which the suspension stops, so the blur would stay until the user next moved the
+        /// pointer back onto the bar. Auto-hide only starts once the pointer has left the taskbar, so the layer should be closing at that moment anyway;
+        /// collapsing it immediately both removes that cost and matches the intended behaviour.
+        /// </summary>
+        /// <param name="suspended">宿主当前是否不可见或正在移动。/ Whether the host is currently invisible or moving.</param>
+        public void ApplyHostVisibilitySuspension(bool suspended)
+        {
+            if (_isHostVisibilitySuspended == suspended)
+                return;
+
+            _isHostVisibilitySuspended = suspended;
+            if (suspended)
+            {
+                SettleTaskbarPointerVisuals();
+            }
+            else
+            {
+                // 悬停层在挂起时被立刻收掉了，没有走它自己的收起计时器；恢复后指针若还停在文字区上，就把它重新排进队列，
+                // 否则用户要先把指针移开再移回来才会看到悬停按钮。
+                // The hover layer was collapsed outright on suspension instead of through its own close timer; if the pointer is still over the text
+                // region when the host comes back, queue it again, otherwise the user has to move the pointer away and back to see the hover buttons.
+                if (SettingsManager.Current.TaskbarExperience.Normalize().HoverLayerEnabled &&
+                    (SongInfoStackPanel.IsMouseOver || HoverRevealHost.IsMouseOver))
+                {
+                    _hoverOpenTimer.Stop();
+                    _hoverOpenTimer.Start();
+                }
+            }
+
+            ApplyTimerSuspensionState();
+        }
+
+        private void ApplyTimerSuspensionState()
+        {
+            UpdateCapsuleVisualTheme();
+            if (IsAdvancePruned)
+            {
+                ApplyResizeExpression(0);
+                // The light shares the host's game/display/visibility budget, including finite fades.
+                StopArtworkSwap();
+                DismissVolumeWater(immediate: true);
+                CapsuleRimGlow.StopColorTransition();
+                CapsuleRimGlow.StopSecondaryColorTransition();
+                StopCapsuleInnerPaletteTransition();
+                CapsuleRimGlow.BeginAnimation(OpacityProperty, null);
+                CapsuleBorderBrush.BeginAnimation(Brush.OpacityProperty, null);
+                TaskbarRestProgress.BeginAnimation(OpacityProperty, null);
+                if (Resources["TaskbarRestProgressGlowBrush"] is Brush glowBrush && !glowBrush.IsFrozen)
+                    glowBrush.BeginAnimation(Brush.OpacityProperty, null);
+            }
+            if (!_isHostVisibilitySuspended && _backgroundPruneLevel == MemoryPruneLevel.None)
+            {
+                ResumeBackgroundTimers();
+                return;
+            }
+
+            // 空闲档停进度条与两支推进计时器：空闲的前提是既没有在播的媒体、用户也已经离开十分钟以上，此时进度条不动，
+            // 暂停曲目的标题也只会为一个不在座位上的人滚动。悬停层与滚轮提示的计时器不在这里停——它们只在指针停在栏上时运行，
+            // 那意味着用户刚刚动过鼠标，档位本来就会立刻回到常规。
+            // The idle level stops the progress timer and both advance timers: idle requires no playing media and a user who has been away for over ten
+            // minutes, so the progress bar does not move and a paused track's title would only scroll for somebody who is not there. The hover and
+            // wheel-tooltip timers are left alone: they run only while the pointer rests on the bar, which means the mouse has just moved and the level
+            // is about to return to normal anyway.
+            _progressTimer.Stop();
+            if (!_isHostVisibilitySuspended && _backgroundPruneLevel < MemoryPruneLevel.DisplayOff)
+            {
+                StopLyricHighlight();
+                ReapplyLyricMarquee();
+                UpdateArtworkSpin();
+                UpdateAmbientGlowFlow();
+                UpdateArtworkAuroraPulse();
+
+                return;
+            }
+
+            _hoverOpenTimer.Stop();
+            _hoverCloseTimer.Stop();
+            _wheelTooltipTimer.Stop();
+
+            // 推进类计时器交给各自的判定路径收尾：停表的条件同时也是"把窗口文字还原成原文"的条件，因此这里重新判定一次，
+            // 而不是直接停表、把半个滚动窗口留在那里。歌词时间轴的停表同样要走它自己的路径，否则 `_lyricTimelineActive` 会停在"开启"上，
+            // 恢复时便再也不会重新启动。
+            // The advance timers are wound down through their own decision path: the condition that stops them is also the one that restores the
+            // window text, so the decision is made again instead of stopping the timer and leaving half a scroll window behind. The reveal has to go
+            // through its own path as well, otherwise `_lyricTimelineActive` would stay on "enabled" and never start again after the restore.
+            StopLyricHighlight();
+            ReapplyLyricMarquee();
+            UpdateArtworkSpin();
+            UpdateAmbientGlowFlow();
+            UpdateArtworkAuroraPulse();
+
+        }
+
+        /// <summary>
+        /// 恢复控件自己的计时器并让推进类逻辑重新判定一次；只重启进度条，其余按需自启（跑马灯与逐字擦亮由呈现状态启动，悬停层与滚轮提示由交互启动）。
+        /// Restores the control's own timers and lets the advance logic decide again. Only the progress bar is restarted, because the others start on
+        /// demand: the marquee and the syllable highlight from the presentation state, and the hover layer and wheel tooltip from interaction.
+        /// </summary>
+        private void ResumeBackgroundTimers()
+        {
+            if (IsBackgroundPruned || !IsLoaded)
+            {
+                return;
+            }
+
+            RefreshTaskbarTimeline();
+            UpdateProgressTimerState();
+
+            ReapplyLyricMarquee();
+            RefreshLyricHighlightPresentation();
+            UpdateArtworkSpin();
+            UpdateAmbientGlowFlow();
+            UpdateArtworkAuroraPulse();
+
+        }
+
+        /// <summary>是否因宿主传达的后台剪枝档位而暂停推进类计时器。/ Whether the advance timers are paused by the prune level the host published.</summary>
+        private bool IsBackgroundPruned =>
+            _isHostVisibilitySuspended || _backgroundPruneLevel >= MemoryPruneLevel.DisplayOff;
+
+        /// <summary>
+        /// 是否连"推进类"（跑马灯、逐字擦亮）也一并停下：空闲档就停，显示器关闭与睡眠当然也停。
+        /// Whether even the "advance" timers — the marquee and the syllable highlight — stop as well: they stop at the idle level too, and of course while
+        /// the display is dark or the system is suspending.
+        ///
+        /// 空闲档之所以也停，是因为它的前提就是"没有在播的媒体 + 用户已离开十分钟以上"：此时跑马灯只会为一个不在座位上的人每 16 毫秒推进一次，
+        /// 而恢复的代价最多是一次评估周期（用户一有输入，档位就回到常规）。
+        /// The idle level stops them because its premise is exactly "no playing media and a user gone for over ten minutes": the marquee would then advance
+        /// once every 16 ms for somebody who is not at their desk, while the restore costs at most one evaluation period, since any input returns the level
+        /// to normal.
+        /// </summary>
+        private bool IsAdvancePruned =>
+            _isHostVisibilitySuspended ||
+            _isFullscreenGameFocused ||
+            _backgroundPruneLevel != MemoryPruneLevel.None;
+
+        /// <summary>
+        /// 设置竖向模式：任务栏在屏幕左侧或右侧时调整布局。
+        /// Set vertical mode: adjust layout when taskbar is on screen left or right edge.
+        /// </summary>
+        public void SetVerticalMode(bool isVertical)
+        {
+            // 使用新的布局系统
+            // Use new layout system
+            var orientation = isVertical ? LayoutOrientation.Vertical : LayoutOrientation.Horizontal;
+            ApplyLayout(_currentMode, orientation);
+
+            // 兼容性：更新可见性（布局系统已处理尺寸）
+            // Compatibility: update visibility (layout system handles sizing)
+            SetRestComponentVisible(SongInfoStackPanel, _isConnected && (_currentMode == WindowMode.Taskbar || !isVertical));
+            SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private bool ShowArtistRow => !_isSmallTaskbar && !string.IsNullOrEmpty(_actualArtist) &&
+            (_currentMode == WindowMode.Taskbar ? _isVertical : !_isVertical);
+
+        /// <summary>
+        /// 设置小任务栏模式：任务栏高度较小时隐藏艺术家信息。
+        /// Set small taskbar mode: hide artist info when taskbar height is small.
+        /// </summary>
+        public void SetSmallTaskbarMode(bool isSmallTaskbar)
+        {
+            _isSmallTaskbar = isSmallTaskbar;
+            SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>
+        /// 应用播放器文字和灵动岛背景设置。
+        /// Applies player text and dynamic-island background settings.
+        /// </summary>
+        public void ApplyAppearanceSettings()
+        {
+            var motion = CurrentMotion;
+            if (!motion.UseTransitions)
+                StopArtworkSwap();
+            else if (!motion.UseDecorativeEffects || _currentMode != WindowMode.Taskbar)
+                ClearArtworkReflection();
+            ApplyCapsuleTypography();
+            var appTheme = ApplicationThemeManager.GetAppTheme();
+            bool isDark = appTheme == ApplicationTheme.Dark;
+            if (appTheme == ApplicationTheme.Unknown || (_currentMode == WindowMode.Taskbar && _adaptiveForegroundDecision is null))
+            {
+                WindowsThemeDetector.GetWindowsTheme(out var windowsAppTheme, out var systemTheme);
+                if (appTheme == ApplicationTheme.Unknown)
+                    isDark = windowsAppTheme == WindowsThemeDetector.ThemeMode.Dark;
+                _taskbarBackdropIsDark = systemTheme == WindowsThemeDetector.ThemeMode.Dark;
+            }
+            if (_adaptiveForegroundDecision is { } backdrop)
+                _taskbarBackdropIsDark = backdrop.UsesLightText;
+            RefreshCapsuleAlbumField();
+            CapsuleRimGlow.IsDarkTheme = _isDarkAppearance;
+            if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast)
+            {
+                CapsuleRimGlow.StopColorTransition();
+                CapsuleRimGlow.StopSecondaryColorTransition();
+                StopCapsuleInnerPaletteTransition();
+                CapsuleRimGlow.BeginAnimation(OpacityProperty, null);
+                CapsuleRimGlow.Opacity = 0;
+                CapsuleShellHost.Visibility = Visibility.Collapsed;
+                CapsuleBorderBrush.BeginAnimation(Brush.OpacityProperty, null);
+                ResetKineticStageLayers();
+                if (_currentMode != WindowMode.Taskbar || !_isConnected)
+                    DismissVolumeWater(immediate: true);
+            }
+            SyncVolumeWaterPalette();
+            var appearance = SettingsManager.Current.Appearance.Normalize();
+            var presentation = PlayerForegroundPolicy.ResolvePresentation(
+                appearance.PlayerForegroundMode,
+                SystemParameters.HighContrast,
+                isDark,
+                _adaptiveForegroundDecision);
+            if (_capsuleField is { } field)
+                presentation = new(false, !field.IsLightSurface, presentation.NeedsContrastShadow);
+
+            Brush foreground;
+            if (presentation.UsesSystemColors)
+            {
+                foreground = SystemColors.WindowTextBrush;
+            }
+            else
+            {
+                foreground = new SolidColorBrush(_capsuleField?.DockInk ?? (presentation.UsesLightText
+                    ? Colors.White
+                    : Color.FromRgb(0x1C, 0x1C, 0x1C)));
+            }
+
+            SongTitle.Foreground = foreground;
+            // A manual ink choice belongs to the text and controls. Keep the album pigments for the glass and spectrum.
+            Brush lyricInk = appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
+                ? new SolidColorBrush(album.LyricSung) : foreground;
+            _inlineLyricForeground = lyricInk;
+            CapsuleGlyphInk.AlbumField = _capsuleField;
+            if (!_lyricHighlightTimer.IsEnabled)
+            {
+                SongLyrics.Foreground = lyricInk;
+                _karaokeBaseForeground = lyricInk;
+                ApplyInlinePreviewForeground();
+            }
+            else
+            {
+                _karaokeBaseForeground = lyricInk;
+                AdvanceLyricHighlight();
+            }
+            // These mirrors stay collapsed. The live glyph layer reads the same foreground as the text.
+            SongLyricsHighlight.Foreground = foreground;
+            if (SongLyricsActiveGlow is not null)
+            {
+                SongLyricsActiveGlow.Foreground = foreground;
+            }
+            SongLyricsSecondary.Foreground = foreground;
+            SongLyricsSecondary.Opacity = SystemParameters.HighContrast ? 1 : 0.68;
+            SongArtist.Foreground = foreground;
+            TaskbarPerformanceText.Foreground = foreground;
+            // 静置层的设备与音量图标和媒体文字取同一支自动前景：它们铺在同一块任务栏表面上。
+            // The rest layer's device and volume glyphs take the same automatic foreground as the media text: they sit on the same
+            // taskbar surface.
+            TaskbarOutputDeviceGlyph.Foreground = foreground;
+            TaskbarVolumeGlyph.Foreground = foreground;
+            _isDarkAppearance = presentation.UsesLightText;
+            // 频谱与文字取同一支自动前景：两者铺在同一块任务栏表面上，分开判断只会在同一背景上给出两种颜色。
+            // The spectrum takes the same automatic foreground as the text: both sit on the same taskbar surface, and judging
+            // them separately would only produce two colours over one background.
+            ApplySpectrumForeground(foreground);
+            ApplyPlaceholderAppearance();
+            ApplyTaskbarHoverAppearance(foreground);
+            SongInfoStackPanel.Background = Brushes.Transparent;
+            ApplyContrastShadow(presentation.NeedsContrastShadow);
+            // 同步环境光晕颜色：取当前强调色（专辑提取色）写入光晕渐变的中心色。
+            // Sync the ambient glow colour: write the current accent (artwork-extracted) into the glow gradient's centre stop.
+            SyncAmbientGlowColor();
+
+            // 封面投影压在持续旋转的封面上：装饰动效关闭（或低性能路径）时摘掉，否则播放全程每帧重栅格化。
+            // The artwork shadow sits on the continuously rotating artwork: drop it when decorative effects are off
+            // (or on low-performance paths), otherwise playback pays a per-frame re-rasterization for the whole session.
+            SongImageBorder.Effect = CurrentMotion.UseDecorativeEffects
+                ? new DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Direction = 270, Color = Colors.Black, Opacity = 0.45 }
+                : null;
+
+            if (_currentMode == WindowMode.Taskbar)
+            {
+                TopBorder.BorderBrush = Brushes.Transparent;
+                BackgroundImage.Visibility = Visibility.Collapsed;
+
+                if (_isConnected)
+                {
+                    var capsuleRadius = ResolveCapsuleCornerRadius();
+                    MainBorder.CornerRadius = capsuleRadius;
+                    TopBorder.CornerRadius = capsuleRadius;
+                    var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
+                    AmbientGlow.CornerRadius = innerRadius;
+                    if (ArtworkAuroraGlow is not null)
+                    {
+                        ArtworkAuroraGlow.CornerRadius = innerRadius;
+                    }
+                    // 新胶囊设计自带 1px 高光描边（横竖都保留）：宽度归零会让描边画刷的悬停动画完全不可见。
+                    MainBorder.BorderThickness = new Thickness(1);
+                    UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: true);
+                }
+                else
+                {
+                    CapsuleShellHost.Visibility = Visibility.Collapsed;
+                    MainBorder.Background = Brushes.Transparent;
+                    MainBorder.BorderBrush = Brushes.Transparent;
+                    MainBorder.BorderThickness = new Thickness(0);
+                    AmbientGlow.BeginAnimation(OpacityProperty, null);
+                    AmbientGlow.Opacity = 0;
+                    ArtworkAuroraGlow?.BeginAnimation(OpacityProperty, null);
+                    if (ArtworkAuroraGlow is not null)
+                    {
+                        ArtworkAuroraGlow.Opacity = 0;
+                    }
+                }
+                UpdateArtworkSpin();
+                UpdateAmbientGlowFlow();
+                UpdateArtworkAuroraPulse();
+
+                return;
+            }
+
+            if (_currentMode != WindowMode.DynamicIsland)
+                return;
+
+            MainBorder.Background = SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent
+                ? new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                : SystemParameters.HighContrast
+                    ? SystemColors.WindowBrush
+                        : new SolidColorBrush(isDark
+                            ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
+                            : Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3));
+            UpdateArtworkSpin();
+            UpdateAmbientGlowFlow();
+            UpdateArtworkAuroraPulse();
+
+        }
+
+        private void ApplyPlaceholderAppearance()
+        {
+            if (PlaceholderDiscSurface is null ||
+                PlaceholderVinylGroove is null ||
+                PlaceholderInnerRim is null ||
+                PlaceholderMelosCrescent is null ||
+                PlaceholderMelosSlitGlow is null ||
+                PlaceholderMelosSlit is null)
+            {
+                return;
+            }
+
+            if (SystemParameters.HighContrast)
+            {
+                PlaceholderDiscSurface.Fill = SystemColors.WindowBrush;
+                PlaceholderVinylGroove.Stroke = SystemColors.WindowTextBrush;
+                PlaceholderInnerRim.Stroke = SystemColors.WindowTextBrush;
+                PlaceholderMelosCrescent.Fill = SystemColors.WindowTextBrush;
+                PlaceholderMelosSlitGlow.Opacity = 0;
+                PlaceholderMelosSlit.Fill = SystemColors.HighlightBrush;
+                SongImageBorder.BorderBrush = SystemColors.WindowTextBrush;
+                return;
+            }
+
+            if (_isDarkAppearance)
+            {
+                var disc = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.28, 0.22),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.74,
+                    RadiusY = 0.74
+                };
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x22, 0x27, 0x33), 0.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x11, 0x14, 0x1C), 0.58));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x08, 0x0A, 0x0F), 1.0));
+                disc.Freeze();
+                PlaceholderDiscSurface.Fill = disc;
+
+                var groove = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+                groove.Freeze();
+                PlaceholderVinylGroove.Stroke = groove;
+
+                var innerRim = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.18, 0),
+                    EndPoint = new Point(0.82, 1),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF), 1.0)
+                    }
+                };
+                innerRim.Freeze();
+                PlaceholderInnerRim.Stroke = innerRim;
+
+                var crescent = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.12, 0.08),
+                    EndPoint = new Point(0.48, 0.96),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xF5, 0xF2, 0xEC), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xC6, 0xCC, 0xD8), 0.56),
+                        new GradientStop(Color.FromArgb(0xFF, 0xE3, 0xC5, 0x90), 1.0)
+                    }
+                };
+                crescent.Freeze();
+                PlaceholderMelosCrescent.Fill = crescent;
+
+                var slitGlow = new RadialGradientBrush
+                {
+                    Center = new Point(0.5, 0.5),
+                    GradientOrigin = new Point(0.5, 0.5),
+                    RadiusX = 0.5,
+                    RadiusY = 0.5,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xD8, 0xF3, 0xD3, 0x96), 0.0),
+                        new GradientStop(Color.FromArgb(0x44, 0xE0, 0xB5, 0x6D), 0.55),
+                        new GradientStop(Color.FromArgb(0x00, 0xE0, 0xB5, 0x6D), 1.0)
+                    }
+                };
+                slitGlow.Freeze();
+                PlaceholderMelosSlitGlow.Fill = slitGlow;
+                PlaceholderMelosSlitGlow.Opacity = 0.52;
+
+                var slit = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x90, 0xE4, 0xBC, 0x74), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xF7, 0xE2), 0.48),
+                        new GradientStop(Color.FromArgb(0xFF, 0xE8, 0xC8, 0x89), 0.82),
+                        new GradientStop(Color.FromArgb(0x70, 0xD9, 0xAE, 0x62), 1.0)
+                    }
+                };
+                slit.Freeze();
+                PlaceholderMelosSlit.Fill = slit;
+
+                var outerBorder = new SolidColorBrush(Color.FromArgb(
+                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x12 : 0x2C), 0xFF, 0xFF, 0xFF));
+                outerBorder.Freeze();
+                SongImageBorder.BorderBrush = outerBorder;
+            }
+            else
+            {
+                var disc = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.28, 0.22),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.74,
+                    RadiusY = 0.74
+                };
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xF9, 0xFB, 0xFE), 0.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xEB, 0xEE, 0xF5), 0.60));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xDD, 0xE3, 0xED), 1.0));
+                disc.Freeze();
+                PlaceholderDiscSurface.Fill = disc;
+
+                var groove = new SolidColorBrush(Color.FromArgb(0x16, 0x1A, 0x22, 0x33));
+                groove.Freeze();
+                PlaceholderVinylGroove.Stroke = groove;
+
+                var innerRim = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.18, 0),
+                    EndPoint = new Point(0.82, 1),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x22, 0x18, 0x22, 0x34), 1.0)
+                    }
+                };
+                innerRim.Freeze();
+                PlaceholderInnerRim.Stroke = innerRim;
+
+                var crescent = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.12, 0.08),
+                    EndPoint = new Point(0.48, 0.96),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0x1F, 0x26, 0x35), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x38, 0x43, 0x57), 0.62),
+                        new GradientStop(Color.FromArgb(0xFF, 0x62, 0x4F, 0x34), 1.0)
+                    }
+                };
+                crescent.Freeze();
+                PlaceholderMelosCrescent.Fill = crescent;
+
+                var slitGlow = new RadialGradientBrush
+                {
+                    Center = new Point(0.5, 0.5),
+                    GradientOrigin = new Point(0.5, 0.5),
+                    RadiusX = 0.5,
+                    RadiusY = 0.5,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x7A, 0xD2, 0x9C, 0x46), 0.0),
+                        new GradientStop(Color.FromArgb(0x00, 0xD2, 0x9C, 0x46), 1.0)
+                    }
+                };
+                slitGlow.Freeze();
+                PlaceholderMelosSlitGlow.Fill = slitGlow;
+                PlaceholderMelosSlitGlow.Opacity = 0.35;
+
+                var slit = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x88, 0xB4, 0x80, 0x34), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xD0, 0x9B, 0x45), 0.48),
+                        new GradientStop(Color.FromArgb(0xFF, 0x9E, 0x6E, 0x28), 0.85),
+                        new GradientStop(Color.FromArgb(0x66, 0x8E, 0x62, 0x22), 1.0)
+                    }
+                };
+                slit.Freeze();
+                PlaceholderMelosSlit.Fill = slit;
+
+                var outerBorder = new SolidColorBrush(Color.FromArgb(
+                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x14 : 0x26), 0x18, 0x22, 0x34));
+                outerBorder.Freeze();
+                SongImageBorder.BorderBrush = outerBorder;
+            }
+        }
+
+        private void ApplyTaskbarHoverAppearance(Brush foreground)
+        {
+            var color = foreground is SolidColorBrush solid
+                ? solid.Color
+                : Colors.White;
+            var palette = TaskbarHoverPalettePolicy.Resolve(color);
+            if (_appliedTaskbarHoverForeground == palette.Foreground)
+                return;
+
+            _taskbarHoverPalette = palette;
+            _appliedTaskbarHoverForeground = palette.Foreground;
+            Resources["TaskbarHoverForegroundBrush"] = new SolidColorBrush(_taskbarHoverPalette.Foreground);
+            // 玻璃按钮描边只随这套前景走：悬停/按下底色画刷由色板的 ButtonHover/ButtonPressed 档发布，
+            // 模板触发器经 DynamicResource 消费——浅色任务栏上不再出现固定白色泛光。
+            // Glass buttons follow only this foreground: the hover/pressed fills publish the palette's
+            // ButtonHover/ButtonPressed tiers, consumed by the template triggers through DynamicResource —
+            // a light taskbar no longer receives a fixed white wash.
+            Resources["TaskbarHoverHandleBrush"] = new SolidColorBrush(_taskbarHoverPalette.Handle);
+            Resources["TaskbarHoverButtonHoverBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonHover);
+            Resources["TaskbarHoverButtonPressedBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonPressed);
+            Resources["TaskbarHoverButtonHoverBorderBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonHoverBorder);
+            Resources["TaskbarHoverButtonPressedBorderBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonPressedBorder);
+            var rimGradient = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
+            };
+            rimGradient.GradientStops.Add(new GradientStop(_taskbarHoverPalette.ButtonRimHighlight, 0));
+            rimGradient.GradientStops.Add(new GradientStop(
+                Color.FromArgb(0, _taskbarHoverPalette.ButtonRimHighlight.R, _taskbarHoverPalette.ButtonRimHighlight.G, _taskbarHoverPalette.ButtonRimHighlight.B),
+                0.55));
+            Resources["TaskbarHoverButtonRimGradientBrush"] = rimGradient;
+            RefreshTaskbarHoverAppearance();
+        }
+
+        private void ApplyContrastShadow(bool enabled)
+        {
+            Effect? effect = null;
+            if (enabled)
+            {
+                // 阴影只负责对比度，不参与字形：模糊半径保持在 1 DIP，并且必须离开字形轮廓。
+                // ShadowDepth 为 0 时模糊副本压在字形正中，会把每条笔画的边缘吃掉，用户看到的就是"文字发虚"；
+                // 偏移 1 DIP 后阴影落在轮廓外侧，字形边缘保持干净。
+                // The shadow exists for contrast, not for glyph shape: keep the blur radius at 1 DIP but move it off the
+                // glyph outline. With ShadowDepth 0 the blurred copy sits centered under the glyphs and eats every stroke
+                // edge, which reads as blurry text; a 1 DIP offset keeps the glyph edges clean.
+                var shadow = new DropShadowEffect
+                {
+                    Color = _isDarkAppearance ? Colors.Black : Colors.White,
+                    BlurRadius = 1,
+                    ShadowDepth = 1,
+                    Direction = 315,
+                    Opacity = 0.85,
+                    RenderingBias = RenderingBias.Quality
+                };
+                shadow.Freeze();
+                effect = shadow;
+            }
+
+            SongTitle.Effect = effect;
+            SongArtist.Effect = effect;
+            // 歌词行落在相对均匀的胶囊底色上，不需要对比度阴影；DropShadow 与旧版高亮 bloom 会把 CJK 笔画边缘打成发白虚边。
+            // Lyric lines sit on the relatively uniform capsule fill, so they do not need the contrast shadow; drop shadows and the
+            // legacy highlight bloom soften CJK stroke edges into a white halo on dark glass.
+            SongLyrics.Effect = null;
+            SongLyricsHighlight.Effect = null;
+            if (SongLyricsActiveGlow is not null)
+            {
+                SongLyricsActiveGlow.Effect = null;
+            }
+            SongLyricsSecondary.Effect = null;
+            TaskbarPerformanceText.Effect = effect;
+        }
+
+
+        /// <summary>
+        /// 更新歌曲信息：根据快照更新 UI 的所有元素（标题、艺术家、封面、歌词、播放状态）。
+        /// Update song info: updates all UI elements based on snapshot (title, artist, artwork, lyrics, playback state).
+        ///
+        /// 算法 Algorithm:
+        /// 1. 断开状态：显示占位符图标，清空所有信息
+        ///    Disconnected: show placeholder icon, clear all info
+        /// 2. 连接状态：更新标题、艺术家、封面、歌词
+        ///    Connected: update title, artist, artwork, lyrics
+        /// 3. 封面存在时根据播放/暂停状态显示不同图标
+        ///    Show different icon based on play/pause state when artwork exists
+        /// 4. 歌词可用时用当前行替换标题显示
+        ///    Replace title with current lyric line when lyrics are available
+        /// </summary>
+        public void UpdateSongInfo(MediaSnapshot snapshot)
+        {
+            var artworkChanged = !ReferenceEquals(_snapshot.Artwork, snapshot.Artwork);
+            var now = DateTimeOffset.UtcNow;
+            var previouslyDisplayed = EffectiveSnapshot;
+            bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
+                _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
+            if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
+                snapshot.TimelineUpdatedAt != default && snapshot.TimelineUpdatedAt < _snapshot.TimelineUpdatedAt)
+            {
+                // An older reply must neither settle a newer click nor become its timeout fallback.
+                snapshot = snapshot with { IsPlaying = _snapshot.IsPlaying, Position = _snapshot.Position,
+                    TimelineUpdatedAt = _snapshot.TimelineUpdatedAt };
+            }
+            var displayed = _transportPlayback.Apply(snapshot, _transportPlayback.CanConfirm(snapshot.TimelineUpdatedAt), now);
+            bool seekOrResume = sameTrack && (!previouslyDisplayed.IsPlaying || IsTimelineJump(previouslyDisplayed, displayed, now));
+            _snapshot = snapshot;
+            if (!snapshot.IsConnected)
+            {
+                // 无媒体播放 - 显示占位符保持媒体栏可见
+                // No media playing - show the placeholder text so the media bar stays visible
+                Dispatcher.Invoke(() =>
+                {
+                    _actualTitle = string.Empty;
+                    _actualArtist = string.Empty;
+                    _isConnected = false;
+                    if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
+                    CancelLyricLineTransition();
+                    _lastDisplayedLyric = string.Empty;
+                    _canPlayPause = false;
+                    _canSkipPrevious = false;
+                    _canSkipNext = false;
+                    _lyricPresenter.Update(null, 0);
+                    SetCurrentLyricLine(null);
+                    UpdateCapsuleVocalLine(snapshot, 0);
+                    StopLyricHighlight();
+                    _activeLyric = string.Empty;
+                    _nextLyric = string.Empty;
+                    _translatedLyric = string.Empty;
+                    _romanizedLyric = string.Empty;
+                    _secondaryLyric = string.Empty;
+
+                    SongTitle.Text = _actualTitle;
+                    SongLyrics.Text = string.Empty;
+                    SongLyricsSecondary.Text = string.Empty;
+                    SongMetadataPanel.Visibility = Visibility.Visible;
+                    SongLyricsPanel.Visibility = Visibility.Collapsed;
+                    SongArtist.Text = _actualArtist;
+                    SongInfoStackPanel.Visibility = Visibility.Collapsed;
+                    SongInfoStackPanel.IsHitTestVisible = false;
+                    // 封面这一格此刻画的是快速启动小音符，它有自己的滚轮语义与提示。
+                    // The artwork slot now draws the quick-launch note, which has wheel semantics and a tooltip of its own.
+                    ApplyArtworkTooltipOwner();
+                    SongImagePlaceholder.Symbol = SymbolRegular.MusicNote220;
+                    SongImagePlaceholder.Visibility = Visibility.Visible;
+                    ApplyPlaceholderAppearance();
+                    ClearArtworkSource();
+                    BackgroundImage.Visibility = Visibility.Collapsed;
+                    SongImageBorder.Margin = _currentMode == WindowMode.Taskbar ? new Thickness(0) : new Thickness(0, 0, 0, -3); // align music note better when no cover
+                    TaskbarPreviousButton.IsEnabled = false;
+                    TaskbarPlayPauseButton.IsEnabled = false;
+                    TaskbarNextButton.IsEnabled = false;
+                    TaskbarRestPreviousButton.IsEnabled = false;
+                    TaskbarRestPlayPauseButton.IsEnabled = false;
+                    TaskbarRestNextButton.IsEnabled = false;
+                    HideTaskbarHoverLayer(immediate: true);
+                    UpdateTaskbarProgress();
+                    UpdateProgressTimerState();
+                    ApplyTaskbarExperienceSettings();
+                    UpdateArtworkSpin();
+                    UpdateAmbientGlowFlow();
+                    UpdateArtworkAuroraPulse();
+
+                    // 任务栏无媒体时保持完全透明；灵动岛保留布局定义的稳定背景。
+                    // Keep the disconnected taskbar transparent; preserve the dynamic-island layout background.
+                    if (_currentMode == WindowMode.Taskbar)
+                    {
+                        CapsuleShellHost.Visibility = Visibility.Collapsed;
+                        MainBorder.Background = new SolidColorBrush(Colors.Transparent);
+                        MainBorder.Background.Opacity = 0;
+                        MainBorder.BorderBrush = Brushes.Transparent;
+                        MainBorder.BorderThickness = new Thickness(0);
+                        TopBorder.BorderBrush = Brushes.Transparent;
+                        // 断开时收起环境光晕。/ Hide the ambient glow on disconnect.
+                        AmbientGlow.BeginAnimation(OpacityProperty, null);
+                        AmbientGlow.Opacity = 0;
+                        ArtworkAuroraGlow?.BeginAnimation(OpacityProperty, null);
+                        if (ArtworkAuroraGlow is not null)
+                        {
+                            ArtworkAuroraGlow.Opacity = 0;
+                        }
+                        CapsuleRimGlow.ResetToResting(resetOrbitPhase: true);
+                        TaskbarRestProgress.Visibility = Visibility.Collapsed;
+                    }
+
+                    Visibility = Visibility.Visible;
+                    RaiseDesiredSizeChanged(isForcedRefresh: true);
+                });
+                return;
+            }
+
+            _isPaused = !snapshot.IsPlaying;
+            _isConnected = true;
+            _canPlayPause = snapshot.CanPlayPause;
+            _canSkipPrevious = snapshot.CanSkipPrevious;
+            _canSkipNext = snapshot.CanSkipNext;
+
+            Dispatcher.Invoke(() =>
+            {
+                if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
+                string newTitle = !string.IsNullOrWhiteSpace(snapshot.Title) ? snapshot.Title : string.Empty;
+                string newArtist = !string.IsNullOrWhiteSpace(snapshot.Artist)
+                    ? snapshot.Artist
+                    : !string.IsNullOrWhiteSpace(snapshot.SourceName) ? snapshot.SourceName : string.Empty;
+
+                // 标题或艺术家变化时触发入场动画
+                // Trigger entrance animation when title or artist changes
+                if (_actualTitle != newTitle || _actualArtist != newArtist)
+                {
+                    AnimateEntrance();
+
+                    if (!BelievedPlaying && !_auroraPulsing)
+                        CapsuleRimGlow.ResetToResting(resetOrbitPhase: true);
+
+                    _actualTitle = newTitle;
+                    _actualArtist = newArtist;
+
+                    ApplySongTitleText(ResolveCurrentTitleText());
+                    SongArtist.Text = _actualArtist;
+                    UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                    ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                }
+
+                // 歌词可用时标题位置显示当前歌词行（随快照实时外推位置推进）
+                // Show current lyric line in title slot when lyrics are available (advances with extrapolated real-time position)
+                var currentPosition = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+                _skipCapsuleLineEntrance = seekOrResume;
+                UpdateLyricLine(snapshot, currentPosition);
+
+                // 有媒体时封面与文字区一起构成"程序内的全局滚轮面"：曲名与歌手不再需要跟着提示走（它们已经在文字区里，
+                // 完整层则负责把整个标题显示完），因此这里只把封面的提示换回滚轮提示。
+                // With media the artwork joins the text region as the in-app global wheel surface: the title and the artist no longer have
+                // to ride along on the tooltip (they are already in the text region, and the full panel shows the whole title), so this only
+                // swaps the artwork's tooltip back to the wheel hint.
+                ApplyArtworkTooltipOwner();
+
+                if (snapshot.Artwork is not null)
+                {
+                    // 无论播放还是暂停，封面均保持完整原貌展示，不再遮盖巨大的暂停水印图标
+                    // Keep artwork at full fidelity without covering it with an awkward pause watermark
+                    SongImagePlaceholder.Visibility = Visibility.Collapsed;
+                    if (artworkChanged)
+                    {
+                        ApplyArtworkSourceWithSwap(snapshot.Artwork, CurrentMotion);
+                        SongImageBorder.Margin = _currentMode == WindowMode.Taskbar ? new Thickness(0) : new Thickness(0, 0, 0, -2); // align image better when cover is present
+                    }
+                }
+                else
+                {
+                    SongImagePlaceholder.Symbol = SymbolRegular.MusicNote220;
+                    SongImagePlaceholder.Visibility = Visibility.Visible;
+                    if (artworkChanged) ClearArtworkSource();
+                }
+                ApplyPlaceholderAppearance();
+
+                // 封面换了就重新按它的比例定封面框：非正方形封面（视频封面）因此不再被裁切。
+                // A new artwork re-derives the box from its aspect, so a non-square cover such as a video's is no longer cropped.
+                ApplyTaskbarArtworkAspect();
+
+                ApplyLyricPresentation();
+                _skipCapsuleLineEntrance = false;
+                // 文字内容一确定就重跑一次跑马灯，而且必须在**所有**文字写入之后：更长的标题该不该滚动只由这一段文字与当前可用宽度决定，
+                // 而歌词呈现会把整行原文写进歌词两行、顶掉跑马灯的窗口——那时不同步恢复，屏幕上的歌词就会跳回行首。
+                // The marquee is re-applied once the text is settled, and it has to run after **every** text write: whether a longer title has
+                // to scroll depends only on this text and the width currently available, while the lyric presentation writes the whole line
+                // into both lyric rows and replaces the marquee window, so without an immediate restore the lyrics snap back to the line's head.
+                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                SongArtistContainer.Visibility = ShowArtistRow ? Visibility.Visible : Visibility.Collapsed;
+                SetRestComponentVisible(SongInfoStackPanel, _currentMode == WindowMode.Taskbar || !_isVertical);
+                // 任务栏主体保持透明；灵动岛继续沿用布局引擎已有背景行为。
+                // Keep the taskbar body transparent; the island retains its existing layout-engine background behavior.
+                BackgroundImage.Visibility = Visibility.Collapsed;
+
+                TaskbarPreviousButton.IsEnabled = _canSkipPrevious;
+                TaskbarPlayPauseButton.IsEnabled = _canPlayPause;
+                TaskbarNextButton.IsEnabled = _canSkipNext;
+                TaskbarPlayPauseMorph.IsPlaying = displayed.IsPlaying;
+                TaskbarRestPlayPauseMorph.IsPlaying = displayed.IsPlaying;
+
+                TaskbarRestPreviousButton.IsEnabled = _canSkipPrevious;
+                TaskbarRestPlayPauseButton.IsEnabled = _canPlayPause;
+                TaskbarRestNextButton.IsEnabled = _canSkipNext;
+                UpdateTaskbarProgress();
+                UpdateProgressTimerState();
+                ApplyTaskbarExperienceSettings();
+                UpdateArtworkSpin();
+                UpdateAmbientGlowFlow();
+                UpdateArtworkAuroraPulse();
+
+                if (_currentMode == WindowMode.Taskbar)
+                {
+                    var capsuleRadius = ResolveCapsuleCornerRadius();
+                    MainBorder.CornerRadius = capsuleRadius;
+                    TopBorder.CornerRadius = capsuleRadius;
+                    var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
+                    AmbientGlow.CornerRadius = innerRadius;
+                    if (ArtworkAuroraGlow is not null)
+                    {
+                        ArtworkAuroraGlow.CornerRadius = innerRadius;
+                    }
+                    // 新胶囊设计自带 1px 高光描边（横竖都保留）：宽度归零会让描边画刷的悬停动画完全不可见。
+                    MainBorder.BorderThickness = new Thickness(1);
+                    SyncAmbientGlowColor(pulseOnColorChange: !artworkChanged);
+                    UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: false);
+                }
+
+                Visibility = Visibility.Visible;
+                // 歌词换行过渡在途时不发尺寸请求：那一发会带着新行宽度立刻伸缩，而屏幕上还是旧行在淡出，
+                // 胶囊就会为尚未落屏的内容先腾出一个空洞。请求改由过渡落屏帧补发。
+                // Withheld while a lyric line transition is in flight: sending now would stretch on the new line's width
+                // while the old line is still fading out, opening a hole for content that is not on screen yet. The
+                // transition's landing frame sends the request instead.
+                if (!_lyricTransitionPending)
+                    RaiseDesiredSizeChanged();
+            });
+        }
+
+        private static bool IsTimelineJump(MediaSnapshot previous, MediaSnapshot current, DateTimeOffset now) =>
+            current.Position + 0.18 < previous.Position ||
+            Math.Abs(TaskbarExperiencePolicy.GetPosition(previous, now) - TaskbarExperiencePolicy.GetPosition(current, now)) > 1.15;
+
+        // Only the live provider path uses this shortcut. Settings replays reapply the full presentation.
+        internal bool TryApplyTimelineSnapshot(MediaSnapshot snapshot)
+        {
+            var previous = _snapshot;
+            if (_currentMode != WindowMode.Taskbar || !previous.IsConnected || _transportPlayback.IsActive ||
+                (previous.Position == snapshot.Position && previous.TimelineUpdatedAt == snapshot.TimelineUpdatedAt) ||
+                snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt } != previous)
+                return false;
+
+            // Paused seeks must realign the held lyric window. Playing seeks and late reports
+            // go through the regular seek/arrival path, including its immediate word positioning.
+            var now = DateTimeOffset.UtcNow;
+            if (snapshot.TimelineUpdatedAt < previous.TimelineUpdatedAt ||
+                (!snapshot.IsPlaying && snapshot.Position != previous.Position) || IsTimelineJump(previous, snapshot, now))
+                return false;
+
+            _snapshot = snapshot;
+            if (snapshot.IsPlaying && IsLoaded && IsVisible && !IsBackgroundPruned)
+            {
+                UpdateTaskbarProgress();
+                // A small clock correction can move back from a settled word into its highlight.
+                if (!_lyricHighlightTimer.IsEnabled && _currentLyricLine is not null &&
+                    TaskbarExperiencePolicy.GetPosition(snapshot, now) < TaskbarExperiencePolicy.GetPosition(previous, now))
+                    RefreshLyricHighlightPresentation();
+            }
+            return true;
+        }
+
+        private void ClearArtworkSource()
+        {
+            StopArtworkSwap();
+            SongImage.ImageSource = null;
+            BackgroundImage.Source = null;
+        }
+
+        /// <summary>
+        /// 用快照中的歌词和实时位置更新标题区域的当前行；无歌词时恢复标题。
+        /// Shows the active lyric line in the title slot from the snapshot and real-time position; restores the title when lyrics are absent.
+        /// </summary>
+        /// <returns>当前歌词行是否发生切换。/ Whether the active lyric line changed.</returns>
+        private bool UpdateLyricLine(MediaSnapshot snapshot, double position)
+        {
+            var update = _lyricPresenter.Update(snapshot.Lyrics, position);
+            _activeLyric = update.Text;
+            _nextLyric = update.NextText;
+            _translatedLyric = update.TranslationText;
+            _romanizedLyric = update.RomanizationText;
+            SetCurrentLyricLine(update.CurrentLine);
+            UpdateCapsuleVocalLine(snapshot, position);
+            return update.Changed;
+        }
+
+        /// <summary>
+        /// 随播放位置推进高频检查歌词切行，行变更时平滑触发呈现过渡。
+        /// Periodically evaluates lyric line advancement with playback position and triggers presentation on line changes.
+        /// </summary>
+        private void UpdateLyricProgress(double position)
+        {
+            if (UpdateLyricLine(_snapshot, position))
+            {
+                ApplyLyricPresentation();
+            }
+        }
+
+        private void ApplyLyricPresentation()
+        {
+            var settings = SettingsManager.Current;
+            var showLyrics = settings.LyricsEnabled && !string.IsNullOrEmpty(_activeLyric);
+            // 第二行按用户在歌词页里排的顺序取第一个有内容的来源（默认 翻译 → 音译 → 下一句）：某个来源缺失时不再空着。
+            // The second line takes the first source with content along the order the user arranged on the Lyrics page (translation,
+            // romanization, next line by default), so a missing source no longer leaves the row blank.
+            bool singleLineTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
+            _secondaryLyric = singleLineTaskbar ? string.Empty : LyricsSecondaryLinePolicy.Resolve(
+                settings.LyricsSecondaryLine,
+                _nextLyric,
+                _translatedLyric,
+                _romanizedLyric);
+            var showSecondary = showLyrics &&
+                                settings.TwoLineLyricsEnabled &&
+                                !string.IsNullOrEmpty(_secondaryLyric);
+
+            SongMetadataPanel.Visibility = showLyrics ? Visibility.Collapsed : Visibility.Visible;
+            SongLyricsPanel.Visibility = showLyrics ? Visibility.Visible : Visibility.Collapsed;
+
+            var newPrimary = showLyrics ? _activeLyric : string.Empty;
+            var newSecondary = showSecondary ? _secondaryLyric : string.Empty;
+            // A duplicate media snapshot must not replace the outgoing text halfway through its fade.
+            if (_lyricTransitionPending && newPrimary == _pendingPrimaryLyric && newSecondary == _pendingSecondaryLyric)
+                return;
+            var lyricChanged = _activeLyric != _lastDisplayedLyric;
+            _lastDisplayedLyric = _activeLyric;
+
+            // 有动效、歌词可见、文本确实换了行 → 播放淡出→淡入+微上移过渡。
+            // 换行淡出期间停止并收起旧行的擦亮层，避免在旧行文本上提前推进新行时间轴导致度量错位。
+            // Motion enabled, lyrics visible, text actually changed → play fade-out → fade-in with a micro upward translate.
+            // Stop and hide the highlight layer during fade-out to prevent the new timeline from advancing against the old text.
+            if (!singleLineTaskbar && (lyricChanged || _lyricTransitionPending) && showLyrics && !string.IsNullOrEmpty(newPrimary) && CurrentMotion.UseTransitions)
+            {
+                _lyricTransitionPending = true;
+                StopLyricHighlight();
+                // 尺寸请求压到过渡完成时再发：容器必须跟着已落屏的内容走，而不是替还没写进去的新行先腾地方。
+                // Hold the size request until the transition lands: the container must follow content that is on screen,
+                // not pre-stretch for a line that has not been written yet.
+                AnimateLyricLineTransition(newPrimary, newSecondary);
+            }
+            else
+            {
+                if (_lyricTransitionPending || !showLyrics) CancelLyricLineTransition();
+                // Horizontal lyrics are populated by ApplyMarqueeLayout, including styled previews.
+                if (!singleLineTaskbar || !showLyrics) SongLyrics.Text = newPrimary;
+                SongLyricsSecondary.Text = newSecondary;
+                UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                RefreshLyricHighlightPresentation();
+                if (singleLineTaskbar && showLyrics && (lyricChanged || !BelievedPlaying))
+                    SetCapsuleLyricArrival(lyricChanged && BelievedPlaying && IsVisible && !IsAdvancePruned &&
+                        !_skipCapsuleLineEntrance && _currentLyricLine is { } line &&
+                        TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow) - line.Start <= 0.22, CurrentMotion);
+            }
+
+            SongLyricsSecondaryContainer.Visibility = showSecondary ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetRowSpan(SongLyricsContainer, showSecondary ? 1 : 2);
+            ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, showSecondary);
+            if (!_lyricTransitionPending) RaiseDesiredSizeChanged();
+        }
+
+        /// <summary>
+        /// 歌词换行过渡：50 ms 淡出旧行 → 写入新文本 → 160 ms 淡入+微上移 2.5 DIP 新行。
+        /// Lyric line crossfade: 50 ms fade-out of the old line → write new text → 160 ms fade-in with a 2.5 DIP micro upward translate.
+        /// </summary>
+        private void AnimateLyricLineTransition(string newPrimary, string newSecondary)
+        {
+            long version = ++_lyricTransitionVersion;
+            _pendingPrimaryLyric = newPrimary;
+            _pendingSecondaryLyric = newSecondary;
+            double opacity = SongLyricsPanel.Opacity;
+            SongLyricsPanel.BeginAnimation(OpacityProperty, null);
+            SongLyricsPanel.Opacity = opacity;
+            var fadeOut = new DoubleAnimation(opacity, 0, TimeSpan.FromMilliseconds(50))
+            {
+                EasingFunction = new PowerEase { Power = 2, EasingMode = EasingMode.EaseInOut }
+            };
+            fadeOut.Completed += (_, _) =>
+            {
+                if (version != _lyricTransitionVersion || !_lyricTransitionPending) return;
+                SongLyricsPanel.BeginAnimation(OpacityProperty, null);
+                SongLyricsPanel.Opacity = 0;
+                SongLyrics.Text = newPrimary;
+                SongLyricsSecondary.Text = newSecondary;
+                _lineStartedAt = DateTimeOffset.UtcNow;
+                _lyricTransitionPending = false;
+
+                // Measure and request space for the new line before laying it out and fading it in.
+                RaiseDesiredSizeChanged();
+                UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                if (SongLyricsPanel.RenderTransform is not TranslateTransform translate)
+                {
+                    translate = new TranslateTransform();
+                    SongLyricsPanel.RenderTransform = translate;
+                }
+                translate.BeginAnimation(TranslateTransform.YProperty, null);
+                translate.Y = 2.5;
+                GlassControlMotion.Animate(translate, TranslateTransform.YProperty, 0, TimeSpan.FromMilliseconds(160), true);
+                GlassControlMotion.Animate(SongLyricsPanel, OpacityProperty, 1, TimeSpan.FromMilliseconds(160), true);
+                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                RefreshLyricHighlightPresentation();
+            };
+            SongLyricsPanel.BeginAnimation(OpacityProperty, fadeOut, HandoffBehavior.SnapshotAndReplace);
+        }
+
+        private void CancelLyricLineTransition()
+        {
+            SetCapsuleLyricArrival(false, default);
+            _lyricTransitionVersion++;
+            _lyricTransitionPending = false;
+            SongLyricsPanel.BeginAnimation(OpacityProperty, null);
+            SongLyricsPanel.Opacity = 1;
+            if (SongLyricsPanel.RenderTransform is TranslateTransform translate)
+            {
+                translate.BeginAnimation(TranslateTransform.YProperty, null);
+                translate.Y = 0;
+            }
+        }
+
+        /// <summary>
+        /// 获取当前生效的强调色（优先提取自当前封面主色，无封面时回退至应用强调色或系统高亮色）。
+        /// Gets the effective accent color (prioritizing current artwork dominant color).
+        /// </summary>
+        internal Color GetEffectiveAccentColor()
+        {
+            var visualPreferences = SettingsManager.Current.FullPanelPresentation;
+            if (visualPreferences.VisualTheme != PlayerVisualTheme.Default && !visualPreferences.GetMaterial().FollowArtwork)
+                return GradFlowMaterialSettings.ParseColor(visualPreferences.GetMaterial().Color1);
+            // The capsule and expanded panel sample the same current artwork. The legacy global
+            // cache may belong to another cover or choose a different hue on multicolour sleeves.
+            if (BitmapHelper.UseAlbumArtAsAccentColor && _snapshot.Artwork is { } artwork)
+            {
+                if (!ReferenceEquals(_displayAccentArtwork, artwork))
+                {
+                    _displayAccentArtwork = artwork;
+                    _displayArtworkAccent = PanelArtworkPalettePolicy.Resolve(artwork).Accent;
+                    _displayArtworkProgressColors = CapsuleGlowPolicy.ExtractArtworkProgressColors(artwork);
+                }
+                return _displayArtworkAccent;
+            }
+            _displayAccentArtwork = null;
+            _displayArtworkProgressColors = null;
+
+            if (Application.Current?.TryFindResource("AfAccentBrush") is SolidColorBrush accentBrush)
+            {
+                return accentBrush.Color;
+            }
+            return SystemColors.HighlightColor;
+        }
+
+        /// <summary>
+        /// 将当前生效的强调色同步到四周环境微光渐变层（AmbientGlow）与唱片中心极光星云（ArtworkAuroraGlow）。
+        /// Syncs the current effective accent colour into the ambient glow and artwork aurora gradient stops.
+        /// </summary>
+        private Color GetEffectiveLightColor() =>
+            (SettingsManager.Current.FullPanelPresentation.VisualTheme != PlayerVisualTheme.Default &&
+                !SettingsManager.Current.FullPanelPresentation.GetMaterial().FollowArtwork ||
+                BitmapHelper.UseAlbumArtAsAccentColor && _snapshot.Artwork is not null)
+                ? PanelArtworkPalettePolicy.ResolveAmbient(GetEffectiveAccentColor(), _isDarkAppearance).Primary
+                : GetEffectiveAccentColor();
+
+        private void SyncAmbientGlowColor(bool pulseOnColorChange = true)
+        {
+            Color c = GetEffectiveAccentColor();
+            bool focus = UsesFocusPalette;
+            bool focusChanged = focus != _capsuleFocusPalette;
+            _capsuleFocusPalette = focus;
+            UpdateCapsuleVisualTheme();
+            bool animateRimColor = _currentMode == WindowMode.Taskbar && _isConnected && _snapshot.Artwork is not null &&
+                CurrentMotion.UseDecorativeEffects && !IsAdvancePruned && !_isHostVisibilitySuspended && !focusChanged;
+
+            Color light, rimAccent, edge;
+            (Color Album, Color Reading) glass;
+            (Color Primary, Color Secondary, Color Core, Color Scrim) stagePalette;
+            if (_capsuleField is { } field)
+            {
+                glass = (field.FieldStart, field.FieldMid);
+                edge = field.FieldEnd;
+                light = BlendColor(field.Orb2Core, field.LyricSung, 0.32);
+                // With no sleeve the glass still provides a contrasting reading surface.
+                // Its reflection follows the application accent until artwork arrives.
+                bool missingSleeve = _capsuleFieldKey is { Follow: true, Art: null };
+                rimAccent = missingSleeve ? (_isDarkAppearance ? CapsuleGlowPolicy.ResolveLuminousAccent(c) : c) : field.LyricSung;
+                stagePalette = (light, BlendColor(field.Orb3Core, field.LyricSung, 0.32), field.LyricPeak, field.FieldMid);
+            }
+            else
+            {
+                var preferences = SettingsManager.Current.FullPanelPresentation;
+                bool manual = preferences.VisualTheme != PlayerVisualTheme.Default && !preferences.GetMaterial().FollowArtwork;
+                var art = !manual && BitmapHelper.UseAlbumArtAsAccentColor ? _displayArtworkProgressColors : null;
+                bool chromatic = art?.IsChromatic ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(c).C);
+                light = GetEffectiveLightColor();
+                rimAccent = _isDarkAppearance ? CapsuleGlowPolicy.ResolveLuminousAccent(light) : light;
+                stagePalette = CapsuleGlowPolicy.ResolveKineticStagePalette(c, art?.Secondary, chromatic, _isDarkAppearance);
+                glass = CapsuleGlowPolicy.ResolveDarkGlassTones(c, (_snapshot.Artwork is not null || manual) && chromatic);
+                edge = Color.FromRgb(0x2D, 0x30, 0x34);
+            }
+            if (focus)
+            {
+                Color Reflection(Color color) => PanelColorFieldPolicy.SoftenColor(color, 0.68, 0.050,
+                    maxLightness: _isDarkAppearance ? 0.63 : 0.79);
+                rimAccent = Reflection(_capsuleField?.LyricHalo ?? rimAccent);
+                rimAccent.A = 0xB8;
+                // Keep the fill above the legacy luminous-accent boost so it does not
+                // replace the softened pigment with a bright default reflection.
+                light = PanelColorFieldPolicy.SoftenColor(light, 0.68, 0.042, minLightness: 0.52, maxLightness: 0.62);
+                glass = (PanelColorFieldPolicy.SoftenColor(glass.Album, 0.75, 0.037), glass.Reading);
+                stagePalette = (Reflection(stagePalette.Primary), Reflection(stagePalette.Secondary),
+                    Reflection(stagePalette.Core), stagePalette.Scrim);
+            }
+            CapsuleRimGlow.SetAccentColor(rimAccent, animateRimColor);
+            CapsuleRimGlow.SetSecondaryAccentColor(stagePalette.Secondary, animateRimColor);
+            bool fadeGlass = animateRimColor && IsLoaded && IsVisible && !_snapFieldColors;
+            _snapFieldColors = false;
+            _innerPalette.Set(ShellAlbumTone, glass.Album, fadeGlass);
+            _innerPalette.Set(ShellReadingTone, glass.Reading, fadeGlass);
+            _innerPalette.Set(ShellEdgeTone, edge, fadeGlass);
+            SetCapsuleInnerPalette(light, stagePalette, animateRimColor);
+
+            SyncProgressRailColors(c, focus, !focusChanged);
+            SyncVolumeWaterPalette();
+
+            ApplySpectrumForeground(SongTitle.Foreground);
+
+            if (pulseOnColorChange && _lastRippleColor is not null && _lastRippleColor.Value != c)
+            {
+                TriggerArtworkAuroraRipple();
+            }
+            _lastRippleColor = c;
+        }
+
+        private void SyncProgressRailColors(Color accent, bool focus, bool allowTransition)
+        {
+            var preferences = SettingsManager.Current.FullPanelPresentation;
+            bool useArtwork = BitmapHelper.UseAlbumArtAsAccentColor &&
+                (preferences.VisualTheme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork);
+            var palette = useArtwork && _displayArtworkProgressColors is { } artwork
+                ? CapsuleGlowPolicy.ResolveProgressRailPalette(artwork.Primary, artwork.Secondary, _isDarkAppearance, artwork.IsChromatic, focus)
+                : CapsuleGlowPolicy.ResolveProgressRailPalette(accent, null, _isDarkAppearance,
+                    isChromatic: !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(accent).C), useFocusPalette: focus);
+
+            bool highContrast = SystemParameters.HighContrast;
+            // The capsule's hairline track tapers independently of the expanded player's rail.
+            palette.TrackStart = Color.FromArgb((byte)(_isDarkAppearance ? 0x1C : 0x20), palette.TrackStart.R, palette.TrackStart.G, palette.TrackStart.B);
+            palette.TrackEnd = Color.FromArgb((byte)(_isDarkAppearance ? 0x0A : 0x0E), palette.TrackEnd.R, palette.TrackEnd.G, palette.TrackEnd.B);
+            if (highContrast)
+            {
+                var ink = SystemColors.WindowTextColor;
+                var track = Color.FromArgb(0x52, ink.R, ink.G, ink.B);
+                palette = (ink, ink, ink, track, track, Colors.Transparent, ink, ink, Colors.Transparent, Colors.Transparent);
+            }
+
+            bool animate = allowTransition && CurrentMotion.UseTransitions && !highContrast && !IsAdvancePruned && !_isHostVisibilitySuspended;
+            SetRailGradient("TaskbarRestProgressBrush", animate, palette.Tail, palette.Tip, palette.Body);
+            SetRailGradient("TaskbarRestProgressTrackBrush", false, palette.TrackStart, palette.TrackEnd, palette.TrackStart);
+            SetRailGradient("TaskbarRestProgressGlowBrush", animate, palette.GlowStart, palette.GlowEnd);
+            var tip = palette.TipSheen;
+            SetRailGradient("TaskbarRestProgressTipSheenBrush", animate, Color.FromArgb(0, tip.R, tip.G, tip.B), tip);
+        }
+
+        private void SetRailGradient(string key, bool animate, Color first, Color last, Color? middle = null)
+        {
+            var brush = (LinearGradientBrush)Resources[key];
+            var stops = brush.GradientStops;
+            bool replace = brush.IsFrozen || stops.IsFrozen || stops[0].IsFrozen || stops[^1].IsFrozen ||
+                (middle.HasValue && stops[1].IsFrozen);
+            if (replace)
+            {
+                if (stops[0].Color == first && stops[^1].Color == last &&
+                    (middle is null || stops[1].Color == middle.Value)) return;
+                brush = brush.Clone();
+                animate = false;
+            }
+
+            void SetStop(GradientStop stop, Color target)
+            {
+                var property = GradientStop.ColorProperty;
+                if ((Color)stop.GetAnimationBaseValue(property) == target)
+                {
+                    if (!animate && stop.HasAnimatedProperties) stop.BeginAnimation(property, null);
+                    return;
+                }
+
+                var previous = stop.Color;
+                stop.BeginAnimation(property, null);
+                stop.Color = target;
+                if (animate && previous != target)
+                {
+                    stop.BeginAnimation(property, new ColorAnimation(previous, target, CurrentMotion.StandardDuration)
+                    {
+                        EasingFunction = CreateEaseOut(),
+                        FillBehavior = FillBehavior.Stop
+                    });
+                }
+            }
+
+            SetStop(brush.GradientStops[0], first);
+            if (middle is { } center) SetStop(brush.GradientStops[1], center);
+            SetStop(brush.GradientStops[^1], last);
+            // A theme resource lookup can freeze the brush as soon as it is published.
+            if (replace) Resources[key] = brush;
+        }
+
+        /// <summary>根据当前可见文本发布自动尺寸请求。/ Raises an auto-size request for the visible text.</summary>
+        /// <param name="isForcedRefresh">是否绕过内容指纹去重。/ Whether the content-fingerprint dedupe is bypassed.</param>
+        private void RaiseDesiredSizeChanged(bool isForcedRefresh = false)
+        {
+            // All callers share the same landing boundary, including snapshot-driven settings replays.
+            if (_lyricTransitionPending && !isForcedRefresh) return;
+            if (_layoutEngine?.CurrentOrientation is not { } orientation)
+                return;
+
+            var lyricsVisible = SongLyricsPanel.Visibility == Visibility.Visible;
+            bool verticalTaskbar = _currentMode == WindowMode.Taskbar && _isVertical;
+            var visibleText = lyricsVisible ? _activeLyric : verticalTaskbar ? _actualTitle : (GetMarqueeState(SongTitle)?.Base ?? SongTitle.Text);
+            var secondaryText = lyricsVisible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible
+                ? _secondaryLyric
+                : string.Empty;
+            var artist = !lyricsVisible && SongArtistContainer.Visibility == Visibility.Visible ? _actualArtist : string.Empty;
+            // Spectrum tuning and metric selection never change their reserved widths. Keeping
+            // those values (or play/pause) in the fingerprint causes redundant host size
+            // animations and visibly nudges title/artist/lyrics while sliders are adjusted.
+            // 频谱柱数是唯一的例外：它决定频谱组件宽度，因此必须参与指纹，否则改柱数后宿主不会重新发布尺寸。
+            // The spectrum bar count is the one exception: it decides the spectrum width, so it belongs in the
+            // fingerprint; leaving it out would stop the host from republishing the size after a bar-count change.
+            //
+            // 「无媒体时保留哪些组件」也必须显式拼进来：它是列表字段，记录生成的 ToString 只会打印列表的**类型名**，
+            // 因此在没有媒体时改这份列表（媒体栏长度随之改变）会被指纹去重挡掉，整条媒体栏停在旧长度上。
+            // The "components kept without media" list has to be spelled out as well: it is a list field, and the record's generated
+            // ToString prints only the list's **type name**, so changing that list while there is no media (which changes the bar length)
+            // would be deduplicated away and the bar would keep its old length.
+            var fingerprint = $"{orientation}|{visibleText}|{secondaryText}|{artist}|{SongTitle.FontSize:0.##}|{SongArtist.FontSize:0.##}|{SettingsManager.Current.LayoutLengthScalePercent:0.##}|{SettingsManager.Current.LayoutThicknessScalePercent:0.##}|{SettingsManager.Current.LyricsEnabled}|{SettingsManager.Current.TwoLineLyricsEnabled}|{SettingsManager.Current.LyricsSecondaryLine}|{string.Join(',', LyricsSecondaryLinePolicy.ResolveOrder(SettingsManager.Current.LyricsSecondaryLine))}|{SettingsManager.Current.TaskbarExperience}|{SpectrumSurfaceWidth:0.##}|{SettingsManager.Current.SpectrumComponent.ContentHeightDip:0.##}|{_snapshot.IsConnected}|{_snapshot.Duration > 0}|{_isRestLayerEmpty}|{string.Join(',', SettingsManager.Current.TaskbarExperience.IdleComponents ?? [])}";
+
+            // 没有订阅者的请求不会被任何宿主消费，因此不能记入指纹；否则订阅后的首次请求会被去重丢弃，
+            // 媒体栏在上一次媒体连接之前一直停留在预设长度。
+            // A request raised without a subscriber is never consumed, so it must not be recorded: otherwise the first
+            // request after the host subscribes is dropped by the dedupe and the bar keeps its preset length until the next
+            // media connection.
+            if (DesiredSizeChanged is null)
+                return;
+
+            if (!isForcedRefresh && fingerprint == _lastSizeFingerprint)
+                return;
+
+            _lastSizeFingerprint = fingerprint;
+            var textWidth = Math.Max(
+                Math.Max(MeasureTextWidth(visibleText, lyricsVisible ? SongLyrics : SongTitle),
+                    MeasureTextWidth(secondaryText, SongLyricsSecondary)),
+                MeasureTextWidth(artist, SongArtist));
+            // 居中锚定要用同一份实测宽度：它与这里同源同频（内容变化必经此路径），几何每帧重算锚定宽时不必再测。
+            // The centring anchor reads the same measurement: it shares this path and cadence (any content change passes
+            // through here), so the per-frame geometry never has to measure again.
+            _measuredMediaTextWidth = textWidth;
+            double measuredPrimary = textWidth;
+            if (verticalTaskbar)
+            {
+                // A vertical bar grows by wrapped text height, rather than the length of an unwrapped title.
+                var visiblePanel = lyricsVisible ? (FrameworkElement)SongLyricsPanel : SongMetadataPanel;
+                visiblePanel.Measure(new Size(SongInfoStackPanel.Width, double.PositiveInfinity));
+                measuredPrimary = _isConnected ? Math.Ceiling(visiblePanel.DesiredSize.Height) + 10 : 0;
+            }
+            var preset = LayoutPresets.GetLayout(_currentMode, orientation);
+            var request = LayoutSizeCalculator.Calculate(
+                preset,
+                SettingsManager.Current.LayoutLengthScalePercent / 100.0,
+                SettingsManager.Current.LayoutThicknessScalePercent / 100.0,
+                measuredPrimary,
+                double.PositiveInfinity,
+                fingerprint,
+                isForcedRefresh);
+            if (_currentMode == WindowMode.Taskbar && orientation == LayoutOrientation.Horizontal)
+            {
+                var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+                var restVisibility = ResolveRestVisibility(experience);
+                var visibleComponents = TaskbarRestLayoutPolicy
+                    .ResolveOrder(experience.RestComponentOrder)
+                    .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, restVisibility))
+                    .ToArray();
+                var metrics = TaskbarDensityMetrics.From(experience.Density);
+                var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
+                // 悬停层下限属于媒体文字组件：它只把文字区撑到"悬停控件放得下"，不再另算一段宽度。
+                // The hover-layer minimum belongs to the media text component: it only widens the text region enough for the hover controls
+                // instead of adding a separate span of width.
+                var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
+                // Both title and lyric rows use measured single-line content plus breathing room.
+                var textClearance = lyricsVisible && experience.LengthMode == TaskbarLengthMode.FollowContent ? 16 : 10;
+                var targetTextWidth = Math.Max(textWidth + textClearance, TaskbarCompactTextWidth);
+
+                double ContentWidth(double availableTextWidth) => TaskbarExperiencePolicy.CalculateRestWidth(
+                    visibleComponents,
+                    GetTaskbarLeadingInset(),
+                    Math.Max(availableTextWidth, hoverMinimum),
+                    TaskbarTrailingMargin,
+                    sectionGap,
+                    component => ResolveRestComponentWidth(component, metrics),
+                    double.PositiveInfinity);
+
+                var contentWidth = ContentWidth(targetTextWidth);
+                // A compact preferred width leaves space for an inline next-phrase preview when lyrics are shown.
+                // Pure title rows without lyrics shrink naturally to content instead of leaving an empty void on the right.
+                if (lyricsVisible && _snapshot.IsConnected && experience.LengthMode == TaskbarLengthMode.FollowContent &&
+                    visibleComponents.Contains(TaskbarRestComponent.MediaText))
+                    contentWidth = Math.Max(contentWidth, PreferredConnectedCapsuleLengthDip);
+                _minimumPrimaryLength = ContentWidth(0);
+                if (lyricsVisible && _snapshot.IsConnected && experience.LengthMode == TaskbarLengthMode.FollowContent)
+                    contentWidth = Math.Max(_minimumPrimaryLength, Math.Min(contentWidth, MaximumAutomaticLyricLengthDip));
+                request = request with
+                {
+                    Width = _snapshot.IsConnected
+                        ? TaskbarExperiencePolicy.ResolvePrimaryLength(
+                            contentWidth,
+                            _minimumPrimaryLength,
+                            double.PositiveInfinity,
+                            experience.LengthMode,
+                            experience.FixedLengthDip)
+                        : contentWidth
+                };
+            }
+            DesiredSizeChanged?.Invoke(this, new MediaBarSizeRequestEventArgs(request));
+        }
+
+        private void SongImageBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
+                return;
+
+            if (!_isConnected)
+            {
+                if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                {
+                    QuickLaunchMenuRequested?.Invoke(this, EventArgs.Empty);
+                    e.Handled = true;
+                }
+                return;
+            }
+
+            var action = _currentMode == WindowMode.Taskbar
+                ? PlayerClickBindingPolicy.Resolve(SettingsManager.Current.Interaction, artwork: true)
+                : PlayerClickAction.TogglePlayPause;
+            ExecutePlayerClickAction(action);
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 执行静置层的点击绑定。三个动作各自只发一个请求，因此封面与文字可以绑到不同结果而不会互相触发。
+        /// Runs a rest-layer click binding. Each action raises exactly one request, so artwork and text can be bound to different
+        /// results without triggering each other.
+        /// </summary>
+        private void ExecutePlayerClickAction(PlayerClickAction action)
+        {
+            switch (action)
+            {
+                case PlayerClickAction.TogglePlayPause:
+                    if (!_canPlayPause)
+                        return;
+                    var now = DateTimeOffset.UtcNow;
+                    var displayed = EffectiveSnapshot;
+                    var targetPlaying = !displayed.IsPlaying;
+                    _transportPlayback.Arm(displayed, targetPlaying, now);
+                    TaskbarPlayPauseMorph.IsPlaying = targetPlaying;
+                    TaskbarRestPlayPauseMorph.IsPlaying = targetPlaying;
+                    if (_snapshot.Lyrics is not null)
+                    {
+                        _skipCapsuleLineEntrance = true;
+                        UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, now));
+                        ApplyLyricPresentation();
+                        _skipCapsuleLineEntrance = false;
+                    }
+                    UpdateTaskbarProgress();
+                    UpdateProgressTimerState();
+                    PlayPauseRequested?.Invoke(this, targetPlaying);
+                    UpdateArtworkSpin();
+                    UpdateAmbientGlowFlow();
+                    UpdateArtworkAuroraPulse();
+                    UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver);
+                    break;
+                case PlayerClickAction.OpenFullPanel:
+                    RequestOpenFullPanel();
+                    break;
+                case PlayerClickAction.Disabled:
+                    // 不绑定：点击该区域什么都不做（命中仍然被吃掉，因为这一块本来就是媒体动作区）。
+                    // Not bound: clicking that region does nothing, while the hit stays consumed because the region is a media action area.
+                    break;
+                default:
+                    ActivateSourceRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+            }
+        }
+
+        /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>
+        public void RequestOpenFullPanel() => OpenFullPanelRequested?.Invoke(this, EventArgs.Empty);
+
+        private void InteractionSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            // Preview events tunnel through this parent before the button handlers.
+            // Leave both audio buttons in control so their wheel input never becomes a media gesture.
+            // 静置层的同名小组件也要放行：它们与悬停层按钮是同一件事的两个入口，滚轮语义必须一致。
+            // The rest-layer widgets of the same name are released for the same reason: they are one of two entries for the same thing as
+            // the hover-layer buttons, so the wheel semantics have to match.
+            if (!IsVolumeWaterActive && (TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
+                TaskbarOutputDeviceSurface.IsMouseOver || TaskbarVolumeSurface.IsMouseOver))
+                return;
+
+            if (!_isConnected)
+            {
+                if (_currentMode == WindowMode.Taskbar && !_isVertical && SongImageBorder.IsMouseOver && _quickLaunchEntries.Count > 0)
+                {
+                    QuickLaunchWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+                    e.Handled = true;
+                }
+                return;
+            }
+
+            if (_currentMode == WindowMode.Taskbar)
+            {
+                var leftDown = Mouse.LeftButton == MouseButtonState.Pressed;
+                var rightDown = Mouse.RightButton == MouseButtonState.Pressed;
+                var shiftDown = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+                var interaction = SettingsManager.Current.Interaction.Normalize();
+                var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, shiftDown, leftDown, rightDown);
+
+                // 全局滚轮手势只属于封面与文字区（见 ResolveGlobalWheelSurface）；但当胶囊已进入全胶囊水流音量模式时，
+                // 整个水胶囊表面都连贯承接音量滚轮，避免指针轻移后滚轮中断。
+                bool allowWholeWaterCapsule = IsVolumeWaterActive && resolvedAction == WheelAction.CurrentApplicationVolume;
+                if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
+                    return;
+
+                var modifier = interaction.Modifier;
+                if ((modifier == InteractionModifier.LeftMouseButton && leftDown) ||
+                    (modifier == InteractionModifier.RightMouseButton && rightDown))
+                    _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, shiftDown, leftDown, rightDown));
+                e.Handled = true;
+            }
+            else if (e.Delta > 0 && _canSkipPrevious)
+            {
+                SkipPreviousRequested?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+            }
+            else if (e.Delta < 0 && _canSkipNext)
+            {
+                SkipNextRequested?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+            }
+        }
+
+        private void TaskbarPreviousButton_Click(object sender, RoutedEventArgs e) =>
+            SkipPreviousRequested?.Invoke(this, EventArgs.Empty);
+
+        private void TaskbarPlayPauseButton_Click(object sender, RoutedEventArgs e) =>
+            ExecutePlayerClickAction(PlayerClickAction.TogglePlayPause);
+
+        private void TaskbarNextButton_Click(object sender, RoutedEventArgs e) =>
+            SkipNextRequested?.Invoke(this, EventArgs.Empty);
+
+        private void TaskbarDeviceButton_Click(object sender, RoutedEventArgs e) =>
+            OutputDeviceMenuRequested?.Invoke(this, EventArgs.Empty);
+
+        private void TaskbarVolumeButton_Click(object sender, RoutedEventArgs e) =>
+            VolumeMenuRequested?.Invoke(this, EventArgs.Empty);
+
+        private void TaskbarDeviceButton_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            _outputDeviceSurface = TaskbarDeviceButton;
+            OutputDeviceWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            e.Handled = true;
+        }
+
+        private void TaskbarDeviceButton_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _outputDeviceSurface = TaskbarDeviceButton;
+            OutputDeviceInfoRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void TaskbarVolumeButton_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _volumeSurface = TaskbarVolumeButton;
+            VolumeInfoRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void TaskbarVolumeButton_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            _volumeSurface = TaskbarVolumeButton;
+            VolumeWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 静置层设备钮被点击：与悬停层的同名按钮走同一条请求，因此菜单只有一处实现；锚点换成这个小组件自己。
+        /// The rest-layer device button was clicked: it raises the same request as the hover layer's button of the same name, so the menu has
+        /// exactly one implementation, and the anchor becomes this widget itself.
+        /// </summary>
+        private void TaskbarOutputDeviceSurface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
+            {
+                return;
+            }
+
+            _outputDeviceSurface = TaskbarOutputDeviceSurface;
+            OutputDeviceMenuRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        }
+
+        /// <summary>静置层音量钮被点击：与悬停层的同名按钮走同一条请求，锚点换成这个小组件自己。/ The rest-layer volume button was clicked; it raises the same request as the hover layer's button of the same name, with this widget as the anchor.</summary>
+        private void TaskbarVolumeSurface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
+            {
+                return;
+            }
+
+            _volumeSurface = TaskbarVolumeSurface;
+            VolumeMenuRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        }
+
+        private void TaskbarOutputDeviceSurface_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _outputDeviceSurface = TaskbarOutputDeviceSurface;
+            OutputDeviceInfoRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void TaskbarVolumeSurface_MouseEnter(object sender, MouseEventArgs e)
+        {
+            _volumeSurface = TaskbarVolumeSurface;
+            VolumeInfoRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void TaskbarOutputDeviceSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            _outputDeviceSurface = TaskbarOutputDeviceSurface;
+            OutputDeviceWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            e.Handled = true;
+        }
+
+        private void TaskbarVolumeSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            _volumeSurface = TaskbarVolumeSurface;
+            VolumeWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            e.Handled = true;
+        }
+
+        private void TaskbarFullPanelHandle_Click(object sender, RoutedEventArgs e) =>
+            OpenFullPanelRequested?.Invoke(this, EventArgs.Empty);
+
+        private void RefreshTaskbarTimeline()
+        {
+            if (_transportPlayback.HasExpired(DateTimeOffset.UtcNow))
+                UpdateSongInfo(_snapshot);
+            else
+                UpdateTaskbarProgress();
+        }
+
+        private void UpdateProgressTimerState()
+        {
+            // A pending pause still needs its confirmation timeout. A confirmed pause
+            // or disconnect is repainted directly by the next snapshot, seek or click.
+            _progressTimer.IsEnabled = IsLoaded && IsVisible && !_isHostVisibilitySuspended &&
+                _backgroundPruneLevel == MemoryPruneLevel.None && _isConnected &&
+                (_transportPlayback.IsActive || (BelievedPlaying && (_snapshot.Duration > 0 || _snapshot.Lyrics is not null)));
+        }
+
+        /// <summary>
+        /// 按当前快照刷新静置层与悬停层进度条：静置层流光液态进度条平滑填充，端点光斑随进度推进。
+        /// Refreshes the rest and hover progress bars from the current snapshot.
+        /// </summary>
+        private void UpdateTaskbarProgress()
+        {
+            var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+            var hasDuration = _snapshot.Duration > 0;
+            TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
+            TaskbarRestProgress.Value = position;
+            TaskbarHoverProgress.Maximum = Math.Max(1, _snapshot.Duration);
+            TaskbarHoverProgress.Value = position;
+            if (_currentMode == WindowMode.Taskbar && !_isVertical)
+            {
+                var experience = SettingsManager.Current.TaskbarExperience;
+                TaskbarRestProgress.Visibility = hasDuration && experience.RestProgressVisible && SongInfoStackPanel.Visibility == Visibility.Visible
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                TaskbarHoverProgress.Visibility = hasDuration && experience.HoverControls.ProgressVisible
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            if (_isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
+            {
+                UpdateLyricProgress(position);
+            }
+        }
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, index);
+                if (child is T typed)
+                    yield return typed;
+                foreach (var descendant in FindVisualChildren<T>(child))
+                    yield return descendant;
+            }
+        }
+
+        private void SongTitleContainer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isConnected || e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
+                return;
+
+            var action = _currentMode == WindowMode.Taskbar
+                ? PlayerClickBindingPolicy.Resolve(SettingsManager.Current.Interaction, artwork: false)
+                : PlayerClickAction.ActivateSource;
+            ExecutePlayerClickAction(action);
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 本次点击是否应当被吞掉：组合滚轮结束后的合成点击，或宿主设定的一次性抑制窗口。
+        /// 查询一律执行，因为抑制标记是一次性的——不取走它，之后真正的点击会被误吞。
+        /// Whether this click has to be swallowed: the synthesized one after a chord wheel, or a one-shot window set by the host.
+        /// The query always runs, because the suppression flag is one-shot: leaving it in place would eat a later, real click.
+        /// </summary>
+        private bool ShouldSuppressSurfaceClick()
+        {
+            var chordWheelClick = SuppressedClickSource?.Invoke() ?? false;
+            return chordWheelClick || DateTime.UtcNow < _suppressSurfaceClickUntilUtc;
+        }
+    }
+}
