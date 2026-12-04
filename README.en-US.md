@@ -12,7 +12,7 @@
   <p>
     <a href="README.md">简体中文</a> · English
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download">Install V1.00</a> · <a href="RELEASE_NOTES.md">Release notes</a> · <a href="CHANGELOG.en-US.md">Changelog</a>
+    <a href="https://yourkaikai.github.io/Melos/#download">Install V1.02</a> · <a href="RELEASE_NOTES.md">Release notes</a> · <a href="CHANGELOG.en-US.md">Changelog</a>
   </p>
 
 </div>
@@ -55,11 +55,11 @@ Melos uses public Windows APIs to read playback and audio information. Its WPF p
 - Requires x64 Windows 11 or Windows 10 1809 (build 17763) or later. Microsoft's .NET 10 support for Windows 10 is limited to LTSC and Enterprise editions in their support lifecycle. Both packages bundle the .NET 10 runtime. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
 - Focus mode uses Microsoft Edge WebView2 Runtime. Install it from Microsoft if it is missing. [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)
 
-Get the V1.00 files from the [Melos download page](https://yourkaikai.github.io/Melos/#download). Use `SHA256SUMS.txt` from the same page to verify them.
+Get the V1.02 files from the [Melos download page](https://yourkaikai.github.io/Melos/#download). Use `SHA256SUMS.txt` from the same page to verify them.
 
-1. **Installer**. Run `Melos-Setup-V1.00.exe` and choose an install location and scope. Setup creates a Start menu entry and offers a desktop shortcut.
-2. **Portable**. Extract `Melos-V1.00-win-x64.zip` and run `AFMediaBar.exe`. Keep the `Assets` folder beside it.
-3. **Source**. Download `Melos-V1.00-source.zip` from the same page.
+1. **Installer**. Run `Melos-Setup-V1.02.exe` and choose an install location and scope. Setup creates a Start menu entry and offers a desktop shortcut.
+2. **Portable**. Extract `Melos-V1.02-win-x64.zip` and run `AFMediaBar.exe`. Keep the `Assets` folder beside it.
+3. **Source**. Download `Melos-V1.02-source.zip` from the same page.
 
 Remove the installed build through Windows Installed Apps. To remove the portable build, quit Melos and delete its extracted directory. Settings and cache are stored in `%LOCALAPPDATA%\AFMediaBar`. Check for updates in Settings.
 
