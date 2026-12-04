@@ -1,33 +1,37 @@
 {
-  "version": "V1.02",
-  "title": "Melos V1.02",
-  "installerFilename": "Melos-Setup-V1.02.exe",
-  "portableFilename": "Melos-V1.02-win-x64.zip",
-  "sourceFilename": "Melos-V1.02-source.zip",
+  "version": "V1.0",
+  "title": "Melos V1.0",
+  "installerFilename": "Melos-Setup-V1.0.exe",
+  "portableFilename": "Melos-V1.0-win-x64.zip",
+  "sourceFilename": "Melos-V1.0-source.zip",
   "changelog": [
-    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。",
-    "托盘图标随任务栏深浅主题切换，小尺寸保留唱片中心孔和唱片套之间的斜切留白。"
+    "音量和设备菜单可在淡出时重新打开。",
+    "专注歌词试播支持独立暂停、继续和退出。",
+    "官网试听跟随音频状态，支持浏览器返回和减少动态效果。",
+    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。"
   ],
   "englishChangelog": [
-    "Melos now uses a charcoal and silver mark across the website and the Windows app.",
-    "The tray icon follows the taskbar theme and preserves the spindle hole and angled gap at small sizes."
+    "Volume and device menus can reopen during dismissal.",
+    "Pause, resume or exit a Focus lyric preview independently of your music.",
+    "Website previews follow real audio playback and support native navigation and reduced motion.",
+    "Melos now uses a charcoal and silver mark across the website and the Windows app."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.02/Melos-Setup-V1.02.exe",
-      "size": 127907373,
-      "sha256": "9da65edf7063787a631ff75b82f2983eaca4c926a70c8577ecf6e03d35e6a257"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.0/Melos-Setup-V1.0.exe",
+      "size": 127896266,
+      "sha256": "4c5829a299596165d4c649d119a673c7ffaaf26b01b1b85021de23f47e8d6d46"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.02/Melos-V1.02-win-x64.zip",
-      "size": 152876844,
-      "sha256": "a0fa0b64a8260d87a756ceec7a76b24e8d52e7ff64e67a5cafca3a01c71cbf15"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.0/Melos-V1.0-win-x64.zip",
+      "size": 152875917,
+      "sha256": "8bdda40974c1060075b2c5b3e2f789d13affabdd541c0a26492ff8121bb04e76"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.02/Melos-V1.02-source.zip",
-      "size": 81556684,
-      "sha256": "7b4a9df6b1ab9dc4ce0237c62e735ed4664a1067d03d87d7794cd505bd4af2ff"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.0/Melos-V1.0-source.zip",
+      "size": 81552881,
+      "sha256": "f3146b10e231533d6c4f2e9c9264b08208fbddc9289df68d90ada70e377bc520"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.02/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.0/SHA256SUMS.txt"
   }
 }
