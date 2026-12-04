@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "V[0-9]*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.lookup.outputs.published }}
+    steps:
+      - name: Check whether a verified local release was already published
+        id: lookup
+        uses: actions/github-script@v7
+        with:
+          script: |
+            try {
+              const {data} = await github.rest.repos.getReleaseByTag({
+                ...context.repo, tag: context.ref.replace('refs/tags/', '')
+              })
+              core.setOutput('published', !data.draft)
+            } catch (error) {
+              if (error.status !== 404) throw error
+              core.setOutput('published', false)
+            }
+
+  release:
+    needs: check-release
+    name: Publish ${{ github.ref_name }}
+    if: github.repository == 'Yourkaikai/Melos' && needs.check-release.outputs.published != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Verify tag matches project version
+        shell: pwsh
+        run: |
+          $values = dotnet msbuild .\src\AFMediaBar\AFMediaBar.csproj -getProperty:Version,ReleaseDisplayVersion -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read release version.' }
+          $versions = ($values -join "`n" | ConvertFrom-Json).Properties
+          if ($versions.ReleaseDisplayVersion -cne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match project release $($versions.ReleaseDisplayVersion)."
+          }
+          $releaseNotes = Get-Content .\RELEASE_NOTES.md -Raw
+          if ($releaseNotes -cnotmatch [regex]::Escape($versions.ReleaseDisplayVersion)) {
+            throw "RELEASE_NOTES.md does not mention $($versions.ReleaseDisplayVersion)."
+          }
+          $manifest = Get-Content .\docs\latest.json -Raw | ConvertFrom-Json
+          if ($manifest.product -cne 'melos' -or $manifest.version -cne $versions.Version) {
+            throw "docs/latest.json does not describe Melos $($versions.Version)."
+          }
+          "VERSION=$($versions.Version)" >> $env:GITHUB_ENV
+          "DISPLAY_VERSION=$($versions.ReleaseDisplayVersion)" >> $env:GITHUB_ENV
+          "RELEASE_DIR=artifacts/$($versions.ReleaseDisplayVersion)" >> $env:GITHUB_ENV
+
+      - name: Restore
+        run: dotnet restore .\src\AFMediaBar.slnx -r win-x64
+
+      - name: Build
+        run: dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+
+      - name: Test layout, policies and settings
+        run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
+
+      - name: Publish self-contained single-file application
+        run: dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false -o .\artifacts\publish
+
+      # 安装包由与本地构建完全相同的脚本产出；-SkipPublish 复用上一步的发布目录。
+      # The installer is produced by the exact script used locally; -SkipPublish reuses the publish directory above.
+      - name: Verify publish payload and build installer
+        shell: pwsh
+        run: .\installer\build-installer.ps1 -SkipPublish -EnsureIscc -OutputDir $env:RELEASE_DIR
+
+      - name: Create portable and source archives and checksums
+        shell: pwsh
+        run: |
+          $archiveName = "Melos-$env:DISPLAY_VERSION-win-x64.zip"
+          $archivePath = Join-Path $env:RELEASE_DIR $archiveName
+          $payload = @(Get-ChildItem -LiteralPath .\artifacts\publish | ForEach-Object FullName)
+          Compress-Archive -LiteralPath $payload -DestinationPath $archivePath -CompressionLevel Optimal
+          $sourceName = "Melos-$env:DISPLAY_VERSION-source.zip"
+          $sourcePath = Join-Path $env:RELEASE_DIR $sourceName
+          .\installer\build-source.ps1 -OutputFile $sourcePath
+          $installerFile = Get-Item -LiteralPath "$env:RELEASE_DIR/Melos-Setup-$env:DISPLAY_VERSION.exe"
+
+          $archiveHash = (Get-FileHash $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sourceHash = (Get-FileHash $sourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installerHash = (Get-FileHash $installerFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$archiveHash  $archiveName"
+            "$sourceHash  $sourceName"
+            "$installerHash  $($installerFile.Name)"
+          ) | Set-Content -LiteralPath "$env:RELEASE_DIR/SHA256SUMS.txt" -Encoding ascii
+
+          "ARCHIVE_NAME=$archiveName" >> $env:GITHUB_ENV
+          "SOURCE_NAME=$sourceName" >> $env:GITHUB_ENV
+          "INSTALLER_NAME=$($installerFile.Name)" >> $env:GITHUB_ENV
+          "INSTALLER_HASH=$installerHash" >> $env:GITHUB_ENV
+          "INSTALLER_SIZE=$($installerFile.Length)" >> $env:GITHUB_ENV
+
+      # docs/latest.json 的 packages[] 只能人工填写（含镜像顺序），因此把需要抄写的值直接放进摘要。
+      # packages[] in docs/latest.json is filled in by hand (mirror order included), so the values to copy
+      # are printed straight into the job summary.
+      - name: Summarize manifest values
+        shell: pwsh
+        run: |
+          $sizeMb = [math]::Round([int64]$env:INSTALLER_SIZE / 1MB, 1)
+          @(
+            "### Melos $env:DISPLAY_VERSION"
+            ""
+            'Update `docs/latest.json` when the Melos release assets are available:'
+            ""
+            '```json'
+            '"product": "melos",'
+            '"version": "' + $env:VERSION + '",'
+            '"releasePageUrl": "' + $env:GITHUB_SERVER_URL + '/' + $env:GITHUB_REPOSITORY + '/releases/tag/' + $env:DISPLAY_VERSION + '",'
+            '"packages": ['
+            '  { "url": "' + $env:GITHUB_SERVER_URL + '/' + $env:GITHUB_REPOSITORY + '/releases/download/' + $env:DISPLAY_VERSION + '/' + $env:INSTALLER_NAME + '",'
+            '    "size": ' + $env:INSTALLER_SIZE + ', "sha256": "' + $env:INSTALLER_HASH + '" }'
+            ']'
+            '```'
+            ""
+            "- Installer: ``$env:INSTALLER_NAME`` ($sizeMb MB)"
+            "- SHA-256: ``$env:INSTALLER_HASH``"
+            "- Portable archive: ``$env:ARCHIVE_NAME``"
+            "- Source archive: ``$env:SOURCE_NAME``"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME `
+            "$env:RELEASE_DIR/$env:INSTALLER_NAME" `
+            "$env:RELEASE_DIR/$env:ARCHIVE_NAME" `
+            "$env:RELEASE_DIR/$env:SOURCE_NAME" `
+            "$env:RELEASE_DIR/SHA256SUMS.txt" `
+            --verify-tag `
+            --title "Melos $env:DISPLAY_VERSION" `
+            --notes-file ".\RELEASE_NOTES.md"
