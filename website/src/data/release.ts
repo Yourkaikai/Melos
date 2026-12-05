@@ -20,6 +20,27 @@ export const RELEASE = {
   downloads: typeof __MELOS_DOWNLOADS__ === 'undefined' ? undefined : __MELOS_DOWNLOADS__,
 };
 
+export const MELOS_SITE_URL = 'https://yourkaikai.github.io/Melos/';
+export const MELOS_DOWNLOAD_PAGE_URL = 'https://yourkaikai.github.io/Melos/#download';
+export const MELOS_REPO_URL = 'https://github.com/Yourkaikai/Melos';
+export const MELOS_ISSUES_URL = 'https://github.com/Yourkaikai/Melos/issues/new/choose';
+export const MELOS_RELEASES_URL = 'https://github.com/Yourkaikai/Melos/releases/tag/V1.0';
+
+/**
+ * Domestic high-speed mirror configuration (permanent public Quark Drive share
+ * containing Melos-Setup-V1.0.exe, Melos-V1.0-win-x64.zip, and SHA256SUMS.txt).
+ */
+export const MELOS_MIRRORS = {
+  quarkShareUrl: 'https://pan.quark.cn/s/29003f138489' as string,
+} as const;
+
+/** Community & feedback links (leave group fields empty until ready). */
+export const MELOS_COMMUNITY = {
+  qqGroupNumber: '' as string,
+  qqGroupJoinUrl: '' as string,
+  feedbackUrl: MELOS_ISSUES_URL,
+} as const;
+
 export const UPSTREAM_AF_REPO_URL = 'https://github.com/Fervent-Tempo/AF-Media-Bar';
 export const UPSTREAM_FLUENT_REPO_URL = 'https://github.com/unchihugo/FluentFlyout';
 export const GRADFLOW_REPO_URL = 'https://github.com/meerbahadin/gradflow';

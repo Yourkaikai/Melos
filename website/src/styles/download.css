@@ -992,3 +992,120 @@ dialog.optical-dialog.sponsor-dialog {
     transform: scale(1.04);
   }
 }
+
+/* Mobile-to-PC Bridge & Always-Visible SmartScreen Reassurance */
+.dl-mobile-bridge {
+  display: grid;
+  gap: 16px;
+  margin-bottom: clamp(22px, 3vw, 32px);
+  padding: clamp(18px, 2.8vw, 26px);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-inset);
+  background: color-mix(in srgb, var(--site-album) 18%, var(--surface-alt));
+}
+
+.dl-mobile-bridge__eyebrow {
+  color: color-mix(in oklch, var(--site-accent) 78%, var(--ink));
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.melos-shell[data-site-polarity="light"] .dl-mobile-bridge__eyebrow {
+  color: #8f4e22;
+}
+
+.dl-mobile-bridge__copy {
+  display: grid;
+  gap: 8px;
+}
+
+.dl-mobile-bridge__copy h3 {
+  font-family: var(--font-display);
+  font-size: clamp(1.16rem, 3.8vw, 1.42rem);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.dl-mobile-bridge__copy p {
+  color: var(--ink-muted);
+  font-size: 0.89rem;
+  line-height: 1.72;
+}
+
+.dl-mobile-bridge__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dl-mobile-bridge__hint {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.dl-reassure {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 18px 20px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-inset);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.dl-reassure__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dl-reassure__item svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--site-accent);
+}
+
+.melos-shell[data-site-polarity="light"] .dl-reassure__item svg {
+  color: #8f4e22;
+}
+
+.dl-reassure__item strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+.dl-reassure__item p {
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  line-height: 1.75;
+}
+
+.dl-reassure__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 20px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
+
+.dl-reassure__meta .text-link {
+  min-height: 32px;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 560px) {
+  .dl-mobile-bridge__actions > * {
+    width: 100%;
+  }
+}

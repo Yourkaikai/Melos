@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, Heart, Menu, X } from 'lucide-react';
 import type { Locale } from '../data/content';
-import { UPSTREAM_AF_REPO_URL } from '../data/release';
+import { MELOS_REPO_URL } from '../data/release';
 import { scrollChoreographer } from '../motion/scrollChoreographer';
 import { GitHubIcon } from './Icons';
 
@@ -113,9 +113,9 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
               <Heart size={15} aria-hidden="true" />
               {zh ? '支持 Melos' : 'Support Melos'}
             </button>
-            <a href={UPSTREAM_AF_REPO_URL} target="_blank" rel="noreferrer">
+            <a href={MELOS_REPO_URL} target="_blank" rel="noreferrer">
               <GitHubIcon className="repo-icon" />
-              {zh ? '上游项目' : 'Upstream project'}
+              {zh ? 'GitHub 仓库' : 'GitHub Repository'}
             </a>
           </div>
         </nav>
@@ -134,9 +134,9 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
           </button>
           <a
             className="topbar__ghost topbar__repo"
-            href={UPSTREAM_AF_REPO_URL}
-            aria-label={zh ? '上游 AF Media Bar GitHub 仓库' : 'Upstream AF Media Bar on GitHub'}
-            title={zh ? '上游项目 AF Media Bar' : 'Upstream project · AF Media Bar'}
+            href={MELOS_REPO_URL}
+            aria-label={zh ? 'Melos GitHub 开源仓库' : 'Melos on GitHub'}
+            title={zh ? 'Melos GitHub 开源仓库' : 'Melos on GitHub'}
             target="_blank"
             rel="noreferrer"
           >

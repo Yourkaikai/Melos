@@ -67,7 +67,7 @@ export function App() {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     document.title =
       locale === 'zh'
-        ? 'Melos · Windows 任务栏音乐伴侣'
+        ? 'Melos · 把桌面的空白，留给一直陪着你的歌'
         : 'Melos · Music in your Windows taskbar';
     try {
       localStorage.setItem('melos-language', locale);

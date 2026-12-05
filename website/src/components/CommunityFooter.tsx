@@ -3,6 +3,9 @@ import { ArrowUpRight, Heart, X } from 'lucide-react';
 import { SITE_COPY, type Locale } from '../data/content';
 import {
   GRADFLOW_REPO_URL,
+  MELOS_COMMUNITY,
+  MELOS_ISSUES_URL,
+  MELOS_REPO_URL,
   RELEASE,
   UPSTREAM_AFDIAN_URL,
   UPSTREAM_AF_REPO_URL,
@@ -84,6 +87,24 @@ export function CommunityFooter({ locale, sponsorTriggerRef }: CommunityFooterPr
               className="footer-links"
               aria-label={zh ? 'Melos 社区、反馈与赞助' : 'Melos community, feedback, and sponsorship'}
             >
+              <a href={MELOS_REPO_URL} target="_blank" rel="noreferrer">
+                <span>{zh ? 'Melos GitHub 开源仓库' : 'Melos on GitHub'}</span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+              <a href={MELOS_ISSUES_URL} target="_blank" rel="noreferrer">
+                <span>{zh ? 'Issues / 问题反馈' : 'Issues & Feedback'}</span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+              {MELOS_COMMUNITY.qqGroupJoinUrl && (
+                <a href={MELOS_COMMUNITY.qqGroupJoinUrl} target="_blank" rel="noreferrer">
+                  <span>
+                    {zh
+                      ? `加入 Melos 交流群${MELOS_COMMUNITY.qqGroupNumber ? `（${MELOS_COMMUNITY.qqGroupNumber}）` : ''}`
+                      : 'Join Community'}
+                  </span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              )}
               <button
                 type="button"
                 className="footer-support"
