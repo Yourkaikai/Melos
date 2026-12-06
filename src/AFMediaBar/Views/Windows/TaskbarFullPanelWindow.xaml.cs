@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Interop;
