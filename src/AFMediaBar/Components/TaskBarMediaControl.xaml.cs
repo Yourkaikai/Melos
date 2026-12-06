@@ -375,11 +375,7 @@ namespace AFMediaBar.Components
         public event EventHandler? OpenFullPanelRequested;
 
         /// <summary>
-        /// 宿主提供的"这次点击应当被吞掉"查询。组合滚轮（按住鼠标左键或右键再滚动）松键时会合成一次点击，
-        /// 用户按下组合键的意图只是滚轮，因此该点击必须被抑制；判定由全局鼠标钩子完成，控件只负责在点击入口询问。
-        /// Host-supplied query for "this click has to be swallowed". Releasing the button after a chord wheel synthesizes a click
-        /// while the user only meant to scroll, so it has to be suppressed; the global mouse hook makes that call and the control
-        /// merely asks at its click entries.
+        /// 判断本次松键是否结束了宿主上的组合滚轮手势。 / Whether this release ends a chord-wheel gesture on the host.
         /// </summary>
         public Func<bool>? SuppressedClickSource { get; set; }
         public event EventHandler? OutputDeviceMenuRequested;
@@ -3797,10 +3793,7 @@ namespace AFMediaBar.Components
                 if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
                     return;
 
-                var modifier = interaction.Modifier;
-                if ((modifier == InteractionModifier.LeftMouseButton && leftDown) ||
-                    (modifier == InteractionModifier.RightMouseButton && rightDown))
-                    _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
                 WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, shiftDown, leftDown, rightDown));
                 e.Handled = true;
             }
@@ -3987,10 +3980,7 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 本次点击是否应当被吞掉：组合滚轮结束后的合成点击，或宿主设定的一次性抑制窗口。
-        /// 查询一律执行，因为抑制标记是一次性的——不取走它，之后真正的点击会被误吞。
-        /// Whether this click has to be swallowed: the synthesized one after a chord wheel, or a one-shot window set by the host.
-        /// The query always runs, because the suppression flag is one-shot: leaving it in place would eat a later, real click.
+        /// 抑制结束组合滚轮或拖动的点击。 / Suppresses a click that ended a chord wheel or a drag.
         /// </summary>
         private bool ShouldSuppressSurfaceClick()
         {

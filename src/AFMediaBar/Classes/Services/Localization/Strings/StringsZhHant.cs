@@ -58,6 +58,10 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.SavedAutomatically", "變更會自動儲存");
         table.Add("Panel.Utility.FocusLyrics", "專注模式");
         table.Add("Focus.Unavailable", "專注模式未能載入。請檢查 WebView2 執行階段與安裝檔案，再重新開啟。");
+        table.Add("Focus.StageInitializationFailed", "歌詞舞台未能啟動。請關閉並重新開啟專注模式。如果仍無法啟動，請重新安裝官方發佈的 Melos。");
+        table.Add("Focus.WebView2Missing", "專注模式需要 Microsoft Edge WebView2 執行階段。請從 Microsoft 下載並安裝 Evergreen 執行階段，然後關閉並重新開啟專注模式。");
+        table.Add("Focus.WebView2TooOld", "已安裝的 WebView2 執行階段版本過舊。請從 Microsoft 安裝最新版 Evergreen 執行階段，然後關閉並重新開啟專注模式。");
+        table.Add("Focus.WebView2Download", "開啟 Microsoft WebView2 下載頁面");
         table.Add("Panel.Preferences.FocusPalette", "專注配色");
         table.Add("Panel.Preferences.FocusPaletteHint", "柔化卡片和膠囊的底色與高光。");
         table.Add("Panel.Preferences.Material.Artwork", "跟隨封面自動配色");
@@ -330,6 +334,8 @@ internal static class StringsZhHant
         table.Add("Common.PreviousTrack", "上一首");
         table.Add("Common.ReconnectSmtc", "重新連線播放器");
         table.Add("Common.ReloadTaskbarHost", "重新載入膠囊");
+        table.Add("Common.TaskbarFullSettings", "工作列空間不足 · 開啟設定");
+        table.Add("Common.TaskbarFullHint", "可以切換到動態島，或收合 Windows 工作列搜尋方塊，為媒體列留出空間。");
         table.Add("Common.ResetDialog.Confirm", "還原");
         table.Add("Common.ResetDialog.Content", "將重設「{0}」中的全部選項，其他頁面與目前播放不受影響。");
         table.Add("Common.ResetDialog.Title", "恢復預設設定");
@@ -798,7 +804,7 @@ internal static class StringsZhHant
         table.Add("Panel.Connect.Status.Reconnecting", "正在重新偵測播放器…");
         table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
         table.Add("Panel.Connect.Status.StillWaiting", "暫未收到歌名，請確認設定後切一首新歌再試");
-        table.Add("Panel.Connect.WebGuide", "在 Chrome 位址列開啟 chrome://flags/#hardware-media-key-handling（Edge 為 edge://flags/#hardware-media-key-handling），設為 Default 或 Enabled 並重啟瀏覽器，然後開始播放。");
+        table.Add("Panel.Connect.WebGuide", "若瀏覽器已出現在「切換媒體來源」，可直接選取。舊版 Edge 可能只提供曲名，沒有播放進度。若選單中沒有瀏覽器，在 Chrome 位址列開啟 chrome://flags/#hardware-media-key-handling（Edge 為 edge://flags/#hardware-media-key-handling），設為 Default 或 Enabled 並重啟瀏覽器，然後開始播放。");
         table.Add("Panel.Connect.WebPlayback", "網頁播放");
         table.Add("Panel.FullPanel.NoMedia", "暫無媒體");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒體工作階段");

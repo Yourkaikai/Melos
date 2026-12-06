@@ -256,17 +256,20 @@ public class TaskbarDockService : ITaskbarDockService
     /// 将顶层媒体窗口转换为 Explorer 任务栏子窗口；调用方仍负责关闭前执行解挂。
     /// Converts the top-level media window into an Explorer taskbar child; the caller remains responsible for undocking before close.
     /// </summary>
-    public void DockWindow(IntPtr windowHandle, IntPtr taskbarHandle)
+    public bool DockWindow(IntPtr windowHandle, IntPtr taskbarHandle)
     {
         if (windowHandle == IntPtr.Zero || taskbarHandle == IntPtr.Zero)
-            return;
+            return false;
 
-        // This prevents the window from trying to float above the taskbar as a separate entity
         int style = GetWindowLong(windowHandle, GWL_STYLE);
-        style = (style & ~WS_POPUP) | WS_CHILD;
-        SetWindowLong(windowHandle, GWL_STYLE, style);
-
+        SetWindowLong(windowHandle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
         SetParent(windowHandle, taskbarHandle);
+        // SetParent can return NULL on success when the previous parent was the desktop.
+        if (GetParent(windowHandle) == taskbarHandle)
+            return true;
+
+        SetWindowLong(windowHandle, GWL_STYLE, style);
+        return false;
     }
 
     /// <summary>

@@ -274,7 +274,7 @@ export function VinylDeskHero({
               <>
                 <span>{RELEASE.version}</span>
                 <span aria-hidden="true">·</span>
-                <span>Windows 10 / 11 x64</span>
+                <span>Windows 10 1809+ / 11 x64</span>
                 <span aria-hidden="true">·</span>
                 <span>开源免费无广告</span>
                 <span aria-hidden="true">·</span>
@@ -284,7 +284,7 @@ export function VinylDeskHero({
               <>
                 <span>{RELEASE.version}</span>
                 <span aria-hidden="true">·</span>
-                <span>Windows 10 / 11 x64</span>
+                <span>Windows 10 1809+ / 11 x64</span>
                 <span aria-hidden="true">·</span>
                 <span>Free &amp; Open Source</span>
                 <span aria-hidden="true">·</span>

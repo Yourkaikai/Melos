@@ -133,7 +133,7 @@
 
   const allPopovers = [galleryPopover, studioPopover, labPopover];
 
-  const nativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+  const nativePopover = typeof HTMLElement.prototype.showPopover === 'function';
   if (!nativePopover) {
     document.querySelectorAll('[popovertarget]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -1251,4 +1251,5 @@
   wake(2400);
   host?.addEventListener('message', receiveMediaState);
   host?.postMessage({ type: 'ready' });
+  window.dispatchEvent(new Event('focusviewerready'));
 })();

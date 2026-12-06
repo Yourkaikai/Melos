@@ -395,14 +395,14 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     /// <summary>一键放行被来源允许列表拦截的单个播放器并立即刷新会话。/ Allows a single allow-list-filtered player source and refreshes media sessions immediately.</summary>
     [RelayCommand]
-    private void AllowDiagnosticSource(RunningPlayerDiagnosticItem? item)
+    private async Task AllowDiagnosticSourceAsync(RunningPlayerDiagnosticItem? item)
     {
         if (item is null || string.IsNullOrWhiteSpace(item.SourceId))
         {
             return;
         }
 
-        _mediaSessions.AllowSourceAndRefresh(item.SourceId);
+        await _mediaSessions.AllowSourceAndRefreshAsync(item.SourceId);
         RefreshSources();
         RefreshDiagnostics();
         SetStatus("Media.Diagnostic.Status.Refreshed");

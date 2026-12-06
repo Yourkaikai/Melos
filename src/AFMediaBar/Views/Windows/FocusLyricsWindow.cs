@@ -24,6 +24,7 @@ public sealed class FocusLyricsWindow : Window
 {
     private const string HostName = "focus.melos.example";
     private const string PageUrl = "https://" + HostName + "/focus.html";
+    private const string WebView2DownloadUrl = "https://developer.microsoft.com/microsoft-edge/webview2/#download-section";
     // Focus mode only serves local virtual-host assets and cancels all external navigations,
     // so disable Chromium component downloads and background network traffic.
     private const string BrowserArguments = "--disable-component-update --disable-background-networking";
@@ -184,9 +185,17 @@ public sealed class FocusLyricsWindow : Window
             if (ShouldSuspendBrowser)
                 SyncBrowserSuspension();
         }
+        catch (WebView2RuntimeNotFoundException ex)
+        {
+            ShowError(ex.Message, "Focus.WebView2Missing", offerRuntimeDownload: true);
+        }
+        catch (NotImplementedException ex)
+        {
+            ShowError(ex.Message, "Focus.WebView2TooOld", offerRuntimeDownload: true);
+        }
         catch (Exception ex)
         {
-            if (!_closed) ShowError(ex.Message);
+            ShowError(ex.Message);
         }
     }
 
@@ -209,7 +218,7 @@ public sealed class FocusLyricsWindow : Window
             ShowError(e.ProcessFailedKind.ToString());
     }
 
-    private void ShowError(string reason)
+    private void ShowError(string reason, string messageKey = "Focus.Unavailable", bool offerRuntimeDownload = false)
     {
         if (_closed || Content != _browser) return;
         AppLogService.Current?.Warn("FocusLyrics", reason);
@@ -219,8 +228,26 @@ public sealed class FocusLyricsWindow : Window
         close.Click += (_, _) => Close();
         var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = Translations.Get("Focus.Unavailable"), Foreground = Brushes.White,
-            FontSize = 18, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock
+        {
+            Text = Translations.Get(messageKey),
+            Foreground = Brushes.White,
+            FontSize = 18,
+            MaxWidth = 560,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (offerRuntimeDownload)
+        {
+            var download = new Button
+            {
+                Content = Translations.Get("Focus.WebView2Download"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 20, 0, 0)
+            };
+            download.Click += (_, _) => ExternalLinkLauncher.TryOpen(WebView2DownloadUrl);
+            panel.Children.Add(download);
+        }
         panel.Children.Add(close);
         Content = panel;
         close.Focus();
@@ -228,7 +255,7 @@ public sealed class FocusLyricsWindow : Window
 
     private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (_closed || !IsFocusPage(e.Source)) return;
+        if (_closed || Content != _browser || !IsFocusPage(e.Source)) return;
         try
         {
             using var document = JsonDocument.Parse(e.WebMessageAsJson);
@@ -240,6 +267,11 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
+                case "initializationFailed" when !_ready:
+                    var reason = message.TryGetProperty("reason", out var detail) && detail.ValueKind == JsonValueKind.String
+                        ? detail.GetString() : null;
+                    ShowError(reason ?? "Focus stage initialization failed.", "Focus.StageInitializationFailed");
+                    break;
                 case "ready":
                     _ready = true;
                     _lastState = null;

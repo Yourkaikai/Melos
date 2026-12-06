@@ -47,8 +47,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private int _tooltipRefreshVersion;
     private string? _tooltipSourceId;
     private string? _tooltipSourceName;
-    private DateTime _suppressTrayLeftClickUntilUtc;
-    private DateTime _suppressTrayContextMenuUntilUtc;
+    private long _trayLeftWheelPress;
+    private long _trayRightWheelPress;
     private readonly DispatcherTimer _trayTooltipTimer;
     private WheelGestureSlot? _appliedTrayWheelSlot;
     private bool _trayWheelResultShown;
@@ -65,19 +65,17 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     public ICommand RefreshCommand { get; }
     public ICommand OpenSpatialAudioSettingsCommand { get; }
 
-    public event Action<TrayIconBounds?>? FlyoutToggleRequested;
+    public event Action<TrayIconBounds?, long>? FlyoutToggleRequested;
     public event Action<TrayIconBounds?>? TrayContextMenuRequested;
     public event EventHandler? SettingsOpenRequested;
 
     /// <summary>
-    /// 请求在托盘图标处打开输出设备菜单。菜单本身属于任务栏宿主，因此这里只表达意图并带上锚点。
-    /// Requests the output-device menu to open at the tray icon. The menu belongs to the taskbar host, so this only expresses the
-    /// intent and carries the anchor.
+    /// 请求在托盘图标处打开输出设备菜单。 / Requests the output-device menu at the tray icon.
     /// </summary>
-    public event Action<TrayIconBounds?>? OutputDeviceMenuRequested;
+    public event Action<TrayIconBounds?, long>? OutputDeviceMenuRequested;
 
     /// <summary>请求在托盘图标处打开当前应用音量菜单。/ Requests the current application's volume menu to open at the tray icon.</summary>
-    public event Action<TrayIconBounds?>? CurrentAppVolumeMenuRequested;
+    public event Action<TrayIconBounds?, long>? CurrentAppVolumeMenuRequested;
 
     /// <summary>
     /// 创建音频面板状态协调器；设备、应用音量和提示状态均通过注入服务异步刷新。
@@ -223,48 +221,49 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     {
         if (!_isRefreshing && value is not null)
         {
-            StartOutputDeviceApply(
-                value,
-                _isPreviewingOutputDevice ? DeviceApplyDelay : TimeSpan.Zero);
+            _ = SelectOutputDeviceAsync(value, _isPreviewingOutputDevice);
         }
     }
 
-    private void StartOutputDeviceApply(AudioDeviceOption device, TimeSpan delay)
+    internal Task<IReadOnlyList<AudioDeviceOption>> ReadMenuDevicesAsync() =>
+        _deviceService.GetRenderDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+    internal async Task<ApplicationVolumeItemViewModel?> ReadMenuVolumeAsync(MediaSnapshot source)
     {
-        var version = ++_deviceApplyVersion;
-        _ = ApplyOutputDeviceAsync(device, version, delay);
-        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device));
+        if (!source.IsConnected) return null;
+        var volume = await Task.Run(() => _volumeService.GetCurrentMediaVolume(source.SourceId, source.SourceName))
+            .WaitAsync(TimeSpan.FromSeconds(3));
+        return volume is null ? null : new ApplicationVolumeItemViewModel(volume, QueueApplicationVolume);
     }
 
-    private async Task ApplyOutputDeviceAsync(AudioDeviceOption device, int version, TimeSpan delay)
+    internal async Task<bool> SelectOutputDeviceAsync(AudioDeviceOption device, bool defer, Func<bool>? stillOpen = null)
     {
+        var version = ++_deviceApplyVersion;
+        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device));
         try
         {
-            if (delay > TimeSpan.Zero)
-            {
-                await Task.Delay(delay);
-            }
+            if (defer) await Task.Delay(DeviceApplyDelay);
 
-            if (!AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion))
-            {
-                return;
-            }
+            if (!AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion) || stillOpen?.Invoke() == false)
+                return false;
 
             // 缓冲结束后再次读取系统默认设备；循环滚回原设备时不要重复切换而打断音频。
             // Recheck the system default after buffering so cycling back does not interrupt audio with a redundant switch.
-            if (_deviceService.IsDefaultRenderDevice(device.Id))
-            {
-                return;
-            }
+            if (_deviceService.IsDefaultRenderDevice(device.Id)) return true;
 
             await Task.Run(() => _deviceService.SetDefaultRenderDevice(device.PolicyId));
             _audioMonitorService.ResetAfterEnvironmentChange();
             await RefreshAsync();
+            return AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion);
         }
         catch (Exception exception)
         {
-            StatusText = Translations.Format("Audio.Status.SwitchOutputDeviceFailed", exception.Message);
-            SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"));
+            if (AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion))
+            {
+                StatusText = Translations.Format("Audio.Status.SwitchOutputDeviceFailed", exception.Message);
+                SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"));
+            }
+            return false;
         }
     }
 
@@ -328,16 +327,14 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private void OnTrayWheelChanged(object? sender, TrayWheelEventArgs e)
     {
         var interaction = SettingsManager.Current.Interaction.Normalize();
+        var behavior = GlobalWheelGesturePolicy.ResolveTray(interaction, e.IsShiftDown, e.IsLeftButtonDown, e.IsRightButtonDown);
+        if (e.Delta == 0 || behavior == TrayWheelBehavior.Disabled) return;
         if (interaction.Modifier == InteractionModifier.LeftMouseButton && e.IsLeftButtonDown)
-            _suppressTrayLeftClickUntilUtc = DateTime.UtcNow.AddMilliseconds(450);
+            _trayLeftWheelPress = e.LeftPressId;
         if (interaction.Modifier == InteractionModifier.RightMouseButton && e.IsRightButtonDown)
-            _suppressTrayContextMenuUntilUtc = DateTime.UtcNow.AddMilliseconds(450);
+            _trayRightWheelPress = e.RightPressId;
 
-        switch (GlobalWheelGesturePolicy.ResolveTray(
-                    interaction,
-                    e.IsShiftDown,
-                    e.IsLeftButtonDown,
-                    e.IsRightButtonDown))
+        switch (behavior)
         {
             case TrayWheelBehavior.AdjustVolume:
                 _pendingTrayVolumeSteps += TrayWheelPolicy.GetVolumeSteps(e.Delta);
@@ -481,15 +478,21 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e) => OnPropertyChanged(string.Empty);
 
-    private void OnTrayLeftClicked(object? sender, EventArgs e)
+    private void OnTrayLeftClicked(bool fromKeyboard)
     {
-        // 组合滚轮（按住鼠标键再滚动）结束时的松键会合成一次单击：用户只打算滚动，因此这次单击必须被吞掉。
-        // 判定来自全局鼠标钩子，且标记是一次性的，所以无论结果如何都要取走。
-        // Releasing the button after a chord wheel (scrolling while a mouse button is held) synthesizes a click, and the user only
-        // meant to scroll, so it has to be swallowed. The hook makes that call and the flag is one-shot, so it is taken either way.
-        var chordWheelClick = _mouseInputMonitor.ConsumeSuppressedClick();
-        if (chordWheelClick || DateTime.UtcNow < _suppressTrayLeftClickUntilUtc)
+        var press = fromKeyboard ? 0 : _mouseInputMonitor.LastLeftButtonPressId;
+        // A Shell notification can arrive before WPF runs the hook's queued tray hit test.
+        _trayTooltipTimer.Dispatcher.BeginInvoke(() => DispatchTrayLeftClick(press), DispatcherPriority.Input);
+    }
+
+    private void DispatchTrayLeftClick(long press)
+    {
+        if (_disposed) return;
+        if (press != 0 && press == _trayLeftWheelPress)
+        {
+            _trayLeftWheelPress = 0;
             return;
+        }
 
         switch (SettingsManager.Current.Interaction.TrayClickAction)
         {
@@ -497,26 +500,32 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 SettingsOpenRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case TrayClickAction.OpenAudioControl:
-                FlyoutToggleRequested?.Invoke(GetTrayBounds());
+                FlyoutToggleRequested?.Invoke(GetTrayBounds(), press);
                 break;
             case TrayClickAction.OpenOutputDeviceMenu:
-                OutputDeviceMenuRequested?.Invoke(GetTrayBounds());
+                OutputDeviceMenuRequested?.Invoke(GetTrayBounds(), press);
                 break;
             case TrayClickAction.OpenCurrentAppVolumeMenu:
-                CurrentAppVolumeMenuRequested?.Invoke(GetTrayBounds());
+                CurrentAppVolumeMenuRequested?.Invoke(GetTrayBounds(), press);
                 break;
             case TrayClickAction.OpenContextMenu:
                 TrayContextMenuRequested?.Invoke(GetTrayBounds());
                 break;
         }
     }
-    private void OnTrayContextMenuRequested(object? sender, EventArgs e)
+    private void OnTrayContextMenuRequested(bool fromKeyboard)
     {
-        // 右键菜单同样可能是组合滚轮松键的合成结果，因此与左键点击走同一个抑制判定。
-        // The context menu can equally be synthesized by releasing after a chord wheel, so it shares the left click's rule.
-        var chordWheelClick = _mouseInputMonitor.ConsumeSuppressedClick();
-        if (!chordWheelClick && DateTime.UtcNow >= _suppressTrayContextMenuUntilUtc)
+        var press = fromKeyboard ? 0 : _mouseInputMonitor.LastRightButtonPressId;
+        _trayTooltipTimer.Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed) return;
+            if (press != 0 && press == _trayRightWheelPress)
+            {
+                _trayRightWheelPress = 0;
+                return;
+            }
             TrayContextMenuRequested?.Invoke(GetTrayBounds());
+        }, DispatcherPriority.Input);
     }
 
     private void OnMediaSnapshotChanged(object? sender, MediaSnapshot snapshot)

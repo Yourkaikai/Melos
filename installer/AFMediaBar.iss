@@ -199,6 +199,23 @@ begin
     end;
 end;
 
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+var
+  Command, Expected: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if not RegQueryStringValue(HKCU, RunKey, 'AFMediaBar', Command) then Exit;
+
+  { StartupRegistrationPolicy writes this quoted command. A portable copy can
+    take over the same Run value, so preserve it if it points elsewhere. }
+  Expected := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --startup';
+  if CompareText(Trim(Command), Expected) = 0 then
+    if not RegDeleteValue(HKCU, RunKey, 'AFMediaBar') then
+      Log('Could not remove the startup entry for the uninstalled copy.');
+end;
+
 // 原位更新在用户点重启或下次启动时交接，传入 AUTORELAUNCH=1 以启动新版本。
 // In-place updates request AUTORELAUNCH=1 after Restart and Install or when applying an update on the next launch.
 function ShouldRelaunchAfterUpdate: Boolean;

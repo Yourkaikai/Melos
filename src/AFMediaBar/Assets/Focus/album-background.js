@@ -117,7 +117,7 @@
   }
 
   function drawBackground(ctx, frame, theme) {
-    if (!Object.hasOwn(covers, theme) || frame.w < 1 || frame.h < 1) return;
+    if (!Object.prototype.hasOwnProperty.call(covers, theme) || frame.w < 1 || frame.h < 1) return;
     if (!document.hidden) prepare(frame, theme);
 
     const cover = covers[theme];

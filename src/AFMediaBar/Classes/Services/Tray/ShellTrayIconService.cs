@@ -51,8 +51,8 @@ public sealed class ShellTrayIconService : IDisposable
         AddIcon();
     }
 
-    public event EventHandler? LeftClicked;
-    public event EventHandler? ContextMenuRequested;
+    public event Action<bool>? LeftClicked;
+    public event Action<bool>? ContextMenuRequested;
     public event EventHandler? TooltipOpening;
     public event EventHandler? ShellRestarted;
 
@@ -177,12 +177,12 @@ public sealed class ShellTrayIconService : IDisposable
         var notification = unchecked((int)(lParam.ToInt64() & 0xFFFF));
         if (notification is NativeMethods.NIN_SELECT or NativeMethods.NIN_KEYSELECT)
         {
-            LeftClicked?.Invoke(this, EventArgs.Empty);
+            LeftClicked?.Invoke(notification == NativeMethods.NIN_KEYSELECT);
             handled = true;
         }
         else if (notification == NativeMethods.WM_CONTEXTMENU)
         {
-            ContextMenuRequested?.Invoke(this, EventArgs.Empty);
+            ContextMenuRequested?.Invoke(unchecked((int)wParam.ToInt64()) == -1);
             handled = true;
         }
         else if (notification == NativeMethods.NIN_POPUPOPEN)

@@ -205,7 +205,7 @@
     }
 
     const safeWidth = Math.min(w * 0.82, h * 1.70);
-    const shortLineLift = offsets.at(-1) <= 5.5 ? 1.07 : 1;
+    const shortLineLift = offsets[offsets.length - 1] <= 5.5 ? 1.07 : 1;
     const preferredSize = Math.min(124, h * typo.heightFrac * shortLineLift, w * 0.145);
     const { rows: rowData, size } = chooseRows(text, parts, chars, measureRow, opens, closes, preferredSize, safeWidth, h * 0.42);
     const font = textFont(size);

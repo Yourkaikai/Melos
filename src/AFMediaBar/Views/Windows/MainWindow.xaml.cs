@@ -301,8 +301,15 @@ namespace AFMediaBar.Views.Windows
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == _taskbarCreatedMessage)
+            if (_taskbarCreatedMessage != 0 && msg == _taskbarCreatedMessage && !_isClosing)
             {
+                // Explorer also owns the system media-session notifications. Recover
+                // those in both display modes, outside the native message callback.
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_isClosing)
+                        _mediaSessionService.ReconnectSystemSessions();
+                }, DispatcherPriority.Background);
                 _displayMonitorService.Refresh();
                 RequestTaskbarEnvironmentRecovery();
                 handled = true;
@@ -798,9 +805,8 @@ namespace AFMediaBar.Views.Windows
             if (string.Equals(_effectiveTaskbarTargetSignature, nextSignature, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            var hadPreviousTarget = !string.IsNullOrWhiteSpace(_effectiveTaskbarTargetSignature);
             _effectiveTaskbarTargetSignature = nextSignature;
-            if (!hadPreviousTarget || SettingsManager.Current.WindowMode != WindowMode.Taskbar)
+            if (SettingsManager.Current.WindowMode != WindowMode.Taskbar)
                 return;
 
             CloseFullPanelWindows();
@@ -823,34 +829,31 @@ namespace AFMediaBar.Views.Windows
                 SettingsManager.Current.TaskbarTargetMonitorDeviceIds,
                 SettingsManager.Current.TaskbarTargetMonitorDeviceId);
 
-        private async void AudioControl_OnFlyoutToggleRequested(TrayIconBounds? bounds)
+        private async void AudioControl_OnFlyoutToggleRequested(TrayIconBounds? bounds, long press)
         {
             if (_isClosing)
                 return;
 
-            await _audioControlFlyout.Value.ToggleAsync(bounds);
+            await _audioControlFlyout.Value.ToggleAsync(bounds, press);
         }
 
         /// <summary>
-        /// 托盘点击要求打开输出设备菜单：交给任务栏宿主的紧凑菜单实现，锚点用托盘图标的位置，
-        /// 因此菜单出现在用户刚刚点击的地方。
-        /// The tray click asks for the output-device menu: the taskbar host owns that compact menu, and the anchor is the tray
-        /// icon's position, so the menu appears where the user just clicked.
+        /// 在当前显示模式下打开锚定托盘图标的紧凑菜单。 / Opens the tray-anchored compact menu in the active display mode.
         /// </summary>
-        private async void AudioControl_OnOutputDeviceMenuRequested(TrayIconBounds? bounds) =>
-            await ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode.OutputDevice, bounds);
+        private async void AudioControl_OnOutputDeviceMenuRequested(TrayIconBounds? bounds, long press) =>
+            await ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode.OutputDevice, bounds, press);
 
         /// <inheritdoc cref="AudioControl_OnOutputDeviceMenuRequested" />
-        private async void AudioControl_OnCurrentAppVolumeMenuRequested(TrayIconBounds? bounds) =>
-            await ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode.Volume, bounds);
+        private async void AudioControl_OnCurrentAppVolumeMenuRequested(TrayIconBounds? bounds, long press) =>
+            await ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode.Volume, bounds, press);
 
-        private async Task ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode mode, TrayIconBounds? bounds)
+        private async Task ShowTrayCompactMenuAsync(TaskbarCompactFlyoutMode mode, TrayIconBounds? bounds, long press)
         {
-            var primaryTaskbarWindow = _taskbarWindows.FirstOrDefault();
-            if (_isClosing || primaryTaskbarWindow is null)
-                return;
-
-            await primaryTaskbarWindow.ShowCompactMenuAsync(mode, bounds);
+            if (_isClosing) return;
+            if (_dynamicIslandWindow is { IsVisible: true } island)
+                await island.ToggleTrayAudioMenuAsync(mode, bounds, press);
+            else if (_taskbarWindows.FirstOrDefault() is { } taskbar)
+                await taskbar.ShowCompactMenuAsync(mode, bounds, press);
         }
 
         private void SettingsManager_OnTaskbarExperienceSettingsChanged(object? sender, EventArgs e)
@@ -916,7 +919,7 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing || sender is not TaskbarWindow taskbarWindow)
                 return;
 
-            var targetDeviceId = taskbarWindow.TargetMonitorDeviceId;
+            var targetDeviceId = taskbarWindow.HostMonitorDeviceId;
             if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId))
                 return;
 
@@ -927,7 +930,7 @@ namespace AFMediaBar.Views.Windows
         {
             if (_isClosing || TaskbarFullPanelWindow.TryReactivatePanelPreferences()) return;
             var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(settings).Handle);
-            var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible && window.TargetMonitorDeviceId == monitor.deviceId &&
+            var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible && string.Equals(window.HostMonitorDeviceId, monitor.deviceId, StringComparison.OrdinalIgnoreCase) &&
                 PresentationSource.FromVisual(window) is not null);
             var panel = GetOrCreateFullPanel(monitor.deviceId);
             if (taskbar is not null && taskbar.GetMediaBarScreenPhysicalBounds().ToRect() is { Width: > 0, Height: > 0 })
@@ -957,7 +960,7 @@ namespace AFMediaBar.Views.Windows
                 Rect workArea;
                 if (_taskbarWindows.FirstOrDefault(window => window.IsVisible && PresentationSource.FromVisual(window) is not null) is { } activeTaskbar)
                 {
-                    monitorDeviceId = activeTaskbar.TargetMonitorDeviceId;
+                    monitorDeviceId = activeTaskbar.HostMonitorDeviceId;
                     workArea = _displayMonitorService.ResolveFixedMonitor(monitorDeviceId)?.WorkArea ?? SystemParameters.WorkArea;
                 }
                 else
@@ -968,7 +971,7 @@ namespace AFMediaBar.Views.Windows
                 }
 
                 var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible &&
-                    string.Equals(window.TargetMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(window.HostMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
                     PresentationSource.FromVisual(window) is not null);
                 var panel = GetOrCreateFullPanel(monitorDeviceId);
                 panel.ShowFirstRunOnboardingBanner();
@@ -998,7 +1001,7 @@ namespace AFMediaBar.Views.Windows
             }
             else if (_taskbarWindows.FirstOrDefault(window => window.IsVisible && PresentationSource.FromVisual(window) is not null) is { } activeTaskbar)
             {
-                monitorDeviceId = activeTaskbar.TargetMonitorDeviceId;
+                monitorDeviceId = activeTaskbar.HostMonitorDeviceId;
                 workArea = _displayMonitorService.ResolveFixedMonitor(monitorDeviceId)?.WorkArea ?? SystemParameters.WorkArea;
             }
             else
@@ -1009,7 +1012,7 @@ namespace AFMediaBar.Views.Windows
             }
 
             var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible &&
-                string.Equals(window.TargetMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(window.HostMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
                 PresentationSource.FromVisual(window) is not null);
             var panel = GetOrCreateFullPanel(monitorDeviceId);
             panel.FocusConnectionGuide(playerId);
@@ -1129,6 +1132,9 @@ namespace AFMediaBar.Views.Windows
             if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Hide();
             ApplyTraySessions(_mediaSessionService.CurrentSessionOptions, _mediaSessionService.GetUnconnectedPlayerDiagnostics());
             RebuildTrayQuickOpenMenuItems();
+            TaskbarSpaceHintMenuItem.Visibility =
+                !TaskbarEnvironmentRecovering && _taskbarWindows.Count > 0 && _taskbarWindows.All(window => window.HasNoTaskbarSpace)
+                    ? Visibility.Visible : Visibility.Collapsed;
             ReloadTaskbarHostMenuItem.IsEnabled =
                 SettingsManager.Current.WindowMode == WindowMode.Taskbar;
             TrayMenu.DataContext = this;

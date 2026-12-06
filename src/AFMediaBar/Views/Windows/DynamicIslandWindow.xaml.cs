@@ -48,11 +48,16 @@ public partial class DynamicIslandWindow : Window
     public DynamicIslandWindow(
         MainWindowViewModel viewModel,
         WindowAppearanceService appearanceService,
-        ScreenBackgroundSampler screenBackgroundSampler)
+        ScreenBackgroundSampler screenBackgroundSampler,
+        AudioControlViewModel trayAudio,
+        NativeMouseInputMonitor mouseInput)
     {
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
         _viewModel = viewModel;
+        _trayAudio = trayAudio;
+        _menuAppearance = appearanceService;
+        _menuMouseInput = mouseInput;
         _foregroundSamplingSession = new AdaptiveForegroundSamplingSession(
             screenBackgroundSampler,
             Dispatcher,
@@ -175,6 +180,14 @@ public partial class DynamicIslandWindow : Window
             bool refreshAppearance = !fromMediaSession || _lastSnapshot is null ||
                 _lastSnapshot.IsConnected != snapshot.IsConnected || _lastSnapshot.SourceId != snapshot.SourceId ||
                 _lastSnapshot.IsPlaying != snapshot.IsPlaying || !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
+            if (_trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
+                (_lastSnapshot?.IsConnected != snapshot.IsConnected ||
+                 !string.Equals(_lastSnapshot?.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(_lastSnapshot?.SourceName, snapshot.SourceName, StringComparison.OrdinalIgnoreCase)))
+            {
+                _menuVolume = null;
+                _trayAudioMenu.Dismiss();
+            }
             _lastSnapshot = snapshot;
             if (!snapshot.IsConnected)
             {
@@ -493,6 +506,7 @@ public partial class DynamicIslandWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        _trayAudioMenu?.Dispose();
         if (_windowSource is not null)
         {
             _windowSource.RemoveHook(WindowProc);

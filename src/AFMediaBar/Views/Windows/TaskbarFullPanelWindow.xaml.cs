@@ -1510,8 +1510,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _awaitingReconnectCollapse = true;
             _connectionStatusMessage = Translations.Format("Panel.Connect.Status.SourceAllowed", filtered.DisplayName);
             RefreshConnectionPanelUi(refreshDiagnostics: false);
-            _mediaSessionService.AllowSourceAndRefresh(filtered.SourceId);
-            await Task.Delay(260);
+            await _mediaSessionService.AllowSourceAndRefreshAsync(filtered.SourceId);
             if (!_isClosing)
                 RefreshConnectionPanelUi(refreshDiagnostics: true);
             return;
@@ -1526,12 +1525,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _awaitingReconnectCollapse = true;
         _connectionStatusMessage = Translations.Get("Panel.Connect.Status.Reconnecting");
         RefreshConnectionPanelUi(refreshDiagnostics: false);
-        _mediaSessionService.Reconnect();
-        await Task.Delay(380);
+        await _mediaSessionService.ReconnectAsync();
         if (_isClosing)
             return;
 
-        if (!ConnectionPanelStatePolicy.HasTitledTrack(_snapshot))
+        if (!ConnectionPanelStatePolicy.HasTitledTrack(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected))
         {
             _awaitingReconnectCollapse = false;
             _connectionStatusMessage = Translations.Get("Panel.Connect.Status.StillWaiting");

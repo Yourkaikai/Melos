@@ -94,9 +94,13 @@ public partial class TaskbarWindow : Window
     private bool _isDragging;
     private bool _isDragPending;
     private bool _isTaskManagerClickPending;
-    private DateTime _suppressContextMenuUntilUtc;
+    private long _leftWheelPress;
+    private long _rightWheelPress;
     private DateTime _skipOccupiedAreaProbeUntilUtc;
     private TaskbarSafeRangeSnapshot? _lastStableSafeRange;
+    internal bool HasNoTaskbarSpace => !IsTaskbarPresentationSuspended &&
+        !_isEnvironmentSuspended && SettingsManager.Current.TaskbarBarEnabled && SettingsManager.Current.TaskbarBarAvoidIcons &&
+        _lastStableSafeRange is { Range.Length: 0 } snapshot && snapshot.TaskbarHandle == _lastTaskbarHandle;
     private IReadOnlyList<TaskbarPrimaryRange>? _expansionProbe;
     private bool _isSystemTaskbarCentered = TaskbarAutoPositionPolicy.ReadSystemTaskbarCentered();
     private TaskbarBarPosition _resolvedPosition = TaskbarBarPosition.Start;
@@ -171,10 +175,7 @@ public partial class TaskbarWindow : Window
         DataContext = viewModel;
         ContextMenuHelper.AttachOutsideClickDismissal(PlayerMenu);
         appearanceService.Attach(PlayerMenu, this);
-        // 组合滚轮结束时的合成点击必须被吞掉：静置层点击与右键菜单都要问同一个判定，它们分别属于控件与宿主。
-        // The click synthesized when a chord wheel ends has to be swallowed: the rest-layer click and the context menu both ask the
-        // same authority, and they live in the control and the host respectively.
-        MediaControl.SuppressedClickSource = _mouseInputMonitor.ConsumeSuppressedClick;
+        MediaControl.SuppressedClickSource = () => _mediaBarLeftReleaseId != 0 && _mediaBarLeftReleaseId == _leftWheelPress;
         InitializeCapsuleMotion();
         MediaControl.PlayPauseRequested += MediaControl_PlayPauseRequested;
         MediaControl.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
@@ -277,9 +278,12 @@ public partial class TaskbarWindow : Window
             _pendingOutputDevice = null;
             if (pending is not null && !_isClosing)
             {
-                if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true &&
-                    _outputDeviceMenuVersion == _compactFlyout.PresentationVersion)
-                    _compactFlyout?.Dismiss();
+                if (_outputDeviceMenuVersion is { } version)
+                {
+                    if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) != true ||
+                        _compactFlyout.PresentationVersion != version) return;
+                    _compactFlyout.Dismiss();
+                }
                 await _audioInteractionService.SetOutputDeviceAsync(pending);
             }
         };
@@ -713,9 +717,14 @@ public partial class TaskbarWindow : Window
 
             // If this window is created faster than the taskbar is loaded, taskbarHandle will be NULL;
             // UpdatePosition will re-attach once the taskbar appears.
-            _taskBarService.DockWindow(taskbarWindowHandle, taskbarHandle);
-            ApplyCapsuleAlphaSurface();
             RegisterTaskbarLocationHook(taskbarHandle);
+            if (!_taskBarService.DockWindow(taskbarWindowHandle, taskbarHandle))
+            {
+                SetSafePlacement(false);
+                ApplyMediaBarVisibility();
+                return;
+            }
+            ApplyCapsuleAlphaSurface();
             ObserveTaskbarMotion();
             if (!IsTaskbarPresentationSuspended)
                 CalculateAndSetPosition(taskbarHandle, taskbarWindowHandle);
@@ -777,7 +786,12 @@ public partial class TaskbarWindow : Window
 
             if (currentParent != taskbarHandle)
             {
-                _taskBarService.DockWindow(interop.Handle, taskbarHandle);
+                if (!_taskBarService.DockWindow(interop.Handle, taskbarHandle))
+                {
+                    SetSafePlacement(false);
+                    ApplyMediaBarVisibility();
+                    return;
+                }
                 ApplyCapsuleAlphaSurface();
             }
 
@@ -795,6 +809,9 @@ public partial class TaskbarWindow : Window
 
     private void CalculateAndSetPosition(IntPtr taskbarHandle, IntPtr taskbarWindowHandle)
     {
+        if (taskbarHandle == IntPtr.Zero || taskbarWindowHandle == IntPtr.Zero ||
+            GetParent(taskbarWindowHandle) != taskbarHandle)
+            return;
         // Prevent overlapping updates - if a previous update is still running, skip this tick.
         if (_positionUpdateInProgress || IsTaskbarPresentationSuspended)
             return;
@@ -1260,8 +1277,9 @@ public partial class TaskbarWindow : Window
     /// <summary>关闭任务栏媒体菜单。/ Closes the taskbar media menu.</summary>
     internal void ClosePlayerMenu() => PlayerMenu.IsOpen = false;
 
-    /// <summary>此宿主所绑定的显示器稳定标识。/ Stable monitor identifier bound to this host.</summary>
-    internal string TargetMonitorDeviceId => _targetMonitorDeviceId;
+    // Explorer can dock a capsule on the primary taskbar when the selected screen has no taskbar.
+    internal string HostMonitorDeviceId =>
+        MonitorUtil.GetMonitor(_lastTaskbarHandle != IntPtr.Zero ? _lastTaskbarHandle : _windowHandle).deviceId ?? _targetMonitorDeviceId;
 
     /// <summary>当前任务栏停靠的屏幕边缘。/ Screen edge to which the active taskbar is currently docked.</summary>
     internal TaskbarEdge CurrentTaskbarEdge { get; private set; } = TaskbarEdge.Bottom;
@@ -1323,8 +1341,7 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var hasSafePlacement = !SettingsManager.Current.TaskbarBarAvoidIcons || _hasSafePlacement;
-        var resolved = hasSafePlacement
+        var resolved = _hasSafePlacement
             ? TaskbarHostVisibilityPolicy.Resolve(_taskbarMotionState, MediaControl.ShouldHideTaskbarWindow)
             : TaskbarHostVisibility.Collapsed;
         var target = resolved == TaskbarHostVisibility.Collapsed ? Visibility.Collapsed : Visibility.Visible;
@@ -1505,17 +1522,22 @@ public partial class TaskbarWindow : Window
 
     private async void MediaControl_WheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
     {
+        var interaction = SettingsManager.Current.Interaction.Normalize();
+        var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, e.IsShiftDown, e.IsLeftButtonDown, e.IsRightButtonDown);
+        if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
         if (e.IsLeftButtonDown)
-            EndTaskbarDrag();
-        if (e.IsRightButtonDown)
         {
-            _suppressContextMenuUntilUtc = DateTime.UtcNow.AddMilliseconds(450);
+            EndTaskbarDrag();
+            if (interaction.Modifier == InteractionModifier.LeftMouseButton)
+                _leftWheelPress = _mediaBarLeftPressId;
+        }
+        if (e.IsRightButtonDown && interaction.Modifier == InteractionModifier.RightMouseButton)
+        {
+            _rightWheelPress = _mouseInputMonitor.LastRightButtonPressId;
             PlayerMenu.IsOpen = false;
         }
 
-        var interaction = SettingsManager.Current.Interaction;
-        var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, e.IsShiftDown, e.IsLeftButtonDown, e.IsRightButtonDown);
-        bool isVolumeWheel = resolvedAction == WheelAction.CurrentApplicationVolume && e.Delta != 0;
+        bool isVolumeWheel = resolvedAction == WheelAction.CurrentApplicationVolume;
         int generation = isVolumeWheel ? ++_wheelVolumeGeneration : _wheelVolumeGeneration;
         bool optimisticStarted = false;
 
@@ -1689,15 +1711,15 @@ public partial class TaskbarWindow : Window
     /// </summary>
     /// <param name="mode">要打开的面板：输出设备或当前应用音量。/ Panel to open: output device or current application volume.</param>
     /// <param name="anchor">菜单锚点；为空时退回媒体栏上的对应按钮。/ Menu anchor, falling back to the matching media-bar button when null.</param>
-    public async Task ShowCompactMenuAsync(TaskbarCompactFlyoutMode mode, TrayIconBounds? anchor)
+    public async Task ShowCompactMenuAsync(TaskbarCompactFlyoutMode mode, TrayIconBounds? anchor, long? trayPress = null)
     {
         if (_isClosing || mode is not (TaskbarCompactFlyoutMode.OutputDevice or TaskbarCompactFlyoutMode.Volume))
             return;
 
         var flyout = GetCompactFlyout();
         flyout.SetTaskbarEdge(anchor.HasValue ? null : CurrentTaskbarEdge);
-        var press = anchor.HasValue || InputManager.Current.MostRecentInputDevice is MouseDevice
-            ? _mouseInputMonitor.LastLeftButtonPressId : 0;
+        var press = trayPress ?? (InputManager.Current.MostRecentInputDevice is MouseDevice
+            ? _mouseInputMonitor.LastLeftButtonPressId : 0);
         if (flyout.ConsumeDismissalPress(mode, press)) return;
         if (flyout.IsShowing(mode))
         {
@@ -2466,12 +2488,10 @@ public partial class TaskbarWindow : Window
 
     private void Window_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        // 组合滚轮结束时的松键同样会合成右键菜单：判定一次取走标记，避免"按住右键滚动再松开"弹出菜单。
-        // Releasing the button after a chord wheel also synthesizes the context menu, so the flag is taken once here to stop a
-        // "hold the right button, scroll, release" gesture from opening the menu.
-        var chordWheelClick = _mouseInputMonitor.ConsumeSuppressedClick();
-        if (chordWheelClick || DateTime.UtcNow < _suppressContextMenuUntilUtc)
+        // Keyboard context-menu requests have no cursor location.
+        if (e.CursorLeft != -1 && _rightWheelPress != 0 && _rightWheelPress == _mouseInputMonitor.LastRightButtonPressId)
         {
+            _rightWheelPress = 0;
             e.Handled = true;
             PlayerMenu.IsOpen = false;
             return;
