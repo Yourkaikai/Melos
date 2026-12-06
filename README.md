@@ -65,7 +65,7 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 
 ## 3 步快速安装与上手
 
-1. **下载安装**：下载并运行 **`Melos-Setup-V1.1.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。如首次运行遇到 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
+1. **下载安装**：下载并运行 **`Melos-Setup-V1.1.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。若 Edge 提示「很少有人下载」，点该行右侧 **`...` →「保留」→「显示详细信息」→「仍然保留」**；首次运行如遇 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
 2. **开始听歌**：打开任意音乐软件播放一首歌，任务栏胶囊会立刻出现。未播歌时任务栏只保留一枚低调小音符。
 3. **遇到没出歌名？点小音符即可**：点击任务栏待机音符或右键托盘选择 **「找不到歌名？」**，内置引导面板会自动识别你正在运行的播放器，只展示对应软件的开启步骤，改完设置点 **「我开好了，重新连接」** 立即生效。
 
@@ -88,8 +88,10 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 # 预期结果：bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036
 ```
 
-> **为什么会有 Windows SmartScreen「已保护你的电脑」提醒？**
-> Melos 是个人开源免费软件，暂未购买商业代码签名证书。核对 `SHA256SUMS.txt` 一致后，点击弹窗中的 **「更多信息」→「仍要运行」** 即可安全安装。
+> **为什么 Edge 提示「很少有人下载」或 Windows 提示「已保护你的电脑」？**
+> Melos 是个人开源免费软件，暂未购买商业代码签名证书。核对 `SHA256SUMS.txt` 一致后：
+> - **Edge 下载拦截**：把鼠标移到下载项右侧，点 **`...` →「保留」→「显示详细信息」→「仍然保留」**；
+> - **Windows 蓝色提醒**：点击弹窗中的 **「更多信息」→「仍要运行」** 即可安全安装。
 
 </details>
 
@@ -99,7 +101,7 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 
 | 软件 | 连接方式 | 开启步骤与说明 | 歌名 | 切歌 | 进度 | 歌词 |
 | --- | --- | --- | :---: | :---: | :---: | --- |
-| **网易云音乐** | Windows SMTC（首选） / 窗口标题兜底 | 3.x 新版打开「设置 → 常规 / 快捷键」开启「系统媒体控制（SMTC）」；旧版可升级或使用 BetterNCM `InfLink-rs`。未开 SMTC 时进入「仅识别歌名」兜底模式（隐藏假进度条且不抢焦点）。 | ✅ | SMTC 时 ✅ | SMTC 时 ✅（兜底隐藏） | 在线逐字 |
+| **网易云音乐** | Windows SMTC（首选） / 窗口标题兜底 | 3.x 新版（已实机核对 3.1.41）打开「设置 → 系统」勾选 **「开启SMTC（开启后播放信息同步到系统菜单栏及壁纸等第三方软件）」**；若旧版 3.0.x / 2.x 无此项，请先更新到最新 3.x 或使用 BetterNCM `InfLink-rs`。未开 SMTC 时进入「仅识别歌名」兜底模式（隐藏假进度条且不抢焦点）。 | ✅ | SMTC 时 ✅ | SMTC 时 ✅（兜底隐藏） | 在线逐字 |
 | **QQ 音乐** | Windows SMTC | 打开「设置 → 常规设置 / 热键」开启「系统媒体控制（SMTC）」，切一首歌后点击重新连接。 | ✅ | ✅ | ✅ | QQ / 在线逐字 |
 | **酷狗音乐** | Windows SMTC + 桌面适配 | 使用 Windows 20.1+ 桌面版开始播放，支持切歌与 5 种循环模式；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | 酷狗 / 在线逐字 |
 | **汽水音乐** | Windows SMTC | 桌面端开始播放即可自动同步，优先匹配汽水词源。 | ✅ | ✅ | ✅ | 汽水 / 在线逐字 |
@@ -134,6 +136,17 @@ Melos 通过 Windows 公开接口与播放器官方本地接口读取播放状�
 - 启用在线歌词来源后，程序仅使用清洗后的曲名、歌手、专辑或时长检索匹配歌词，可在设置中调整或全部关闭。
 - 播放器收藏与专用控制依赖对应客户端能力或授权：网易云音乐沿用桌面客户端本地状态，QQ 音乐需扫码或配置与桌面客户端一致的账号。
 - 程序以当前用户权限运行。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+- This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+### Code signing policy（代码签名声明）
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Team roles / 维护者角色**：
+  - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
+  - **Reviewers**: [Yourkaikai](https://github.com/Yourkaikai)
+  - **Approvers**: [Yourkaikai](https://github.com/Yourkaikai)
+- **Privacy policy / 隐私声明**：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.（本程序无广告、无遥测；仅在用户主动启用在线歌词/封面补全、检查更新或授权播放器收藏时发起对应网络请求。）
 
 ## 从源码构建
 

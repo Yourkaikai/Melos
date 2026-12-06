@@ -40,6 +40,9 @@ const DOWNLOAD_COPY: Record<
     sourcePackage: string;
     sourceAction: string;
     verification: string;
+    signingPolicyTitle: string;
+    signingPolicyRoles: string;
+    signingPolicyPrivacy: string;
     checksumFile: string;
     verificationHint: string;
     copy: string;
@@ -85,7 +88,10 @@ const DOWNLOAD_COPY: Record<
     preview: '开发预览。发布构建提供安装包、便携包和源码下载。',
     sourcePackage: '对应源码',
     sourceAction: '下载对应源码',
-    verification: '发行说明与 SHA-256 校验',
+    verification: '发行说明、SHA-256 校验与代码签名声明',
+    signingPolicyTitle: 'Code signing policy（代码签名与隐私声明）',
+    signingPolicyRoles: 'Authors / Reviewers / Approvers: Yourkaikai (https://github.com/Yourkaikai)',
+    signingPolicyPrivacy: 'This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.',
     checksumFile: '下载 SHA256SUMS.txt',
     verificationHint: '在下载目录运行以下 PowerShell 命令，核对文件 SHA-256（不同渠道文件哈希完全一致）。',
     copy: '复制',
@@ -100,7 +106,7 @@ const DOWNLOAD_COPY: Record<
     mobileBridgeMirrorBtn: '手机先存夸克网盘',
     mobileBridgeHint: '也可以点右上角收藏本页，回到 Windows 10 / 11 电脑再下载。',
     reassureTitle: '3 步快速上手 · 开源免费无广告 · SmartScreen 提示说明',
-    reassureBody: '① 双击运行 Melos-Setup-V1.1.exe（如遇 Windows「已保护你的电脑 / 未知发布者」蓝色提醒，点「更多信息 → 仍要运行」即可）；② 打开任意音乐软件播一首歌，胶囊立刻出现（点击胶囊展开完整卡片，悬停滚轮玻璃水调当前应用音量）；③ 若没出歌名，直接点任务栏待机小音符查看该软件的一步连接指引。',
+    reassureBody: '① 双击运行 Melos-Setup-V1.1.exe（若 Edge 提示「很少有人下载」，点该行右侧「...」→「保留」→「显示详细信息」→「仍然保留」；若弹 Windows 蓝色提醒，点「更多信息 → 仍要运行」即可）；② 打开任意音乐软件播一首歌，胶囊立刻出现（点击胶囊展开完整卡片，悬停滚轮玻璃水调当前应用音量）；③ 若没出歌名，直接点任务栏待机小音符查看该软件的一步连接指引。',
     reassureSizeNote: '安装版与便携版均内置自包含 .NET 10 运行时，无需另装运行库（主程序沿用上游名称 AFMediaBar.exe，具体大小与 SHA-256 见上方与下方核验区）。',
     reassureFeedbackPrefix: '遇到问题或想提建议？',
     reassureFeedbackAction: '前往 GitHub Issues 反馈',
@@ -112,7 +118,7 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: '为什么任务栏没有显示正在播放的歌曲？',
-        a: '① 请先在音乐软件中播放一首歌（未播歌时任务栏只保留一枚小音符）；② 直接点击任务栏小音符或右键托盘选择「找不到歌名？」，Melos 会自动识别正在运行的播放器并只展示对应的开启步骤；③ 常见开关：网易云 3.x 在「设置 → 常规 / 快捷键」开 SMTC（旧版可用 BetterNCM InfLink-rs）；QQ 音乐在「设置 → 常规设置 / 热键」开 SMTC；Spotify 在「设置 → 显示」开「使用媒体键时显示桌面叠加层」；Chrome / Edge 若不报歌名请检查 chrome://flags/#hardware-media-key-handling；洛雪便携版可在设置开开放 API（23330 端口）。请勿以管理员身份运行音乐软件，改完后切一首歌再点「我开好了，重新连接」。',
+        a: '① 请先在音乐软件中播放一首歌（未播歌时任务栏只保留一枚小音符）；② 直接点击任务栏小音符或右键托盘选择「找不到歌名？」，Melos 会自动识别正在运行的播放器并只展示对应的开启步骤；③ 常见开关：网易云 3.x 在「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新至最新 3.x，或使用 BetterNCM InfLink-rs）；QQ 音乐在「设置 → 常规设置 / 热键」开 SMTC；Spotify 在「设置 → 显示」开「使用媒体键时显示桌面叠加层」；Chrome / Edge 若不报歌名请检查 chrome://flags/#hardware-media-key-handling；洛雪便携版可在设置开开放 API（23330 端口）。请勿以管理员身份运行音乐软件，改完后切一首歌再点「我开好了，重新连接」。',
       },
       {
         q: '任务栏图标靠左、Windows 10 或左右竖向任务栏也能用吗？',
@@ -124,7 +130,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'Windows 提示「已保护你的电脑 / 未知发布者」怎么办？',
-        a: 'Melos 为个人开源项目（GPL-3.0-or-later），暂未购买商业签名证书，因此首次运行会触发 SmartScreen 提醒。请从本页或夸克网盘获取安装包，点击弹窗里的「更多信息 → 仍要运行」即可安装；也可用同版本的 SHA256SUMS.txt 核对哈希值，若校验不一致请删除并重新下载。',
+        a: 'Melos 为个人开源项目（GPL-3.0-or-later），暂未购买商业签名证书，因此新版本刚发布时可能触发 Edge 或 Windows SmartScreen 提醒：① 若 Edge 下载栏提示「很少有人下载」，将鼠标移到该文件行，点右侧「...」→「保留」→「显示详细信息」→「仍然保留」；② 双击安装若弹 Windows 蓝色提醒，点「更多信息 → 仍要运行」即可。也可使用同版本的 SHA256SUMS.txt 核对哈希值，若校验不一致请删除并重新下载。',
       },
       {
         q: '运行 Melos 或副屏「专注模式」需要哪些系统组件？',
@@ -167,7 +173,10 @@ const DOWNLOAD_COPY: Record<
     preview: 'Development preview. The release build includes the installer, portable package, and source downloads.',
     sourcePackage: 'Corresponding source',
     sourceAction: 'Download corresponding source',
-    verification: 'Release notes & SHA-256 verification',
+    verification: 'Release notes, SHA-256 & Code signing policy',
+    signingPolicyTitle: 'Code signing policy',
+    signingPolicyRoles: 'Authors / Reviewers / Approvers: Yourkaikai (https://github.com/Yourkaikai)',
+    signingPolicyPrivacy: 'This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.',
     checksumFile: 'Download SHA256SUMS.txt',
     verificationHint: 'Run this PowerShell command in your download folder and compare the SHA-256 hash.',
     copy: 'Copy',
@@ -182,7 +191,7 @@ const DOWNLOAD_COPY: Record<
     mobileBridgeMirrorBtn: 'Save on Quark Drive',
     mobileBridgeHint: 'You can also bookmark this page and return on your Windows desktop.',
     reassureTitle: '3-step quick start · Free & open source · Windows SmartScreen note',
-    reassureBody: '1) Run Melos-Setup-V1.1.exe (if SmartScreen shows an unknown publisher prompt, click "More info -> Run anyway"); 2) Play a song in any music app — click the capsule to expand the player or scroll to adjust app volume with water ripples; 3) If a track is missing, click the idle note icon to open the built-in per-player connection guide.',
+    reassureBody: '1) Run Melos-Setup-V1.1.exe (if Edge warns "isn\'t commonly downloaded", hover the item -> "..." -> "Keep" -> "Show more" -> "Keep anyway"; if Windows SmartScreen appears, click "More info -> Run anyway"); 2) Play a song in any music app — click the capsule to expand the player or scroll to adjust app volume with water ripples; 3) If a track is missing, click the idle note icon to open the built-in per-player connection guide.',
     reassureSizeNote: 'Both packages bundle the self-contained .NET 10 runtime (exact sizes & SHA-256 checksums are listed above and below; executable name remains AFMediaBar.exe).',
     reassureFeedbackPrefix: 'Found a bug or have a suggestion?',
     reassureFeedbackAction: 'Open a GitHub Issue',
@@ -194,7 +203,7 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: 'Why is the current track missing?',
-        a: 'Start playing a track first (while idle, Melos shows a subtle note icon). Click that note icon — or right-click the tray icon and choose "Can\'t find track?" — to open the built-in guide tailored to your running player. Ensure system media controls are enabled (Spotify Display overlay, NetEase/QQ SMTC, chrome://flags/#hardware-media-key-handling, or LX Music OpenAPI port 23330), avoid running players as Administrator, then skip to a new track and click Reconnect.',
+        a: 'Start playing a track first (while idle, Melos shows a subtle note icon). Click that note icon — or right-click the tray icon and choose "Can\'t find track?" — to open the built-in guide tailored to your running player. Ensure system media controls are enabled (Spotify Display overlay, NetEase 3.x Settings → System → Enable SMTC, QQ Music SMTC, chrome://flags/#hardware-media-key-handling, or LX Music OpenAPI port 23330), avoid running players as Administrator, then skip to a new track and click Reconnect.',
       },
       {
         q: 'Does Melos work with left-aligned, Windows 10, or vertical side taskbars?',
@@ -206,7 +215,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'What if Windows shows an unknown publisher warning?',
-        a: 'Melos is an open-source project (GPL-3.0-or-later) without a paid EV signing certificate yet. Click "More info -> Run anyway" in SmartScreen after verifying the SHA-256 hash against SHA256SUMS.txt for the same release.',
+        a: 'Melos is an open-source project (GPL-3.0-or-later) without a paid EV signing certificate yet, so newly released installers may trigger Edge or Windows SmartScreen prompts: in Edge Downloads, hover the file -> click "..." -> "Keep" -> "Show more" -> "Keep anyway"; in Windows SmartScreen, click "More info -> Run anyway" after verifying the SHA-256 hash against SHA256SUMS.txt.',
       },
       {
         q: 'What do I need to run Melos and Focus mode?',
@@ -573,6 +582,20 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                 </a>
               </div>
             )}
+            <div className="dl-reassure" style={{ marginTop: '14px' }}>
+              <p className="dl-reassure__title">{copy.signingPolicyTitle}</p>
+              <p className="dl-reassure__body">
+                Free code signing provided by{' '}
+                <a className="text-link" href="https://signpath.io/" target="_blank" rel="noreferrer">
+                  SignPath.io
+                </a>
+                , certificate by{' '}
+                <a className="text-link" href="https://signpath.org/" target="_blank" rel="noreferrer">
+                  SignPath Foundation
+                </a>
+                . {copy.signingPolicyRoles}. {copy.signingPolicyPrivacy}
+              </p>
+            </div>
           </div>
           {/* Separate, Unhurried, Restrained Support Melos Band (hairline accent CTA — never fights Download!) */}
           <div className="support-act" role="region" aria-labelledby="support-heading">

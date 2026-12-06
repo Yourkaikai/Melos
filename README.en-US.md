@@ -64,7 +64,7 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.1.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
+1. **Install**: Run **`Melos-Setup-V1.1.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Microsoft Edge warns *"isn't commonly downloaded"*, hover the item -> click **`...` -> Keep -> Show more -> Keep anyway**; if Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
 2. **Play a track**: While idle, Melos rests as a quiet note icon. Start playing in any music app and the capsule appears automatically.
 3. **Track not showing? Click the note icon**: Clicking the idle note (or tray **Can't find track?**) opens the built-in connection guide that detects your running player, shows only the exact setup steps for that app, and reconnects immediately when you click **Reconnect**.
 
@@ -87,7 +87,7 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 # Expected: bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036
 ```
 
-> **Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, click **More info -> Run anyway** to install.
+> **Edge & Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, in Edge Downloads click **`...` -> Keep -> Show more -> Keep anyway**, and in Windows SmartScreen click **More info -> Run anyway** to install.
 
 </details>
 
@@ -101,7 +101,7 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 | **Apple Music (Windows)** | Windows SMTC | Microsoft Store app works out of the box. | ✅ | ✅ | ✅ | Online synced |
 | **YouTube Music (PWA / Desktop)** | Windows SMTC (first-class) | Auto-detected; strips `- YouTube` / `Official MV` / `- Topic` noise for accurate lyrics. | ✅ | ✅ | ✅ | Online synced |
 | **Chrome / Edge / Firefox / Brave / Arc** | Windows SMTC | Auto-follows when no desktop player is active; when a desktop player is paused and the browser plays, click **Follow browser** in the panel (with one-click return to auto-follow). If silent, check `chrome://flags/#hardware-media-key-handling`. | ✅ | ✅ | ✅ | Online synced (cleaned) |
-| **NetEase Cloud Music** | Windows SMTC (preferred) / caption fallback | In v3.x: Settings -> General / Shortcuts -> enable *System Media Controls (SMTC)* (older builds can use BetterNCM `InfLink-rs`). Caption fallback runs in clean title-only mode without fake progress bars. | ✅ | With SMTC | With SMTC | Online synced |
+| **NetEase Cloud Music** | Windows SMTC (preferred) / caption fallback | In v3.x (verified on 3.1.41): Settings -> System -> check *Enable SMTC* (update to the latest 3.x if an older 3.0.x/2.x build lacks this checkbox, or use BetterNCM `InfLink-rs`). Caption fallback runs in clean title-only mode without fake progress bars. | ✅ | With SMTC | With SMTC | Online synced |
 | **QQ Music** | Windows SMTC | Settings -> General / Hotkeys -> enable *System Media Controls (SMTC)*, then switch tracks. | ✅ | ✅ | ✅ | QQ / Online synced |
 | **Kugou Music** | Windows SMTC + desktop bridge | Windows 20.1+ supports skip and 5 repeat modes; progress bar is view-only. | ✅ | ✅ | View-only | Kugou / Online synced |
 | **Soda Music** | Windows SMTC | Works automatically once playing; prioritizes Soda lyrics. | ✅ | ✅ | ✅ | Soda / Online synced |
@@ -132,6 +132,17 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 - When online lyric sources are enabled, Melos sends only normalized title, artist, album, or duration to look up lyrics. Sources can be reordered or disabled in Settings.
 - Account favorites rely on each player's interface or authorization. NetEase uses local desktop state; QQ Music uses QR/cookie sign-in matching the desktop client.
 - Melos runs with current-user privileges. Report security issues privately via [SECURITY.md](SECURITY.md).
+- This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Team roles**:
+  - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
+  - **Reviewers**: [Yourkaikai](https://github.com/Yourkaikai)
+  - **Approvers**: [Yourkaikai](https://github.com/Yourkaikai)
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ## Building from Source
 
