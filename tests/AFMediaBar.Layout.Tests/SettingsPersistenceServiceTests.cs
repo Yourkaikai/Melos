@@ -310,11 +310,14 @@ public sealed class SettingsPersistenceServiceTests
     }
 
     [TestMethod]
-    public void CorruptMainRecoversBackupAtTheCurrentSchemaAndQuarantinesMain()
+    [DataRow("not-json")]
+    [DataRow("""{"schemaVersion":SCHEMA}""")]
+    [DataRow("""{"schemaVersion":SCHEMA,"settings":null}""")]
+    public void CorruptMainRecoversBackupAtTheCurrentSchemaAndQuarantinesMain(string contents)
     {
         Directory.CreateDirectory(_directory);
         var main = Path.Combine(_directory, "settings.json");
-        File.WriteAllText(main, "not-json");
+        File.WriteAllText(main, contents.Replace("SCHEMA", SettingsPersistenceService.CurrentSchemaVersion.ToString()));
         File.WriteAllText(
             main + ".bak",
             $"{{\"schemaVersion\":{SettingsPersistenceService.CurrentSchemaVersion},\"settings\":{{\"lyricsEnabled\":false}}}}");

@@ -116,11 +116,11 @@ internal static class NetEaseClientFavorite
                     if (button?.accParent is not IAccessible track)
                         continue;
                     acquired.Add(track);
-                    var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole).Select(child => string.Concat(
-                        Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
-                            .Select(Name).Reverse()).Trim()).Where(value => value.Length > 0).ToArray();
-                    if (textGroups.Length != 2 || !textGroups[0].Equals(snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                        !SameArtist(textGroups[1], snapshot.Artist))
+                    var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole)
+                        .Select(child => Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
+                            .Select(Name).Reverse().ToArray())
+                        .Where(group => group.Any(value => !string.IsNullOrWhiteSpace(value))).ToArray();
+                    if (!MatchesTrackLabels(textGroups, snapshot.Title, snapshot.Artist))
                         continue;
 
                     var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
@@ -297,6 +297,19 @@ internal static class NetEaseClientFavorite
         "likenumber_red" => true,
         _ => null
     };
+
+    internal static bool MatchesTrackLabels(string[][] groups, string title, string artist)
+    {
+        if (groups.Length < 2 ||
+            !string.Concat(groups[0]).Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (SameArtist(string.Join("/", groups.Skip(1).Select(group => string.Concat(group))), artist)) return true;
+        var labels = groups.Skip(1).SelectMany(group => group).Select(label => label.Trim()).ToArray();
+        if (SameArtist(string.Join('/', labels), artist)) return true;
+        // The footer can put quality badges in separate text nodes alongside the credits.
+        var credits = labels.Where(label => label is not ("VIP" or "SQ" or "Hi-Res" or "无损" or "超清母带" or "高清臻音" or "MV"));
+        return SameArtist(string.Join("/", credits), artist);
+    }
 
     internal static bool SameArtist(string displayed, string expected)
     {

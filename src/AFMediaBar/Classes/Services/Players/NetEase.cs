@@ -40,6 +40,7 @@ public sealed class NetEase : IDisposable
     /// later).
     /// </summary>
     private string? _rejectedIdentity;
+    private long _retryMetadataAt;
 
     private const string AudioPlayerPattern
         = "48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 90 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 05 ? ? ? ? 48 8D A5 ? ? ? ? 5F 5D C3 CC CC CC CC CC 48 89 4C 24 ? 55 57 48 81 EC ? ? ? ? 48 8D 6C 24 ? 48 8D 7C 24";
@@ -138,7 +139,7 @@ public sealed class NetEase : IDisposable
     {
         var status = GetPlayerStatus();
 
-        if (status == PlayStatus.Waiting)
+        if (status is not (PlayStatus.Playing or PlayStatus.Paused))
         {
             return null;
         }
@@ -151,7 +152,7 @@ public sealed class NetEase : IDisposable
         }
 
         if (!string.Equals(identity, _cachedIdentity, StringComparison.Ordinal) &&
-            (string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) ||
+            ((string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) && Environment.TickCount64 < _retryMetadataAt) ||
              !TryLoadTrackMetadata(identity, expectedTitle)))
         {
             // the player rewrites playingList asynchronously, so right after a song
@@ -160,6 +161,10 @@ public sealed class NetEase : IDisposable
             return null;
         }
 
+        var duration = GetSongDuration();
+        var position = GetSchedule();
+        if (!double.IsFinite(duration) || duration <= 0 || !double.IsFinite(position))
+            duration = position = 0;
         return new PlayerInfo
         {
             Identity = identity,
@@ -167,8 +172,8 @@ public sealed class NetEase : IDisposable
             Artists = _cachedArtists,
             Album = _cachedAlbum,
             Cover = _cachedCover,
-            Duration = GetSongDuration(),
-            Schedule = GetSchedule(),
+            Duration = duration,
+            Schedule = Math.Clamp(position, 0, duration),
             Pause = status == PlayStatus.Paused,
 
             // lock
@@ -199,6 +204,7 @@ public sealed class NetEase : IDisposable
         }
 
         _rejectedIdentity = identity;
+        _retryMetadataAt = Environment.TickCount64 + 2000;
         return false;
     }
 

@@ -233,7 +233,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261206-compat';
+          script.src = name + '?v=20261206-track-controls';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

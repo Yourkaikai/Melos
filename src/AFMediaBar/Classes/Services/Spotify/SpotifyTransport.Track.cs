@@ -76,7 +76,7 @@ internal sealed partial class SpotifyTransport
         });
 
     internal Task<bool?> SeekAsync(MediaSnapshot snapshot, double seconds, Func<bool> stillSelected,
-        SpotifyTrackState? expectedTrack = null) => WithTrackLockAsync<bool?>(async () =>
+        SpotifyTrackState? expectedTrack = null, Action<SpotifyTrackState>? confirmed = null) => WithTrackLockAsync<bool?>(async () =>
     {
         if (!IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is null) return null;
         if (!stillSelected() || !double.IsFinite(seconds)) return false;
@@ -89,7 +89,9 @@ internal sealed partial class SpotifyTransport
         bool AtTarget(SpotifyTrackState seen) => seen.PositionSeconds is { } position &&
             Math.Abs(position - milliseconds / 1000d) <= 2;
         var result = await ConfirmTrackAsync(snapshot, current, stillSelected, sent, AtTarget).ConfigureAwait(false);
-        return sent && result is not null && AtTarget(result);
+        if (!sent || result is null || !AtTarget(result)) return false;
+        confirmed?.Invoke(result);
+        return true;
     }, failure: false);
 
     private static string PlayerCommand(string command, SpotifyTrackState track) =>

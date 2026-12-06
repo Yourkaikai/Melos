@@ -70,7 +70,7 @@ public static class LyricTimingPolicy
         // 空白行不占呈现位置，但它仍参与了下一行起点的计算，因此只在这里丢弃，不参与"结束时间补齐"之外的处理。
         // Blank lines take no display slot, yet they still take part in the next-line start that completes the timing.
         var ordered = drafts
-            .Where(static draft => double.IsFinite(draft.Start) && !string.IsNullOrWhiteSpace(draft.Text))
+            .Where(static draft => double.IsFinite(draft.Start))
             .OrderBy(static draft => draft.Start)
             .ToList();
         if (ordered.Count == 0)
@@ -79,14 +79,23 @@ public static class LyricTimingPolicy
         }
 
         var lines = new List<LyricLine>(ordered.Count);
+        int nextIndex = 0;
         for (var i = 0; i < ordered.Count; i++)
         {
             var draft = ordered[i];
+            if (string.IsNullOrWhiteSpace(draft.Text)) continue;
             var start = draft.Start;
-            var end = ResolveEnd(draft, ordered, i, trackDuration);
+            while (nextIndex < ordered.Count && ordered[nextIndex].Start <= start) nextIndex++;
+            var end = draft.End.GetValueOrDefault(double.NaN);
+            bool explicitEnd = double.IsFinite(end) && end > start;
+            if (!explicitEnd)
+            {
+                end = trackDuration > start ? trackDuration : start + DefaultTailSeconds;
+                if (nextIndex < ordered.Count) end = ordered[nextIndex].Start;
+            }
             lines.Add(new LyricLine(start, end, draft.Text.Trim())
             {
-                HasExplicitEnd = draft.End is { } explicitEnd && double.IsFinite(explicitEnd) && explicitEnd > start,
+                HasExplicitEnd = explicitEnd || (nextIndex < ordered.Count && string.IsNullOrWhiteSpace(ordered[nextIndex].Text)),
                 Words = ClampWords(draft.Words, start, end),
                 Translation = string.IsNullOrWhiteSpace(draft.Translation) ? null : draft.Translation.Trim(),
                 Romanization = string.IsNullOrWhiteSpace(draft.Romanization) ? null : draft.Romanization.Trim(),
@@ -95,35 +104,6 @@ public static class LyricTimingPolicy
         }
 
         return lines;
-    }
-
-    private static double ResolveEnd(
-        LyricLineDraft draft,
-        IReadOnlyList<LyricLineDraft> ordered,
-        int index,
-        double trackDuration)
-    {
-        var start = draft.Start;
-        if (draft.End is { } explicitEnd && explicitEnd > start)
-        {
-            return explicitEnd;
-        }
-
-        if (index + 1 < ordered.Count)
-        {
-            var nextStart = ordered[index + 1].Start;
-            if (nextStart > start)
-            {
-                return nextStart;
-            }
-        }
-
-        if (trackDuration > start)
-        {
-            return trackDuration;
-        }
-
-        return start + DefaultTailSeconds;
     }
 
     private static IReadOnlyList<LyricWord> ClampWords(IReadOnlyList<LyricWord>? words, double start, double end)

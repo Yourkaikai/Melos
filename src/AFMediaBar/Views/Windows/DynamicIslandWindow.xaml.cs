@@ -27,6 +27,7 @@ public partial class DynamicIslandWindow : Window
     private const double EdgeRevealDip = 5;
     private const double EdgeDockThresholdDip = 28;
     private readonly MainWindowViewModel _viewModel;
+    private readonly MemoryPruneCoordinator _pruneCoordinator;
     private readonly DispatcherTimer _sizeAnimationTimer;
     private readonly DispatcherTimer _foregroundSamplingTimer;
     private readonly AdaptiveForegroundSamplingSession _foregroundSamplingSession;
@@ -50,11 +51,13 @@ public partial class DynamicIslandWindow : Window
         WindowAppearanceService appearanceService,
         ScreenBackgroundSampler screenBackgroundSampler,
         AudioControlViewModel trayAudio,
-        NativeMouseInputMonitor mouseInput)
+        NativeMouseInputMonitor mouseInput,
+        MemoryPruneCoordinator pruneCoordinator)
     {
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
         _viewModel = viewModel;
+        _pruneCoordinator = pruneCoordinator;
         _trayAudio = trayAudio;
         _menuAppearance = appearanceService;
         _menuMouseInput = mouseInput;
@@ -66,7 +69,7 @@ public partial class DynamicIslandWindow : Window
         DataContext = new MainWindowDataContext(viewModel);
         ContextMenuHelper.AttachOutsideClickDismissal(PlayerMenu);
         appearanceService.Attach(PlayerMenu, this);
-        MediaControl.PlayPauseRequested += MediaControl_PlayPauseRequested;
+        MediaControl.RequestPlaybackAsync = viewModel.SetPlaybackAsync;
         MediaControl.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested += MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested += MediaControl_ActivateSourceRequested;
@@ -75,15 +78,41 @@ public partial class DynamicIslandWindow : Window
         _sizeAnimationTimer.Tick += (_, _) => AdvanceSizeAnimation();
         _foregroundSamplingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _foregroundSamplingTimer.Tick += (_, _) => _foregroundSamplingSession.RequestRefresh();
+        _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
         Loaded += (_, _) =>
         {
             RestoreSavedPosition();
             ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
             MediaControl.ApplyAppearanceSettings();
             SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
-            _foregroundSamplingTimer.Start();
-            Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
+            ApplyPruneLevel(_pruneCoordinator.CurrentLevel);
         };
+    }
+
+    private bool DisplaySuspended => _pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
+
+    private void OnPruneLevelChanged(object? sender, MemoryPruneLevelChangedEventArgs e)
+    {
+        if (!_isClosing && IsLoaded) ApplyPruneLevel(e.Level);
+    }
+
+    private void ApplyPruneLevel(MemoryPruneLevel level)
+    {
+        MediaControl.ApplyBackgroundPruneLevel(level);
+        if (level >= MemoryPruneLevel.DisplayOff)
+        {
+            _sizeAnimationTimer.Stop();
+            StopPositionAnimationAtCurrentPosition();
+            _foregroundSamplingTimer.Stop();
+            _foregroundSamplingSession.Invalidate(clearDecision: false);
+            return;
+        }
+
+        _foregroundSamplingTimer.Start();
+        MediaControl.RefreshDesiredSize();
+        if (!_isDragging)
+            SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
+        Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
     }
 
     /// <summary>初始化灵动岛窗口句柄钩子。/ Initializes the dynamic-island window hook.</summary>
@@ -288,7 +317,7 @@ public partial class DynamicIslandWindow : Window
 
     private Int32Rect? GetAdaptiveForegroundSampleBounds()
     {
-        if (_isClosing || _isDragging || _dpiRecoveryQueued || _positionAnimationActive ||
+        if (_isClosing || DisplaySuspended || _isDragging || _dpiRecoveryQueued || _positionAnimationActive ||
             _sizeAnimationTimer.IsEnabled || Visibility != Visibility.Visible ||
             SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic ||
             SettingsManager.Current.DynamicIslandBackgroundMode != DynamicIslandBackgroundMode.Transparent)
@@ -506,6 +535,7 @@ public partial class DynamicIslandWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         _trayAudioMenu?.Dispose();
         if (_windowSource is not null)
         {
@@ -517,16 +547,13 @@ public partial class DynamicIslandWindow : Window
         _foregroundSamplingSession.Dispose();
         BeginAnimation(TopProperty, null);
         BeginAnimation(LeftProperty, null);
-        MediaControl.PlayPauseRequested -= MediaControl_PlayPauseRequested;
+        MediaControl.RequestPlaybackAsync = null;
         MediaControl.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested -= MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested -= MediaControl_ActivateSourceRequested;
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
         base.OnClosed(e);
     }
-
-    private void MediaControl_PlayPauseRequested(object? sender, bool play) =>
-        Execute(play ? _viewModel.ResumePlaybackCommand : _viewModel.PausePlaybackCommand);
 
     private void MediaControl_SkipPreviousRequested(object? sender, EventArgs e) =>
         Execute(_viewModel.SkipPreviousCommand);

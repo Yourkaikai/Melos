@@ -10,6 +10,15 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class NetEaseMediaProviderTests
 {
+    [TestMethod]
+    public void AnUnrelatedLocalSampleCannotSupplyPlayingStateOrClockToTheNativeRecording()
+    {
+        var system = MediaSnapshot.Disconnected with { Title = "Song", Artist = "One / Two" };
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Artist = "One,Two" }));
+        Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Title = "Song Two" }));
+        Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Artist = "Another singer" }));
+    }
+
     [STATestMethod]
     public void SongChangeAndPauseKeepEachLyricUpdateOnItsOwnPlaybackSample()
     {

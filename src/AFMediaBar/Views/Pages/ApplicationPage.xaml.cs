@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Pages;
 using Wpf.Ui.Abstractions.Controls;
 
@@ -53,7 +54,19 @@ namespace AFMediaBar.Views.Pages
         /// <summary>页面首次加载时执行入场揭示。/ Reveals the page on first load.</summary>
         private void OnPageLoaded(object sender, RoutedEventArgs e) => SettingsRevealAnimator.Play(sender as Panel);
 
-        private void OpenSettingsFolder_Click(object sender, RoutedEventArgs e) => _persistence.OpenSettingsFolder();
+        private void OpenSettingsFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _persistence.OpenSettingsFolder();
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                _log.Warn("Settings", $"Could not open settings folder: {ex.Message}");
+                MessageBox.Show(Window.GetWindow(this), Translations.Format("About.Status.OpenSettingsFolderFailed", ex.Message),
+                    Translations.Get("Common.Group.SettingsFile"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
 
         /// <summary>打开日志目录：日志只有一个文件，出问题时用户把这一份发出来即可。/ Opens the log directory; the log is one file and that one file is what the user sends when something breaks.</summary>
         private void OpenLogFolder_Click(object sender, RoutedEventArgs e) => _log.OpenFolder();

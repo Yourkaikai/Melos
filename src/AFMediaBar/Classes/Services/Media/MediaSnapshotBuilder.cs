@@ -33,6 +33,8 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
     private CancellationTokenSource? _lyricsLookup;
     private CancellationTokenSource? _onlineArtworkLookup;
+    private CancellationTokenSource? _smtcArtworkLookup;
+    private GlobalSystemMediaTransportControlsSessionMediaProperties? _loadingArtworkProperties;
     private string? _lastSmtcArtworkIdentity;
     private ImageSource? _lastSmtcArtwork;
     private LyricsResult? _lyricPreview;
@@ -77,8 +79,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         _lyricsCache.Clear();
         _lyricsCacheGeneration++;
         _artworkCache.Clear();
-        _lastSmtcArtworkIdentity = null;
-        _lastSmtcArtwork = null;
+        ClearSmtcArtwork();
 
         // 封面缩略图与主色缓存也归本构建器管：它们是本类在构建快照时填进去的（见 Build），因此也由本类丢弃，
         // 而不是让某个"清理服务"隔着模块去动别人的静态缓存。
@@ -121,6 +122,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     /// Builds an immutable media snapshot from a stable session; asynchronous artwork or lyrics results are published separately.
     /// </summary>
     public MediaSnapshot? Build(MediaSession? session, bool isStarted,
+        GlobalSystemMediaTransportControlsSessionMediaProperties? songInfo,
         GlobalSystemMediaTransportControlsSession? freshControlSession = null,
         bool refreshArtwork = true)
     {
@@ -128,8 +130,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         {
             _selectedLyricsKey = null;
             _selectedLyricsRequest = null;
-            _lastSmtcArtworkIdentity = null;
-            _lastSmtcArtwork = null;
+            ClearSmtcArtwork();
             CancelLyricsLookup();
             CancelOnlineArtworkLookup();
             QQTimeline.Select(null, string.Empty, string.Empty);
@@ -146,7 +147,6 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             return null;
         }
 
-        var songInfo = TryGetMediaProperties(controlSession);
         if (songInfo is null)
         {
             return null;
@@ -191,22 +191,26 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         if (!sameArtworkIdentity)
         {
             CancelOnlineArtworkLookup();
-        }
-
-        ImageSource? artwork;
-        if (!refreshArtwork && sameArtworkIdentity && _lastSmtcArtwork is not null)
-        {
-            artwork = _lastSmtcArtwork;
-        }
-        else
-        {
-            artwork = ArtworkLoader.GetThumbnail(songInfo.Thumbnail);
+            ClearSmtcArtwork();
             _lastSmtcArtworkIdentity = smtcArtworkIdentity;
-            _lastSmtcArtwork = artwork;
-            BitmapHelper.GetDominantColors(1);
         }
 
-        if (artwork is null && !string.IsNullOrWhiteSpace(enrichmentTitle))
+        if ((refreshArtwork || !sameArtworkIdentity) &&
+            (_smtcArtworkLookup is null || !ReferenceEquals(_loadingArtworkProperties, songInfo)))
+        {
+            CancelSmtcArtworkRead();
+            if (songInfo.Thumbnail is { } thumbnail)
+            {
+                var lookup = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                _smtcArtworkLookup = lookup;
+                _loadingArtworkProperties = songInfo;
+                _ = LoadSmtcArtworkAsync(thumbnail, lookup);
+            }
+            else _lastSmtcArtwork = null;
+        }
+
+        var artwork = _lastSmtcArtwork;
+        if (artwork is null && _smtcArtworkLookup is null && !string.IsNullOrWhiteSpace(enrichmentTitle))
         {
             var artworkKey = BuildArtworkKey(session.Id, enrichmentTitle, enrichmentArtist);
             artwork = GetOnlineArtwork(artworkKey, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle);
@@ -241,6 +245,53 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
 
     private static string BuildArtworkKey(string sessionId, string title, string artist) =>
         $"{sessionId}\u001f{title}\u001f{artist}";
+
+    private void ClearSmtcArtwork()
+    {
+        CancelSmtcArtworkRead();
+        _lastSmtcArtworkIdentity = null;
+        _lastSmtcArtwork = null;
+    }
+
+    private void CancelSmtcArtworkRead()
+    {
+        var pending = _smtcArtworkLookup;
+        _smtcArtworkLookup = null;
+        _loadingArtworkProperties = null;
+        pending?.Cancel();
+    }
+
+    private async Task LoadSmtcArtworkAsync(Windows.Storage.Streams.IRandomAccessStreamReference thumbnail,
+        CancellationTokenSource lookup)
+    {
+        try
+        {
+            var token = lookup.Token;
+            var (image, hash) = await Task.Run(() => ArtworkLoader.ReadThumbnailAsync(thumbnail, token), token).WaitAsync(token);
+            if (_smtcArtworkLookup != lookup || token.IsCancellationRequested) return;
+            _lastSmtcArtwork = image;
+            if (image is not null)
+            {
+                ArtworkLoader.SetCurrentHash(hash);
+                BitmapHelper.GetDominantColors(1);
+            }
+        }
+        catch (OperationCanceledException) when (lookup.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Warn("Artwork", $"Failed to apply SMTC thumbnail: {ex.Message}");
+        }
+        finally
+        {
+            if (_smtcArtworkLookup == lookup)
+            {
+                _smtcArtworkLookup = null;
+                _loadingArtworkProperties = null;
+                EnrichmentCompleted?.Invoke();
+            }
+            lookup.Dispose();
+        }
+    }
 
     private ImageSource? GetOnlineArtwork(string key, string title, string artist, string? album)
     {
@@ -442,17 +493,4 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         }
     }
 
-    private static GlobalSystemMediaTransportControlsSessionMediaProperties? TryGetMediaProperties(
-        GlobalSystemMediaTransportControlsSession controlSession)
-    {
-        try
-        {
-            return controlSession.TryGetMediaPropertiesAsync().GetAwaiter().GetResult();
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException or UnauthorizedAccessException or TaskCanceledException or System.IO.FileNotFoundException)
-        {
-            AppLogService.Current?.Warn("Media", $"读取媒体属性失败 / failed to read media properties: {ex.GetType().Name}: {ex.Message}");
-            return null;
-        }
-    }
 }

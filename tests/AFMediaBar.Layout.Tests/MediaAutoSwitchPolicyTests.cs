@@ -80,6 +80,16 @@ public sealed class MediaAutoSwitchPolicyTests
             MediaAutoSwitchPolicy.Resolve(Signals(currentIsBrowser: true, hasReplacement: true, replacementMatchesPending: true, sincePendingSeconds: 30)));
     }
 
+    [TestMethod]
+    public void BrowserOnlyFollowMovesFromAPausedTabUnlessTheUserPinnedIt()
+    {
+        var signals = Signals(currentIsBrowser: true, replacementMatchesPending: true, sincePendingSeconds: 2)
+            with { BrowserOnlyReplacement = true };
+        Assert.AreEqual(MediaAutoSwitchDecision.Switch, MediaAutoSwitchPolicy.Resolve(signals));
+        Assert.AreEqual(MediaAutoSwitchDecision.Stay, MediaAutoSwitchPolicy.Resolve(signals with { IsManualSelection = true }));
+        Assert.AreEqual(MediaAutoSwitchDecision.Stay, MediaAutoSwitchPolicy.Resolve(signals with { CurrentIsPlaying = true }));
+    }
+
     /// <summary>当前来源正在播放时不切走。/ Nothing moves while the selected source is playing.</summary>
     [TestMethod]
     public void NothingHappensWhileTheSelectedSourcePlays()

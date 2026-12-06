@@ -196,6 +196,7 @@ internal static class StringsZhHant
         table.Add("About.Row.Startup.Description", "登入 Windows 後自動執行 Melos（只寫入目前使用者的啟動項目）");
         table.Add("About.Row.Startup.Title", "開機自動啟動");
         table.Add("About.Status.ClearDefaultsFailed", "無法刪除預設設定：{0}");
+        table.Add("About.Status.OpenSettingsFolderFailed", "無法開啟設定資料夾。{0}");
         table.Add("About.Status.SaveDefaultsFailed", "無法儲存預設設定：{0}");
         table.Add("About.Status.StartupFailed", "無法修改啟動項目：{0}");
 
@@ -698,6 +699,7 @@ internal static class StringsZhHant
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Cookie 無法識別，請確認輸入的是有效憑證");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "驗證失敗：網路不可達，稍後再試");
         table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登入：請點擊掃碼登入");
+        table.Add("Media.QQMusicFavorite.Status.Saved", "已儲存登入憑證");
         table.Add("Media.QQMusicFavorite.Status.Valid", "登入有效（QQ {0}）");
         table.Add("Media.Notification.FixedMonitor.Title", "固定到哪一台顯示器");
         table.Add("Media.Notification.Fullscreen.Description", "預設在全螢幕視窗前抑制通知");
@@ -992,6 +994,7 @@ internal static class StringsZhHant
         table.Add("Update.Reason.Unknown", "未知原因");
         table.Add("Update.Reason.VerifyHashMismatch", "已下載的安裝程式 SHA-256 與清單不符，已刪除");
         table.Add("Update.Reason.VerifyUnreadable", "已下載的安裝程式無法讀取，已刪除");
+        table.Add("Update.Reason.InstallerInUse", "安裝程式正在使用中，請關閉使用它的程式後重試。");
         table.Add("Update.Relative.Days", "{0} 天前");
         table.Add("Update.Relative.Hours", "{0} 小時前");
         table.Add("Update.Relative.JustNow", "剛剛");

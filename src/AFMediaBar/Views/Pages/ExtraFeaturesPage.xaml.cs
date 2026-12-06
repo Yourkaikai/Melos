@@ -21,6 +21,11 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         _qqMusicQrLogin = qqMusicQrLogin;
         ViewModel = viewModel;
         OpenQQMusicQrLoginCommand = new AsyncRelayCommand(OpenQQMusicQrLoginAsync);
+        Unloaded += (_, _) =>
+        {
+            OpenQQMusicQrLoginCommand.Cancel();
+            ViewModel.CancelQQMusicVerification();
+        };
         DataContext = this;
         InitializeComponent();
     }
@@ -37,7 +42,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         try
         {
             var result = await QQMusicQrLoginDialog.ShowAsync(this, _qqMusicQrLogin, cancellationToken);
-            if (result is not null)
+            if (result is not null && !cancellationToken.IsCancellationRequested)
                 ViewModel.SaveQQMusicQrLogin(result);
         }
         catch (Exception ex)

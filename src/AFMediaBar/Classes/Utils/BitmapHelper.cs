@@ -53,8 +53,8 @@ internal static class BitmapHelper
     internal static void ClearCache() => _dominantColorsCache.Clear();
 
     /// <summary>
-    /// 从最近一次 ArtworkLoader.GetThumbnail 缓存的位图提取主色；单色使用直方图峰值，多色使用 K-means。
-    /// Gets dominant colors from the bitmap cached by the latest ArtworkLoader.GetThumbnail call;
+    /// 从当前曲目已选中的缩略图提取主色；单色使用直方图峰值，多色使用 K-means。
+    /// Gets dominant colors from the cached thumbnail selected for the current recording;
     /// uses a histogram peak for one color and K-means for multiple colors.
     /// </summary>
     /// <param name="colorCount">需要的颜色数量。/ Number of colors needed.</param>

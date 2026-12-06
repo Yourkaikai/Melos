@@ -196,6 +196,7 @@ internal static class StringsEn
         table.Add("About.Row.Startup.Description", "Runs Melos after you sign in to Windows (writes only the current user's startup entry)");
         table.Add("About.Row.Startup.Title", "Start when signing in");
         table.Add("About.Status.ClearDefaultsFailed", "Could not delete the defaults: {0}");
+        table.Add("About.Status.OpenSettingsFolderFailed", "Could not open the settings folder. {0}");
         table.Add("About.Status.SaveDefaultsFailed", "Could not save the defaults: {0}");
         table.Add("About.Status.StartupFailed", "Could not change the startup entry: {0}");
 
@@ -698,6 +699,7 @@ internal static class StringsEn
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Unrecognized cookie; make sure valid credentials were entered");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "Verification failed: network unreachable, try again later");
         table.Add("Media.QQMusicFavorite.Status.NotConfigured", "Not signed in: click Scan QR Code to log in");
+        table.Add("Media.QQMusicFavorite.Status.Saved", "Credentials saved");
         table.Add("Media.QQMusicFavorite.Status.Valid", "Signed in (QQ {0})");
         table.Add("Media.Notification.FixedMonitor.Title", "Pinned monitor");
         table.Add("Media.Notification.Fullscreen.Description", "Notifications are suppressed in front of a full-screen window by default");
@@ -993,6 +995,7 @@ internal static class StringsEn
         table.Add("Update.Reason.Unknown", "unknown reason");
         table.Add("Update.Reason.VerifyHashMismatch", "The downloaded installer does not match the manifest's SHA-256 and was deleted");
         table.Add("Update.Reason.VerifyUnreadable", "The downloaded installer could not be read and was deleted");
+        table.Add("Update.Reason.InstallerInUse", "The installer is in use. Close the program using it and try again.");
         table.Add("Update.Relative.Days", "{0} days ago");
         table.Add("Update.Relative.Hours", "{0} hours ago");
         table.Add("Update.Relative.JustNow", "just now");

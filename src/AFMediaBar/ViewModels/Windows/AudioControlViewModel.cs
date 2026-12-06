@@ -23,7 +23,6 @@ namespace AFMediaBar.ViewModels.Windows;
 /// </summary>
 public partial class AudioControlViewModel : ObservableObject, IDisposable
 {
-    private const int VolumeStepPercent = 2;
     private static readonly TimeSpan DeviceApplyDelay =
         TimeSpan.FromMilliseconds(AudioApplyPolicy.OutputDevicePreviewDelayMilliseconds);
     private static readonly TimeSpan VolumeApplyDelay =
@@ -31,18 +30,22 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     private readonly AudioDeviceService _deviceService;
     private readonly SpatialAudioService _spatialAudioService;
     private readonly ApplicationVolumeService _volumeService;
+    private readonly AudioInteractionService _audioInteraction;
     private readonly MediaSessionService _mediaSessionService;
     private readonly ShellTrayIconService _trayIconService;
     private readonly NativeMouseInputMonitor _mouseInputMonitor;
     private readonly AudioMonitorService _audioMonitorService;
     private readonly LocalizationService _localization;
     private readonly Dictionary<string, int> _volumeApplyVersions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PanelAudioCommandQueue _volumeWrites = new();
+    private int _nextVolumeApplyVersion;
     private int _deviceApplyVersion;
     private bool _isRefreshing;
     private bool _isPreviewingOutputDevice;
     private int _pendingTrayDeviceSteps;
     private bool _isProcessingTrayDevice;
     private int _pendingTrayVolumeSteps;
+    private string? _pendingTrayVolumeSource;
     private bool _isProcessingTrayVolume;
     private int _tooltipRefreshVersion;
     private string? _tooltipSourceId;
@@ -86,6 +89,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         AudioDeviceService deviceService,
         SpatialAudioService spatialAudioService,
         ApplicationVolumeService volumeService,
+        AudioInteractionService audioInteraction,
         MediaSessionService mediaSessionService,
         ShellTrayIconService trayIconService,
         NativeMouseInputMonitor mouseInputMonitor,
@@ -95,6 +99,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _deviceService = deviceService;
         _spatialAudioService = spatialAudioService;
         _volumeService = volumeService;
+        _audioInteraction = audioInteraction;
         _mediaSessionService = mediaSessionService;
         _trayIconService = trayIconService;
         _mouseInputMonitor = mouseInputMonitor;
@@ -283,7 +288,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         int volumePercent,
         TimeSpan delay)
     {
-        var version = _volumeApplyVersions.GetValueOrDefault(application.ProcessName) + 1;
+        var version = ++_nextVolumeApplyVersion;
         _volumeApplyVersions[application.ProcessName] = version;
         _ = ApplyApplicationVolumeAsync(application, volumePercent, version, delay);
     }
@@ -294,6 +299,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         int version,
         TimeSpan delay)
     {
+        bool IsCurrent() => !_disposed &&
+            _volumeApplyVersions.TryGetValue(application.ProcessName, out var current) && current == version;
+        string? error = null;
         try
         {
             if (delay > TimeSpan.Zero)
@@ -301,25 +309,29 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 await Task.Delay(delay);
             }
 
-            if (_disposed || !_volumeApplyVersions.TryGetValue(application.ProcessName, out var current) || current != version)
-            {
-                return;
-            }
-
-            await Task.Run(() => _volumeService.SetApplicationVolume(application.ProcessName, volumePercent));
+            if (!await _volumeWrites.RunAsync(
+                    () => Task.Run(() => _volumeService.SetApplicationVolume(application.ProcessName, volumePercent)),
+                    IsCurrent, CancellationToken.None))
+                error = Translations.Get("Audio.Volume.Unavailable");
         }
         catch (Exception exception)
         {
-            StatusText = Translations.Format(
-                "Audio.Status.AdjustApplicationVolumeFailed",
-                application.DisplayName,
-                exception.Message);
+            error = exception.Message;
         }
         finally
         {
-            if (_volumeApplyVersions.TryGetValue(application.ProcessName, out var current) && current == version)
+            if (IsCurrent())
             {
                 _volumeApplyVersions.Remove(application.ProcessName);
+                if (error is not null)
+                {
+                    await RefreshAsync();
+                    if (!_disposed)
+                    {
+                        StatusText = Translations.Format("Audio.Status.AdjustApplicationVolumeFailed", application.DisplayName, error);
+                        SetTrayTooltip(Translations.Get("Audio.Tooltip.AdjustVolumeFailed"));
+                    }
+                }
             }
         }
     }
@@ -337,6 +349,10 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         switch (behavior)
         {
             case TrayWheelBehavior.AdjustVolume:
+                var source = _mediaSessionService.CurrentSnapshot?.SourceId;
+                if (!string.Equals(_pendingTrayVolumeSource, source, StringComparison.OrdinalIgnoreCase))
+                    _pendingTrayVolumeSteps = 0;
+                _pendingTrayVolumeSource = source;
                 _pendingTrayVolumeSteps += TrayWheelPolicy.GetVolumeSteps(e.Delta);
                 _ = ProcessTrayVolumeAsync();
                 break;
@@ -376,6 +392,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         catch (Exception exception)
         {
             Debug.WriteLine($"[AudioControlViewModel] Tray device preview failed: {exception}");
+            _pendingTrayDeviceSteps = 0;
             SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"));
         }
         finally
@@ -420,19 +437,16 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             {
                 var steps = _pendingTrayVolumeSteps;
                 _pendingTrayVolumeSteps = 0;
-                var current = await Task.Run(() => _volumeService.GetCurrentMediaVolume(
-                    _mediaSessionService.SelectedSourceId,
-                    _mediaSessionService.SelectedSourceName));
-                if (current is null)
-                {
-                    SetTrayTooltip(AudioTooltipPolicy.BuildMediaVolume(null, null));
-                    continue;
-                }
-
-                var next = Math.Clamp(current.VolumePercent + steps * VolumeStepPercent, 0, 100);
-                await Task.Run(() => _volumeService.SetApplicationVolume(current.ProcessName, next));
-                Applications.FirstOrDefault(item => string.Equals(item.ProcessName, current.ProcessName, StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
-                SetTrayTooltip(AudioTooltipPolicy.BuildMediaVolume(current.DisplayName, next));
+                var source = _pendingTrayVolumeSource;
+                bool SameSource() => string.Equals(source, _mediaSessionService.CurrentSnapshot?.SourceId,
+                    StringComparison.OrdinalIgnoreCase);
+                if (!SameSource()) continue;
+                var result = await _audioInteraction.AdjustCurrentMediaVolumeDetailedAsync(steps);
+                if (_disposed || !SameSource()) continue;
+                if (result.VolumePercent is int next)
+                    Applications.FirstOrDefault(item => string.Equals(item.ProcessName, result.ProcessName,
+                        StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
+                SetTrayTooltip(result.Message);
             }
         }
         catch (Exception exception)

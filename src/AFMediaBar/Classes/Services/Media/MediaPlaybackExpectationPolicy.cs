@@ -55,7 +55,7 @@ public static class MediaPlaybackExpectationPolicy
 /// <summary>Holds the displayed transport and clock while the media source catches up to a command.</summary>
 internal sealed class MediaPlaybackExpectation
 {
-    private static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromSeconds(15);
     private MediaSnapshot? _target;
     private double _lastReportedPosition;
     public bool IsActive => _target is not null;

@@ -77,8 +77,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         WindowAppearanceService appearanceService,
         IDisplayMonitorService displayMonitorService,
         QQMusicFavoriteService qqMusicFavorite,
-        AudioMonitorService audioMonitor)
+        AudioMonitorService audioMonitor,
+        MemoryPruneCoordinator pruneCoordinator)
     {
+        _pruneCoordinator = pruneCoordinator;
+        _displaySuspended = pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
         InitializeComponent();
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
@@ -109,7 +112,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _playbackModeTimer.Tick += PlaybackModeTimer_Tick;
         RepeatButton.IsVisibleChanged += RepeatButton_VisibilityChanged;
         _timer.Tick += Timer_Tick;
-        _timer.Start();
+        ConfigureProgressTimer();
+        _pruneCoordinator.LevelChanged += PanelPruneLevelChanged;
         ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         ApplyFullPanelSettings(animate: false);
@@ -341,7 +345,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             PositionNear(anchor, monitor);
     });
 
-    private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) => Dispatcher.BeginInvoke(() => ApplySnapshot(snapshot));
+    private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
+        Dispatcher.BeginInvoke(() => ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? snapshot));
 
     private void ApplySnapshot(MediaSnapshot snapshot)
     {
@@ -661,6 +666,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void Timer_Tick(object? sender, EventArgs e)
     {
+        if (_toggleLatched && DateTimeOffset.UtcNow - _lastToggleSentUtc >= PanelToggleLatchTimeout)
+        {
+            _toggleLatched = false;
+            ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
+        }
         if (IsVisible)
             _qqMusicFavorite.RefreshClientFavorite();
         RefreshTaskbarAnchor();
@@ -718,7 +728,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         button.IsEnabled = enabled;
     }
 
-    private async void PreviousButton_Click(object sender, RoutedEventArgs e) => await _mediaSessionService.SkipPreviousAsync();
+    private bool IsCurrentControlSource => !_isClosing && _snapshot.IsConnected &&
+        _mediaSessionService.CurrentSnapshot?.SourceId == _snapshot.SourceId;
+
+    private async void PreviousButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsCurrentControlSource && _snapshot.CanSkipPrevious) await _mediaSessionService.SkipPreviousAsync();
+    }
     /// <summary>
     /// 播放/暂停的乐观闩锁：QQ 音乐对 SMTC 状态的上报滞后约 10 秒（实测：点暂停 0.3 秒内音频已停、点恢复约 10 秒才出声，
     /// PlaybackStatus 都要 ~10 秒才翻转），跟着快照画图标会让按钮看起来毫无反应。点按即翻图标并闩住所信状态，
@@ -728,7 +744,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// icon from the snapshot makes the button look dead. Flip on click, latch the believed state, and hand control back when
     /// the snapshot catches up — or at the 15 s backstop.
     /// </summary>
-    private static readonly TimeSpan PanelToggleLatchTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan PanelToggleLatchTimeout = MediaPlaybackExpectation.ConfirmationTimeout;
+    private int _playbackRequest;
     private DateTimeOffset _lastToggleSentUtc = DateTimeOffset.MinValue;
     private bool _toggleLatched;
     private bool _latchedPlaying;
@@ -754,9 +771,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// </summary>
     private async Task TogglePlaybackOptimisticallyAsync()
     {
-        if (_isClosing || !_snapshot.IsConnected || !_snapshot.CanPlayPause)
+        if (!IsCurrentControlSource || !_snapshot.CanPlayPause)
             return;
         var displayedPlaying = _toggleLatched ? _latchedPlaying : _snapshot.IsPlaying;
+        var version = ++_playbackRequest;
         _latchedPlaying = !displayedPlaying;
         _toggleLatched = true;
         _lastToggleSentUtc = DateTimeOffset.UtcNow;
@@ -766,11 +784,18 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SyncStandbyVisualState();
         SyncPanelGlowColor();
         UpdatePanelGlowFlow();
-        await request;
+        if (!await request && version == _playbackRequest && !_isClosing)
+        {
+            _toggleLatched = false;
+            ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
+        }
     }
 
     private async void PlayButton_Click(object sender, RoutedEventArgs e) => await TogglePlaybackOptimisticallyAsync();
-    private async void NextButton_Click(object sender, RoutedEventArgs e) => await _mediaSessionService.SkipNextAsync();
+    private async void NextButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsCurrentControlSource && _snapshot.CanSkipNext) await _mediaSessionService.SkipNextAsync();
+    }
     private async void RepeatButton_Click(object sender, RoutedEventArgs e)
     {
         var source = _snapshot.SourceId;
@@ -800,7 +825,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void UpdatePlaybackModePolling()
     {
-        _playbackModeTimer.IsEnabled = !_isClosing && RepeatButton.IsVisible &&
+        _playbackModeTimer.IsEnabled = !_displaySuspended && !_isClosing && RepeatButton.IsVisible &&
             (MediaRepeatAvailability.UsesNativeMode(_snapshot.SourceId) || SpotifyTransport.IsDesktopSource(_snapshot.SourceId));
         if (_playbackModeTimer.IsEnabled)
             _ = _mediaSessionService.RefreshPlaybackModeAsync();
@@ -1164,9 +1189,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
 
         if (refreshDiagnostics)
-            _cachedDiagnostics = _mediaSessionService.GetUnconnectedPlayerDiagnostics();
+            _cachedDiagnostics = _mediaSessionService.GetUnconnectedPlayerDiagnostics(OnSessionTitlesReady);
 
-        var selectableSessions = _mediaSessionService.GetSelectableSessionsSnapshot();
+        var selectableSessions = _mediaSessionService.GetSelectableSessionsSnapshot(OnSessionTitlesReady);
         var hasManualSelection = _mediaSessionService.HasManualSelection;
         var resolution = ConnectionPanelStatePolicy.Resolve(
             _snapshot,
@@ -1193,6 +1218,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         LayoutConnectionOverlays();
         SyncConnectionOverlayTheme();
+    }
+
+    private void OnSessionTitlesReady()
+    {
+        if (!_isClosing && IsVisible) RefreshConnectionPanelUi(refreshDiagnostics: true);
     }
 
     private void RenderSourceFollowStrip(

@@ -689,10 +689,19 @@
   function syncGalleryTab() {
     const tab = document.getElementById('gallery-tab-' + (activeStage.group === 'assistant' ? 'assistant' : 'curated'));
     if (tab) tab.checked = true;
+    showSelectedGallery();
     if (isPopoverOpen(galleryPopover)) {
       tileButtons.get(activeStage.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
+
+  function showSelectedGallery() {
+    for (const radio of galleryPopover.querySelectorAll('input[name="gallery-library"]')) {
+      document.getElementById(radio.getAttribute('aria-controls')).hidden = !radio.checked;
+    }
+  }
+
+  galleryPopover.addEventListener('change', showSelectedGallery);
 
   function chooseStage(id, fromUrl = false) {
     const next = catalog.resolveStage(id);
@@ -801,7 +810,7 @@
       const position = timeline.positionAt(media, performance.now());
       const { previous, next } = timeline.adjacentLines(lyrics, position);
       const target = delta < 0 ? previous : next;
-      if (target) host?.postMessage({ type: 'seek', position: Math.max(0, target.start) });
+      if (target) host?.postMessage({ type: 'seek', trackId: media.trackId, position: Math.max(0, target.start) });
     }
   }
 
@@ -815,7 +824,7 @@
       }
       syncMediaChrome();
       tick(now);
-    } else if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback' });
+    } else if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback', trackId: media.trackId, play: !media.isPlaying });
     if (!dockEl.inert) wake();
   }
 

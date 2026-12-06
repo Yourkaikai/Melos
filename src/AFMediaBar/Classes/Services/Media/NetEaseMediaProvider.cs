@@ -148,7 +148,19 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// Determines whether the source identifier belongs to NetEase Cloud Music.
     /// </summary>
     public bool CanHandle(string sourceId) =>
-        MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.NetEaseIdFragments);
+        NetEaseTransport.IsSource(sourceId);
+
+    internal static bool MatchesSystemRecording(MediaSnapshot system, MediaSnapshot sample)
+    {
+        if (system.Title.Length != 0 && !string.Equals(system.Title.Trim(), sample.Title.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (string.IsNullOrWhiteSpace(system.Artist) || string.IsNullOrWhiteSpace(sample.Artist) ||
+            string.Equals(system.Artist.Trim(), sample.Artist.Trim(), StringComparison.OrdinalIgnoreCase))
+            return true;
+        char[] separators = [',', '，', '、', '/', ';'];
+        const StringSplitOptions options = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
+        return system.Artist.Split(separators, options).SequenceEqual(sample.Artist.Split(separators, options), StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// 更新 SMTC 基线快照，供来源专用数据合并时保持媒体身份一致。
@@ -397,7 +409,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                     return;
                 }
 
-                if (playerInfo is { } info && ShouldUseMemoryPlayerInfo(info))
+                if (playerInfo is { } info)
                 {
                     PublishPlayerInfo(info, DateTimeOffset.UtcNow, token);
                     var delay = !info.Pause
@@ -488,7 +500,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             // The title SMTC reports travels with the baseline snapshot: the private-FM fmPlay queue falls back to currentIndex when the
             // current track cannot be found by id, and that queue may be left over from a previous FM session, so such an entry is
             // accepted only when its title matches the one SMTC reports.
-            return _memoryPlayer.GetPlayerInfo(_sessionSnapshot.IsConnected ? _sessionSnapshot.Title : null);
+            var session = _sessionSnapshot;
+            return _memoryPlayer.GetPlayerInfo(session.IsConnected && CanHandle(session.SourceId) ? session.Title : null);
         }
     }
 
@@ -589,21 +602,6 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
         CancelLyricsLookup();
         _version++;
-    }
-
-    private bool ShouldUseMemoryPlayerInfo(PlayerInfo playerInfo)
-    {
-        if (!playerInfo.Pause)
-        {
-            return true;
-        }
-
-        return !_sessionSnapshot.IsConnected ||
-            CanHandle(_sessionSnapshot.SourceId) ||
-            string.Equals(
-                _sessionSnapshot.SourceName,
-                MediaSourceNameFormatter.GetDisplayName(MemoryPlayerSourceId, Translations.Get("Service.MediaSource.Unknown")),
-                StringComparison.OrdinalIgnoreCase);
     }
 
     internal void PublishPlayerInfo(PlayerInfo info, DateTimeOffset sampledAt, CancellationToken token)

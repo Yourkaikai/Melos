@@ -39,7 +39,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     /// plaintext exists only here and inside the verification request. Refreshing every binding — which any settings write
     /// triggers — must not slam this back to the stored value, or half-typed edits would vanish silently.
     /// </summary>
-    private string _qqMusicCookieInput;
+    private string _qqMusicCookieInput = string.Empty;
 
     /// <summary>QQ 音乐凭据的状态行文案键。/ Text key of the QQ Music credential status line.</summary>
     private string? _qqMusicFavoriteStatusKey;
@@ -86,17 +86,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         _displayMonitorService = displayMonitorService;
         _localization = localization;
         _qqMusicFavorite = qqMusicFavorite;
-        var existingCredential = QQMusicCookieVault.Load(SettingsManager.Current.QQMusicFavorite.CookieCipher);
-        _qqMusicCookieInput = existingCredential?.RawCookie ?? string.Empty;
-        if (existingCredential is not null)
-        {
-            _qqMusicFavoriteStatusKey = "Media.QQMusicFavorite.Status.Valid";
-            _qqMusicFavoriteUin = existingCredential.Uin;
-        }
-        else
-        {
-            _qqMusicFavoriteStatusKey = "Media.QQMusicFavorite.Status.NotConfigured";
-        }
+        ShowSavedQQMusicCredential();
         _mediaSessions.DiscoveredSourcesChanged += OnDiscoveredSourcesChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
         _displayMonitorService.MonitorsChanged += OnMonitorsChanged;
@@ -289,7 +279,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         var plaintext = QQMusicCookieInput.Trim();
         if (plaintext.Length == 0)
         {
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
+            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
             return;
         }
 
@@ -313,7 +303,16 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
 
-        var verification = await _qqMusicFavorite.VerifyCredentialsAsync(cancellationToken);
+        QQMusicFavoriteVerification verification;
+        try
+        {
+            verification = await _qqMusicFavorite.VerifyCredentialsAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        if (cancellationToken.IsCancellationRequested) return;
         SetQQMusicFavoriteStatus(
             verification.Outcome switch
             {
@@ -335,6 +334,21 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         OnPropertyChanged(nameof(QQMusicFavoriteStatusText));
     }
 
+    internal void CancelQQMusicVerification()
+    {
+        SaveQQMusicFavoriteCommand.Cancel();
+        if (_qqMusicFavoriteStatusKey == "Media.QQMusicFavorite.Status.Checking")
+            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Saved", string.Empty);
+    }
+
+    private void ShowSavedQQMusicCredential()
+    {
+        var saved = QQMusicCookieVault.Load(SettingsManager.Current.QQMusicFavorite.CookieCipher);
+        QQMusicCookieInput = saved?.RawCookie ?? string.Empty;
+        SetQQMusicFavoriteStatus(saved is null ? "Media.QQMusicFavorite.Status.NotConfigured" :
+            "Media.QQMusicFavorite.Status.Saved", saved?.Uin ?? string.Empty);
+    }
+
     /// <summary>保存扫码取得的凭据并刷新收藏状态。 / Saves credentials from a completed QR login and refreshes the favorite state.</summary>
     internal void SaveQQMusicQrLogin(QQMusicQrPollResult result)
     {
@@ -343,14 +357,17 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
         var cipher = QQMusicCookieVault.Save(result.RawCookie);
         if (cipher is null)
+        {
+            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Invalid", string.Empty);
             return;
+        }
 
+        CancelQQMusicVerification();
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
         _qqMusicCookieInput = result.RawCookie;
         OnPropertyChanged(nameof(QQMusicCookieInput));
         SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Valid", result.Uin);
-        _qqMusicFavorite.ResetAndRefresh();
     }
 
     [RelayCommand]
@@ -421,7 +438,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     /// <summary>刷新未接入运行中播放器的诊断条目列表。/ Refreshes diagnostic entries for running players without an active session.</summary>
     public void RefreshDiagnostics()
     {
-        var diagnostics = _mediaSessions.GetUnconnectedPlayerDiagnostics();
+        var diagnostics = _mediaSessions.GetUnconnectedPlayerDiagnostics(RefreshDiagnostics);
         UnconnectedPlayers.Clear();
         foreach (var diagnostic in diagnostics)
         {
@@ -504,13 +521,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             RefreshAll();
             if (e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
             {
-                // 重置作用域里凭据已随设置一起清空：编辑框里的旧明文必须跟着走，否则用户会以为
-                // "重置了但 Cookie 还在"，而实际请求用的已经是空凭据。
-                // Inside a reset scope the credential went with the settings: the old plaintext in the editing box must follow,
-                // or the user believes "reset but the cookie is still there" while requests already run on an empty credential.
-                _qqMusicCookieInput = string.Empty;
-                OnPropertyChanged(nameof(QQMusicCookieInput));
-                SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
+                CancelQQMusicVerification();
+                ShowSavedQQMusicCredential();
             }
         });
     }

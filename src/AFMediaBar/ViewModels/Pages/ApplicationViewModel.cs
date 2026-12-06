@@ -105,7 +105,12 @@ namespace AFMediaBar.ViewModels.Pages
 
         public void ResetAll()
         {
-            SettingsManager.ResetAll();
+            var defaults = SettingsManager.CreateDefaultSnapshot();
+            var failure = _startupRegistration.Apply(defaults.LaunchAtStartup);
+            if (failure is not null)
+                defaults.LaunchAtStartup = LaunchAtStartup;
+            SettingsManager.Replace(defaults, SettingsResetScope.All);
+            StartupStatusText = failure is null ? string.Empty : Translations.Format("About.Status.StartupFailed", failure);
             RefreshSettings();
         }
 

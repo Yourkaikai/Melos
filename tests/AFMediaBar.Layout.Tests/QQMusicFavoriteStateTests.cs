@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -14,6 +15,48 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class QQMusicFavoriteStateTests
 {
     private const BindingFlags ServiceMembers = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    [TestMethod]
+    public void NetEaseSplitFooterCreditsRequireTheSameTitleAndAllPerformers()
+    {
+        string[][] groups = [["One ", "Song"], ["Artist A"], ["SQ"], ["Artist B"]];
+        Assert.IsTrue(NetEaseClientFavorite.MatchesTrackLabels(groups, "One Song", "Artist A,Artist B"));
+        Assert.IsFalse(NetEaseClientFavorite.MatchesTrackLabels(groups, "One Song (Live)", "Artist A,Artist B"));
+        Assert.IsFalse(NetEaseClientFavorite.MatchesTrackLabels(groups, "One Song", "Artist A"));
+    }
+
+    [TestMethod]
+    public async Task ShortPlaylistPagesKeepGoingUntilTheReportedTotal()
+    {
+        var offsets = new List<int>();
+        var (outcome, playlist) = await QQMusicFavoriteService.ReadLikedPlaylistAsync((offset, _) =>
+        {
+            offsets.Add(offset);
+            int[] ids = offset switch { 0 => [1, 2], 2 => [3], _ => throw new AssertFailedException("Unexpected page") };
+            return Task.FromResult(JsonSerializer.SerializeToDocument(new
+            {
+                code = 0, req = new { code = 0, data = new { dirinfo = new { songnum = 3, mtime = 7 },
+                    songlist = ids.Select(id => new { id, mid = "mid" + id }) } }
+            }));
+        }, CancellationToken.None);
+
+        Assert.AreEqual(QQMusicFavoriteOutcome.Success, outcome);
+        CollectionAssert.AreEqual(new[] { 0, 2 }, offsets);
+        CollectionAssert.AreEqual(new long[] { 1, 2, 3 }, playlist!.Tracks.Select(track => track.Id).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(1000, QQMusicFavoriteOutcome.NotLoggedIn)]
+    [DataRow(4001, QQMusicFavoriteOutcome.Failed)]
+    public async Task FailedSecondPageNeverReturnsTheFirstPageAsTheCompleteLibrary(int businessCode, QQMusicFavoriteOutcome expected)
+    {
+        var result = await QQMusicFavoriteService.ReadLikedPlaylistAsync((offset, _) => Task.FromResult(offset == 0
+            ? JsonDocument.Parse("""{"code":0,"req":{"code":0,"data":{"dirinfo":{"songnum":2},"songlist":[{"mid":"first"}]}}}""")
+            : JsonSerializer.SerializeToDocument(new { code = 0, req = new { code = businessCode } })), CancellationToken.None);
+
+        Assert.AreEqual(expected, result.Outcome);
+        Assert.IsNull(result.Playlist);
+    }
 
     [TestMethod]
     public void DisconnectInvalidatesResolutionAndSuppressesQueuedAndLateStates() =>

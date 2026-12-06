@@ -291,6 +291,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         // user just started); a session with an unsubstantiated claim never qualifies as a switch target.
         MediaSession? replacement = null;
         var newestTimeline = DateTimeOffset.MinValue;
+        var browsersOnly = current is not null && IsBrowserSource(MediaSessionGuard.GetSourceId(current)) &&
+            sessions.All(s => !MediaSessionGuard.IsUsable(s) || IsBrowserSource(MediaSessionGuard.GetSourceId(s)));
         foreach (var candidate in sessions)
         {
             if (!MediaSessionGuard.IsUsable(candidate) ||
@@ -300,9 +302,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 continue;
             }
 
-            // 浏览器会话没有接管资格：候选只从音乐来源里挑。
-            // Browser sessions carry no takeover rights: candidates are music sources only.
-            if (MediaSourceKindPolicy.IsBrowser(MediaSessionGuard.GetSourceId(candidate)))
+            if (!browsersOnly && IsBrowserSource(MediaSessionGuard.GetSourceId(candidate)))
             {
                 continue;
             }
@@ -325,7 +325,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             ReplacementMatchesPending: replacement is not null &&
                                        string.Equals(_pendingAutoSwitchKey, replacement.Id, StringComparison.Ordinal),
             SincePending: DateTime.UtcNow - _pendingAutoSwitchSinceUtc,
-            GracePeriod: AutoSwitchGracePeriod));
+            GracePeriod: AutoSwitchGracePeriod,
+            BrowserOnlyReplacement: browsersOnly && replacement is not null));
 
         switch (decision)
         {

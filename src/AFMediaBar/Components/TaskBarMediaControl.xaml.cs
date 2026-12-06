@@ -368,7 +368,7 @@ namespace AFMediaBar.Components
         /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
         /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
         /// on the stale state inverts the action.</summary>
-        public event EventHandler<bool>? PlayPauseRequested;
+        internal Func<string, bool, Task<bool>>? RequestPlaybackAsync { get; set; }
         public event EventHandler? SkipPreviousRequested;
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
@@ -2267,6 +2267,7 @@ namespace AFMediaBar.Components
 
         // Keep the clicked playback state and clock together until a source snapshot takes over.
         private readonly MediaPlaybackExpectation _transportPlayback = new();
+        private int _playbackRequest;
         private MediaSnapshot EffectiveSnapshot => _transportPlayback.Present(_snapshot);
         private bool BelievedPlaying => _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
 
@@ -2943,6 +2944,7 @@ namespace AFMediaBar.Components
             var previouslyDisplayed = EffectiveSnapshot;
             bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
                 _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
+            if (!sameTrack) _playbackRequest++;
             if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
                 snapshot.TimelineUpdatedAt != default && snapshot.TimelineUpdatedAt < _snapshot.TimelineUpdatedAt)
             {
@@ -3735,7 +3737,7 @@ namespace AFMediaBar.Components
                     }
                     UpdateTaskbarProgress();
                     UpdateProgressTimerState();
-                    PlayPauseRequested?.Invoke(this, targetPlaying);
+                    _ = RequestPlaybackAndSettleAsync(targetPlaying);
                     UpdateArtworkSpin();
                     UpdateVerticalPauseBadge();
                     UpdateAmbientGlowFlow();
@@ -3753,6 +3755,23 @@ namespace AFMediaBar.Components
                     ActivateSourceRequested?.Invoke(this, EventArgs.Empty);
                     break;
             }
+        }
+
+        private async Task RequestPlaybackAndSettleAsync(bool target)
+        {
+            var version = ++_playbackRequest;
+            var send = RequestPlaybackAsync;
+            try
+            {
+                if (send is not null && await send(_snapshot.SourceId, target)) return;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[TaskBarMediaControl] Playback request failed: {ex.Message}");
+            }
+            if (version != _playbackRequest || send != RequestPlaybackAsync) return;
+            _transportPlayback.Clear();
+            UpdateSongInfo(_snapshot);
         }
 
         /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>

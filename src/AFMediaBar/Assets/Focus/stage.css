@@ -641,6 +641,7 @@ body.is-quiet .phrase-thread {
 
 .gallery-scroll {
   min-height: 0;
+  max-height: min(37vh, 330px);
   max-height: min(37dvh, 330px);
   overflow: auto;
   overscroll-behavior: contain;
@@ -650,8 +651,7 @@ body.is-quiet .phrase-thread {
   margin: -3px;
 }
 
-#stage-gallery:has(#gallery-tab-curated:checked) #gallery-assistant,
-#stage-gallery:has(#gallery-tab-assistant:checked) #gallery-curated { display: none; }
+.gallery-grid[hidden] { display: none; }
 
 .gallery-grid {
   display: grid;

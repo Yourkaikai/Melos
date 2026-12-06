@@ -77,8 +77,16 @@ public sealed class GlobalInteractionRouter
 
             case WheelAction.OutputDevice:
             {
-                var detail = await _audioInteractionService.CycleOutputDeviceAsync(delta > 0 ? -steps : steps, deferApply: true);
-                return new WheelTooltipResult(Translations.Get("Common.OutputDevice"), StripLabel(detail));
+                try
+                {
+                    var detail = await _audioInteractionService.CycleOutputDeviceAsync(delta > 0 ? -steps : steps, deferApply: true);
+                    return new WheelTooltipResult(Translations.Get("Common.OutputDevice"), StripLabel(detail));
+                }
+                catch (Exception exception)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GlobalInteractionRouter] Device switch failed: {exception}");
+                    return new WheelTooltipResult(Translations.Get("Common.OutputDevice"), Translations.Get("Panel.Feedback.DeviceFailed"));
+                }
             }
 
             // 不绑定：什么都不做，也不写结果——"滚了但没反应"配上提示里的"已禁用"就是明确的答案。

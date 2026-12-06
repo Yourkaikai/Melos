@@ -513,9 +513,15 @@ namespace AFMediaBar.Views.Windows
             // Unconnected-player diagnostics enumerate processes and WASAPI sessions; run them strictly on demand (menu/panel/settings open) instead of on background session changes.
             IReadOnlyList<UnconnectedPlayerDiagnostic> emptyDiagnostics = Array.Empty<UnconnectedPlayerDiagnostic>();
             foreach (var taskbarWindow in _taskbarWindows)
-                taskbarWindow.ApplySessions(options, emptyDiagnostics);
+            {
+                if (taskbarWindow.ContextMenu?.IsOpen == true)
+                    RefreshTaskbarSessionDiagnostics(taskbarWindow);
+                else
+                    taskbarWindow.ApplySessions(options, emptyDiagnostics);
+            }
             _dynamicIslandWindow?.ApplySessions(options, emptyDiagnostics);
-            ApplyTraySessions(options, emptyDiagnostics);
+            if (TrayMenu.IsOpen) RefreshTraySessionDiagnostics();
+            else ApplyTraySessions(options, emptyDiagnostics);
         }
 
         private void ApplyTraySessions(
@@ -909,9 +915,18 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing || sender is not TaskbarWindow taskbarWindow)
                 return;
 
-            taskbarWindow.ApplySessions(
-                _mediaSessionService.CurrentSessionOptions,
-                _mediaSessionService.GetUnconnectedPlayerDiagnostics());
+            RefreshTaskbarSessionDiagnostics(taskbarWindow);
+        }
+
+        private void RefreshTaskbarSessionDiagnostics(TaskbarWindow taskbarWindow)
+        {
+            void RefreshMenu()
+            {
+                if (_isClosing || !taskbarWindow.IsLoaded) return;
+                taskbarWindow.ApplySessions(_mediaSessionService.CurrentSessionOptions,
+                    _mediaSessionService.GetUnconnectedPlayerDiagnostics(RefreshMenu));
+            }
+            RefreshMenu();
         }
 
         private void TaskbarWindow_OpenFullPanelRequested(object? sender, long mousePressId)
@@ -1028,7 +1043,7 @@ namespace AFMediaBar.Views.Windows
             {
                 panel = _fullPanelFactory();
                 panel.DeactivatingForClose += FullPanelWindow_DeactivatingForClose;
-                panel.QuickLaunchRequested += FullPanelWindow_QuickLaunchRequested;
+                panel.QuickLaunchRequested += QuickLaunchRequested;
                 panel.Closed += FullPanelWindow_Closed;
                 _fullPanelWindows[targetDeviceId] = panel;
             }
@@ -1036,16 +1051,20 @@ namespace AFMediaBar.Views.Windows
             return panel;
         }
 
-        private async void FullPanelWindow_QuickLaunchRequested(QuickLaunchEntry entry)
+        private async void QuickLaunchRequested(QuickLaunchEntry entry)
         {
+            QuickLaunchResult result;
             try
             {
-                await _sourceActivationService.LaunchAsync(entry);
+                result = await _sourceActivationService.LaunchAsync(entry);
             }
             catch (Exception ex)
             {
                 AppLogService.Current?.Info("QuickOpen", $"打开音乐软件失败 / launch failed: {entry.DisplayName}: {ex.Message}");
+                result = QuickLaunchResult.Failed;
             }
+            if (!_isClosing && result != QuickLaunchResult.Success)
+                _trayIconService.TryShowNotification(entry.DisplayName, QuickOpenMenuPolicy.DescribeFailure(result));
         }
 
         internal static bool ConsumeFullPanelDismissalPress(Dictionary<string, long> dismissalPresses, string target, long pressId) =>
@@ -1067,7 +1086,7 @@ namespace AFMediaBar.Views.Windows
             {
                 window.Closed -= FullPanelWindow_Closed;
                 window.DeactivatingForClose -= FullPanelWindow_DeactivatingForClose;
-                window.QuickLaunchRequested -= FullPanelWindow_QuickLaunchRequested;
+                window.QuickLaunchRequested -= QuickLaunchRequested;
                 var target = _fullPanelWindows.FirstOrDefault(entry => ReferenceEquals(entry.Value, window)).Key;
                 if (!string.IsNullOrWhiteSpace(target))
                     _fullPanelWindows.Remove(target);
@@ -1130,7 +1149,7 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Hide();
-            ApplyTraySessions(_mediaSessionService.CurrentSessionOptions, _mediaSessionService.GetUnconnectedPlayerDiagnostics());
+            RefreshTraySessionDiagnostics();
             RebuildTrayQuickOpenMenuItems();
             TaskbarSpaceHintMenuItem.Visibility =
                 !TaskbarEnvironmentRecovering && _taskbarWindows.Count > 0 && _taskbarWindows.All(window => window.HasNoTaskbarSpace)
@@ -1141,6 +1160,13 @@ namespace AFMediaBar.Views.Windows
             TrayMenu.PlacementTarget = this;
             TrayMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
             TrayMenu.IsOpen = true;
+        }
+
+        private void RefreshTraySessionDiagnostics()
+        {
+            if (_isClosing) return;
+            ApplyTraySessions(_mediaSessionService.CurrentSessionOptions,
+                _mediaSessionService.GetUnconnectedPlayerDiagnostics(RefreshTraySessionDiagnostics));
         }
 
         private void TrayFocusLyricsItem_Click(object sender, RoutedEventArgs e) =>
@@ -1158,17 +1184,7 @@ namespace AFMediaBar.Views.Windows
         {
             var captured = entry;
             var item = new Wpf.Ui.Controls.MenuItem { Header = captured.DisplayName };
-            item.Click += async (_, _) =>
-            {
-                try
-                {
-                    await _sourceActivationService.LaunchAsync(captured);
-                }
-                catch (Exception ex)
-                {
-                    AppLogService.Current?.Info("QuickOpen", $"启动失败 / launch failed: {captured.DisplayName}: {ex.Message}");
-                }
-            };
+            item.Click += (_, _) => QuickLaunchRequested(captured);
             TrayQuickOpenMenuItem.Items.Add(item);
         }
 

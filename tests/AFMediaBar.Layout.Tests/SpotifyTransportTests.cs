@@ -32,6 +32,8 @@ public sealed partial class SpotifyTransportTests
         {
             using var bad = await browser.GetAsync(SpotifyAuthorization.RedirectUri + "?state=wrong&code=bad");
             Assert.AreEqual(HttpStatusCode.BadRequest, bad.StatusCode);
+            using var incomplete = await browser.GetAsync(SpotifyAuthorization.RedirectUri + "?state=" + state);
+            Assert.AreEqual(HttpStatusCode.BadRequest, incomplete.StatusCode);
             using var good = await browser.GetAsync(SpotifyAuthorization.RedirectUri + "?state=" + state + "&code=allowed");
             Assert.AreEqual(HttpStatusCode.OK, good.StatusCode);
         }

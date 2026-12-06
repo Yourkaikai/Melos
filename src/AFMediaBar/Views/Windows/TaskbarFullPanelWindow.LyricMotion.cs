@@ -200,7 +200,7 @@ public partial class TaskbarFullPanelWindow
             PanelTranslationLyric.Opacity = 0.78;
     }
 
-    private bool PanelLyricShouldRender() => !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
+    private bool PanelLyricShouldRender() => !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
         LiveLyricsCard.IsVisible && PanelLyricPlaying && !PanelLyricSeeking &&
         (_panelLyricGlide is not null || _panelLyricSweepIncomplete);
 

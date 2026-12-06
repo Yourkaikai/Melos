@@ -40,7 +40,8 @@ public sealed class FocusLyricsWindow : Window
     private CoreWebView2? _core;
     private FocusState? _lastState;
     private LyricDocument? _lastDocument;
-    private string? _lastSource;
+    private (string Source, string Title, string Artist, bool Connected) _displayedTrack;
+    private long _trackId;
     private long _lastSentAt;
     private bool _fullScreen = true;
     private bool _placementQueued;
@@ -291,10 +292,13 @@ public sealed class FocusLyricsWindow : Window
                 case "toggleFullscreen":
                     ToggleFullScreen();
                     break;
-                case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true }:
-                    await _media.SetPlaybackAsync(!snapshot.IsPlaying);
+                case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true } &&
+                    MatchesDisplayedTrack(message, snapshot):
+                    if (message.TryGetProperty("play", out var play) &&
+                        play.ValueKind is JsonValueKind.True or JsonValueKind.False && play.GetBoolean() != snapshot.IsPlaying)
+                        await _media.SetPlaybackAsync(play.GetBoolean());
                     break;
-                case "seek" when snapshot is { IsConnected: true, CanSeek: true }:
+                case "seek" when snapshot is { IsConnected: true, CanSeek: true } && MatchesDisplayedTrack(message, snapshot):
                     if (message.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number &&
                         position.TryGetDouble(out var target) && double.IsFinite(target))
                         await _media.SeekAsync(target);
@@ -306,6 +310,16 @@ public sealed class FocusLyricsWindow : Window
             if (!_closed) AppLogService.Current?.Warn("FocusLyrics", ex.Message);
         }
     }
+
+    private bool MatchesDisplayedTrack(JsonElement message, MediaSnapshot snapshot) =>
+        _ready && IsSameRecording(snapshot) &&
+        message.TryGetProperty("trackId", out var id) && id.ValueKind == JsonValueKind.Number &&
+        id.TryGetInt64(out var value) && value == _trackId;
+
+    private bool IsSameRecording(MediaSnapshot snapshot) =>
+        _displayedTrack == (snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected) &&
+        (_lastState is not { Duration: > 0 } last || snapshot.Duration <= 0 ||
+         Math.Abs(last.Duration - snapshot.Duration) < 2);
 
     private void OnSnapshotChanged(object? sender, MediaSnapshot e)
     {
@@ -369,6 +383,8 @@ public sealed class FocusLyricsWindow : Window
                 return;
 
             await core.TrySuspendAsync();
+            if (!_closed && ReferenceEquals(_core, core) && !ShouldSuspendBrowser && core.IsSuspended)
+                SyncBrowserSuspension();
         }
         catch (Exception ex)
         {
@@ -383,12 +399,17 @@ public sealed class FocusLyricsWindow : Window
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
-        var state = new FocusState(snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
+        if (!IsSameRecording(snapshot))
+        {
+            _displayedTrack = (snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected);
+            _trackId++;
+        }
+        var state = new FocusState(_trackId, snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
             snapshot.Duration, rate, _fullScreen);
         var lyrics = snapshot.Lyrics?.Document;
         bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
-            _lastSource != snapshot.SourceId || _lastState.Title != state.Title || _lastState.Artist != state.Artist;
+            _lastState.TrackId != state.TrackId;
         if (!sendLyrics && _lastState is { } last && (state with { Position = last.Position }) == last)
         {
             // The page extrapolates its own clock. Send seeks, rate changes and drift greater than
@@ -412,7 +433,6 @@ public sealed class FocusLyricsWindow : Window
             _lastState = state;
             _lastSentAt = now;
             _lastDocument = lyrics;
-            _lastSource = snapshot.SourceId;
         }
         catch (Exception ex)
         {
@@ -454,7 +474,7 @@ public sealed class FocusLyricsWindow : Window
         base.OnClosed(e);
     }
 
-    private sealed record FocusState(string Title, string Artist, bool IsConnected, bool IsPlaying,
+    private sealed record FocusState(long TrackId, string Title, string Artist, bool IsConnected, bool IsPlaying,
         bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate, bool IsFullScreen)
     {
         public string Type => "state";

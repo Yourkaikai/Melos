@@ -126,6 +126,17 @@ public sealed class NetEaseLyricMergeTests
     }
 
     [TestMethod]
+    public void PartialWordLevelTranslationKeepsOtherLinesFromLegacy()
+    {
+        var result = NetEaseLyricMerge.Resolve("Netease", 100,
+            Payload(lrc: LegacyLrc, tlyric: "[00:00.12]旧译文\n[00:03.45]第二行译文"),
+            Payload(yrc: WordLevelYrc, ytlrc: "[00:00.120]新译文"), Request());
+
+        Assert.AreEqual("新译文", result!.Document.Lines[0].Translation);
+        Assert.AreEqual("第二行译文", result.Document.Lines[1].Translation);
+    }
+
+    [TestMethod]
     public async Task SlowCompanionEndpointKeepsTheAvailableSynchronizedDocument()
     {
         var stalled = new TaskCompletionSource<LyricResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
