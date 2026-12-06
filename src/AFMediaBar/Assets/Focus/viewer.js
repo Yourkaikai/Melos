@@ -487,7 +487,7 @@
       if (activeStage.engine === 'gradflow') {
         const src = window.focusGradFlow.render(width, height, dt, activeStage, couplingTelemetry, frame.reduced);
         if (src) bgCtx.drawImage(src, 0, 0, width, height);
-        else window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage);
+        else window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage, frame.reduced);
       } else if (activeStage.engine === 'mist') {
         window.focusMist?.setCoupling?.(couplingTelemetry.focusX, couplingTelemetry.focusY, couplingTelemetry.focusPulse);
         window.focusMist?.drawBackground?.(bgCtx, frame);
