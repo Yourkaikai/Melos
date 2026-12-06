@@ -47,7 +47,7 @@ public partial class DynamicIslandWindow
                 : target;
 
         CaptureSizeAnchors(orientation, current);
-        if (!motion.UseContinuousMotion || Math.Abs(target - current) < LayoutSizeCalculator.MinimumChangeDip)
+        if (DisplaySuspended || !motion.UseContinuousMotion || Math.Abs(target - current) < LayoutSizeCalculator.MinimumChangeDip)
         {
             ApplyAnimatedSize(target, orientation);
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
@@ -165,7 +165,7 @@ public partial class DynamicIslandWindow
 
     private void SetPosition(Point target, bool animated)
     {
-        if (!MotionPolicy.ResolveCurrent().UseTransitions)
+        if (DisplaySuspended || !MotionPolicy.ResolveCurrent().UseTransitions)
             animated = false;
 
         var currentLeft = Left;

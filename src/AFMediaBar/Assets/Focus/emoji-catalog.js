@@ -298,7 +298,7 @@
   function findCandidates(chars, units) {
     const text = chars.join('');
     const offsets = [0];
-    for (const char of chars) offsets.push(offsets.at(-1) + char.length);
+    for (const char of chars) offsets.push(offsets[offsets.length - 1] + char.length);
     const wordBoundaries = wordSegmenter
       ? new Set([...wordSegmenter.segment(text)].map(({ index }) => index).concat(text.length))
       : null;

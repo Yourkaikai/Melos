@@ -44,9 +44,9 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     /// 在托盘锚点附近切换浮窗，并异步读取音频状态。
     /// Toggles the flyout at the tray anchor while reading audio state asynchronously.
     /// </summary>
-    public async Task ToggleAsync(TrayIconBounds? bounds)
+    public async Task ToggleAsync(TrayIconBounds? bounds, long press)
     {
-        if (_dismissalPress != 0 && _dismissalPress == _mouseInput.LastLeftButtonPressId)
+        if (press != 0 && _dismissalPress == press)
         {
             _dismissalPress = 0;
             return;

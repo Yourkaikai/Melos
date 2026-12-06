@@ -369,87 +369,87 @@ public sealed class ApplicationVolumeService
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        int EnumAudioEndpoints(EDataFlow flow, int stateMask, out IMMDeviceCollection devices);
-        int GetDefaultAudioEndpoint(EDataFlow flow, ERole role, out IMMDevice device);
-        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
-        int RegisterEndpointNotificationCallback(nint client);
-        int UnregisterEndpointNotificationCallback(nint client);
+        [PreserveSig] int EnumAudioEndpoints(EDataFlow flow, int stateMask, out IMMDeviceCollection devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow flow, ERole role, out IMMDevice device);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+        [PreserveSig] int RegisterEndpointNotificationCallback(nint client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(nint client);
     }
 
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceCollection
     {
-        int GetCount(out int count);
-        int Item(int index, out IMMDevice device);
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int Item(int index, out IMMDevice device);
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
-        int Activate(ref Guid interfaceId, ClsCtx context, nint parameters, [MarshalAs(UnmanagedType.IUnknown)] out object value);
-        int OpenPropertyStore(int accessMode, out nint properties);
-        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetState(out int state);
+        [PreserveSig] int Activate(ref Guid interfaceId, ClsCtx context, nint parameters, [MarshalAs(UnmanagedType.IUnknown)] out object value);
+        [PreserveSig] int OpenPropertyStore(int accessMode, out nint properties);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
 
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioSessionManager2
     {
-        int GetAudioSessionControl(ref Guid id, uint flags, out nint control);
-        int GetSimpleAudioVolume(ref Guid id, uint flags, out nint volume);
-        int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
-        int RegisterSessionNotification(nint notification);
-        int UnregisterSessionNotification(nint notification);
-        int RegisterDuckNotification(string id, nint notification);
-        int UnregisterDuckNotification(nint notification);
+        [PreserveSig] int GetAudioSessionControl(ref Guid id, uint flags, out nint control);
+        [PreserveSig] int GetSimpleAudioVolume(ref Guid id, uint flags, out nint volume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
+        [PreserveSig] int RegisterSessionNotification(nint notification);
+        [PreserveSig] int UnregisterSessionNotification(nint notification);
+        [PreserveSig] int RegisterDuckNotification(string id, nint notification);
+        [PreserveSig] int UnregisterDuckNotification(nint notification);
     }
 
     [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioSessionEnumerator
     {
-        int GetCount(out int count);
-        int GetSession(int index, out IAudioSessionControl control);
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, out IAudioSessionControl control);
     }
 
     [ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioSessionControl
     {
-        int GetState(out AudioSessionState state);
-        int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-        int SetDisplayName(string name, ref Guid context);
-        int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
-        int SetIconPath(string path, ref Guid context);
-        int GetGroupingParam(out Guid id);
-        int SetGroupingParam(ref Guid id, ref Guid context);
-        int RegisterAudioSessionNotification(nint client);
-        int UnregisterAudioSessionNotification(nint client);
+        [PreserveSig] int GetState(out AudioSessionState state);
+        [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+        [PreserveSig] int SetDisplayName(string name, ref Guid context);
+        [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
+        [PreserveSig] int SetIconPath(string path, ref Guid context);
+        [PreserveSig] int GetGroupingParam(out Guid id);
+        [PreserveSig] int SetGroupingParam(ref Guid id, ref Guid context);
+        [PreserveSig] int RegisterAudioSessionNotification(nint client);
+        [PreserveSig] int UnregisterAudioSessionNotification(nint client);
     }
 
     [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioSessionControl2
     {
-        int GetState(out AudioSessionState state);
-        int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-        int SetDisplayName(string name, ref Guid context);
-        int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
-        int SetIconPath(string path, ref Guid context);
-        int GetGroupingParam(out Guid id);
-        int SetGroupingParam(ref Guid id, ref Guid context);
-        int RegisterAudioSessionNotification(nint client);
-        int UnregisterAudioSessionNotification(nint client);
-        int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetProcessId(out uint processId);
-        int IsSystemSoundsSession();
-        int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
+        [PreserveSig] int GetState(out AudioSessionState state);
+        [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+        [PreserveSig] int SetDisplayName(string name, ref Guid context);
+        [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
+        [PreserveSig] int SetIconPath(string path, ref Guid context);
+        [PreserveSig] int GetGroupingParam(out Guid id);
+        [PreserveSig] int SetGroupingParam(ref Guid id, ref Guid context);
+        [PreserveSig] int RegisterAudioSessionNotification(nint client);
+        [PreserveSig] int UnregisterAudioSessionNotification(nint client);
+        [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetProcessId(out uint processId);
+        [PreserveSig] int IsSystemSoundsSession();
+        [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
     }
 
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ISimpleAudioVolume
     {
-        int SetMasterVolume(float level, ref Guid context);
-        int GetMasterVolume(out float level);
-        int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context);
-        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+        [PreserveSig] int SetMasterVolume(float level, ref Guid context);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
     }
 }

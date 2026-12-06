@@ -153,6 +153,9 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunchAfterUpdate
 
 [Code]
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
 function OpenProcess(Access: DWORD; Inherit: Boolean; ProcessId: DWORD): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
 function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
@@ -197,6 +200,21 @@ begin
       Result := False;
       Exit;
     end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command, Expected: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if not RegQueryStringValue(HKCU, RunKey, 'AFMediaBar', Command) then Exit;
+
+  { StartupRegistrationPolicy writes this quoted command. A portable copy can
+    take over the same Run value, so preserve it if it points elsewhere. }
+  Expected := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --startup';
+  if CompareText(Trim(Command), Expected) = 0 then
+    if not RegDeleteValue(HKCU, RunKey, 'AFMediaBar') then
+      Log('Could not remove the startup entry for the uninstalled copy.');
 end;
 
 // 原位更新在用户点重启或下次启动时交接，传入 AUTORELAUNCH=1 以启动新版本。

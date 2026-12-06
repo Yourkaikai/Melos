@@ -26,7 +26,9 @@ public partial class TaskbarFullPanelWindow
         PanelMenuIsOpen || AudioFlyoutPopup?.IsOpen == true || DeviceCombo?.IsDropDownOpen == true;
     private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
-    private MotionProfile ResolvePanelMotion() => FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
+    private MotionProfile ResolvePanelMotion() => _displaySuspended
+        ? MotionPolicy.Resolve(clientAreaAnimation: false, highContrast: false, lowPerformance: false)
+        : FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
 
     internal IReadOnlyList<MediaSessionOption> PanelSessionOptions =>
         _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: true);

@@ -9,33 +9,44 @@ namespace AFMediaBar.Classes.Services;
 public sealed class TrackChangeNotificationPolicy
 {
     private string? _currentTrackKey;
-    private string? _pendingTrackKey;
-    private bool _hasBaseline;
+    private string? _currentArtist;
+    private bool _pending;
 
     /// <summary>应用一个快照，并在新曲目首次进入播放状态时返回 true。 / Applies a snapshot and returns true when a new track first enters playing state.</summary>
-    public bool ShouldNotify(MediaSnapshot snapshot)
+    public bool ShouldNotify(MediaSnapshot snapshot) => ShouldNotify(snapshot, out _);
+
+    internal bool ShouldNotify(MediaSnapshot snapshot, out bool changedTrack)
     {
+        changedTrack = false;
         var trackKey = CreateIdentity(snapshot);
         if (trackKey is null)
             return false;
 
-        if (!_hasBaseline)
+        var artist = string.IsNullOrWhiteSpace(snapshot.Artist) ? null : snapshot.Artist.Trim();
+        if (_currentTrackKey is null)
         {
-            _hasBaseline = true;
             _currentTrackKey = trackKey;
+            _currentArtist = artist;
             return false;
         }
 
-        if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
+        // A missing artist can arrive after the title. Two known artists distinguish same-title recordings.
+        changedTrack = !string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) ||
+            (artist is not null && _currentArtist is not null &&
+             !string.Equals(_currentArtist, artist, StringComparison.OrdinalIgnoreCase));
+        if (changedTrack)
         {
             _currentTrackKey = trackKey;
-            _pendingTrackKey = trackKey;
+            _currentArtist = artist;
+            _pending = true;
         }
+        else if (artist is not null)
+            _currentArtist = artist;
 
-        if (!snapshot.IsPlaying || !string.Equals(_pendingTrackKey, trackKey, StringComparison.Ordinal))
+        if (!snapshot.IsPlaying || !_pending)
             return false;
 
-        _pendingTrackKey = null;
+        _pending = false;
         return true;
     }
 

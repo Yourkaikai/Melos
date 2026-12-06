@@ -62,6 +62,14 @@ public sealed class UpdatePackageRecoveryTests
             Assert.AreEqual(2, attempts);
 
             var record = store.ReadPendingRecord()!;
+            using (File.Open(record.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                service.RequestInstallAndExit();
+                PumpUntil(() => !service.CurrentState.IsBusy);
+                Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+                Assert.IsNotNull(service.CurrentState.FailureReason);
+                Assert.AreEqual(record, store.ReadPendingRecord());
+            }
             File.WriteAllBytes(record.Path, [9, 2, 3, 4, 5]);
             File.SetLastWriteTimeUtc(record.Path, record.ModifiedUtc.UtcDateTime);
             service.RequestInstallAndExit();

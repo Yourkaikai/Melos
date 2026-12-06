@@ -226,24 +226,33 @@
         'song-scene.js',
         'viewer.js',
       ];
+      let viewerReady = false;
+      window.addEventListener('focusviewerready', () => { viewerReady = true; }, { once: true });
       // Classic scripts execute in insertion order while their downloads overlap.
       await Promise.all(modules.map(name =>
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261204-controls';
+          script.src = name + '?v=20261206-track-controls';
           script.onload = resolve;
-          script.onerror = () => reject(new Error(name));
+          script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);
         })));
+      // A script's load event also fires when its code throws or returns before initialization finishes.
+      if (!viewerReady) throw new Error('Focus viewer did not finish initialization.');
     })().catch((err) => {
-      console.error('Stage module load failed:', err);
+      console.error('Focus stage initialization failed:', err);
+      const host = window.chrome?.webview;
+      if (host) {
+        host.postMessage({ type: 'initializationFailed', reason: err.message });
+        return;
+      }
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.textContent = '重新载入';
       retry.onclick = () => location.reload();
       const status = document.querySelector('#stage-status');
-      status.textContent = '舞台资源没有载入。';
+      status.textContent = '歌词舞台未能初始化。';
       status.append(retry);
     });
   </script>

@@ -43,8 +43,8 @@ public sealed class TrackChangeNotificationCoordinator : IDisposable
             return;
 
         var identity = TrackChangeNotificationPolicy.CreateIdentity(snapshot);
-        var shouldNotify = _policy.ShouldNotify(snapshot);
-        if (!string.Equals(_presentedTrackIdentity, identity, StringComparison.Ordinal))
+        var shouldNotify = _policy.ShouldNotify(snapshot, out var changedTrack);
+        if (changedTrack || !string.Equals(_presentedTrackIdentity, identity, StringComparison.Ordinal))
         {
             _presentedTrackIdentity = null;
             _presentedSnapshot = null;

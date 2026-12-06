@@ -21,7 +21,7 @@ public sealed class TaskbarOccupancyAutomationTests
         // Both buttons opt into the UIA on-screen flag so the fixture can live outside the desktop.
         const string fixture = """
             $ErrorActionPreference = 'Stop'
-            Add-Type -AssemblyName PresentationFramework
+            Add-Type -AssemblyName WindowsBase,PresentationCore,PresentationFramework
             $p = [Windows.Interop.HwndSourceParameters]::new('Private taskbar')
             $p.WindowStyle = -1879048192 # WS_POPUP | WS_VISIBLE
             $p.ExtendedWindowStyle = 0x08000080 # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
@@ -49,14 +49,21 @@ public sealed class TaskbarOccupancyAutomationTests
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
+            RedirectStandardError = true,
             ArgumentList = { "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(fixture)) }
         })!;
 
         try
         {
+            var startupTimeout = TimeSpan.FromSeconds(45);
             var timeout = TimeSpan.FromSeconds(15);
-            var ready = host.StandardOutput.ReadLineAsync().WaitAsync(timeout).GetAwaiter().GetResult();
-            Assert.IsTrue(long.TryParse(ready, out var handle), $"Private taskbar failed to start: {ready}");
+            var errors = host.StandardError.ReadToEndAsync();
+            var ready = host.StandardOutput.ReadLineAsync().WaitAsync(startupTimeout).GetAwaiter().GetResult();
+            if (!long.TryParse(ready, out var handle))
+            {
+                var diagnostic = ready ?? errors.WaitAsync(timeout).GetAwaiter().GetResult();
+                Assert.Fail($"Private taskbar failed to start: {diagnostic}");
+            }
             var taskbar = (nint)handle;
             using var capsule = new HwndSource(new HwndSourceParameters("Capsule")
             {

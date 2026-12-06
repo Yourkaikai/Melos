@@ -297,13 +297,15 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         var currentTrusted = observedCurrentPlaying ?? (current is not null && IsPlayingClaimTrusted(current, now));
 
         // 候选只认"宣称可信"的播放中会话（桌面音乐播放器永远优先于浏览器；同类别中取时间轴最新的）；
-        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格，防止网页视频抢走音乐栏。
+        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格（除非所有可用会话均仅为浏览器），防止网页视频抢走音乐栏。
         // Candidates must have a trusted playing claim (desktop music players always outrank browsers; newest timeline wins within each tier).
-        // By default browsers carry no takeover rights unless the user explicitly opted into AutoFollowBrowserMedia.
+        // By default browsers carry no takeover rights unless AutoFollowBrowserMedia is enabled or every usable session is a browser.
         MediaSession? musicReplacement = null;
         var newestMusicTimeline = DateTimeOffset.MinValue;
         MediaSession? browserReplacement = null;
         var newestBrowserTimeline = DateTimeOffset.MinValue;
+        var browsersOnly = current is not null && IsBrowserSource(MediaSessionGuard.GetSourceId(current)) &&
+            sessions.All(s => !MediaSessionGuard.IsUsable(s) || IsBrowserSource(MediaSessionGuard.GetSourceId(s)));
         foreach (var candidate in sessions)
         {
             if (!MediaSessionGuard.IsUsable(candidate) ||
@@ -313,8 +315,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 continue;
             }
 
-            var isBrowser = MediaSourceKindPolicy.IsBrowser(MediaSessionGuard.GetSourceId(candidate));
-            if (isBrowser && !allowBrowserAutoFollow)
+            var isBrowser = IsBrowserSource(MediaSessionGuard.GetSourceId(candidate));
+            if (isBrowser && !allowBrowserAutoFollow && !browsersOnly)
             {
                 continue;
             }
@@ -347,7 +349,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             ReplacementMatchesPending: replacement is not null &&
                                        string.Equals(_pendingAutoSwitchKey, replacement.Id, StringComparison.Ordinal),
             SincePending: DateTime.UtcNow - _pendingAutoSwitchSinceUtc,
-            GracePeriod: AutoSwitchGracePeriod));
+            GracePeriod: AutoSwitchGracePeriod,
+            BrowserOnlyReplacement: browsersOnly && replacement is not null));
 
         switch (decision)
         {

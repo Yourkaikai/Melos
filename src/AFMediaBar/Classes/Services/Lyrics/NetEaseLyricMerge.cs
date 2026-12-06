@@ -44,18 +44,17 @@ public static class NetEaseLyricMerge
         LyricResult? wordLevel,
         LyricsRequest request)
     {
-        var translation = Normalize(wordLevel?.Ytlrc?.Lyric) ?? Normalize(legacy?.Tlyric?.Lyric);
-        var romanization = Normalize(wordLevel?.Yromalrc?.Lyric) ?? Normalize(legacy?.Romalrc?.Lyric);
-
         foreach (var candidate in EnumerateMainTexts(legacy, wordLevel))
         {
             var document = LyricsTextParser.Parse(
                 candidate,
-                translation,
-                romanization,
+                wordLevel?.Ytlrc?.Lyric,
+                wordLevel?.Yromalrc?.Lyric,
                 request,
                 request.DurationSeconds,
-                request.FilterInfoLines);
+                request.FilterInfoLines,
+                legacy?.Tlyric?.Lyric,
+                legacy?.Romalrc?.Lyric);
             if (document.Lines.Count > 0)
             {
                 return new LyricsResult(sourceName, document, matchScore);

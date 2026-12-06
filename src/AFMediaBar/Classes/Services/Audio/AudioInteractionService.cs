@@ -10,7 +10,10 @@ namespace AFMediaBar.Classes.Services.Audio;
 /// <param name="Message">用于提示气泡的本地化文案。 / Localized message for tooltips.</param>
 /// <param name="VolumePercent">调整后的目标音量百分比（0..100）；不可读时为 null。 / Adjusted volume percent (0..100), or null when unavailable.</param>
 /// <param name="PreviousVolumePercent">调整前的原始音量百分比（0..100）；不可读时为 null。 / Prior volume percent (0..100), or null when unavailable.</param>
-public readonly record struct VolumeAdjustmentResult(string Message, int? VolumePercent, int? PreviousVolumePercent);
+public readonly record struct VolumeAdjustmentResult(string Message, int? VolumePercent, int? PreviousVolumePercent)
+{
+    internal string? ProcessName { get; init; }
+}
 
 /// <summary>
 /// 为任务栏、完整面板和托盘提供同一组设备与应用音量操作。
@@ -77,19 +80,32 @@ public sealed class AudioInteractionService
         if (signedSteps == 0)
             return new VolumeAdjustmentResult(Translations.Get("Audio.Volume.Unchanged"), null, null);
 
+        var unavailable = new VolumeAdjustmentResult(Translations.Get("Audio.Volume.Unavailable"), null, null);
+        if (_mediaSessionService.CurrentSnapshot is not { IsConnected: true } source)
+            return unavailable;
+
         await _volumeGate.WaitAsync();
         try
         {
-            var current = await Task.Run(GetCurrentMediaVolume);
-            if (current is null)
-                return new VolumeAdjustmentResult(Translations.Get("Audio.Volume.Unavailable"), null, null);
+            return await Task.Run(() =>
+            {
+                var current = GetMediaVolume(source.SourceId, source.SourceName);
+                if (current is null ||
+                    _mediaSessionService.CurrentSnapshot is not { IsConnected: true } selected ||
+                    !string.Equals(selected.SourceId, source.SourceId, StringComparison.OrdinalIgnoreCase))
+                    return unavailable;
 
-            var next = Math.Clamp(current.VolumePercent + signedSteps * VolumeStepPercent, 0, 100);
-            await Task.Run(() => SetApplicationVolume(current.ProcessName, next));
-            return new VolumeAdjustmentResult(
-                Translations.Format("Audio.Volume.Value", current.DisplayName, next),
-                next,
-                current.VolumePercent);
+                var next = Math.Clamp(current.VolumePercent + signedSteps * VolumeStepPercent, 0, 100);
+                return SetApplicationVolume(current.ProcessName, next)
+                    ? new VolumeAdjustmentResult(Translations.Format("Audio.Volume.Value", current.DisplayName, next),
+                        next, current.VolumePercent) { ProcessName = current.ProcessName }
+                    : unavailable;
+            });
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AudioInteractionService] Volume adjustment failed: {exception}");
+            return unavailable;
         }
         finally
         {
@@ -111,7 +127,7 @@ public sealed class AudioInteractionService
         if (signedSteps == 0)
             return Translations.Get("Audio.OutputDevice.Unchanged");
 
-        var devices = await GetOutputDevicesAsync();
+        var devices = await GetOutputDevicesAsync().WaitAsync(TimeSpan.FromSeconds(3));
         if (devices.Count == 0)
             return Translations.Get("Audio.OutputDevice.Unavailable");
 
@@ -137,12 +153,18 @@ public sealed class AudioInteractionService
                 return Translations.Format("Audio.OutputDevice.Value", target.DisplayName);
         }
 
-        await SetOutputDeviceAsync(target);
-        lock (_deviceGate)
+        try
         {
-            if (version == _deviceApplyVersion)
-                _previewDeviceId = null;
+            await SetOutputDeviceAsync(target);
+            return Translations.Format("Audio.OutputDevice.Value", target.DisplayName);
         }
-        return Translations.Format("Audio.OutputDevice.Value", target.DisplayName);
+        finally
+        {
+            lock (_deviceGate)
+            {
+                if (version == _deviceApplyVersion)
+                    _previewDeviceId = null;
+            }
+        }
     }
 }

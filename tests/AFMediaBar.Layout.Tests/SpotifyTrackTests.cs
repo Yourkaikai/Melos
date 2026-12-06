@@ -152,7 +152,15 @@ public sealed partial class SpotifyTransportTests
             return new(HttpStatusCode.NoContent);
         });
         var service = Create(http);
-        Assert.AreEqual(true, await service.SeekAsync(Song, double.MaxValue, () => true));
+        SpotifyTrackState? confirmed = null;
+        Assert.AreEqual(true, await service.SeekAsync(Song, double.MaxValue, () => true, confirmed: sample => confirmed = sample));
+        Assert.AreEqual(179.999, confirmed?.PositionSeconds);
+        var later = confirmed!.ObservedAt.AddMilliseconds(200);
+        var stalePosition = Song with { TimelineUpdatedAt = later, Position = 23 };
+        Assert.IsTrue(MediaSessionService.KeepSpotifySeekClock(stalePosition, confirmed, later));
+        Assert.IsFalse(MediaSessionService.KeepSpotifySeekClock(stalePosition with { Position = 179.95 }, confirmed, later));
+        Assert.IsFalse(MediaSessionService.KeepSpotifySeekClock(stalePosition, confirmed,
+            later + PanelSeekConfirmation.ConfirmationTimeout));
         Assert.AreEqual(179999, player.Position);
         Assert.AreEqual(true, await service.SeekAsync(Song, 0, () => true));
         Assert.AreEqual(0, player.Position);

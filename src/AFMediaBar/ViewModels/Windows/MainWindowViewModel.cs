@@ -34,13 +34,7 @@ namespace AFMediaBar.ViewModels.Windows
         /// <summary>切换当前媒体播放状态。/ Toggles playback for the selected media session.</summary>
         public ICommand TogglePlayPauseCommand { get; }
 
-        /// <summary>绝对暂停：不管快照状态多旧，目标状态就是"暂停"。/ Absolute pause: the target state is "paused" no matter how stale the snapshot is.</summary>
-        public ICommand PausePlaybackCommand { get; }
-
-        /// <summary>绝对播放：不管快照状态多旧，目标状态就是"播放"。/ Absolute play: the target state is "playing" no matter how stale the snapshot is.</summary>
-        public ICommand ResumePlaybackCommand { get; }
-
-        internal Func<bool, Task<bool>> SetPlaybackAsync { get; }
+        internal Func<string, bool, Task<bool>> SetPlaybackAsync { get; }
 
         /// <summary>播放上一首媒体。/ Skips to the previous item in the selected media session.</summary>
         public ICommand SkipPreviousCommand { get; }
@@ -64,14 +58,13 @@ namespace AFMediaBar.ViewModels.Windows
         /// <param name="mediaSessionService">媒体会话协调器。/ Media session coordinator.</param>
         public MainWindowViewModel(MediaSessionService mediaSessionService)
         {
-            SetPlaybackAsync = mediaSessionService.SetPlaybackAsync;
             SelectMediaSessionCommand = new RelayCommand<string>(key => mediaSessionService.SelectSession(key ?? string.Empty));
             ReconnectMediaSessionCommand = new AsyncRelayCommand(() => mediaSessionService.ReconnectAsync());
             OpenSettingsCommand = new RelayCommand(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
             ExitApplicationCommand = new RelayCommand(() => Application.Current.Shutdown());
             TogglePlayPauseCommand = new AsyncRelayCommand(mediaSessionService.TogglePlayPauseAsync);
-            PausePlaybackCommand = CreateTransportCommand(() => mediaSessionService.SetPlaybackAsync(play: false));
-            ResumePlaybackCommand = CreateTransportCommand(() => mediaSessionService.SetPlaybackAsync(play: true));
+            SetPlaybackAsync = (source, play) => mediaSessionService.CurrentSnapshot?.SourceId == source
+                ? mediaSessionService.SetPlaybackAsync(play) : Task.FromResult(false);
             SkipPreviousCommand = CreateTransportCommand(mediaSessionService.SkipPreviousAsync);
             SkipNextCommand = CreateTransportCommand(mediaSessionService.SkipNextAsync);
             SeekCommand = new AsyncRelayCommand<double>(mediaSessionService.SeekAsync);

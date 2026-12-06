@@ -99,7 +99,7 @@ public interface ITaskbarDockService
     /// 2. 调用 SetParent 将窗口设为任务栏的子窗口
     ///    Call SetParent to set window as child of taskbar
     /// </summary>
-    void DockWindow(IntPtr windowHandle, IntPtr taskbarHandle);
+    bool DockWindow(IntPtr windowHandle, IntPtr taskbarHandle);
 
     /// <summary>
     /// 在关闭前将应用窗口从 Explorer 任务栏解挂，避免进程退出期间保留跨进程父子关系。

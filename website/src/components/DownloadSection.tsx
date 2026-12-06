@@ -71,7 +71,7 @@ const DOWNLOAD_COPY: Record<
 > = {
   zh: {
     heading: '下载 Melos',
-    specLine: 'Windows 10 / 11 · x64 · GPL-3.0-or-later · 开源免费无广告',
+    specLine: 'Windows 10 1809+ / 11 · x64 · GPL-3.0-or-later · 开源免费无广告',
     source: 'Melos 由 Yourkaikai 维护，内置自包含 .NET 10 运行时，安装后即可运行。',
     installer: '安装版',
     installerTag: '推荐 · 免管理员权限',
@@ -118,11 +118,11 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: '为什么任务栏没有显示正在播放的歌曲？',
-        a: '① 请先在音乐软件中播放一首歌（未播歌时任务栏只保留一枚小音符）；② 直接点击任务栏小音符或右键托盘选择「找不到歌名？」，Melos 会自动识别正在运行的播放器并只展示对应的开启步骤；③ 常见开关：网易云 3.x 在「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新至最新 3.x，或使用 BetterNCM InfLink-rs）；QQ 音乐在「设置 → 常规设置 / 热键」开 SMTC；Spotify 在「设置 → 显示」开「使用媒体键时显示桌面叠加层」；Chrome / Edge 若不报歌名请检查 chrome://flags/#hardware-media-key-handling；洛雪便携版可在设置开开放 API（23330 端口）。请勿以管理员身份运行音乐软件，改完后切一首歌再点「我开好了，重新连接」。',
+        a: '① 请先在音乐软件中播放一首歌（未播歌时任务栏只保留一枚小音符）；② 直接点击任务栏小音符或右键托盘选择「找不到歌名？」，Melos 会自动识别正在运行的播放器并只展示对应的开启步骤；③ 常见开关：网易云 3.x 在「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新至最新 3.x，或使用 BetterNCM InfLink-rs）；QQ 音乐在「设置 → 常规设置 / 热键」开 SMTC；Spotify 在「设置 → 显示」开「使用媒体键时显示桌面叠加层」；旧版 Edge 如果已经出现在「切换媒体源」里但没有自动接管，可手动选中它。浏览器可能只上报曲名，没有播放进度；洛雪便携版可在设置开开放 API（23330 端口）。请勿以管理员身份运行音乐软件，改完后切一首歌再点「我开好了，重新连接」。',
       },
       {
         q: '任务栏图标靠左、Windows 10 或左右竖向任务栏也能用吗？',
-        a: '可以。V1.1 新增「智能自动」停靠位置：居中 Win11 默认停靠左侧空白区；左对齐 Win11、Windows 10 及左右竖向任务栏自动停靠托盘侧，开关应用不挤位，切换系统对齐方式实时跟随；支持解锁后自由拖动，并针对 48px 窄竖栏提供纯封面极简模式。',
+        a: '可以。V1.1 新增「智能自动」停靠位置：居中 Win11 默认停靠左侧空白区；左对齐 Win11、Windows 10 及左右竖向任务栏自动停靠托盘侧，开关应用不挤位，切换系统对齐方式实时跟随；支持解锁后自由拖动，并针对 48px 窄竖栏提供纯封面极简模式。窄屏开启 125% 缩放时，如果搜索框和固定图标已占满任务栏，媒体条会收起。可将 Windows 任务栏的搜索框改为搜索图标，或在 Melos 设置中切换到灵动岛。',
       },
       {
         q: '占内存和 CPU 吗？打游戏会掉帧吗？',
@@ -134,7 +134,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '运行 Melos 或副屏「专注模式」需要哪些系统组件？',
-        a: '安装版与便携版均自带 .NET 10 运行时，无需额外安装框架。副屏专注模式使用 Microsoft Edge WebView2 Runtime（Windows 11 默认自带）；若部分精简版 Windows 10 无法加载专注模式，从微软官网补装一次 WebView2 Runtime 即可。',
+        a: '安装版与便携版均自带 .NET 10 运行时，无需额外安装框架。副屏专注模式使用 Microsoft Edge WebView2 Runtime（Windows 11 默认自带）；全新安装的 Windows 10（包括 Enterprise 和 LTSC）也可能缺少它。若专注模式提示缺失，请从微软官网安装 Evergreen Runtime，然后关闭并重新打开专注模式。',
         url: WEBVIEW_URL,
         urlLabel: '下载 WebView2 Runtime',
       },
@@ -156,7 +156,7 @@ const DOWNLOAD_COPY: Record<
   },
   en: {
     heading: 'Download Melos',
-    specLine: 'Windows 10 / 11 · x64 · GPL-3.0-or-later · Free & Open Source',
+    specLine: 'Windows 10 1809+ / 11 · x64 · GPL-3.0-or-later · Free & Open Source',
     source: 'Melos is maintained by Yourkaikai. Both packages bundle the self-contained .NET 10 runtime.',
     installer: 'Installer',
     installerTag: 'Recommended · No admin needed',
@@ -203,11 +203,11 @@ const DOWNLOAD_COPY: Record<
     faqs: [
       {
         q: 'Why is the current track missing?',
-        a: 'Start playing a track first (while idle, Melos shows a subtle note icon). Click that note icon — or right-click the tray icon and choose "Can\'t find track?" — to open the built-in guide tailored to your running player. Ensure system media controls are enabled (Spotify Display overlay, NetEase 3.x Settings → System → Enable SMTC, QQ Music SMTC, chrome://flags/#hardware-media-key-handling, or LX Music OpenAPI port 23330), avoid running players as Administrator, then skip to a new track and click Reconnect.',
+        a: 'Start playing a track first (while idle, Melos shows a subtle note icon). Click that note icon — or right-click the tray icon and choose "Can\'t find track?" — to open the built-in guide tailored to your running player. Ensure system media controls are enabled (Spotify Display overlay, NetEase 3.x Settings → System → Enable SMTC, QQ Music SMTC, or LX Music OpenAPI port 23330), avoid running players as Administrator, then skip to a new track and click Reconnect. If an older Edge appears under Switch media source, select it there. Some versions report the title without playback progress.',
       },
       {
         q: 'Does Melos work with left-aligned, Windows 10, or vertical side taskbars?',
-        a: 'Yes. V1.1 introduces Smart Auto placement: centered Win11 docks on the far left; left-aligned Win11, Windows 10, and Left/Right vertical sidebars dock steadily beside the tray and follow alignment changes live. You can also drag-place freely, and 48px vertical bars use a clean cover-only pill.',
+        a: 'Yes. V1.1 introduces Smart Auto placement: centered Win11 docks on the far left; left-aligned Win11, Windows 10, and Left/Right vertical sidebars dock steadily beside the tray and follow alignment changes live. You can also drag-place freely, and 48px vertical bars use a cover-only pill. On a narrow screen at 125% scaling, the search box and pinned icons can fill the taskbar. Switch the Windows search box to an icon to free up space, or choose Dynamic Island in Melos settings.',
       },
       {
         q: 'How much RAM and CPU does Melos use?',
@@ -219,7 +219,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'What do I need to run Melos and Focus mode?',
-        a: 'Both packages bundle the .NET 10 runtime. Focus mode uses Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). If it is missing on stripped Windows 10 builds, install it from Microsoft.',
+        a: 'Both packages bundle the .NET 10 runtime. Focus mode uses Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). Clean Windows 10 installations, including Enterprise and LTSC, can also lack this component. If Focus mode reports it missing, install the Evergreen Runtime from Microsoft and reopen Focus mode.',
         url: WEBVIEW_URL,
         urlLabel: 'Download WebView2 Runtime',
       },

@@ -11,6 +11,26 @@ public sealed class MediaSessionRecoveryPolicyTests
     private static readonly TimeSpan Interval = MediaSessionRecoveryPolicy.MinimumInterval;
 
     [TestMethod]
+    public void ReconnectWaitsForThePinnedSourceEvenIfAnotherPlayerRegistersFirst()
+    {
+        Assert.AreEqual(MediaSessionRecoveryPolicy.Retry.ReconnectDirectory,
+            MediaSessionRecoveryPolicy.NextRetry(true, true, false, false));
+        Assert.AreEqual(MediaSessionRecoveryPolicy.Retry.ReadMetadata,
+            MediaSessionRecoveryPolicy.NextRetry(true, false, true, false));
+        Assert.AreEqual(MediaSessionRecoveryPolicy.Retry.None,
+            MediaSessionRecoveryPolicy.NextRetry(true, false, true, true));
+    }
+
+    [TestMethod]
+    public void EmptyDirectoryRetriesWhileAnUnselectedOrFilteredPlayerDoesNot()
+    {
+        Assert.AreEqual(MediaSessionRecoveryPolicy.Retry.ReconnectDirectory,
+            MediaSessionRecoveryPolicy.NextRetry(false, false, false, false));
+        Assert.AreEqual(MediaSessionRecoveryPolicy.Retry.None,
+            MediaSessionRecoveryPolicy.NextRetry(true, false, false, false));
+    }
+
+    [TestMethod]
     public void RebuildsWhenStaleWrapperCoexistsWithLiveSameAumIdSession()
     {
         // 替换成立的形态：失效包装仍持有 ControlSession，系统里又挂着同 AUMId 的活会话。

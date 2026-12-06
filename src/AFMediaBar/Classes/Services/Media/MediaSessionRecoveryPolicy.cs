@@ -22,6 +22,16 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class MediaSessionRecoveryPolicy
 {
+    internal enum Retry { None, ReconnectDirectory, ReadMetadata }
+
+    internal static Retry NextRetry(bool directoryHasSessions, bool waitingForManualSession,
+        bool selectedSessionListed, bool selectedMetadataReady)
+    {
+        if (!directoryHasSessions || waitingForManualSession) return Retry.ReconnectDirectory;
+        if (selectedSessionListed && !selectedMetadataReady) return Retry.ReadMetadata;
+        return Retry.None;
+    }
+
     /// <summary>两次重建之间的最低间隔。探测误判时的最坏代价被限制在每间隔一次重建。
     /// Minimum interval between rebuilds; a misread probe costs at most one rebuild per interval.</summary>
     public static readonly TimeSpan MinimumInterval = TimeSpan.FromSeconds(10);

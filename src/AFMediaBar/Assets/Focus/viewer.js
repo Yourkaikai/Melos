@@ -133,7 +133,7 @@
 
   const allPopovers = [galleryPopover, studioPopover, labPopover];
 
-  const nativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+  const nativePopover = typeof HTMLElement.prototype.showPopover === 'function';
   if (!nativePopover) {
     document.querySelectorAll('[popovertarget]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -487,7 +487,7 @@
       if (activeStage.engine === 'gradflow') {
         const src = window.focusGradFlow.render(width, height, dt, activeStage, couplingTelemetry, frame.reduced);
         if (src) bgCtx.drawImage(src, 0, 0, width, height);
-        else window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage);
+        else window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage, frame.reduced);
       } else if (activeStage.engine === 'mist') {
         window.focusMist?.setCoupling?.(couplingTelemetry.focusX, couplingTelemetry.focusY, couplingTelemetry.focusPulse);
         window.focusMist?.drawBackground?.(bgCtx, frame);
@@ -689,10 +689,19 @@
   function syncGalleryTab() {
     const tab = document.getElementById('gallery-tab-' + (activeStage.group === 'assistant' ? 'assistant' : 'curated'));
     if (tab) tab.checked = true;
+    showSelectedGallery();
     if (isPopoverOpen(galleryPopover)) {
       tileButtons.get(activeStage.id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
+
+  function showSelectedGallery() {
+    for (const radio of galleryPopover.querySelectorAll('input[name="gallery-library"]')) {
+      document.getElementById(radio.getAttribute('aria-controls')).hidden = !radio.checked;
+    }
+  }
+
+  galleryPopover.addEventListener('change', showSelectedGallery);
 
   function chooseStage(id, fromUrl = false) {
     const next = catalog.resolveStage(id);
@@ -801,7 +810,7 @@
       const position = timeline.positionAt(media, performance.now());
       const { previous, next } = timeline.adjacentLines(lyrics, position);
       const target = delta < 0 ? previous : next;
-      if (target) host?.postMessage({ type: 'seek', position: Math.max(0, target.start) });
+      if (target) host?.postMessage({ type: 'seek', trackId: media.trackId, position: Math.max(0, target.start) });
     }
   }
 
@@ -815,7 +824,7 @@
       }
       syncMediaChrome();
       tick(now);
-    } else if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback' });
+    } else if (media.canPlayPause) host?.postMessage({ type: 'togglePlayback', trackId: media.trackId, play: !media.isPlaying });
     if (!dockEl.inert) wake();
   }
 
@@ -1252,4 +1261,5 @@
   wake(2400);
   host?.addEventListener('message', receiveMediaState);
   host?.postMessage({ type: 'ready' });
+  window.dispatchEvent(new Event('focusviewerready'));
 })();

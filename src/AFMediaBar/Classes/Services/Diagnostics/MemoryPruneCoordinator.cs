@@ -153,6 +153,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _timer.Start();
 
         _power.StateChanged += OnPowerStateChanged;
+        _catalog.ConnectionChanged += RequestMediaEvaluation;
         _catalog.AnySessionOpened += OnAnySessionOpened;
         _catalog.AnySessionClosed += OnAnySessionClosed;
         _catalog.AnyPlaybackStateChanged += OnAnyPlaybackStateChanged;
@@ -322,6 +323,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         _power.StateChanged -= OnPowerStateChanged;
+        _catalog.ConnectionChanged -= RequestMediaEvaluation;
         _catalog.AnySessionOpened -= OnAnySessionOpened;
         _catalog.AnySessionClosed -= OnAnySessionClosed;
         _catalog.AnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;

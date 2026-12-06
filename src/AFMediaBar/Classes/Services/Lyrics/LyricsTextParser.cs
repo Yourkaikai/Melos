@@ -46,7 +46,12 @@ public static class LyricsTextParser
         string? romanizationText = null,
         LyricsRequest? request = null,
         double? durationSeconds = null,
-        bool filterInfoLines = true)
+        bool filterInfoLines = true) =>
+        Parse(rawText, translationText, romanizationText, request, durationSeconds, filterInfoLines, null, null);
+
+    internal static LyricDocument Parse(string? rawText, string? translationText, string? romanizationText,
+        LyricsRequest? request, double? durationSeconds, bool filterInfoLines,
+        string? fallbackTranslation, string? fallbackRomanization)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -74,6 +79,8 @@ public static class LyricsTextParser
         var dropMask = filterInfoLines ? ResolveDropMask(data.Lines, track) : new bool[data.Lines.Count];
         var translations = ParseTimestampedText(translationText);
         var romanizations = ParseTimestampedText(romanizationText);
+        var fallbackTranslations = ParseTimestampedText(fallbackTranslation);
+        var fallbackRomanizations = ParseTimestampedText(fallbackRomanization);
         var drafts = new List<LyricLineDraft>(data.Lines.Count);
 
         for (var i = 0; i < data.Lines.Count; i++)
@@ -96,6 +103,7 @@ public static class LyricsTextParser
             var text = line.SubLine is not null ? line.FullText : line.Text;
             if (string.IsNullOrWhiteSpace(text))
             {
+                drafts.Add(new LyricLineDraft(start, null, string.Empty));
                 continue;
             }
 
@@ -107,8 +115,8 @@ public static class LyricsTextParser
                 continue;
             }
 
-            var translation = CleanSecondaryLyricText(ResolveInlineTranslation(line) ?? FindNearbyText(translations, start));
-            var romanization = CleanSecondaryLyricText(ResolveInlineRomanization(line) ?? FindNearbyText(romanizations, start));
+            var translation = CleanSecondaryLyricText(ResolveInlineTranslation(line) ?? FindNearbyText(translations, start) ?? FindNearbyText(fallbackTranslations, start));
+            var romanization = CleanSecondaryLyricText(ResolveInlineRomanization(line) ?? FindNearbyText(romanizations, start) ?? FindNearbyText(fallbackRomanizations, start));
             drafts.Add(new LyricLineDraft(
                 start,
                 line.EndTime is { } endMilliseconds ? endMilliseconds / 1000d : null,

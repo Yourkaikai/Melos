@@ -32,56 +32,30 @@ internal static class ArtworkLoader
         CurrentHashCodeContext.Value != 0 ? CurrentHashCodeContext.Value : _currentHashCode;
 
     /// <summary>
-    /// 读取缩略图内容并计算稳定哈希，用于缓存键。
-    /// Reads thumbnail content and computes a stable hash for cache keys.
+    /// Reads the provider stream asynchronously so a slow player cannot hold the UI thread.
     /// </summary>
     /// <param name="thumbnail">缩略图流引用。/ Thumbnail stream reference.</param>
-    /// <returns>内容哈希；读取失败时返回对象哈希。/ Content hash, or the object hash when reading fails.</returns>
-    internal static int GetStableThumbnailHash(IRandomAccessStreamReference thumbnail)
+    /// <param name="token">Cancelled on track replacement or timeout.</param>
+    internal static async Task<(BitmapImage? Image, int Hash)> ReadThumbnailAsync(
+        IRandomAccessStreamReference thumbnail, CancellationToken token)
     {
-        if (thumbnail == null)
-            return 0;
-
         try
         {
-            using Stream stream = thumbnail.OpenReadAsync().GetAwaiter().GetResult().AsStreamForRead();
-            using SHA256 sha256 = SHA256.Create();
-            byte[] hashBytes = sha256.ComputeHash(stream);
-            return BitConverter.ToInt32(hashBytes, 0);
-        }
-        catch (Exception)
-        {
-            return thumbnail.GetHashCode();
-        }
-    }
-
-    /// <summary>
-    /// 同步加载并缓存 WinRT 缩略图，同时更新当前异步上下文的封面哈希。
-    /// 从可定位的媒体流计算缓存键，首次命中该封面时才解码。
-    /// Synchronously loads and caches a WinRT thumbnail while updating the current async context artwork hash.
-    /// Hashes the seekable media stream and decodes a cache miss directly from it.
-    /// </summary>
-    /// <param name="thumbnail">缩略图流引用。/ Thumbnail stream reference.</param>
-    /// <param name="maxThumbnailSize">最大解码宽度。/ Maximum decoded width.</param>
-    /// <returns>冻结的 WPF 位图；输入无效或读取解码失败时返回 null。/ Frozen WPF bitmap, or null when invalid or unreadable.</returns>
-    internal static BitmapImage? GetThumbnail(
-        IRandomAccessStreamReference? thumbnail,
-        int maxThumbnailSize = MaxThumbnailSize)
-    {
-        if (thumbnail == null)
-            return null;
-
-        try
-        {
-            using var winrtStream = thumbnail.OpenReadAsync().GetAwaiter().GetResult();
+            using var winrtStream = await thumbnail.OpenReadAsync().AsTask(token).ConfigureAwait(false);
             using var sourceStream = winrtStream.AsStreamForRead();
-            return DecodeThumbnail(sourceStream, maxThumbnailSize);
+            token.ThrowIfCancellationRequested();
+            var image = DecodeThumbnail(sourceStream, MaxThumbnailSize, out var hash, token);
+            return (image, hash);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return default;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[ArtworkLoader] Failed to read SMTC thumbnail: {ex}");
             AppLogService.Current?.Warn("Artwork", $"SMTC 封面读取失败，已回退无图 / SMTC thumbnail read failed: {ex.GetType().Name}: {ex.Message}");
-            return null;
+            return default;
         }
     }
 
@@ -96,23 +70,25 @@ internal static class ArtworkLoader
             return null;
 
         using var stream = new MemoryStream(bytes, writable: false);
-        return DecodeThumbnail(stream, maxThumbnailSize);
+        var image = DecodeThumbnail(stream, maxThumbnailSize, out var hash);
+        if (image is not null) SetCurrentHash(hash);
+        return image;
     }
 
-    private static BitmapImage? DecodeThumbnail(Stream stream, int maxThumbnailSize)
+    private static BitmapImage? DecodeThumbnail(Stream stream, int maxThumbnailSize, out int hashCode,
+        CancellationToken token = default)
     {
+        hashCode = 0;
         if (stream.Length == 0) return null;
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         SHA256.HashData(stream, hash);
-        var hashCode = BitConverter.ToInt32(hash);
+        token.ThrowIfCancellationRequested();
+        hashCode = BitConverter.ToInt32(hash);
         if (hashCode == 0)
             hashCode = 1;
 
         if (ThumbnailCache.TryGetValue(hashCode, out var cachedImage))
-        {
-            if (cachedImage is not null) SetCurrentHash(hashCode);
             return cachedImage;
-        }
 
         try
         {
@@ -125,8 +101,8 @@ internal static class ArtworkLoader
             image.EndInit();
             image.Freeze();
 
+            if (token.IsCancellationRequested) return null;
             ThumbnailCache.Set(hashCode, image);
-            SetCurrentHash(hashCode);
             return image;
         }
         catch (Exception ex)
@@ -213,7 +189,7 @@ internal static class ArtworkLoader
     internal static bool TryGetCachedThumbnail(int hashCode, out BitmapImage? image) =>
         ThumbnailCache.TryGetValue(hashCode, out image);
 
-    private static void SetCurrentHash(int hashCode)
+    internal static void SetCurrentHash(int hashCode)
     {
         _currentHashCode = hashCode;
         CurrentHashCodeContext.Value = hashCode;

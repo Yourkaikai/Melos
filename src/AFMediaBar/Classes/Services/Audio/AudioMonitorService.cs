@@ -85,6 +85,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private float[] _kineticBandMaxima = new float[12];
     private readonly float[] _melodyBandMaxima = new float[PanelMelodyPolicy.MelodyBandCount];
     private bool _disposed;
+    private bool _displaySuspended;
 
     /// <summary>
     /// 按请求的柱数填充频谱。缓冲区必须容得下全部请求的频段，因为调用方持有它并在两次采样之间复用。
@@ -340,12 +341,9 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     /// <param name="level">目标档位。/ The target level.</param>
     public void Prune(MemoryPruneLevel level)
     {
-        if (_disposed || level < MemoryPruneLevel.DisplayOff)
-        {
-            return;
-        }
-
-        ReleaseCapture();
+        _displaySuspended = level >= MemoryPruneLevel.DisplayOff;
+        if (!_disposed && _displaySuspended)
+            ReleaseCapture();
     }
 
     public void Dispose()
@@ -376,6 +374,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
     private bool EnsureCapture()
     {
+        if (_displaySuspended) return false;
         _lastConsumerTick = Environment.TickCount64;
         if (Volatile.Read(ref _defaultRenderDeviceChanged) != 0)
             ResetAfterEnvironmentChange();
@@ -1008,11 +1007,11 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        int EnumAudioEndpoints(EDataFlow dataFlow, int stateMask, out nint devices);
-        int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice device);
-        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
-        int RegisterEndpointNotificationCallback(nint client);
-        int UnregisterEndpointNotificationCallback(nint client);
+        [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, int stateMask, out nint devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice device);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+        [PreserveSig] int RegisterEndpointNotificationCallback(nint client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(nint client);
     }
 
     [ComImport]
@@ -1020,14 +1019,14 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
-        int Activate(
+        [PreserveSig] int Activate(
             ref Guid interfaceId,
             ClsCtx classContext,
             nint activationParameters,
             [MarshalAs(UnmanagedType.IUnknown)] out object interfacePointer);
-        int OpenPropertyStore(int accessMode, out nint properties);
-        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-        int GetState(out int state);
+        [PreserveSig] int OpenPropertyStore(int accessMode, out nint properties);
+        [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        [PreserveSig] int GetState(out int state);
     }
 
     [ComImport]
@@ -1035,24 +1034,24 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioClient
     {
-        int Initialize(
+        [PreserveSig] int Initialize(
             AudioClientShareMode shareMode,
             uint streamFlags,
             long bufferDuration,
             long periodicity,
             nint format,
             ref Guid audioSessionGuid);
-        int GetBufferSize(out uint bufferFrameCount);
-        int GetStreamLatency(out long latency);
-        int GetCurrentPadding(out uint paddingFrameCount);
-        int IsFormatSupported(AudioClientShareMode shareMode, nint format, out nint closestMatch);
-        int GetMixFormat(out nint deviceFormat);
-        int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
-        int Start();
-        int Stop();
-        int Reset();
-        int SetEventHandle(nint eventHandle);
-        int GetService(
+        [PreserveSig] int GetBufferSize(out uint bufferFrameCount);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint paddingFrameCount);
+        [PreserveSig] int IsFormatSupported(AudioClientShareMode shareMode, nint format, out nint closestMatch);
+        [PreserveSig] int GetMixFormat(out nint deviceFormat);
+        [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(nint eventHandle);
+        [PreserveSig] int GetService(
             ref Guid interfaceId,
             [MarshalAs(UnmanagedType.IUnknown)] out object interfacePointer);
     }
@@ -1062,13 +1061,13 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioCaptureClient
     {
-        int GetBuffer(
+        [PreserveSig] int GetBuffer(
             out nint data,
             out uint frameCount,
             out uint flags,
             out ulong devicePosition,
             out ulong performanceCounterPosition);
-        int ReleaseBuffer(uint frameCount);
-        int GetNextPacketSize(out uint frameCount);
+        [PreserveSig] int ReleaseBuffer(uint frameCount);
+        [PreserveSig] int GetNextPacketSize(out uint frameCount);
     }
 }

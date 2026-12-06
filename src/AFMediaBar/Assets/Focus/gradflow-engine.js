@@ -698,10 +698,13 @@
   let canvas = null;
   let gl = null;
   let program = null;
-  let buffer = null;
   let uniforms = null;
   let lost = false;
   let unavailable = false;
+  let pendingProgram = null;
+  let parallelCompile = null;
+  let programPoll = 0;
+  let activeStageId = null;
 
   // Continuous live integration state (identical anti-jump design to GradFlow 0.4.0)
   let current = null;
@@ -727,44 +730,67 @@
     if (!shader) return null;
     gl.shaderSource(shader, src);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      console.error('GradFlow shader compile error:', gl.getShaderInfoLog(shader));
-      gl.deleteShader(shader);
-      return null;
-    }
     return shader;
   }
 
-  function buildProgram() {
-    const vs = compile(gl.VERTEX_SHADER, VERTEX_SOURCE);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SOURCE);
-    if (!vs || !fs) return false;
-    program = gl.createProgram();
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.bindAttribLocation(program, 0, 'position');
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.error('GradFlow program link error:', gl.getProgramInfoLog(program));
-      gl.deleteProgram(program);
-      program = null;
-      return false;
+  function startProgram() {
+    const vertex = compile(gl.VERTEX_SHADER, VERTEX_SOURCE);
+    const fragment = compile(gl.FRAGMENT_SHADER, FRAGMENT_SOURCE);
+    const next = vertex && fragment && gl.createProgram();
+    if (!next) {
+      if (vertex) gl.deleteShader(vertex);
+      if (fragment) gl.deleteShader(fragment);
+      unavailable = !gl.isContextLost();
+      return;
     }
+    gl.attachShader(next, vertex);
+    gl.attachShader(next, fragment);
+    gl.bindAttribLocation(next, 0, 'position');
+    gl.linkProgram(next);
+    pendingProgram = { next, vertex, fragment };
+  }
+
+  function completeProgram() {
+    const { next, vertex, fragment } = pendingProgram;
+    pendingProgram = null;
+    const linked = gl.getProgramParameter(next, gl.LINK_STATUS);
+    if (!linked) {
+      console.error('GradFlow program link error:',
+        gl.getProgramInfoLog(next), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment));
+    }
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    const buffer = linked ? gl.createBuffer() : null;
+    if (!buffer) {
+      gl.deleteProgram(next);
+      unavailable = !gl.isContextLost();
+      return;
+    }
+    program = next;
     gl.useProgram(program);
-    buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     uniforms = Object.fromEntries(UNIFORM_NAMES.map(name => [name, gl.getUniformLocation(program, name)]));
-    return true;
+  }
+
+  function pollProgram() {
+    programPoll = 0;
+    if (!pendingProgram || lost) return;
+    if (!gl.getProgramParameter(pendingProgram.next, parallelCompile.COMPLETION_STATUS_KHR)) {
+      programPoll = requestAnimationFrame(pollProgram);
+      return;
+    }
+    completeProgram();
+    if (program && activeStageId) {
+      document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: activeStageId }));
+    }
   }
 
   function ensureGL() {
     if (gl && program) return true;
-    if (unavailable) return false;
+    if (unavailable || lost || pendingProgram) return false;
     if (!canvas) {
       canvas = document.createElement('canvas');
       canvas.setAttribute('aria-hidden', 'true');
@@ -772,10 +798,18 @@
         e.preventDefault();
         lost = true;
         program = null;
+        pendingProgram = null;
+        if (programPoll) cancelAnimationFrame(programPoll);
+        programPoll = 0;
       });
       canvas.addEventListener('webglcontextrestored', () => {
         lost = false;
-        buildProgram();
+        unavailable = false;
+        parallelCompile = gl.getExtension('KHR_parallel_shader_compile');
+        if (activeStageId) {
+          ensureGL();
+          if (program) document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: activeStageId }));
+        }
       });
     }
     if (!gl) {
@@ -787,15 +821,25 @@
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
+      if (!gl) {
+        unavailable = true;
+        return false;
+      }
+      parallelCompile = gl.getExtension('KHR_parallel_shader_compile');
     }
-    if (!gl || !buildProgram()) {
-      unavailable = true;
-      return false;
+    startProgram();
+    if (!pendingProgram) return false;
+    if (!parallelCompile) {
+      completeProgram();
+      return Boolean(program);
     }
-    return true;
+    // Reading LINK_STATUS before completion can block the viewer thread in software rendering.
+    programPoll = requestAnimationFrame(pollProgram);
+    return false;
   }
 
   function setStage(stage, instant = false) {
+    activeStageId = stage.id;
     const next = packConfig(stage);
     if (!current || instant) {
       current = next;
@@ -937,10 +981,11 @@
     return canvas;
   }
 
-  function drawFallback(ctx, w, h, stage) {
+  function drawFallback(ctx, w, h, stage, reduced) {
     const preset = window.focusCatalog.GRADFLOW_PRESETS[stage.gradflowPreset || stage.id]
       || window.focusCatalog.GRADFLOW_PRESETS.cyber;
-    const grad = ctx.createLinearGradient(0, 0, w, h);
+    const sway = reduced ? 0 : Math.sin(state.time * 0.65) * 0.18;
+    const grad = ctx.createLinearGradient(0, 0, w * (1 + sway), h * (1 - sway));
     grad.addColorStop(0, `rgb(${preset.color1.r},${preset.color1.g},${preset.color1.b})`);
     grad.addColorStop(0.55, `rgb(${preset.color2.r},${preset.color2.g},${preset.color2.b})`);
     grad.addColorStop(1, `rgb(${preset.color3.r},${preset.color3.g},${preset.color3.b})`);
@@ -949,7 +994,7 @@
   }
 
   function project(ctx, frame, sx, sy, sw, sh, dx, dy, dw, dh) {
-    if (!canvas || !canvas.width || !canvas.height) return false;
+    if (!program || lost || !canvas.width || !canvas.height) return false;
     const kx = canvas.width / Math.max(frame.w, 1);
     const ky = canvas.height / Math.max(frame.h, 1);
     const cx = Math.max(0, Math.min(canvas.width - 1, sx * kx));
@@ -969,7 +1014,8 @@
     project,
     getCanvas: () => canvas,
     deactivate() {
-      if (canvas) canvas.width = canvas.height = 1;
+      activeStageId = null;
+      if (program) canvas.width = canvas.height = 1;
     },
     getState: () => ({
       time: state.time,

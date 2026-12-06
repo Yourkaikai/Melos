@@ -290,8 +290,10 @@ public sealed class SettingsPersistenceService : IDisposable
         // nor rewritten; the caller quarantines it and the built-in defaults take over.
         if (envelope.SchemaVersion != CurrentSchemaVersion)
             throw new UnsupportedSettingsSchemaException(envelope.SchemaVersion);
+        if (envelope.Settings is null)
+            throw new JsonException("Settings envelope has no settings object.");
         _loadedSchemaVersion = envelope.SchemaVersion;
-        return (envelope.Settings ?? new AppSettings()).Normalize();
+        return envelope.Settings.Normalize();
     }
 
     private bool SaveCore(AppSettings settings)

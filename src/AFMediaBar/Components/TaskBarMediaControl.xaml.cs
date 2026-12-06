@@ -368,18 +368,14 @@ namespace AFMediaBar.Components
         /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
         /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
         /// on the stale state inverts the action.</summary>
-        public Func<bool, Task<bool>>? RequestPlaybackAsync { get; set; }
+        internal Func<string, bool, Task<bool>>? RequestPlaybackAsync { get; set; }
         public event EventHandler? SkipPreviousRequested;
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
         public event EventHandler? OpenFullPanelRequested;
 
         /// <summary>
-        /// 宿主提供的"这次点击应当被吞掉"查询。组合滚轮（按住鼠标左键或右键再滚动）松键时会合成一次点击，
-        /// 用户按下组合键的意图只是滚轮，因此该点击必须被抑制；判定由全局鼠标钩子完成，控件只负责在点击入口询问。
-        /// Host-supplied query for "this click has to be swallowed". Releasing the button after a chord wheel synthesizes a click
-        /// while the user only meant to scroll, so it has to be suppressed; the global mouse hook makes that call and the control
-        /// merely asks at its click entries.
+        /// 判断本次松键是否结束了宿主上的组合滚轮手势。 / Whether this release ends a chord-wheel gesture on the host.
         /// </summary>
         public Func<bool>? SuppressedClickSource { get; set; }
         public event EventHandler? OutputDeviceMenuRequested;
@@ -2955,6 +2951,7 @@ namespace AFMediaBar.Components
             var previouslyDisplayed = EffectiveSnapshot;
             bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
                 _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
+            if (!sameTrack) _playbackRequest++;
             if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
                 snapshot.TimelineUpdatedAt != default && snapshot.TimelineUpdatedAt < _snapshot.TimelineUpdatedAt)
             {
@@ -3770,10 +3767,19 @@ namespace AFMediaBar.Components
 
         private async Task RequestPlaybackAndSettleAsync(bool target)
         {
-            var request = ++_playbackRequest;
+            var version = ++_playbackRequest;
             var source = _snapshot.SourceId;
-            bool accepted = RequestPlaybackAsync is { } send && await send(target);
-            if (request != _playbackRequest || source != _snapshot.SourceId) return;
+            var send = RequestPlaybackAsync;
+            bool accepted = false;
+            try
+            {
+                accepted = send is not null && await send(source, target);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[TaskBarMediaControl] Playback request failed: {ex.Message}");
+            }
+            if (version != _playbackRequest || send != RequestPlaybackAsync || source != _snapshot.SourceId) return;
             // A host may still have the confirmed native snapshot queued on its dispatcher.
             if (accepted && (!NativeMediaTransport.IsAppleMusic(source) || _snapshot.IsPlaying != target)) return;
             _transportPlayback.Clear();
@@ -3818,10 +3824,7 @@ namespace AFMediaBar.Components
                 if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
                     return;
 
-                var modifier = interaction.Modifier;
-                if ((modifier == InteractionModifier.LeftMouseButton && leftDown) ||
-                    (modifier == InteractionModifier.RightMouseButton && rightDown))
-                    _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
                 WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, shiftDown, leftDown, rightDown));
                 e.Handled = true;
             }
@@ -4008,10 +4011,7 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 本次点击是否应当被吞掉：组合滚轮结束后的合成点击，或宿主设定的一次性抑制窗口。
-        /// 查询一律执行，因为抑制标记是一次性的——不取走它，之后真正的点击会被误吞。
-        /// Whether this click has to be swallowed: the synthesized one after a chord wheel, or a one-shot window set by the host.
-        /// The query always runs, because the suppression flag is one-shot: leaving it in place would eat a later, real click.
+        /// 抑制结束组合滚轮或拖动的点击。 / Suppresses a click that ended a chord wheel or a drag.
         /// </summary>
         private bool ShouldSuppressSurfaceClick()
         {
