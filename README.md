@@ -73,19 +73,19 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。安装包与便携包均**自带自包含 .NET 10 运行时**，无需额外安装框架。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
 - **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 11 默认自带；精简版 Windows 10 如缺失可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
-- **版本文件**（夸克网盘与 GitHub Releases 逐字节一致）：
+- **版本文件**（含对应 `SHA256SUMS.txt` 校验）：
   1. **安装版（推荐）**：`Melos-Setup-V1.2.exe`（122.1 MiB / 128.1 MB）
-  2. **便携版**：`Melos-V1.2-win-x64.zip`（143.6 MiB / 150.6 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
+  2. **便携版**：`Melos-V1.2-win-x64.zip`（146.0 MiB / 153.1 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
   3. **对应源码**：`Melos-V1.2-source.zip`
 
 <details>
 <summary><b>展开查看 SHA-256 校验方法与 SmartScreen 说明</b></summary>
 
-可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.2) 或夸克网盘获取同版本的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
+可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.2) 或夸克网盘获取同渠道对应的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
 
 ```powershell
 Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
-# 预期结果：de190fcf4673b50e5b2efaf04a70393fe68f71d3fc318f48507e57805984d9f7
+# GitHub Releases 预期结果：1f9af2ae4bf565534f6305e74cc35b7bf94edf99da5e80ee8a086457f3787181
 ```
 
 > **为什么 Edge 提示「很少有人下载」或 Windows 提示「已保护你的电脑」？**
