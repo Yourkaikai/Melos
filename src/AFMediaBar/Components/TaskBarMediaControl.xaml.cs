@@ -368,7 +368,7 @@ namespace AFMediaBar.Components
         /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
         /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
         /// on the stale state inverts the action.</summary>
-        public event EventHandler<bool>? PlayPauseRequested;
+        public Func<bool, Task<bool>>? RequestPlaybackAsync { get; set; }
         public event EventHandler? SkipPreviousRequested;
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
@@ -1195,6 +1195,10 @@ namespace AFMediaBar.Components
         {
             var isHorizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
             ApplyCapsuleTypography();
+            if (RefreshCapsuleAlbumField())
+                ApplyAppearanceSettings();
+            else
+                UpdateCapsuleAppearance(InteractionSurface.IsMouseOver, immediate: false);
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var metrics = TaskbarDensityMetrics.From(experience.Density);
             // 频谱的柱数与样式决定它占用的宽度，因此必须在任何宽度计算之前先重建视觉树。
@@ -2271,8 +2275,10 @@ namespace AFMediaBar.Components
 
         // Keep the clicked playback state and clock together until a source snapshot takes over.
         private readonly MediaPlaybackExpectation _transportPlayback = new();
+        private int _playbackRequest;
         private MediaSnapshot EffectiveSnapshot => _transportPlayback.Present(_snapshot);
-        private bool BelievedPlaying => _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
+        private bool BelievedPlaying => NativeMediaTransport.IsAppleMusic(_snapshot.SourceId)
+            ? _snapshot.IsPlaying : _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
 
         /// <summary>
         /// 按宿主传达的后台剪枝档位停止或恢复本控件自己的计时器。
@@ -2374,7 +2380,9 @@ namespace AFMediaBar.Components
                 TaskbarRestProgress.BeginAnimation(OpacityProperty, null);
                 if (Resources["TaskbarRestProgressGlowBrush"] is Brush glowBrush && !glowBrush.IsFrozen)
                     glowBrush.BeginAnimation(Brush.OpacityProperty, null);
+                ResetSpectrumPresentation();
             }
+            NotifyAudioPresentationChanged();
             if (!_isHostVisibilitySuspended && _backgroundPruneLevel == MemoryPruneLevel.None)
             {
                 ResumeBackgroundTimers();
@@ -2952,7 +2960,7 @@ namespace AFMediaBar.Components
             {
                 // An older reply must neither settle a newer click nor become its timeout fallback.
                 snapshot = snapshot with { IsPlaying = _snapshot.IsPlaying, Position = _snapshot.Position,
-                    TimelineUpdatedAt = _snapshot.TimelineUpdatedAt };
+                    TimelineUpdatedAt = _snapshot.TimelineUpdatedAt, AppleMusicClock = _snapshot.AppleMusicClock };
             }
             var displayed = _transportPlayback.Apply(snapshot, _transportPlayback.CanConfirm(snapshot.TimelineUpdatedAt), now);
             bool seekOrResume = sameTrack && (!previouslyDisplayed.IsPlaying || IsTimelineJump(previouslyDisplayed, displayed, now));
@@ -3178,7 +3186,8 @@ namespace AFMediaBar.Components
             var previous = _snapshot;
             if (_currentMode != WindowMode.Taskbar || !previous.IsConnected || _transportPlayback.IsActive ||
                 (previous.Position == snapshot.Position && previous.TimelineUpdatedAt == snapshot.TimelineUpdatedAt) ||
-                snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt } != previous)
+                snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt,
+                    AppleMusicClock = previous.AppleMusicClock } != previous)
                 return false;
 
             // Paused seeks must realign the held lyric window. Playing seeks and late reports
@@ -3726,10 +3735,10 @@ namespace AFMediaBar.Components
                         return;
                     var now = DateTimeOffset.UtcNow;
                     var displayed = EffectiveSnapshot;
-                    var targetPlaying = !displayed.IsPlaying;
+                    var targetPlaying = !(_transportPlayback.PendingPlaying ?? displayed.IsPlaying);
                     _transportPlayback.Arm(displayed, targetPlaying, now);
-                    TaskbarPlayPauseMorph.IsPlaying = targetPlaying;
-                    TaskbarRestPlayPauseMorph.IsPlaying = targetPlaying;
+                    TaskbarPlayPauseMorph.IsPlaying = BelievedPlaying;
+                    TaskbarRestPlayPauseMorph.IsPlaying = BelievedPlaying;
                     if (_snapshot.Lyrics is not null)
                     {
                         _skipCapsuleLineEntrance = true;
@@ -3739,7 +3748,7 @@ namespace AFMediaBar.Components
                     }
                     UpdateTaskbarProgress();
                     UpdateProgressTimerState();
-                    PlayPauseRequested?.Invoke(this, targetPlaying);
+                    _ = RequestPlaybackAndSettleAsync(targetPlaying);
                     UpdateArtworkSpin();
                     UpdateVerticalPauseBadge();
                     UpdateAmbientGlowFlow();
@@ -3757,6 +3766,18 @@ namespace AFMediaBar.Components
                     ActivateSourceRequested?.Invoke(this, EventArgs.Empty);
                     break;
             }
+        }
+
+        private async Task RequestPlaybackAndSettleAsync(bool target)
+        {
+            var request = ++_playbackRequest;
+            var source = _snapshot.SourceId;
+            bool accepted = RequestPlaybackAsync is { } send && await send(target);
+            if (request != _playbackRequest || source != _snapshot.SourceId) return;
+            // A host may still have the confirmed native snapshot queued on its dispatcher.
+            if (accepted && (!NativeMediaTransport.IsAppleMusic(source) || _snapshot.IsPlaying != target)) return;
+            _transportPlayback.Clear();
+            UpdateSongInfo(_snapshot);
         }
 
         /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>

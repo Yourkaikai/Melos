@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Services.NetEaseMusic;
 using AFMediaBar.Classes.Services.QQMusic;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
@@ -44,6 +45,10 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     /// <summary>QQ 音乐凭据的状态行文案键。/ Text key of the QQ Music credential status line.</summary>
     private string? _qqMusicFavoriteStatusKey;
 
+    /// <summary>网易云音乐凭据的状态行文案键。/ Text key of the NetEase Cloud Music credential status line.</summary>
+    private string? _netEaseFavoriteStatusKey;
+    private string _netEaseFavoriteIdentity = string.Empty;
+
     public ObservableCollection<MediaSourceSettingItem> Sources { get; } = [];
     public ObservableCollection<RunningPlayerDiagnosticItem> UnconnectedPlayers { get; } = [];
     public ObservableCollection<QuickLaunchEntry> QuickLaunchEntries { get; } = [];
@@ -74,6 +79,19 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             ? Translations.Format(_qqMusicFavoriteStatusKey, _qqMusicFavoriteUin)
             : Translations.Get(_qqMusicFavoriteStatusKey);
 
+    /// <summary>当前是否已保存 QQ 音乐凭据（控制退出按钮显隐）。/ Whether a QQ Music credential is stored (controls sign-out button visibility).</summary>
+    public bool HasQQMusicCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.QQMusicFavorite.CookieCipher);
+
+    /// <summary>网易云音乐云端凭据状态行。/ Status line for the NetEase Cloud Music account credential.</summary>
+    public string NetEaseFavoriteStatusText => _netEaseFavoriteStatusKey is null
+        ? string.Empty
+        : _netEaseFavoriteStatusKey == "Media.NetEaseFavorite.Status.Valid"
+            ? Translations.Format(_netEaseFavoriteStatusKey, _netEaseFavoriteIdentity)
+            : Translations.Get(_netEaseFavoriteStatusKey);
+
+    /// <summary>当前是否已保存网易云云端凭据（控制退出按钮显隐）。/ Whether a NetEase cloud credential is stored (controls sign-out button visibility).</summary>
+    public bool HasNetEaseCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+
     private string _qqMusicFavoriteUin = string.Empty;
 
     public ExtraFeaturesViewModel(
@@ -90,12 +108,25 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         _qqMusicCookieInput = existingCredential?.RawCookie ?? string.Empty;
         if (existingCredential is not null)
         {
-            _qqMusicFavoriteStatusKey = "Media.QQMusicFavorite.Status.Valid";
+            _qqMusicFavoriteStatusKey = existingCredential.IsWeChatLogin
+                ? "Media.QQMusicFavorite.Status.ValidWeChat"
+                : "Media.QQMusicFavorite.Status.Valid";
             _qqMusicFavoriteUin = existingCredential.Uin;
         }
         else
         {
             _qqMusicFavoriteStatusKey = "Media.QQMusicFavorite.Status.NotConfigured";
+        }
+
+        var existingNetEase = NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+        if (existingNetEase is not null)
+        {
+            _netEaseFavoriteStatusKey = "Media.NetEaseFavorite.Status.Valid";
+            _netEaseFavoriteIdentity = existingNetEase.DisplayIdentity;
+        }
+        else
+        {
+            _netEaseFavoriteStatusKey = "Media.NetEaseFavorite.Status.NotConfigured";
         }
         _mediaSessions.DiscoveredSourcesChanged += OnDiscoveredSourcesChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
@@ -141,6 +172,21 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
             RefreshDiagnostics();
+        }
+    }
+
+    /// <summary>
+    /// 桌面音乐播放器暂停/空闲时，是否允许自动跟随正在播放的浏览器媒体会话（默认关闭，防止普通网页视频抢占音乐栏）。
+    /// Whether to automatically follow actively playing browser media when desktop music players are paused or idle (off by default).
+    /// </summary>
+    public bool AutoFollowBrowserMedia
+    {
+        get => SettingsManager.Current.SmtcSourceFilter.AutoFollowBrowserMedia;
+        set
+        {
+            if (_isRefreshing || value == AutoFollowBrowserMedia) return;
+            SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AutoFollowBrowserMedia = value });
+            OnPropertyChanged();
         }
     }
 
@@ -314,6 +360,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
 
         var verification = await _qqMusicFavorite.VerifyCredentialsAsync(cancellationToken);
+        var parsedSaved = QQMusicCookiePolicy.Parse(plaintext);
         SetQQMusicFavoriteStatus(
             verification.Outcome switch
             {
@@ -321,11 +368,14 @@ public partial class ExtraFeaturesViewModel : ObservableObject
                 // 不能写成"登录过期"，否则用户会去重贴一张其实还有效的 Cookie。
                 // Three outcomes, three texts: signed in / the server explicitly says not signed in / network or service
                 // failure — the last one must not read as "expired", or the user re-pastes a cookie that was still valid.
-                QQMusicFavoriteOutcome.Success => "Media.QQMusicFavorite.Status.Valid",
+                QQMusicFavoriteOutcome.Success => parsedSaved.IsWeChatLogin
+                    ? "Media.QQMusicFavorite.Status.ValidWeChat"
+                    : "Media.QQMusicFavorite.Status.Valid",
                 QQMusicFavoriteOutcome.NotLoggedIn => "Media.QQMusicFavorite.Status.Expired",
                 _ => "Media.QQMusicFavorite.Status.NetworkError"
             },
             verification.Uin);
+        OnPropertyChanged(nameof(HasQQMusicCredential));
     }
 
     private void SetQQMusicFavoriteStatus(string key, string uin)
@@ -335,7 +385,14 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         OnPropertyChanged(nameof(QQMusicFavoriteStatusText));
     }
 
-    /// <summary>保存扫码取得的凭据并刷新收藏状态。 / Saves credentials from a completed QR login and refreshes the favorite state.</summary>
+    private void SetNetEaseFavoriteStatus(string key, string identity)
+    {
+        _netEaseFavoriteStatusKey = key;
+        _netEaseFavoriteIdentity = identity;
+        OnPropertyChanged(nameof(NetEaseFavoriteStatusText));
+    }
+
+    /// <summary>保存扫码取得的 QQ / 微信凭据并刷新收藏状态。 / Saves credentials from a completed QQ or WeChat QR login and refreshes the favorite state.</summary>
     internal void SaveQQMusicQrLogin(QQMusicQrPollResult result)
     {
         if (string.IsNullOrEmpty(result.RawCookie))
@@ -345,11 +402,61 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         if (cipher is null)
             return;
 
+        var parsed = QQMusicCookiePolicy.Parse(result.RawCookie);
         SettingsManager.SetQQMusicFavoriteSettings(
             SettingsManager.Current.QQMusicFavorite with { CookieCipher = cipher });
         _qqMusicCookieInput = result.RawCookie;
         OnPropertyChanged(nameof(QQMusicCookieInput));
-        SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.Valid", result.Uin);
+        OnPropertyChanged(nameof(HasQQMusicCredential));
+        var displayId = !string.IsNullOrWhiteSpace(result.NickName) ? result.NickName : result.Uin;
+        SetQQMusicFavoriteStatus(
+            parsed.IsWeChatLogin ? "Media.QQMusicFavorite.Status.ValidWeChat" : "Media.QQMusicFavorite.Status.Valid",
+            displayId);
+        _qqMusicFavorite.ResetAndRefresh();
+    }
+
+    /// <summary>清除已保存的 QQ 音乐账号凭据。/ Clears the stored QQ Music account credential.</summary>
+    [RelayCommand]
+    private void SignOutQQMusic()
+    {
+        SettingsManager.SetQQMusicFavoriteSettings(
+            SettingsManager.Current.QQMusicFavorite with { CookieCipher = null });
+        _qqMusicCookieInput = string.Empty;
+        OnPropertyChanged(nameof(QQMusicCookieInput));
+        OnPropertyChanged(nameof(HasQQMusicCredential));
+        SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
+        _qqMusicFavorite.ResetAndRefresh();
+    }
+
+    /// <summary>保存扫码取得的网易云云端凭据并刷新红心状态。/ Saves credentials from a completed NetEase QR login and refreshes the favorite state.</summary>
+    internal void SaveNetEaseQrLogin(QQMusicQrPollResult result)
+    {
+        if (string.IsNullOrEmpty(result.RawCookie))
+            return;
+
+        var cipher = NetEaseCookieVault.Save(result.RawCookie);
+        if (cipher is null)
+            return;
+
+        SettingsManager.SetNetEaseFavoriteSettings(
+            SettingsManager.Current.NetEaseFavorite with { CookieCipher = cipher });
+        var parsed = NetEaseCookiePolicy.Parse(result.RawCookie);
+        var identity = !string.IsNullOrWhiteSpace(result.NickName)
+            ? result.NickName
+            : (!string.IsNullOrWhiteSpace(parsed.DisplayIdentity) ? parsed.DisplayIdentity : result.Uin);
+        OnPropertyChanged(nameof(HasNetEaseCredential));
+        SetNetEaseFavoriteStatus("Media.NetEaseFavorite.Status.Valid", identity);
+        _qqMusicFavorite.ResetAndRefresh();
+    }
+
+    /// <summary>退出网易云云端绑定并回退至免登录客户端模式。/ Unlinks the NetEase cloud account and falls back to client mode.</summary>
+    [RelayCommand]
+    private void SignOutNetEase()
+    {
+        SettingsManager.SetNetEaseFavoriteSettings(
+            SettingsManager.Current.NetEaseFavorite with { CookieCipher = null });
+        OnPropertyChanged(nameof(HasNetEaseCredential));
+        SetNetEaseFavoriteStatus("Media.NetEaseFavorite.Status.NotConfigured", string.Empty);
         _qqMusicFavorite.ResetAndRefresh();
     }
 
@@ -510,7 +617,10 @@ public partial class ExtraFeaturesViewModel : ObservableObject
                 // or the user believes "reset but the cookie is still there" while requests already run on an empty credential.
                 _qqMusicCookieInput = string.Empty;
                 OnPropertyChanged(nameof(QQMusicCookieInput));
+                OnPropertyChanged(nameof(HasQQMusicCredential));
                 SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NotConfigured", string.Empty);
+                OnPropertyChanged(nameof(HasNetEaseCredential));
+                SetNetEaseFavoriteStatus("Media.NetEaseFavorite.Status.NotConfigured", string.Empty);
             }
         });
     }
@@ -527,6 +637,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             foreach (var entry in SettingsManager.Current.QuickLaunch.Entries ?? []) QuickLaunchEntries.Add(entry);
             RefreshMonitors();
             OnPropertyChanged(nameof(SmtcFilterEnabled));
+            OnPropertyChanged(nameof(AutoFollowBrowserMedia));
             OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
             OnPropertyChanged(nameof(SpectrumBandCount));
             OnPropertyChanged(nameof(SpectrumBandCountText));

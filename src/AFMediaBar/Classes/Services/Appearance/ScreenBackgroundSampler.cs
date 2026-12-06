@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using AFMediaBar.Classes.Interop;
@@ -5,13 +6,16 @@ using AFMediaBar.Classes.Interop;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 在后台从最终桌面合成结果中稀疏采样屏幕颜色。
-/// Sparsely samples screen colors from the final desktop composition on a background thread.
+/// 在后台通过单次 BitBlt 从最终桌面合成结果中稀疏采样屏幕颜色，避免多次 GetPixel 反复阻塞 DWM 管线。
+/// Sparsely samples screen colors from the final desktop composition on a background thread via a single BitBlt,
+/// avoiding repeated per-pixel GetPixel stalls against the DWM pipeline.
 /// </summary>
 public sealed class ScreenBackgroundSampler
 {
     private const int HorizontalSamples = 11;
     private const int VerticalSamples = 5;
+    private const int MaxCaptureWidth = 1024;
+    private const int MaxCaptureHeight = 256;
 
     /// <summary>异步采样指定物理像素矩形。/ Asynchronously samples the specified physical-pixel rectangle.</summary>
     public Task<IReadOnlyList<Color>> SampleAsync(Int32Rect bounds, CancellationToken cancellationToken) =>
@@ -25,7 +29,7 @@ public sealed class ScreenBackgroundSampler
 
     private static IReadOnlyList<Color> Sample(Int32Rect requestedBounds, CancellationToken cancellationToken)
     {
-        if (requestedBounds.Width <= 0 || requestedBounds.Height <= 0)
+        if (cancellationToken.IsCancellationRequested || requestedBounds.Width <= 0 || requestedBounds.Height <= 0)
             return [];
 
         var virtualLeft = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
@@ -39,34 +43,67 @@ public sealed class ScreenBackgroundSampler
         var top = Math.Max(requestedBounds.Y, virtualTop);
         var right = Math.Min((long)requestedBounds.X + requestedBounds.Width, (long)virtualLeft + virtualWidth);
         var bottom = Math.Min((long)requestedBounds.Y + requestedBounds.Height, (long)virtualTop + virtualHeight);
-        if (right <= left || bottom <= top)
+        var width = (int)Math.Min(right - left, MaxCaptureWidth);
+        var height = (int)Math.Min(bottom - top, MaxCaptureHeight);
+        if (width <= 0 || height <= 0)
             return [];
 
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
             return [];
 
+        IntPtr memoryDc = IntPtr.Zero;
+        IntPtr dib = IntPtr.Zero;
+        IntPtr previousBitmap = IntPtr.Zero;
         try
         {
+            memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
+            if (memoryDc == IntPtr.Zero)
+                return [];
+
+            var bmi = new NativeMethods.BITMAPINFO
+            {
+                bmiHeader = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                    biWidth = width,
+                    // 负高度表示自上而下（top-down）DIB，行索引与屏幕 Y 轴一致。
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = NativeMethods.BI_RGB
+                }
+            };
+
+            dib = NativeMethods.CreateDIBSection(memoryDc, ref bmi, NativeMethods.DIB_RGB_COLORS, out var bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero || bits == IntPtr.Zero)
+                return [];
+
+            previousBitmap = NativeMethods.SelectObject(memoryDc, dib);
+            if (previousBitmap == IntPtr.Zero || cancellationToken.IsCancellationRequested)
+                return [];
+
+            // 单次 BitBlt 完成桌面到 CPU 内存的拷贝，替代原先 55 次 GetPixel 触发的连续 DWM 同步停顿。
+            // One BitBlt captures the strip into CPU memory instead of 55 sequential GetPixel DWM stalls.
+            if (!NativeMethods.BitBlt(memoryDc, 0, 0, width, height, screenDc, left, top, NativeMethods.SRCCOPY))
+                return [];
+
             var colors = new List<Color>(HorizontalSamples * VerticalSamples);
+            var stride = width * 4;
             for (var row = 0; row < VerticalSamples; row++)
             {
                 if (cancellationToken.IsCancellationRequested)
                     return colors;
-                var y = top + (int)(((2L * row + 1) * (bottom - top)) / (2L * VerticalSamples));
+                var y = Math.Clamp((int)(((2L * row + 1) * height) / (2L * VerticalSamples)), 0, height - 1);
+                var rowOffset = y * stride;
                 for (var column = 0; column < HorizontalSamples; column++)
                 {
-                    if (cancellationToken.IsCancellationRequested)
-                        return colors;
-                    var x = left + (int)(((2L * column + 1) * (right - left)) / (2L * HorizontalSamples));
-                    var colorRef = NativeMethods.GetPixel(screenDc, x, y);
-                    if (colorRef == NativeMethods.CLR_INVALID)
-                        continue;
-
+                    var x = Math.Clamp((int)(((2L * column + 1) * width) / (2L * HorizontalSamples)), 0, width - 1);
+                    var bgra = Marshal.ReadInt32(bits, rowOffset + x * 4);
                     colors.Add(Color.FromRgb(
-                        (byte)(colorRef & 0xFF),
-                        (byte)((colorRef >> 8) & 0xFF),
-                        (byte)((colorRef >> 16) & 0xFF)));
+                        (byte)((bgra >> 16) & 0xFF),
+                        (byte)((bgra >> 8) & 0xFF),
+                        (byte)(bgra & 0xFF)));
                 }
             }
 
@@ -74,6 +111,12 @@ public sealed class ScreenBackgroundSampler
         }
         finally
         {
+            if (previousBitmap != IntPtr.Zero && memoryDc != IntPtr.Zero)
+                NativeMethods.SelectObject(memoryDc, previousBitmap);
+            if (dib != IntPtr.Zero)
+                NativeMethods.DeleteObject(dib);
+            if (memoryDc != IntPtr.Zero)
+                NativeMethods.DeleteDC(memoryDc);
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }

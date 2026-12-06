@@ -37,9 +37,24 @@ public sealed class MediaSourceCompatibilityTests
         CollectionAssert.Contains(resolver.ResolveProcessNames("AIMP.exe").ToArray(), "AIMP");
         CollectionAssert.Contains(resolver.ResolveProcessNames("MusicBee.exe").ToArray(), "MusicBee");
         CollectionAssert.Contains(resolver.ResolveProcessNames("SodaMusic.exe").ToArray(), "SodaMusic");
-        CollectionAssert.Contains(resolver.ResolveProcessNames("AppleInc.AppleMusicWin!App").ToArray(), "AppleMusic");
+        var appleProcesses = resolver.ResolveProcessNames("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App").ToArray();
+        Assert.AreEqual("AppleMusic", appleProcesses[0]);
+        CollectionAssert.Contains(appleProcesses, "AMPLibraryAgent");
         CollectionAssert.Contains(resolver.ResolveProcessNames("PotPlayer64.exe").ToArray(), "PotPlayer64");
         CollectionAssert.Contains(resolver.ResolveProcessNames("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod").ToArray(), "chrome_proxy");
+    }
+
+    [TestMethod]
+    public void ProcessResolverMatchesAppleMusicLibraryAgentEvenAfterRememberingMainProcess()
+    {
+        var resolver = new MediaSourceProcessResolver();
+        const string sourceId = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+        resolver.Remember(sourceId, "Apple Music", "AppleMusic");
+
+        Assert.IsTrue(resolver.Matches(sourceId, "Apple Music", "AMPLibraryAgent", string.Empty));
+        Assert.IsTrue(resolver.IsRemembered(sourceId, "Apple Music", "AppleMusic"));
+        Assert.IsFalse(resolver.IsRemembered(sourceId, "Apple Music", "AMPLibraryAgent"));
     }
 
     [TestMethod]

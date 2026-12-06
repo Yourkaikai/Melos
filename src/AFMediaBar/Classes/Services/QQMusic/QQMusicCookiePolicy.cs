@@ -19,6 +19,15 @@ public sealed record QQMusicCookieCredentials(
     /// credential complete.
     /// </summary>
     public bool HasMusicTicket => !string.IsNullOrEmpty(MusicTicket) || (!string.IsNullOrEmpty(Uin) && !string.IsNullOrEmpty(Skey));
+
+    /// <summary>TME 登录类型标识（"1" 为微信、"2" 为 QQ，未标明时为空）。/ TME login type ("1" for WeChat, "2" for QQ, empty when unspecified).</summary>
+    public string TmeLoginType { get; init; } = string.Empty;
+
+    /// <summary>是否为微信登录凭据。/ Whether these credentials belong to a WeChat login.</summary>
+    public bool IsWeChatLogin => string.Equals(TmeLoginType, "1", StringComparison.Ordinal);
+
+    /// <summary>第三方登录 OpenID（微信 wxopenid 或 QQ openid）。/ Third-party OpenID (WeChat wxopenid or QQ openid).</summary>
+    public string OpenId { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -65,13 +74,54 @@ public static class QQMusicCookiePolicy
             fields[key] = value;
         }
 
-        var uin = NormalizeUin(fields.GetValueOrDefault("uin"));
+        var uin = FirstNonEmpty(
+            NormalizeUin(fields.GetValueOrDefault("uin")),
+            NormalizeUin(fields.GetValueOrDefault("musicid")),
+            NormalizeUin(fields.GetValueOrDefault("wxuin"))) ?? string.Empty;
         // qm_keyst 是现行网页端的票据名；qqmusic_key 是旧名，部分登录路径仍在发。取到任一即算有票。
         // qm_keyst is the current web ticket name; qqmusic_key is the legacy name some login paths still issue. Either one counts.
-        var ticket = FirstNonEmpty(fields.GetValueOrDefault("qm_keyst"), fields.GetValueOrDefault("qqmusic_key")) ?? string.Empty;
+        var ticket = FirstNonEmpty(fields.GetValueOrDefault("qm_keyst"), fields.GetValueOrDefault("qqmusic_key"), fields.GetValueOrDefault("musickey")) ?? string.Empty;
         var skey = FirstNonEmpty(fields.GetValueOrDefault("skey"), fields.GetValueOrDefault("p_skey"), fields.GetValueOrDefault("p_sck")) ?? string.Empty;
+        var openId = FirstNonEmpty(fields.GetValueOrDefault("wxopenid"), fields.GetValueOrDefault("openid"), fields.GetValueOrDefault("psrf_qqopenid")) ?? string.Empty;
+        var tmeLoginType = ResolveTmeLoginType(fields);
 
-        return new QQMusicCookieCredentials(flattened, uin, ticket, skey);
+        return new QQMusicCookieCredentials(flattened, uin, ticket, skey)
+        {
+            TmeLoginType = tmeLoginType,
+            OpenId = openId
+        };
+    }
+
+    /// <summary>
+    /// 识别 TME 登录类型：显式 <c>tmeLoginType</c> 优先；否则 y.qq.com Cookie 里的 <c>login_type=2</c> 或微信字段映射为 <c>"1"</c>（微信），<c>login_type=1</c> 映射为 <c>"2"</c>（QQ）。
+    /// Resolves the TME login type: explicit <c>tmeLoginType</c> wins; otherwise y.qq.com's <c>login_type=2</c> or WeChat fields map to <c>"1"</c> (WeChat) and <c>login_type=1</c> maps to <c>"2"</c> (QQ).
+    /// </summary>
+    internal static string ResolveTmeLoginType(IReadOnlyDictionary<string, string> fields)
+    {
+        if (fields.TryGetValue("tmeLoginType", out var explicitType) && explicitType is "1" or "2")
+        {
+            return explicitType;
+        }
+
+        if (fields.TryGetValue("login_type", out var loginType))
+        {
+            if (string.Equals(loginType, "2", StringComparison.Ordinal))
+            {
+                return "1";
+            }
+
+            if (string.Equals(loginType, "1", StringComparison.Ordinal))
+            {
+                return "2";
+            }
+        }
+
+        if (fields.ContainsKey("wxopenid") || fields.ContainsKey("wxuin") || fields.ContainsKey("wxrefresh_token"))
+        {
+            return "1";
+        }
+
+        return string.Empty;
     }
 
     /// <summary>按优先级取第一个非空值。/ Returns the first non-empty value by priority.</summary>

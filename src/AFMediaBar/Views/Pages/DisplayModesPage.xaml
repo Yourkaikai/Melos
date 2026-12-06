@@ -396,6 +396,20 @@
                                     </components:SettingsRow>
 
                                     <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}"
+                                        Icon="{ui:SymbolIcon Color24}"
+                                        Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
+                                        <ComboBox
+                                            x:Name="CapsuleBackgroundModeCombo"
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}" Tag="{x:Static settings:CapsuleBackgroundMode.Transparent}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}" Tag="{x:Static settings:CapsuleBackgroundMode.AlbumColor}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Description}"
                                         Icon="{ui:SymbolIcon Sparkle24}"
                                         Title="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Title}">

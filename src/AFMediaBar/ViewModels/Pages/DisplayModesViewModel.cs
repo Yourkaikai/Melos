@@ -173,6 +173,13 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { RhythmModeEnabled = value });
     }
 
+    /// <summary>任务栏胶囊背景填充模式（透明兼容 TranslucentTB / 跟随封面取色）。 / Background fill mode for the taskbar capsule (transparent or album-color adaptive).</summary>
+    public CapsuleBackgroundMode CapsuleBackgroundMode
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleBackgroundMode = value });
+    }
+
     /// <summary>胶囊动效引擎模式（静谧原版 / 多频声光剧场）。 / Motion engine mode for the taskbar capsule.</summary>
     public CapsuleMotionMode CapsuleMotionMode
     {
@@ -978,6 +985,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(FullPanelEntryVisible));
         OnPropertyChanged(nameof(RestProgressVisible));
         OnPropertyChanged(nameof(RhythmModeEnabled));
+        OnPropertyChanged(nameof(CapsuleBackgroundMode));
         OnPropertyChanged(nameof(CapsuleMotionMode));
         OnPropertyChanged(nameof(IsKineticStageMode));
         OnPropertyChanged(nameof(IsQuietCapsuleMode));

@@ -82,6 +82,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private PerformanceComponentSettings _performanceComponent = PerformanceComponentSettings.Default;
     private UpdateSettings _update = UpdateSettings.Default;
     private QQMusicFavoriteSettings _qqMusicFavorite = QQMusicFavoriteSettings.Default;
+    private NetEaseFavoriteSettings _netEaseFavorite = NetEaseFavoriteSettings.Default;
     private bool _launchAtStartup = true;
     private InterfaceLanguage _interfaceLanguage = InterfaceLanguage.System;
 
@@ -204,6 +205,12 @@ public sealed class AppSettings : INotifyPropertyChanged
     public QQMusicFavoriteSettings QQMusicFavorite { get => _qqMusicFavorite; set => Set(ref _qqMusicFavorite, value.Normalize()); }
 
     /// <summary>
+    /// 网易云音乐「我喜欢」设置：功能开关与账号凭据（DPAPI 密文）。未扫码时自动使用免登录客户端模式。
+    /// NetEase Cloud Music "I like" settings: feature toggle and DPAPI-encrypted account credential; falls back to client mode when unsigned.
+    /// </summary>
+    public NetEaseFavoriteSettings NetEaseFavorite { get => _netEaseFavorite; set => Set(ref _netEaseFavorite, value.Normalize()); }
+
+    /// <summary>
     /// 是否随 Windows 登录自动启动。默认开启：设置里存的是用户意图，注册表里的 Run 项是它的执行结果，
     /// 因此启动时会按该值核对一次登记状态。
     /// Whether the application starts with the Windows session. On by default: the settings file stores the intent while the
@@ -318,6 +325,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         PerformanceComponent = PerformanceComponent,
         Update = Update,
         QQMusicFavorite = QQMusicFavorite,
+        NetEaseFavorite = NetEaseFavorite,
         LaunchAtStartup = LaunchAtStartup,
         InterfaceLanguage = InterfaceLanguage
     };
@@ -434,6 +442,7 @@ public static class SettingsManager
     public static void SetPerformanceComponentSettings(PerformanceComponentSettings settings) => Current.PerformanceComponent = settings;
     public static void SetUpdateSettings(UpdateSettings settings) => Current.Update = settings;
     public static void SetQQMusicFavoriteSettings(QQMusicFavoriteSettings settings) => Current.QQMusicFavorite = settings;
+    public static void SetNetEaseFavoriteSettings(NetEaseFavoriteSettings settings) => Current.NetEaseFavorite = settings;
     public static void RaiseLayoutSettingsChanged(WindowMode windowMode, LayoutOrientationMode orientationMode) => LayoutSettingsChanged?.Invoke(null, new LayoutSettingsChangedEventArgs(windowMode, orientationMode));
 
     public static void ResetGeneral()
@@ -492,6 +501,7 @@ public static class SettingsManager
         next.SpectrumComponent = defaults.SpectrumComponent;
         next.PerformanceComponent = defaults.PerformanceComponent;
         next.QQMusicFavorite = defaults.QQMusicFavorite;
+        next.NetEaseFavorite = defaults.NetEaseFavorite;
         Replace(next, SettingsResetScope.ExtraFeatures);
     }
     public static void ResetInteraction()

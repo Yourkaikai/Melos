@@ -98,42 +98,63 @@ internal static class NetEaseClientFavorite
 
             foreach (var hwnd in Renderers(host, pid))
             {
-                token.ThrowIfCancellationRequested();
-                var acquired = new List<IAccessible>();
-                IAccessible? preserved = null;
-                try
+                for (var wakeAttempt = 0; wakeAttempt < 2; wakeAttempt++)
                 {
-                    var iid = typeof(IAccessible).GUID;
-                    if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                        document is null)
-                        continue;
-                    acquired.Add(document);
-
-                    // The player footer is near the end of the document. Search from that end
-                    // so a long playlist or settings page does not have to be traversed.
-                    var button = Descendants(document, 18, token, acquired).Take(420).FirstOrDefault(node =>
-                        Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null);
-                    if (button?.accParent is not IAccessible track)
-                        continue;
-                    acquired.Add(track);
-                    var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole).Select(child => string.Concat(
-                        Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
-                            .Select(Name).Reverse()).Trim()).Where(value => value.Length > 0).ToArray();
-                    if (textGroups.Length != 2 || !textGroups[0].Equals(snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                        !SameArtist(textGroups[1], snapshot.Artist))
-                        continue;
-
-                    var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
-                    var liked = icon is null ? null : LikedIcon(Name(icon));
-                    if (liked.HasValue && liked == LikedIcon(Name(button).Split(' ', 2)[0]))
+                    token.ThrowIfCancellationRequested();
+                    var acquired = new List<IAccessible>();
+                    IAccessible? preserved = null;
+                    var needsColdStartRetry = false;
+                    try
                     {
-                        preserved = keepButton ? button : null;
-                        return new Heart(preserved, liked.Value, ReadLibrary(snapshot, player.StartTime));
+                        var iid = typeof(IAccessible).GUID;
+                        if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                            document is null)
+                            break;
+                        acquired.Add(document);
+
+                        // Chromium CEF disables its accessibility tree until the first MSAA query triggers an async wake-up.
+                        if (wakeAttempt == 0 && document.accChildCount <= 0)
+                        {
+                            needsColdStartRetry = true;
+                            continue;
+                        }
+
+                        // The player footer is near the end of the document. Search from that end
+                        // so a long playlist or settings page does not have to be traversed.
+                        var button = Descendants(document, 18, token, acquired).Take(420).FirstOrDefault(node =>
+                            Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null);
+                        if (button?.accParent is not IAccessible track)
+                            break;
+                        acquired.Add(track);
+                        var textTokens = Children(track, acquired)
+                            .TakeWhile(child => Role(child) != ButtonRole)
+                            .SelectMany(child => Descendants(child, 5, token, acquired)
+                                .Where(node => Role(node) == TextRole)
+                                .Select(Name)
+                                .Reverse())
+                            .Select(value => value.Trim())
+                            .Where(value => value.Length > 0)
+                            .ToArray();
+                        if (!MatchesTrackLabels(textTokens, snapshot.Title, snapshot.Artist))
+                            break;
+
+                        var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
+                        var liked = icon is null ? null : LikedIcon(Name(icon));
+                        if (liked.HasValue && liked == LikedIcon(Name(button).Split(' ', 2)[0]))
+                        {
+                            preserved = keepButton ? button : null;
+                            return new Heart(preserved, liked.Value, ReadLibrary(snapshot, player.StartTime));
+                        }
+                        break;
                     }
-                }
-                finally
-                {
-                    ReleaseAccessibles(acquired, preserved);
+                    finally
+                    {
+                        ReleaseAccessibles(acquired, preserved);
+                        if (needsColdStartRetry)
+                        {
+                            token.WaitHandle.WaitOne(350);
+                        }
+                    }
                 }
             }
         }
@@ -221,40 +242,47 @@ internal static class NetEaseClientFavorite
         }
     }
 
-    private static long? ResolveSongId(string directory, MediaSnapshot snapshot)
+    internal static long? ResolveSongId(string directory, MediaSnapshot snapshot)
     {
-        long? matchedId = null;
-        foreach (var file in new[] { "playingList", "fmPlay" })
+        try
         {
-            var path = Path.Combine(directory, file);
-            if (!File.Exists(path))
-                continue;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var json = JsonDocument.Parse(stream);
-            var playlist = file == "playingList";
-            if (!json.RootElement.TryGetProperty(playlist ? "list" : "queue", out var tracks) ||
-                tracks.ValueKind != JsonValueKind.Array)
-                continue;
-            foreach (var item in tracks.EnumerateArray())
+            long? matchedId = null;
+            foreach (var file in new[] { "playingList", "fmPlay" })
             {
-                var song = item;
-                if (playlist && !item.TryGetProperty("track", out song))
+                var path = Path.Combine(directory, file);
+                if (!File.Exists(path))
                     continue;
-                if (song.ValueKind != JsonValueKind.Object || !song.TryGetProperty("name", out var title) ||
-                    !string.Equals(title.GetString(), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                    !song.TryGetProperty("artists", out var artists) || artists.ValueKind != JsonValueKind.Array)
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var json = JsonDocument.Parse(stream);
+                var playlist = file == "playingList";
+                if (!json.RootElement.TryGetProperty(playlist ? "list" : "queue", out var tracks) ||
+                    tracks.ValueKind != JsonValueKind.Array)
                     continue;
-                var names = string.Join(',', artists.EnumerateArray().Select(artist =>
-                    artist.TryGetProperty("name", out var name) ? name.GetString() : null));
-                if (!SameArtist(names, snapshot.Artist) || !item.TryGetProperty("id", out var identifier) ||
-                    !long.TryParse(identifier.ToString(), out long id) || id <= 0)
-                    continue;
-                if (matchedId.HasValue && matchedId != id)
-                    return null;
-                matchedId = id;
+                foreach (var item in tracks.EnumerateArray())
+                {
+                    var song = item;
+                    if (playlist && !item.TryGetProperty("track", out song))
+                        continue;
+                    if (song.ValueKind != JsonValueKind.Object || !song.TryGetProperty("name", out var title) ||
+                        !string.Equals(title.GetString()?.Trim(), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        !song.TryGetProperty("artists", out var artists) || artists.ValueKind != JsonValueKind.Array)
+                        continue;
+                    var names = string.Join(',', artists.EnumerateArray().Select(artist =>
+                        artist.TryGetProperty("name", out var name) ? name.GetString() : null));
+                    if (!SameArtist(names, snapshot.Artist) || !item.TryGetProperty("id", out var identifier) ||
+                        !long.TryParse(identifier.ToString(), out long id) || id <= 0)
+                        continue;
+                    if (matchedId.HasValue && matchedId != id)
+                        return null;
+                    matchedId = id;
+                }
             }
+            return matchedId;
         }
-        return matchedId;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -297,6 +325,43 @@ internal static class NetEaseClientFavorite
         "likenumber_red" => true,
         _ => null
     };
+
+    private static readonly HashSet<string> TrackBadgeNoise = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-", "/", "·", "VIP", "SQ", "Hi-Res", "无损", "极高", "超清母带", "高清臻音", "沉浸环绕声", "原唱", "MV"
+    };
+
+    /// <summary>
+    /// 校验网易云底部栏提取出的文本节点序列是否对应当前曲目：兼容 3.1.x 多歌手拆分成多个 Text 节点以及 VIP/音质徽章。
+    /// Verifies extracted NetEase footer text tokens against the active track, handling 3.1.x split multi-artist nodes and quality badges.
+    /// </summary>
+    internal static bool MatchesTrackLabels(IReadOnlyList<string> textTokens, string expectedTitle, string expectedArtist)
+    {
+        var title = expectedTitle?.Trim() ?? string.Empty;
+        var artist = expectedArtist?.Trim() ?? string.Empty;
+        if (textTokens.Count < 2 || title.Length == 0 || artist.Length == 0)
+            return false;
+
+        var meaningful = textTokens
+            .Select(t => t.Trim())
+            .Where(t => t.Length > 0 && !TrackBadgeNoise.Contains(t))
+            .ToArray();
+        if (meaningful.Length < 2)
+            return false;
+
+        // First token matches title (exact, or title prefix when footer appends a parenthesized subtitle).
+        var titleMatched = meaningful[0].Equals(title, StringComparison.OrdinalIgnoreCase) ||
+            (meaningful[0].StartsWith(title, StringComparison.OrdinalIgnoreCase) &&
+             meaningful[0].Length > title.Length &&
+             meaningful[0][title.Length] is ' ' or '(' or '（');
+        if (!titleMatched)
+            return false;
+
+        var artistCandidates = meaningful.Skip(1).ToArray();
+        var joinedArtists = string.Join('/', artistCandidates);
+        return SameArtist(joinedArtists, artist) ||
+            (artistCandidates.Length > 1 && SameArtist(string.Concat(artistCandidates), artist));
+    }
 
     internal static bool SameArtist(string displayed, string expected)
     {

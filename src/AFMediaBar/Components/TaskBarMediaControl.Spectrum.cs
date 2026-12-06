@@ -95,7 +95,7 @@ public partial class TaskBarMediaControl
     /// </summary>
     internal int EffectiveSpectrumBandCount => EffectiveBandCount;
 
-    internal bool IsSpectrumPresented => IsLoaded && IsSpectrumComponentVisible && TaskbarSpectrum.IsVisible;
+    internal bool IsSpectrumPresented => IsLoaded && IsSpectrumComponentVisible && TaskbarSpectrum.IsVisible && !IsAdvancePruned;
 
     internal event EventHandler? AudioPresentationChanged;
     private (bool Spectrum, bool Light) _lastAudioPresentation;

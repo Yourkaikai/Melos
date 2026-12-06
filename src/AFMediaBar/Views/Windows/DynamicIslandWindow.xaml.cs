@@ -61,7 +61,7 @@ public partial class DynamicIslandWindow : Window
         DataContext = new MainWindowDataContext(viewModel);
         ContextMenuHelper.AttachOutsideClickDismissal(PlayerMenu);
         appearanceService.Attach(PlayerMenu, this);
-        MediaControl.PlayPauseRequested += MediaControl_PlayPauseRequested;
+        MediaControl.RequestPlaybackAsync = _viewModel.SetPlaybackAsync;
         MediaControl.SkipPreviousRequested += MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested += MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested += MediaControl_ActivateSourceRequested;
@@ -503,16 +503,13 @@ public partial class DynamicIslandWindow : Window
         _foregroundSamplingSession.Dispose();
         BeginAnimation(TopProperty, null);
         BeginAnimation(LeftProperty, null);
-        MediaControl.PlayPauseRequested -= MediaControl_PlayPauseRequested;
+        MediaControl.RequestPlaybackAsync = null;
         MediaControl.SkipPreviousRequested -= MediaControl_SkipPreviousRequested;
         MediaControl.SkipNextRequested -= MediaControl_SkipNextRequested;
         MediaControl.ActivateSourceRequested -= MediaControl_ActivateSourceRequested;
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
         base.OnClosed(e);
     }
-
-    private void MediaControl_PlayPauseRequested(object? sender, bool play) =>
-        Execute(play ? _viewModel.ResumePlaybackCommand : _viewModel.PausePlaybackCommand);
 
     private void MediaControl_SkipPreviousRequested(object? sender, EventArgs e) =>
         Execute(_viewModel.SkipPreviousCommand);

@@ -55,7 +55,7 @@ public static class MediaPlaybackExpectationPolicy
 /// <summary>Holds the displayed transport and clock while the media source catches up to a command.</summary>
 internal sealed class MediaPlaybackExpectation
 {
-    private static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromSeconds(15);
     private MediaSnapshot? _target;
     private double _lastReportedPosition;
     public bool IsActive => _target is not null;
@@ -77,6 +77,7 @@ internal sealed class MediaPlaybackExpectation
         {
             IsPlaying = play,
             Position = TaskbarExperiencePolicy.GetPosition(displayed, now),
+            AppleMusicClock = null,
             TimelineUpdatedAt = now
         };
     }
@@ -101,7 +102,7 @@ internal sealed class MediaPlaybackExpectation
 
     public MediaSnapshot Present(MediaSnapshot reported)
     {
-        if (_target is not { } target)
+        if (_target is not { } target || NativeMediaTransport.IsAppleMusic(target.SourceId))
             return reported;
 
         // A command during a track handover can predate its first usable timeline.
@@ -111,6 +112,7 @@ internal sealed class MediaPlaybackExpectation
         {
             IsPlaying = target.IsPlaying,
             Position = target.Position,
+            AppleMusicClock = null,
             TimelineUpdatedAt = target.TimelineUpdatedAt
         };
     }

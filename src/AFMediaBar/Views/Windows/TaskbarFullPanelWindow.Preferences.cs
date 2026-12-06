@@ -28,7 +28,8 @@ public partial class TaskbarFullPanelWindow
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
     private MotionProfile ResolvePanelMotion() => FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
 
-    internal IReadOnlyList<MediaSessionOption> PanelSessionOptions => _mediaSessionService.CurrentSessionOptions;
+    internal IReadOnlyList<MediaSessionOption> PanelSessionOptions =>
+        _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: true);
     internal event Action<IReadOnlyList<MediaSessionOption>> PanelSessionOptionsChanged
     {
         add => _mediaSessionService.SessionsChanged += value;

@@ -74,8 +74,8 @@ public partial class TaskbarFullPanelWindow
         bool sameTrack = sameTrackIdentity && ReferenceEquals(_panelLyricDocument, document);
         bool lyricsArrived = sameTrackIdentity && _panelLyricDocument is null && document is not null;
         double step = position - _panelLyricLastPosition;
-        bool playbackContinuous = PanelLyricPlaying && !PanelLyricSeeking && step >= -0.005 && step <= 1 &&
-            ResolvePanelMotion().UseDecorativeEffects && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+        bool motionAllowed = ResolvePanelMotion().UseDecorativeEffects && PanelMotionStrength > 0 && !SystemParameters.HighContrast;
+        bool playbackContinuous = PanelLyricPlaying && !PanelLyricSeeking && step >= -0.005 && step <= 3.5 && motionAllowed;
         bool interrupted = !sameTrack || !playbackContinuous;
         bool allowMelodyTransition = (sameTrack || lyricsArrived) && playbackContinuous;
         bool wasShowingMelody = ShowsMelody;
@@ -83,17 +83,25 @@ public partial class TaskbarFullPanelWindow
         if (changed)
         {
             var rows = ResolveContextLyricLines(document, update.CurrentLine, position);
-            bool advance = !interrupted && !preview && !EmphasizesNextLyric && step >= 0 && line is not null && line == _panelLyricRows.Next &&
-                line != _panelLyricLine;
+            bool forwardAdjacent = !interrupted && !preview && !EmphasizesNextLyric && step >= 0 &&
+                line is not null && line == _panelLyricRows.Next && line != _panelLyricLine;
+            bool backwardAdjacent = sameTrack && motionAllowed && !preview && !EmphasizesNextLyric &&
+                line is not null && line == _panelLyricRows.Previous && line != _panelLyricLine;
+            bool advance = forwardAdjacent || backwardAdjacent;
+            int direction = backwardAdjacent || (step < -0.05 && line is not null && _panelLyricLine is not null && line.Start < _panelLyricLine.Start)
+                ? -1
+                : 1;
             var displayLine = preview ? rows.Next : line;
             bool previewEntry = !interrupted && preview && !EmphasizesNextLyric && step >= 0 &&
                 displayLine is not null && displayLine == _panelLyricRows.Next && _panelLyricLine is not null;
+            bool smoothJump = sameTrack && motionAllowed && !advance && !previewEntry && !preview &&
+                !_isSeeking && displayLine is not null && _panelLyricLine is not null && displayLine != _panelLyricLine;
             if (preview) accessibleText = displayLine?.Text ?? string.Empty;
-            PresentPanelLyric(displayLine?.Text ?? string.Empty, displayLine, rows, advance, previewEntry);
+            PresentPanelLyric(displayLine?.Text ?? string.Empty, displayLine, rows, advance, previewEntry, direction, smoothJump);
             PanelCurrentLyric.Text = accessibleText;
             _lastPanelLyric = text;
         }
-        else if (interrupted)
+        else if (interrupted && _panelLyricGlide is null)
         {
             SettlePanelLyricTransition();
             SettlePanelLyricRowsOpacity();

@@ -680,7 +680,7 @@
       const position = timeline.positionAt(media, stamp);
       const nextLine = lyrics[timeline.precedingLine(lyrics, position) + 1];
       const boundary = Math.min(phrase?.line.end ?? Infinity, nextLine?.start ?? Infinity);
-      if (Number.isFinite(boundary) && (!media.duration || boundary <= media.duration)) {
+      if (Number.isFinite(boundary) && boundary <= (media.positionLimit ?? (media.duration || Infinity))) {
         phraseTimer = setTimeout(tick, Math.max(16, Math.ceil((boundary - position) * 1000 / media.playbackRate)));
       }
     }
@@ -868,6 +868,7 @@
     media = {
       title, artist, trackId, isConnected, isPlaying: isConnected && isPlaying, receivedAt,
       position: Number.isFinite(state.position) ? state.position : 0,
+      positionLimit: Number.isFinite(state.positionLimit) ? state.positionLimit : undefined,
       duration: Number.isFinite(state.duration) ? state.duration : 0,
       playbackRate: Number.isFinite(state.playbackRate) ? state.playbackRate : 1,
       canSeek: Boolean(isConnected && state.canSeek),

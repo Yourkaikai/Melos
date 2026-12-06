@@ -90,7 +90,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// Resolves the current session using manual selection, grace-period, and system-focus precedence, returning only a
     /// still-readable session and null when every session has been closed.
     /// </summary>
-    public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions)
+    public MediaSession? Resolve(IReadOnlyList<MediaSession> sessions, bool allowBrowserAutoFollow = false)
     {
         var selected = sessions.FirstOrDefault(session =>
             MediaSessionGuard.IsUsable(session) &&
@@ -147,7 +147,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 usable && focused is not null && string.Equals(session.Id, focused.Id, StringComparison.Ordinal));
         }).ToArray();
 
-        var selectedIndex = ResolveAutomaticIndex(candidates);
+        var selectedIndex = ResolveAutomaticIndex(candidates, allowBrowserAutoFollow);
         selected = selectedIndex >= 0 ? sessions[selectedIndex] : null;
         if (selected is null)
         {
@@ -179,14 +179,19 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
 
     /// <summary>
     /// 自动选择顺序：
-    /// 1. 桌面音乐播放器（含 YouTube Music PWA 等专用音乐应用）永远优先：时间轴新鲜的播放中（焦点优先）→ 焦点 → 宣称播放中 → 任意可用音乐播放器；
-    /// 2. 仅当系统中没有任何桌面音乐播放器会话时，才自动连接时间轴新鲜且正在播放的浏览器会话（例如正在播放 YouTube / 网页音乐）；
-    ///    已暂停或时间轴冻结在 0:00 的浏览器标签页永不自动连接。
+    /// 1. 桌面音乐播放器（含 YouTube Music / Apple Music / 网易云 / QQ 音乐等专用音乐 PWA）正在播放时永远优先：时间轴新鲜的播放中（焦点优先）→ 宣称播放中；
+    /// 2. 开启 <paramref name="allowBrowserAutoFollow"/> 且桌面播放器均处于暂停/空闲时，允许时间轴新鲜且正在播放的浏览器会话自动接管；
+    /// 3. 关闭 <paramref name="allowBrowserAutoFollow"/> 时（默认），任意桌面音乐播放器（含暂停态）都优先于普通浏览器；仅当系统中没有任何桌面音乐播放器会话时，才自动连接时间轴新鲜且正在播放的浏览器会话；
+    /// 4. 已暂停或时间轴冻结在 0:00 的浏览器标签页永不自动连接。
     /// Automatic selection order:
-    /// 1. Desktop music players (including dedicated music PWAs such as YouTube Music) always win: trusted playing (focused first) -> focused -> claimed playing -> any usable music player.
-    /// 2. Only when zero desktop music-player sessions exist, auto-select a browser session that is actively playing with a fresh timeline (e.g. YouTube or web music); paused or dead-0:00 tabs are never auto-selected.
+    /// 1. Playing desktop music players (and dedicated music PWAs) always win first.
+    /// 2. When <paramref name="allowBrowserAutoFollow"/> is enabled and all desktop players are paused/idle, a fresh actively playing browser session wins.
+    /// 3. By default (<paramref name="allowBrowserAutoFollow"/> = false), desktop music players always beat generic browsers; a fresh playing browser auto-connects only when no desktop music player exists.
+    /// 4. Paused or stale 0:00 browser tabs are never auto-selected.
     /// </summary>
-    internal static int ResolveAutomaticIndex(IReadOnlyList<AutomaticSelectionCandidate> candidates)
+    internal static int ResolveAutomaticIndex(
+        IReadOnlyList<AutomaticSelectionCandidate> candidates,
+        bool allowBrowserAutoFollow = false)
     {
         var hasMusicPlayer = false;
         var firstFreshPlayingMusic = -1;
@@ -250,15 +255,18 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             }
         }
 
+        var freshPlayingBrowser = focusedFreshPlayingBrowser >= 0 ? focusedFreshPlayingBrowser : firstFreshPlayingBrowser;
+
         if (hasMusicPlayer)
         {
             if (firstFreshPlayingMusic >= 0) return firstFreshPlayingMusic;
-            if (focusedMusic >= 0) return focusedMusic;
             if (firstClaimedPlayingMusic >= 0) return firstClaimedPlayingMusic;
+            if (allowBrowserAutoFollow && freshPlayingBrowser >= 0) return freshPlayingBrowser;
+            if (focusedMusic >= 0) return focusedMusic;
             return firstUsableMusic;
         }
 
-        return focusedFreshPlayingBrowser >= 0 ? focusedFreshPlayingBrowser : firstFreshPlayingBrowser;
+        return freshPlayingBrowser;
     }
 
     /// <summary>
@@ -270,7 +278,10 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// The decision itself lives in <see cref="MediaAutoSwitchPolicy"/> so that it can be unit-tested; this method only maps state into signals and then starts
     /// the timer or changes the selection according to the decision.
     /// </summary>
-    public bool TryAutoSwitchToPlaying(IReadOnlyList<MediaSession> sessions, bool? observedCurrentPlaying = null)
+    public bool TryAutoSwitchToPlaying(
+        IReadOnlyList<MediaSession> sessions,
+        bool? observedCurrentPlaying = null,
+        bool allowBrowserAutoFollow = false)
     {
         var now = DateTimeOffset.UtcNow;
         var current = sessions.FirstOrDefault(session =>
@@ -285,12 +296,14 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         var currentClaimed = observedCurrentPlaying ?? (current is not null && IsPlayingClaimed(current));
         var currentTrusted = observedCurrentPlaying ?? (current is not null && IsPlayingClaimTrusted(current, now));
 
-        // 候选只认"宣称可信"的播放中会话（多个可信时取时间轴最新的 = 用户刚启动的那个）；
-        // 谎报的会话没有资格成为切换目标。
-        // Candidates must have a trusted playing claim (among several, the freshest timeline wins — the one the
-        // user just started); a session with an unsubstantiated claim never qualifies as a switch target.
-        MediaSession? replacement = null;
-        var newestTimeline = DateTimeOffset.MinValue;
+        // 候选只认"宣称可信"的播放中会话（桌面音乐播放器永远优先于浏览器；同类别中取时间轴最新的）；
+        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格，防止网页视频抢走音乐栏。
+        // Candidates must have a trusted playing claim (desktop music players always outrank browsers; newest timeline wins within each tier).
+        // By default browsers carry no takeover rights unless the user explicitly opted into AutoFollowBrowserMedia.
+        MediaSession? musicReplacement = null;
+        var newestMusicTimeline = DateTimeOffset.MinValue;
+        MediaSession? browserReplacement = null;
+        var newestBrowserTimeline = DateTimeOffset.MinValue;
         foreach (var candidate in sessions)
         {
             if (!MediaSessionGuard.IsUsable(candidate) ||
@@ -300,20 +313,29 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
                 continue;
             }
 
-            // 浏览器会话没有接管资格：候选只从音乐来源里挑。
-            // Browser sessions carry no takeover rights: candidates are music sources only.
-            if (MediaSourceKindPolicy.IsBrowser(MediaSessionGuard.GetSourceId(candidate)))
+            var isBrowser = MediaSourceKindPolicy.IsBrowser(MediaSessionGuard.GetSourceId(candidate));
+            if (isBrowser && !allowBrowserAutoFollow)
             {
                 continue;
             }
 
             var updated = TryGetTimelineLastUpdated(candidate);
-            if (updated >= newestTimeline)
+            if (isBrowser)
             {
-                newestTimeline = updated;
-                replacement = candidate;
+                if (updated >= newestBrowserTimeline)
+                {
+                    newestBrowserTimeline = updated;
+                    browserReplacement = candidate;
+                }
+            }
+            else if (updated >= newestMusicTimeline)
+            {
+                newestMusicTimeline = updated;
+                musicReplacement = candidate;
             }
         }
+
+        var replacement = musicReplacement ?? browserReplacement;
 
         var decision = MediaAutoSwitchPolicy.Resolve(new MediaAutoSwitchSignals(
             CurrentExists: current is not null,

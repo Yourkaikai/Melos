@@ -353,7 +353,7 @@ public sealed class FocusLyricsWindow : Window
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
         var state = new FocusState(snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
-            snapshot.Duration, rate, _fullScreen);
+            snapshot.Duration, rate, _fullScreen) { PositionLimit = snapshot.AppleMusicClock?.Limit };
         var lyrics = snapshot.Lyrics?.Document;
         bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
             _lastSource != snapshot.SourceId || _lastState.Title != state.Title || _lastState.Artist != state.Artist;
@@ -362,7 +362,7 @@ public sealed class FocusLyricsWindow : Window
             // The page extrapolates its own clock. Send seeks, rate changes and drift greater than
             // one 120 Hz frame. Paused positions are authoritative down to the original precision.
             var projected = last.IsPlaying
-                ? Math.Min(last.Duration, last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
+                ? Math.Min(last.PositionLimit ?? last.Duration, last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
                 : last.Position;
             if (Math.Abs(state.Position - projected) <= (last.IsPlaying ? 1.0 / 120 : 0)) return;
         }
@@ -426,6 +426,7 @@ public sealed class FocusLyricsWindow : Window
         bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate, bool IsFullScreen)
     {
         public string Type => "state";
+        public double? PositionLimit { get; init; }
         public IEnumerable<object>? Lyrics { get; init; }
     }
 }

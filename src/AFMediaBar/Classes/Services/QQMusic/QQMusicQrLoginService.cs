@@ -9,6 +9,16 @@ using AFMediaBar.Classes.Services;
 namespace AFMediaBar.Classes.Services.QQMusic;
 
 /// <summary>
+/// QQ 音乐二维码登录方式：支持手机 QQ 扫码与微信扫码。
+/// QR-code login method for QQ Music: supports mobile QQ scan and WeChat scan.
+/// </summary>
+public enum QQMusicQrLoginMethod
+{
+    QQ = 0,
+    WeChat = 1
+}
+
+/// <summary>
 /// QQ 音乐二维码登录状态。
 /// QR-code login phase for QQ Music.
 /// </summary>
@@ -39,10 +49,13 @@ public sealed record QQMusicQrPollResult(
 /// </summary>
 public sealed class QQMusicQrSession : IDisposable
 {
+    public QQMusicQrLoginMethod Method { get; }
     public byte[] QrBytes { get; }
     public string QrSig { get; }
     public int PtqrToken { get; }
     public string LoginSig { get; }
+    public string WeChatUuid { get; }
+    internal string WeChatLastCode { get; set; } = string.Empty;
     public HttpClient Client { get; }
     public HttpClientHandler Handler { get; }
 
@@ -52,12 +65,16 @@ public sealed class QQMusicQrSession : IDisposable
         int ptqrToken,
         HttpClient client,
         HttpClientHandler handler,
-        string loginSig = "")
+        string loginSig = "",
+        QQMusicQrLoginMethod method = QQMusicQrLoginMethod.QQ,
+        string weChatUuid = "")
     {
+        Method = method;
         QrBytes = qrBytes;
         QrSig = qrSig;
         PtqrToken = ptqrToken;
         LoginSig = loginSig ?? string.Empty;
+        WeChatUuid = weChatUuid ?? string.Empty;
         Client = client;
         Handler = handler;
     }
@@ -92,6 +109,12 @@ public sealed class QQMusicQrLoginService
     internal const string OAuthOpenApi = "1010_1030";
     internal const string OAuthAuthorizeUrl = "https://graph.qq.com/oauth2.0/authorize";
     internal const string QQMusicLoginUrl = "https://u.y.qq.com/cgi-bin/musicu.fcg";
+    internal const string QQMusicLoginFallbackUrl = "https://szu.y.qq.com/cgi-bin/musicu.fcg";
+
+    /// <summary>QQ 音乐网页版（y.qq.com）现行官方微信开放平台应用 ID。</summary>
+    internal const string WeChatAppId = "wx48db31d50e334801";
+    internal const string WeChatRedirectUri = "https://y.qq.com/portal/wx_redirect.html?login_type=2&surl=https%3A%2F%2Fy.qq.com%2F";
+    internal const string WeChatPopupCssUrl = "https://y.qq.com/mediastyle/music_v17/src/css/popup_wechat.css";
 
     internal static readonly string XloginUrl =
         $"https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid={PtloginAppId}&daid={PtloginDaid}&style=33&login_text=%E7%99%BB%E5%BD%95&hide_title_bar=1&hide_border=1&target=self&s_url={Uri.EscapeDataString(LoginJumpUrl)}&pt_3rd_aid={QQMusicAppId}";
@@ -99,6 +122,62 @@ public sealed class QQMusicQrLoginService
     private static readonly Regex RedirectCodeFallbackRegex = new(
         @"(?:wx_redirect\.html[^""'\s<>]*?[?&]|[?&])code=([^&""'#\s<>]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex WeChatUuidRegex = new(
+        @"/connect/qrcode/([A-Za-z0-9_-]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex WeChatErrCodeRegex = new(
+        @"wx_errcode\s*=\s*(\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex WeChatCodeRegex = new(
+        @"wx_code\s*=\s*['""]([^'""]*)['""]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>构造微信开放平台扫码页面地址。/ Builds the WeChat Open Platform QR connect URL.</summary>
+    internal static string BuildWeChatQrConnectUrl() =>
+        $"https://open.weixin.qq.com/connect/qrconnect?appid={WeChatAppId}&redirect_uri={Uri.EscapeDataString(WeChatRedirectUri)}&response_type=code&scope=snsapi_login&state=STATE&href={Uri.EscapeDataString(WeChatPopupCssUrl)}#wechat_redirect";
+
+    /// <summary>构造微信二维码图片地址。/ Builds the WeChat QR-code image URL.</summary>
+    internal static string BuildWeChatQrImageUrl(string uuid) =>
+        $"https://open.weixin.qq.com/connect/qrcode/{Uri.EscapeDataString(uuid)}";
+
+    /// <summary>构造微信扫码长轮询地址。/ Builds the WeChat QR long-poll status URL.</summary>
+    internal static string BuildWeChatPollUrl(string uuid, long timestampMs, string? lastCode = null) =>
+        string.IsNullOrEmpty(lastCode)
+            ? $"https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid={Uri.EscapeDataString(uuid)}&_={timestampMs.ToString(CultureInfo.InvariantCulture)}"
+            : $"https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid={Uri.EscapeDataString(uuid)}&last={Uri.EscapeDataString(lastCode)}&_={timestampMs.ToString(CultureInfo.InvariantCulture)}";
+
+    /// <summary>从微信扫码页 HTML 提取二维码 UUID。/ Extracts the QR UUID from the WeChat qrconnect HTML page.</summary>
+    internal static string ExtractWeChatUuid(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+        {
+            return string.Empty;
+        }
+
+        var match = WeChatUuidRegex.Match(html);
+        return match.Success ? match.Groups[1].Value : string.Empty;
+    }
+
+    /// <summary>解析微信长轮询脚本应答（window.wx_errcode / window.wx_code）。/ Parses the WeChat long-poll JS callback.</summary>
+    internal static (int ErrCode, string Code)? ParseWeChatPollCallback(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var errMatch = WeChatErrCodeRegex.Match(text);
+        if (!errMatch.Success || !int.TryParse(errMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var errCode))
+        {
+            return null;
+        }
+
+        var codeMatch = WeChatCodeRegex.Match(text);
+        return (errCode, codeMatch.Success ? codeMatch.Groups[1].Value : string.Empty);
+    }
 
     /// <summary>构造 ptqrshow 二维码请求地址。/ Builds the ptqrshow QR-code image request URL.</summary>
     internal static string BuildPtqrShowUrl(double randomToken) =>
@@ -112,10 +191,22 @@ public sealed class QQMusicQrLoginService
         $"https://graph.qq.com/oauth2.0/show?which=Login&display=pc&response_type=code&client_id={QQMusicAppId}&redirect_uri={Uri.EscapeDataString(OAuthRedirectUri)}&scope={Uri.EscapeDataString(OAuthScope)}&state=state";
 
     /// <summary>
-    /// 创建新二维码会话：先向 xlogin 初始化 pt_login_sig，再向 ptqrshow 拉取二维码图片并初始化 Cookie 容器。
-    /// Creates a new QR session: initializes pt_login_sig via xlogin, fetches the QR PNG from ptqrshow, and stores the session cookies.
+    /// 创建新二维码会话（默认 QQ 扫码）。
+    /// Creates a new QR session (QQ scan by default).
     /// </summary>
-    public async Task<QQMusicQrSession> CreateSessionAsync(CancellationToken cancellationToken = default)
+    public Task<QQMusicQrSession> CreateSessionAsync(CancellationToken cancellationToken = default) =>
+        CreateSessionAsync(QQMusicQrLoginMethod.QQ, cancellationToken);
+
+    /// <summary>
+    /// 按指定方式（QQ 扫码或微信扫码）创建新二维码会话。
+    /// Creates a new QR session for either mobile QQ scan or WeChat scan.
+    /// </summary>
+    public Task<QQMusicQrSession> CreateSessionAsync(QQMusicQrLoginMethod method, CancellationToken cancellationToken = default) =>
+        method == QQMusicQrLoginMethod.WeChat
+            ? CreateWeChatSessionAsync(cancellationToken)
+            : CreateQQSessionAsync(cancellationToken);
+
+    private async Task<QQMusicQrSession> CreateQQSessionAsync(CancellationToken cancellationToken)
     {
         var handler = new HttpClientHandler
         {
@@ -146,7 +237,53 @@ public sealed class QQMusicQrLoginService
                 "QQMusicQr",
                 $"已获取登录二维码: bytes={bytes.Length}, hasQrsig={!string.IsNullOrEmpty(qrsig)}, hasLoginSig={!string.IsNullOrEmpty(loginSig)}");
 
-            return new QQMusicQrSession(bytes, qrsig, token, client, handler, loginSig);
+            return new QQMusicQrSession(bytes, qrsig, token, client, handler, loginSig, QQMusicQrLoginMethod.QQ);
+        }
+        catch
+        {
+            client.Dispose();
+            handler.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<QQMusicQrSession> CreateWeChatSessionAsync(CancellationToken cancellationToken)
+    {
+        var handler = new HttpClientHandler
+        {
+            UseCookies = true,
+            AllowAutoRedirect = true
+        };
+        // 微信 lp.open.weixin.qq.com 为 25 秒长轮询，客户端超时需大于长轮询周期。
+        // WeChat's lp.open.weixin.qq.com holds each long-poll for ~25s; keep HttpClient timeout comfortably above it.
+        var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(35)
+        };
+        try
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(BrowserUserAgent);
+            var connectUrl = BuildWeChatQrConnectUrl();
+            using var pageReq = new HttpRequestMessage(HttpMethod.Get, connectUrl);
+            pageReq.Headers.Referrer = new Uri("https://y.qq.com/");
+            using var pageResp = await client.SendAsync(pageReq, cancellationToken).ConfigureAwait(false);
+            pageResp.EnsureSuccessStatusCode();
+
+            var html = await pageResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var uuid = ExtractWeChatUuid(html);
+            if (string.IsNullOrEmpty(uuid))
+            {
+                throw new InvalidOperationException("WeChat QR UUID not found in qrconnect response.");
+            }
+
+            using var qrReq = new HttpRequestMessage(HttpMethod.Get, BuildWeChatQrImageUrl(uuid));
+            qrReq.Headers.Referrer = new Uri(connectUrl);
+            using var qrResp = await client.SendAsync(qrReq, cancellationToken).ConfigureAwait(false);
+            qrResp.EnsureSuccessStatusCode();
+            var bytes = await qrResp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+
+            AppLogService.Current?.Info("QQMusicQr", $"已获取微信登录二维码: bytes={bytes.Length}");
+            return new QQMusicQrSession(bytes, string.Empty, 0, client, handler, string.Empty, QQMusicQrLoginMethod.WeChat, uuid);
         }
         catch
         {
@@ -206,12 +343,89 @@ public sealed class QQMusicQrLoginService
     /// </summary>
     public async Task<QQMusicQrPollResult> PollStatusAsync(QQMusicQrSession session, CancellationToken cancellationToken = default)
     {
+        if (session.Method == QQMusicQrLoginMethod.WeChat)
+        {
+            return await PollWeChatStatusAsync(session, cancellationToken).ConfigureAwait(false);
+        }
+
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var url = BuildPtqrLoginUrl(session.PtqrToken, now, session.LoginSig);
         using var resp = await session.Client.GetAsync(url, cancellationToken).ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         return await ParsePollResponseAsync(text, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<QQMusicQrPollResult> PollWeChatStatusAsync(QQMusicQrSession session, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var url = BuildWeChatPollUrl(session.WeChatUuid, now, session.WeChatLastCode);
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Referrer = new Uri("https://open.weixin.qq.com/");
+            using var resp = await session.Client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            var text = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return await ParseWeChatPollResponseAsync(text, session, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 长轮询单次自然超时属于正常等待，保持当前阶段继续下一轮。
+            // Natural long-poll timeout without user cancellation simply means still waiting.
+            return session.WeChatLastCode == "404"
+                ? new QQMusicQrPollResult(QQMusicQrPhase.Scanned, "已扫码，请在微信上确认登录")
+                : new QQMusicQrPollResult(QQMusicQrPhase.WaitingForScan, "等待微信扫码");
+        }
+    }
+
+    internal static async Task<QQMusicQrPollResult> ParseWeChatPollResponseAsync(string text, QQMusicQrSession session, CancellationToken cancellationToken)
+    {
+        var parsed = ParseWeChatPollCallback(text);
+        if (parsed is null)
+        {
+            return new QQMusicQrPollResult(QQMusicQrPhase.Error, "未能识别微信登录应答");
+        }
+
+        var (errCode, wxCode) = parsed.Value;
+        switch (errCode)
+        {
+            case 408:
+                return session.WeChatLastCode == "404"
+                    ? new QQMusicQrPollResult(QQMusicQrPhase.Scanned, "已扫码，请在微信上确认登录")
+                    : new QQMusicQrPollResult(QQMusicQrPhase.WaitingForScan, "等待微信扫码");
+            case 404:
+                session.WeChatLastCode = "404";
+                return new QQMusicQrPollResult(QQMusicQrPhase.Scanned, "已扫码，请在微信上确认登录");
+            case 402:
+                return new QQMusicQrPollResult(QQMusicQrPhase.Expired, "二维码已失效");
+            case 403:
+                return new QQMusicQrPollResult(QQMusicQrPhase.Error, "已在微信中取消授权，请刷新二维码重试");
+            case 405:
+                if (string.IsNullOrWhiteSpace(wxCode))
+                {
+                    return new QQMusicQrPollResult(QQMusicQrPhase.Error, "微信未返回授权码，请刷新二维码重试");
+                }
+
+                var exchange = await TryExchangeWeChatCodeForMusicTicketAsync(wxCode, session, cancellationToken).ConfigureAwait(false);
+                var rawCookie = BuildFinalCookieString(session.Handler.CookieContainer, exchange, isWeChat: true);
+                var creds = QQMusicCookiePolicy.Parse(rawCookie);
+                if (string.IsNullOrEmpty(creds.MusicTicket))
+                {
+                    AppLogService.Current?.Info("QQMusicQr", "微信扫码后未能换取有效的 QQ 音乐票据");
+                    return new QQMusicQrPollResult(QQMusicQrPhase.Error, "未能完成 QQ 音乐微信授权，请刷新二维码重试");
+                }
+
+                var uin = !string.IsNullOrEmpty(creds.Uin)
+                    ? creds.Uin
+                    : ExtractUin(rawCookie, session.Handler.CookieContainer, exchange?.MusicId);
+                var nickName = exchange?.Nick ?? string.Empty;
+                AppLogService.Current?.Info(
+                    "QQMusicQr",
+                    $"微信扫码登录成功: uin={uin}, hasMusicKey={!string.IsNullOrEmpty(creds.MusicTicket)}, nick={nickName}");
+                return new QQMusicQrPollResult(QQMusicQrPhase.Success, "登录成功", rawCookie, uin, nickName);
+            default:
+                return new QQMusicQrPollResult(QQMusicQrPhase.Error, $"微信登录状态异常 ({errCode})");
+        }
     }
 
     internal static async Task<QQMusicQrPollResult> ParsePollResponseAsync(string text, QQMusicQrSession session, CancellationToken cancellationToken)
@@ -489,7 +703,73 @@ public sealed class QQMusicQrLoginService
             }
         });
 
-    internal static QQMusicLoginExchangeData? ParseQQLoginResponse(string jsonText)
+    internal static string BuildWeChatLoginRequestBody(string wxCode, int gtk = 5381) =>
+        JsonSerializer.Serialize(new
+        {
+            comm = new
+            {
+                tmeAppID = "qqmusic",
+                tmeLoginType = "1",
+                g_tk = gtk,
+                platform = "yqq",
+                ct = 24,
+                cv = 0
+            },
+            req = new
+            {
+                module = "music.login.LoginServer",
+                method = "Login",
+                @param = new
+                {
+                    strAppid = WeChatAppId,
+                    code = wxCode
+                }
+            }
+        });
+
+    private static async Task<QQMusicLoginExchangeData?> TryExchangeWeChatCodeForMusicTicketAsync(
+        string wxCode,
+        QQMusicQrSession session,
+        CancellationToken cancellationToken)
+    {
+        var payload = BuildWeChatLoginRequestBody(wxCode);
+        foreach (var endpoint in new[] { QQMusicLoginUrl, QQMusicLoginFallbackUrl })
+        {
+            try
+            {
+                using var loginReq = new HttpRequestMessage(HttpMethod.Post, endpoint);
+                loginReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);
+                loginReq.Headers.Referrer = new Uri(WeChatRedirectUri);
+                loginReq.Headers.TryAddWithoutValidation("Origin", "https://y.qq.com");
+                loginReq.Content = new StringContent(payload, Encoding.UTF8, "application/x-www-form-urlencoded");
+
+                using var loginResp = await session.Client.SendAsync(loginReq, cancellationToken).ConfigureAwait(false);
+                if (!loginResp.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                var responseText = await loginResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                var data = ParseQQLoginResponse(responseText, defaultLoginType: "1");
+                if (data is not null)
+                {
+                    return data;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                AppLogService.Current?.Info("QQMusicQr", $"WeChat Login 换票异常 ({endpoint}): {ex.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    internal static QQMusicLoginExchangeData? ParseQQLoginResponse(string jsonText, string defaultLoginType = "2")
     {
         if (string.IsNullOrWhiteSpace(jsonText))
         {
@@ -536,17 +816,23 @@ public sealed class QQMusicQrLoginService
                 ? QQMusicCookiePolicy.NormalizeUin(strMusicId)
                 : ReadJsonInt64(data, "musicid") is > 0 and var idNum
                     ? idNum.ToString(CultureInfo.InvariantCulture)
-                    : string.Empty;
+                    : QQMusicCookiePolicy.NormalizeUin(ReadJsonString(data, "wxuin"));
 
             var loginTypeNum = ReadJsonInt32(data, "loginType");
             var loginType = loginTypeNum is > 0
                 ? loginTypeNum.Value.ToString(CultureInfo.InvariantCulture)
-                : "2";
+                : defaultLoginType;
+
+            var openId = ReadJsonString(data, "openid");
+            if (string.IsNullOrEmpty(openId))
+            {
+                openId = ReadJsonString(data, "wxopenid");
+            }
 
             return new QQMusicLoginExchangeData(
                 MusicKey: musicKey,
                 MusicId: musicId,
-                OpenId: ReadJsonString(data, "openid"),
+                OpenId: openId,
                 AccessToken: ReadJsonString(data, "access_token"),
                 RefreshToken: ReadJsonString(data, "refresh_token"),
                 RefreshKey: ReadJsonString(data, "refresh_key"),
@@ -560,7 +846,7 @@ public sealed class QQMusicQrLoginService
         }
     }
 
-    internal static string BuildFinalCookieString(CookieContainer container, QQMusicLoginExchangeData? exchangeData)
+    internal static string BuildFinalCookieString(CookieContainer container, QQMusicLoginExchangeData? exchangeData, bool isWeChat = false)
     {
         // 按域名优先级合并：y.qq.com / u.y.qq.com 覆盖 graph.qq.com / ptlogin2 域下的同名字段。
         var uriPriorityAscending = new[]
@@ -571,7 +857,8 @@ public sealed class QQMusicQrLoginService
             new Uri("https://graph.qq.com"),
             new Uri("https://qq.com"),
             new Uri("https://y.qq.com"),
-            new Uri("https://u.y.qq.com")
+            new Uri("https://u.y.qq.com"),
+            new Uri("https://szu.y.qq.com")
         };
 
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -601,22 +888,33 @@ public sealed class QQMusicQrLoginService
             }
 
             SetIfNonEmpty(merged, "openid", exchangeData.OpenId);
-            SetIfNonEmpty(merged, "psrf_qqopenid", exchangeData.OpenId);
             SetIfNonEmpty(merged, "access_token", exchangeData.AccessToken);
-            SetIfNonEmpty(merged, "psrf_qqaccess_token", exchangeData.AccessToken);
             SetIfNonEmpty(merged, "refresh_token", exchangeData.RefreshToken);
-            SetIfNonEmpty(merged, "psrf_qqrefresh_token", exchangeData.RefreshToken);
             SetIfNonEmpty(merged, "refresh_key", exchangeData.RefreshKey);
+
+            if (isWeChat)
+            {
+                SetIfNonEmpty(merged, "wxopenid", exchangeData.OpenId);
+                SetIfNonEmpty(merged, "wxrefresh_token", exchangeData.RefreshToken);
+                SetIfNonEmpty(merged, "wxuin", exchangeData.MusicId);
+                merged["tmeLoginType"] = "1";
+                merged["login_type"] = "2";
+            }
+            else
+            {
+                SetIfNonEmpty(merged, "psrf_qqopenid", exchangeData.OpenId);
+                SetIfNonEmpty(merged, "psrf_qqaccess_token", exchangeData.AccessToken);
+                SetIfNonEmpty(merged, "psrf_qqrefresh_token", exchangeData.RefreshToken);
+                SetIfNonEmpty(merged, "tmeLoginType", exchangeData.LoginType);
+                if (!merged.ContainsKey("login_type"))
+                {
+                    merged["login_type"] = "1";
+                }
+            }
 
             if (exchangeData.ExpiredAt > 0)
             {
                 merged["psrf_access_token_expiresAt"] = exchangeData.ExpiredAt.ToString(CultureInfo.InvariantCulture);
-            }
-
-            SetIfNonEmpty(merged, "tmeLoginType", exchangeData.LoginType);
-            if (!merged.ContainsKey("login_type"))
-            {
-                merged["login_type"] = "1";
             }
         }
 

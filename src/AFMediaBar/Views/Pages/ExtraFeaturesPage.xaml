@@ -89,6 +89,13 @@
                             <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
 
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.BrowserAutoFollow.Description}"
+                            Icon="{ui:SymbolIcon Globe24}"
+                            Title="{DynamicResource Loc.Media.BrowserAutoFollow.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AutoFollowBrowserMedia, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
                         <TextBlock
                             Margin="0,0,0,8"
                             Style="{StaticResource AfSettingsHintTextStyle}"
@@ -497,22 +504,59 @@
                             Description="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Description}"
                             Icon="{ui:SymbolIcon QrCode24}"
                             Title="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Title}" />
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,0,12">
+                            <WrapPanel>
                                 <ui:Button
+                                    Margin="0,0,8,6"
                                     Command="{Binding OpenQQMusicQrLoginCommand}"
                                     Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.Button}"
                                     Icon="{ui:SymbolIcon QrCode24}"
                                     Style="{StaticResource AfSettingsButtonStyle}" />
-                                <TextBlock
-                                    Grid.Column="1" Margin="12,0,0,0"
-                                    VerticalAlignment="Center" TextWrapping="Wrap"
-                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                    Text="{Binding ViewModel.QQMusicFavoriteStatusText}" />
-                        </Grid>
+                                <ui:Button
+                                    Margin="0,0,8,6"
+                                    Command="{Binding OpenQQMusicWeChatQrLoginCommand}"
+                                    Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.WeChatButton}"
+                                    Icon="{ui:SymbolIcon QrCode24}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                                <ui:Button
+                                    Margin="0,0,0,6"
+                                    Command="{Binding ViewModel.SignOutQQMusicCommand}"
+                                    Content="{DynamicResource Loc.Media.QQMusicFavorite.QrLogin.SignOut}"
+                                    Style="{StaticResource AfSettingsButtonStyle}"
+                                    Visibility="{Binding ViewModel.HasQQMusicCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                            </WrapPanel>
+                            <TextBlock
+                                Margin="0,2,0,0"
+                                TextWrapping="Wrap"
+                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                Text="{Binding ViewModel.QQMusicFavoriteStatusText}" />
+                        </StackPanel>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Description}"
+                            Icon="{ui:SymbolIcon QrCode24}"
+                            Title="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Title}" />
+                        <StackPanel Margin="0,0,0,12">
+                            <WrapPanel>
+                                <ui:Button
+                                    Margin="0,0,8,6"
+                                    Command="{Binding OpenNetEaseQrLoginCommand}"
+                                    Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.Button}"
+                                    Icon="{ui:SymbolIcon QrCode24}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                                <ui:Button
+                                    Margin="0,0,0,6"
+                                    Command="{Binding ViewModel.SignOutNetEaseCommand}"
+                                    Content="{DynamicResource Loc.Media.NetEaseFavorite.QrLogin.SignOut}"
+                                    Style="{StaticResource AfSettingsButtonStyle}"
+                                    Visibility="{Binding ViewModel.HasNetEaseCredential, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                            </WrapPanel>
+                            <TextBlock
+                                Margin="0,2,0,0"
+                                TextWrapping="Wrap"
+                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                Text="{Binding ViewModel.NetEaseFavoriteStatusText}" />
+                        </StackPanel>
 
                         <ui:CardExpander
                             Icon="{ui:SymbolIcon Key24}"

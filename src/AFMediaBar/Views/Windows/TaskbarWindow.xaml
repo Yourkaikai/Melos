@@ -40,6 +40,11 @@
                          Icon="{ui:SymbolIcon Sparkle24}"
                          IsCheckable="True"
                          Click="CapsuleStageMenuItem_Click" />
+            <ui:MenuItem x:Name="CapsuleAlbumBgMenuItem"
+                         Header="{DynamicResource Loc.Common.CapsuleAlbumBackground}"
+                         Icon="{ui:SymbolIcon Color24}"
+                         IsCheckable="True"
+                         Click="CapsuleAlbumBgMenuItem_Click" />
             <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
                          Icon="{ui:SymbolIcon ArrowSync24}"

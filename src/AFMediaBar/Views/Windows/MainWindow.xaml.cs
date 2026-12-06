@@ -2,6 +2,7 @@ using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Utils;
@@ -67,6 +68,9 @@ namespace AFMediaBar.Views.Windows
         private bool _isClosing;
         private bool _fullPanelWarmupQueued;
         private bool _firstRunOnboardingShown;
+        private bool _pendingPostUpdateBanner;
+        private bool _postUpdateBannerShown;
+        private string? _pendingPostUpdateVersion;
         private DispatcherTimer? _firstRunOnboardingTimer;
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
@@ -709,24 +713,38 @@ namespace AFMediaBar.Views.Windows
             ActivateWindowMode(SettingsManager.Current.WindowMode);
             _taskbarTopologyTimer.Start();
             var isFirstRun = App.Services.GetService<SettingsPersistenceService>() is { IsFirstRun: true };
+            var currentVersion = App.Services.GetService<UpdateService>()?.CurrentVersion;
             if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
             {
                 _firstRunOnboardingShown = true;
                 _fullPanelWarmupQueued = true;
                 ScheduleFirstRunOnboardingCard();
             }
-            else if (!_fullPanelWarmupQueued)
+            else
             {
-                _fullPanelWarmupQueued = true;
-                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                if (ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(
+                        isFirstRun,
+                        SettingsManager.Current.Update.LastSeenVersion,
+                        currentVersion,
+                        _postUpdateBannerShown))
                 {
-                    if (_isClosing || _fullPanelWindows.Count > 0) return;
-                    try { _fullPanelFactory().WarmPresentation(); }
-                    catch (Exception exception)
+                    _pendingPostUpdateBanner = true;
+                    _pendingPostUpdateVersion = currentVersion;
+                }
+
+                if (!_fullPanelWarmupQueued)
+                {
+                    _fullPanelWarmupQueued = true;
+                    Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
                     {
-                        AppLogService.Current?.Warn("FullPanel", $"卡片预热失败 / presentation warmup failed: {exception.Message}");
-                    }
-                }));
+                        if (_isClosing || _fullPanelWindows.Count > 0) return;
+                        try { _fullPanelFactory().WarmPresentation(); }
+                        catch (Exception exception)
+                        {
+                            AppLogService.Current?.Warn("FullPanel", $"卡片预热失败 / presentation warmup failed: {exception.Message}");
+                        }
+                    }));
+                }
             }
         }
 
@@ -920,7 +938,15 @@ namespace AFMediaBar.Views.Windows
             if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId))
                 return;
 
-            GetOrCreateFullPanel(targetDeviceId).ToggleNearTaskbar(taskbarWindow, targetDeviceId);
+            var panel = GetOrCreateFullPanel(targetDeviceId);
+            if (_pendingPostUpdateBanner && !panel.IsVisible)
+            {
+                _pendingPostUpdateBanner = false;
+                _postUpdateBannerShown = true;
+                panel.ShowPostUpdateBanner(_pendingPostUpdateVersion);
+            }
+
+            panel.ToggleNearTaskbar(taskbarWindow, targetDeviceId);
         }
 
         internal void OpenPanelPreferencesFromSettings(Window settings)

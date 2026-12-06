@@ -138,6 +138,73 @@
                     </Trigger>
                 </Style.Triggers>
             </Style>
+            <Style x:Key="HiFiOnboardingDismissButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="9,3.5" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Pill"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="11"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource HiFiDockHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.78" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="HiFiOnboardingChoiceButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkStrongBrush}" />
+                <Setter Property="Background" Value="#18FFFFFF" />
+                <Setter Property="BorderBrush" Value="#2EFFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Pill"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="16"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.90" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.76" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </ui:FluentWindow.Resources>
 
@@ -517,11 +584,28 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                             <GradientStop Color="#00FFFFFF" Offset="0.00" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="0.045" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="0.955" />
+                                            <GradientStop Color="#66FFFFFF" Offset="0.05" />
+                                            <GradientStop Color="#FFFFFFFF" Offset="0.13" />
+                                            <GradientStop Color="#FFFFFFFF" Offset="0.87" />
+                                            <GradientStop Color="#66FFFFFF" Offset="0.95" />
                                             <GradientStop Color="#00FFFFFF" Offset="1.00" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
+                                    <!-- Departing top-line ghost so retiring lyrics float away instead of popping out -->
+                                    <Grid x:Name="PanelDepartingLyricHost" Height="19" VerticalAlignment="Top"
+                                          HorizontalAlignment="Stretch" IsHitTestVisible="False"
+                                          Visibility="Collapsed" Opacity="0" ClipToBounds="False" Panel.ZIndex="1">
+                                        <Grid.RenderTransform>
+                                            <TransformGroup>
+                                                <ScaleTransform x:Name="PanelDepartingLyricScale" />
+                                                <TranslateTransform x:Name="PanelDepartingLyricShift" />
+                                            </TransformGroup>
+                                        </Grid.RenderTransform>
+                                        <TextBlock x:Name="PanelDepartingLyric" VerticalAlignment="Center"
+                                                   FontSize="13" FontWeight="Medium"
+                                                   Foreground="{DynamicResource HiFiContextLyricBrush}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
                                     <StackPanel x:Name="LyricRowsHost" Margin="0" VerticalAlignment="Center" ClipToBounds="False"
                                                 TextOptions.TextHintingMode="Animated">
                                     <!-- Previous lyric -->
@@ -886,26 +970,43 @@
                     </Border>
 
                     <Border x:Name="FirstRunGuideBanner" Panel.ZIndex="4" Visibility="Collapsed"
-                            VerticalAlignment="Top" HorizontalAlignment="Stretch"
-                            Margin="240,10,48,0" Padding="11,7" CornerRadius="13"
-                            Background="#EC141923" BorderBrush="#3CFFFFFF" BorderThickness="1">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
-                                <TextBlock x:Name="FirstRunGuideTitleText" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="#F7F9FD" Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
-                                <TextBlock x:Name="FirstRunGuideBodyText" Margin="0,2,0,0" FontSize="11" LineHeight="15.5"
-                                           Foreground="#D2DCEA" TextWrapping="Wrap"
-                                           Text="{DynamicResource Loc.Onboarding.FirstRun.CardGestures}" />
-                            </StackPanel>
-                            <Button x:Name="FirstRunGuideDismissButton" Grid.Column="1" VerticalAlignment="Center"
-                                    Style="{StaticResource HiFiConnectPrimaryPillButton}"
-                                    Content="{DynamicResource Loc.Onboarding.FirstRun.GotIt}"
-                                    Click="FirstRunGuideDismissButton_Click" />
-                        </Grid>
+                            VerticalAlignment="Stretch" HorizontalAlignment="Stretch"
+                            Margin="248,14,48,56" Padding="0" CornerRadius="16"
+                            Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                            SizeChanged="FirstRunGuideBanner_SizeChanged">
+                        <StackPanel VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="OnboardingEyebrowDot" Width="5" Height="5" Margin="0,0,7,0"
+                                             VerticalAlignment="Center" Fill="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.82" />
+                                    <TextBlock x:Name="FirstRunGuideEyebrowText" VerticalAlignment="Center"
+                                               FontSize="11" FontWeight="Medium"
+                                               Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.72"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button x:Name="FirstRunGuideDismissButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Margin="8,0,0,0"
+                                        Style="{StaticResource HiFiOnboardingDismissButton}"
+                                        Content="{DynamicResource Loc.Onboarding.FirstRun.GotIt}"
+                                        Click="FirstRunGuideDismissButton_Click" />
+                            </Grid>
+                            <TextBlock x:Name="FirstRunGuideTitleText" Margin="0,6,0,0"
+                                       FontSize="17" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
+                            <WrapPanel x:Name="FirstRunGuideActionsPanel" Margin="0,13,0,0" Orientation="Horizontal"
+                                       Visibility="Collapsed" />
+                            <TextBlock x:Name="FirstRunGuideBodyText" Margin="0,11,0,0" FontSize="11" LineHeight="16"
+                                       Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.66"
+                                       TextWrapping="Wrap" MaxHeight="34"
+                                       Text="{DynamicResource Loc.Onboarding.FirstRun.CardGestures}" />
+                            <TextBlock x:Name="FirstRunGuideFeedbackText" Visibility="Collapsed" Height="0" />
+                        </StackPanel>
                     </Border>
 
                     <!-- Align the melody shortcut with the settings button. -->

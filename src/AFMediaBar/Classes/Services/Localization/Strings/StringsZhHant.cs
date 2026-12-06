@@ -281,6 +281,7 @@ internal static class StringsZhHant
         table.Add("Common.AudioControl", "音訊控制");
         table.Add("Common.Cancel", "取消");
         table.Add("Common.CapsuleKineticStage", "多頻聲光劇場");
+        table.Add("Common.CapsuleAlbumBackground", "膠囊背景跟隨封面");
         table.Add("Common.Clear", "清除");
         table.Add("Common.DynamicIsland", "動態島");
         table.Add("Common.Exit", "結束");
@@ -485,6 +486,10 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Row.Layout.Title", "內容排列");
         table.Add("DisplayModes.Rhythm.Title", "靜謐模式的鼓點邊光");
         table.Add("DisplayModes.Rhythm.Description", "低音鼓點讓邊緣的柔光短暫亮起。");
+        table.Add("DisplayModes.CapsuleBackground.Title", "膠囊背景樣式");
+        table.Add("DisplayModes.CapsuleBackground.Description", "透明模式相容 TranslucentTB 等透明工作列工具；封面取色模式會讓膠囊底色隨目前歌曲封面平滑變換");
+        table.Add("DisplayModes.CapsuleBackground.Transparent", "透明（相容 TranslucentTB）");
+        table.Add("DisplayModes.CapsuleBackground.AlbumColor", "跟隨歌曲封面取色");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "膠囊動效");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "劇場模式下，膠囊隨鼓點輕震，邊緣流光隨音樂變化。");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "靜謐");
@@ -668,20 +673,27 @@ internal static class StringsZhHant
         table.Add("Media.Notification.Duration.Value", "{0} 秒");
         table.Add("Media.Notification.Enabled.Description", "曲目切換並開始播放時顯示目前曲目");
         table.Add("Media.Notification.Enabled.Title", "啟用通知");
-        table.Add("Media.QQMusicFavorite.Cookie.Description", "如果無法掃碼或使用微信等第三方登入，可在網頁版 y.qq.com 複製 Cookie 貼上下方；憑證經系統 DPAPI 加密後只存在本機");
+        table.Add("Media.QQMusicFavorite.Cookie.Description", "如掃碼遇到網路異常，也可在網頁版 y.qq.com 複製 Cookie 貼到下方；憑證經系統 DPAPI 加密後只存在本機");
         table.Add("Media.QQMusicFavorite.Cookie.Help", "只需登入一次；憑證失效後紅心按鈕會提示重新設定");
         table.Add("Media.QQMusicFavorite.Cookie.Placeholder", "在此貼上 Cookie…");
         table.Add("Media.QQMusicFavorite.Cookie.Title", "手動設定 Cookie（進階）");
         table.Add("Media.QQMusicFavorite.Enabled.Description", "愛心跟隨目前的播放器，在該平台的帳號中收藏或取消收藏。");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "顯示愛心按鈕");
-        table.Add("Media.QQMusicFavorite.QrLogin.Button", "掃碼登入");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "僅用於同步 QQ 音樂「我喜歡」愛心收藏；工作列歌名與歌詞會透過 Windows SMTC 自動顯示，無需掃碼。");
+        table.Add("Media.QQMusicFavorite.QrLogin.Button", "QQ 掃碼登入");
+        table.Add("Media.QQMusicFavorite.QrLogin.WeChatButton", "微信掃碼登入");
+        table.Add("Media.QQMusicFavorite.QrLogin.SignOut", "登出");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "支援 QQ 或微信掃碼同步 QQ 音樂「我喜歡」愛心收藏；工作列歌名與歌詞會透過系統媒體控制自動顯示，無需掃碼。");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ 音樂帳號");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ 音樂掃碼登入");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "請使用手機 QQ 掃描下方二維碼。掃碼登入僅用於同步 QQ 音樂「我喜歡」愛心收藏，工作列顯示歌名與歌詞無需掃碼。");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodQQ", "QQ 掃碼");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodWeChat", "微信掃碼");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "請使用手機 QQ 掃描下方二維碼。掃碼僅用於同步「我喜歡」愛心收藏，工作列顯示歌名與歌詞無需掃碼。");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatInstruction", "請使用手機微信掃描下方二維碼。掃碼僅用於同步 QQ 音樂微信帳號的「我喜歡」愛心收藏。");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "正在獲取二維碼…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "等待手機 QQ 掃碼…");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatWaiting", "等待手機微信掃碼…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "已掃碼，請在手機 QQ 上確認登入");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatScanned", "已掃碼，請在手機微信上確認登入");
         table.Add("Media.QQMusicFavorite.QrDialog.Success", "登入成功！正在儲存憑證…");
         table.Add("Media.QQMusicFavorite.QrDialog.Expired", "二維碼已過期，請重新整理");
         table.Add("Media.QQMusicFavorite.QrDialog.Refresh", "重新整理二維碼");
@@ -691,8 +703,20 @@ internal static class StringsZhHant
         table.Add("Media.QQMusicFavorite.Status.Expired", "登入已過期，請重新登入");
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Cookie 無法識別，請確認輸入的是有效憑證");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "驗證失敗：網路不可達，稍後再試");
-        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登入：請點擊掃碼登入");
+        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登入：支援 QQ 或微信掃碼登入");
         table.Add("Media.QQMusicFavorite.Status.Valid", "登入有效（QQ {0}）");
+        table.Add("Media.QQMusicFavorite.Status.ValidWeChat", "登入有效（微信 {0}）");
+        table.Add("Media.NetEaseFavorite.QrLogin.Title", "網易雲音樂帳號");
+        table.Add("Media.NetEaseFavorite.QrLogin.Description", "掃碼後直接走雲端同步網易雲「我喜歡的音樂」，縮進系統匣或網頁版也能穩定點愛心；未掃碼時預設使用免登入客戶端模式。");
+        table.Add("Media.NetEaseFavorite.QrLogin.Button", "網易雲掃碼登入");
+        table.Add("Media.NetEaseFavorite.QrLogin.SignOut", "登出");
+        table.Add("Media.NetEaseFavorite.QrDialog.Title", "網易雲音樂掃碼登入");
+        table.Add("Media.NetEaseFavorite.QrDialog.Instruction", "請開啟手機網易雲音樂 App 掃一掃（手機號、微信、QQ 等登入的網易雲帳號通用）。");
+        table.Add("Media.NetEaseFavorite.QrDialog.Waiting", "等待手機網易雲音樂 App 掃碼…");
+        table.Add("Media.NetEaseFavorite.QrDialog.Scanned", "已掃碼，請在手機網易雲音樂 App 上確認登入");
+        table.Add("Media.NetEaseFavorite.Status.NotConfigured", "免登入客戶端模式（掃碼後支援系統匣/網頁雲端同步）");
+        table.Add("Media.NetEaseFavorite.Status.Valid", "雲端已綁定（{0}）");
+        table.Add("Media.NetEaseFavorite.Status.Expired", "網易雲登入已過期，請重新掃碼");
         table.Add("Media.Notification.FixedMonitor.Title", "固定到哪一台顯示器");
         table.Add("Media.Notification.Fullscreen.Description", "預設在全螢幕視窗前抑制通知");
         table.Add("Media.Notification.Fullscreen.Title", "全螢幕時仍然顯示");
@@ -727,6 +751,8 @@ internal static class StringsZhHant
         table.Add("Media.QuickLaunch.Remove", "從清單中移除");
         table.Add("Media.RestComponents.Description", "疊加在靜置層右側的即時頻譜元件");
         table.Add("Media.SourceFilter.Description", "僅接收清單內的應用程式；關閉後清單仍然保留");
+        table.Add("Media.BrowserAutoFollow.Title", "自動跟隨瀏覽器媒體");
+        table.Add("Media.BrowserAutoFollow.Description", "桌面播放器暫停時自動接管瀏覽器正在播放的音訊（適合網頁版聽歌，網頁影片也會同步）；更推薦將常用音樂網頁安裝為瀏覽器應用程式（PWA）");
         table.Add("Media.SourceFilter.EmptyWarning", "來源允許清單已開啟但尚未允許任何應用程式，目前所有媒體來源都會被攔截；請在下方開啟需要顯示的播放器或關閉此開關。");
         table.Add("Media.SourceFilter.Title", "來源允許清單");
         table.Add("Media.SourceList.AddToQuickLaunch", "加入開啟清單");
@@ -768,11 +794,29 @@ internal static class StringsZhHant
         table.Add("Menu.MediaSource.UnconnectedItem", "未偵測到「{0}」媒體工作階段（點擊查看排查）");
 
         // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.AppliedDesktop", "已設為桌面優先 · 看影片不搶歌詞，網頁播歌時也可一鍵切源");
+        table.Add("Onboarding.FirstRun.AppliedWeb", "已開啟網頁跟隨 · 桌面暫停自動切網頁音樂，播回桌面即切回");
         table.Add("Onboarding.FirstRun.Body", "播放任意音樂即可自動同步。點擊膠囊展開完整卡片，滾輪調節水波音量，Shift + 滾輪切歌；右鍵可隨時開啟設定。");
         table.Add("Onboarding.FirstRun.CardGestures", "點膠囊展開卡片 · 懸停滾輪水波調音量（Shift+滾輪切歌）· 按住拖曳可換位置 · 右鍵開啟設定");
         table.Add("Onboarding.FirstRun.CardTitle", "歡迎使用 Melos");
         table.Add("Onboarding.FirstRun.GotIt", "知道了");
+        table.Add("Onboarding.FirstRun.ListeningTitle", "你平常怎麼聽歌？");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "桌面音樂軟體");
+        table.Add("Onboarding.FirstRun.OptionSkip", "先略過");
+        table.Add("Onboarding.FirstRun.OptionWeb", "網頁聽歌 / 都要");
+        table.Add("Onboarding.FirstRun.QuietTip", "懸停膠囊滾輪調音量 · Shift+滾輪切歌 · 按住拖曳可換位");
         table.Add("Onboarding.FirstRun.Title", "Melos 已就緒");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "專輯色膠囊");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "已切回透明膠囊底色 · 相容 TranslucentTB 等透明工作列工具");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "已切換封面取色膠囊底色 · 再點可切回透明適配 TranslucentTB");
+        table.Add("Onboarding.PostUpdate.Body", "絲滑歌詞過渡已預設開啟 · 點擊上方按鈕可即時試開");
+        table.Add("Onboarding.PostUpdate.BrowserFollowActive", "網頁聽歌自動跟隨");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOff", "已切回桌面優先 · 看影片不搶歌詞，可隨時在卡片一鍵切源");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOn", "已開啟網頁自動跟隨 · 桌面暫停自動切到正在播歌的網頁分頁");
+        table.Add("Onboarding.PostUpdate.EnableBrowserFollow", "網頁聽歌自動跟隨");
+        table.Add("Onboarding.PostUpdate.Headline", "本次新功能已就緒");
+        table.Add("Onboarding.PostUpdate.Title", "已更新至 {0}");
+        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "專輯色膠囊");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "應用程式音量");
@@ -788,6 +832,7 @@ internal static class StringsZhHant
         table.Add("Panel.Connect.ManualFollowActive", "已手動跟隨");
         table.Add("Panel.Connect.NoPlayerHeadline", "已經在放歌？選擇你用的軟體");
         table.Add("Panel.Connect.NoPlayerHint", "點選你正在使用的音樂軟體或網頁，查看對應開啟步驟。");
+        table.Add("Panel.Connect.BrowserPlayingHint", "偵測到瀏覽器正在播放音訊，點選下方來源即可一鍵接管並顯示歌詞；若希望日後自動跟隨網頁播放，可在「設定 → 媒體與通知」開啟，或將音樂網頁安裝為瀏覽器應用程式（PWA）。");
         table.Add("Panel.Connect.OpenMusicApp", "開啟音樂軟體");
         table.Add("Panel.Connect.PlayingHeadline", "{0} 還沒傳來歌名");
         table.Add("Panel.Connect.ReconnectNow", "我開好了，重新連線");
@@ -798,7 +843,7 @@ internal static class StringsZhHant
         table.Add("Panel.Connect.Status.Reconnecting", "正在重新偵測播放器…");
         table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
         table.Add("Panel.Connect.Status.StillWaiting", "暫未收到歌名，請確認設定後切一首新歌再試");
-        table.Add("Panel.Connect.WebGuide", "在 Chrome 位址列開啟 chrome://flags/#hardware-media-key-handling（Edge 為 edge://flags/#hardware-media-key-handling），設為 Default 或 Enabled 並重啟瀏覽器，然後開始播放。");
+        table.Add("Panel.Connect.WebGuide", "在 Chrome 位址列開啟 chrome://flags/#hardware-media-key-handling（Edge 為 edge://flags/#hardware-media-key-handling），設為 Default 或 Enabled 並重啟瀏覽器後開始播放。推薦將常用音樂網頁安裝為瀏覽器應用程式（PWA），可自動獨立同步且不被影片分頁搶佔。");
         table.Add("Panel.Connect.WebPlayback", "網頁播放");
         table.Add("Panel.FullPanel.NoMedia", "暫無媒體");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒體工作階段");
@@ -817,6 +862,10 @@ internal static class StringsZhHant
         table.Add("Panel.FullPanel.Favorite.QQSyncing", "正在同步 QQ 音樂的「我喜歡」…");
         table.Add("Panel.FullPanel.Favorite.QQWriteUnconfirmed", "QQ 音樂歌單尚未確認這次操作，請核對 Melos 與客戶端登入的帳號。");
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "請開啟{0}，查看目前歌曲的愛心狀態");
+        table.Add("Panel.FullPanel.Favorite.KugouClientUnavailable", "請開啟酷狗查看這首歌。如彈出安全驗證，請在酷狗裡完成。");
+        table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "網易雲視窗未就緒 · 點擊前往「額外功能」掃碼綁定，縮進系統匣也能同步愛心");
+        table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "網易雲登入已過期 · 點擊前往「額外功能」重新掃碼登入");
+        table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "未在網易雲曲庫辨識到此曲目");
         table.Add("Panel.FullPanel.Favorite.Error", "紅心狀態取得失敗，換歌後自動重試");
         table.Add("Panel.FullPanel.Favorite.Like", "加入我喜歡");
         table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音樂登入已過期，點擊前往「額外功能」重新掃碼登入");
@@ -889,6 +938,7 @@ internal static class StringsZhHant
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "酷狗音樂");
+        table.Add("Service.MediaSource.Kuwo", "酷我音樂");
         table.Add("Service.MediaSource.LxMusic", "洛雪音樂");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "網易雲音樂");
         table.Add("Service.MediaSource.QQMusic", "QQ 音樂");

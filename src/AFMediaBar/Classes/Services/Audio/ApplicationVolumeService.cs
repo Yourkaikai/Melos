@@ -65,7 +65,7 @@ public sealed class ApplicationVolumeService
         lock (_gate)
         {
             var activeProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, _, _, state, _, _, _) =>
+            ForEachSession((processId, processName, _, _, _, state, _, _, _) =>
             {
                 if (processId != 0 &&
                     state == AudioSessionState.Active &&
@@ -87,7 +87,7 @@ public sealed class ApplicationVolumeService
         lock (_gate)
         {
             var aggregates = new Dictionary<string, Aggregate>(StringComparer.OrdinalIgnoreCase);
-            ForEachSession((processId, processName, displayName, iconPath, state, level, muted, _) =>
+            ForEachSession((processId, processName, executablePath, displayName, iconPath, state, level, muted, _) =>
             {
                 if (!aggregates.TryGetValue(processName, out var aggregate))
                 {
@@ -97,26 +97,29 @@ public sealed class ApplicationVolumeService
 
                 aggregate.Add(
                     displayName,
+                    executablePath,
                     state,
                     level,
                     muted,
                     includeIcons ? _iconService.GetIconData(processId, iconPath) : null);
             });
 
+            var currentAggregate = aggregates.Values
+                .Where(value => _processResolver.Matches(sourceId, sourceName, value.ProcessName, value.DisplayName))
+                .OrderByDescending(value => value.HasActiveSession)
+                .ThenByDescending(value => _processResolver.IsRemembered(sourceId, sourceName, value.ProcessName))
+                .ThenBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .FirstOrDefault();
+
             var snapshots = aggregates.Values
-                .Select(value => value.Create(_processResolver.Matches(
-                    sourceId,
-                    sourceName,
-                    value.ProcessName,
-                    value.DisplayName)))
+                .Select(value => value.Create(ReferenceEquals(value, currentAggregate)))
                 .OrderByDescending(value => value.IsCurrentMedia)
                 .ThenBy(value => value.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ToArray();
 
-            var current = snapshots.FirstOrDefault(value => value.IsCurrentMedia);
-            if (current is not null)
+            if (currentAggregate is not null)
             {
-                _processResolver.Remember(sourceId, sourceName, current.ProcessName);
+                _processResolver.Remember(sourceId, sourceName, currentAggregate.ProcessName);
             }
 
             return snapshots;
@@ -133,7 +136,7 @@ public sealed class ApplicationVolumeService
         {
             var target = Math.Clamp(volumePercent, 0, 100) / 100f;
             var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, volume) =>
+            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
             {
                 if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -166,7 +169,7 @@ public sealed class ApplicationVolumeService
         lock (_gate)
         {
             var changed = false;
-            ForEachSession((_, candidate, _, _, _, _, _, volume) =>
+            ForEachSession((_, candidate, _, _, _, _, _, _, volume) =>
             {
                 if (!string.Equals(candidate, processName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -181,7 +184,7 @@ public sealed class ApplicationVolumeService
         }
     }
 
-    private void ForEachSession(Action<uint, string, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+    private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
     {
         object? enumeratorObject = null;
         IMMDeviceCollection? devices = null;
@@ -221,7 +224,7 @@ public sealed class ApplicationVolumeService
 
     private void ForEachSessionOnDevice(
         IMMDevice device,
-        Action<uint, string, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
+        Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor)
     {
         object? managerObject = null;
         IAudioSessionEnumerator? sessions = null;
@@ -254,9 +257,12 @@ public sealed class ApplicationVolumeService
 
                     // Core Audio 使用 PID 0 表示系统声音。IsSystemSoundsSession 在部分会话代理上会产生错误归类。
                     // Core Audio uses PID 0 for system sounds. IsSystemSoundsSession can misclassify proxied sessions.
+                    var executablePath = processId == 0 ? null : _processInfo.GetExecutablePath(processId);
                     var processName = processId == 0
                         ? SystemSoundsProcessName
-                        : _processInfo.GetProcessName(processId) ?? $"AFMediaBar.Process.{processId}";
+                        : !string.IsNullOrWhiteSpace(executablePath)
+                            ? System.IO.Path.GetFileNameWithoutExtension(executablePath)
+                            : $"AFMediaBar.Process.{processId}";
                     if (string.IsNullOrWhiteSpace(processName))
                     {
                         continue;
@@ -267,7 +273,7 @@ public sealed class ApplicationVolumeService
                     var volume = (ISimpleAudioVolume)control;
                     Marshal.ThrowExceptionForHR(volume.GetMasterVolume(out var level));
                     Marshal.ThrowExceptionForHR(volume.GetMute(out var muted));
-                    visitor(processId, processName, displayName, iconPath, state, level, muted, volume);
+                    visitor(processId, processName, executablePath, displayName, iconPath, state, level, muted, volume);
                 }
                 catch (COMException)
                 {
@@ -304,26 +310,46 @@ public sealed class ApplicationVolumeService
         private int _count;
         private bool _allMuted = true;
         private string? _sessionName;
+        private string? _executablePath;
         private byte[]? _iconData;
 
         public string ProcessName { get; } = processName;
+        public bool HasActiveSession { get; private set; }
         public string DisplayName => isSystemSounds
             ? Translations.Get("Audio.Application.SystemSounds")
             : string.IsNullOrWhiteSpace(_sessionName) || _sessionName.StartsWith('@')
-            ? MediaSourceNameFormatter.GetDisplayName(ProcessName, ProcessName)
+            ? ResolveFallbackDisplayName(ProcessName, _executablePath)
             : _sessionName;
 
-        public void Add(string? displayName, AudioSessionState state, float volume, bool muted, byte[]? iconData)
+        public void Add(string? displayName, string? executablePath, AudioSessionState state, float volume, bool muted, byte[]? iconData)
         {
             if (string.IsNullOrWhiteSpace(_sessionName) && !string.IsNullOrWhiteSpace(displayName))
             {
                 _sessionName = displayName;
             }
 
+            if (string.IsNullOrWhiteSpace(_executablePath) && !string.IsNullOrWhiteSpace(executablePath))
+            {
+                _executablePath = executablePath;
+            }
+
+            HasActiveSession |= state == AudioSessionState.Active;
             _total += volume;
             _count++;
             _allMuted &= muted;
             _iconData ??= iconData;
+        }
+
+        private static string ResolveFallbackDisplayName(string processName, string? executablePath)
+        {
+            if (string.Equals(processName, "AMPLibraryAgent", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(executablePath) &&
+                executablePath.Contains("AppleInc.AppleMusic", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Apple Music";
+            }
+
+            return MediaSourceNameFormatter.GetDisplayName(processName, processName);
         }
 
         public ApplicationVolumeSnapshot Create(bool isCurrentMedia) => new(

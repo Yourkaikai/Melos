@@ -40,6 +40,8 @@ namespace AFMediaBar.ViewModels.Windows
         /// <summary>绝对播放：不管快照状态多旧，目标状态就是"播放"。/ Absolute play: the target state is "playing" no matter how stale the snapshot is.</summary>
         public ICommand ResumePlaybackCommand { get; }
 
+        internal Func<bool, Task<bool>> SetPlaybackAsync { get; }
+
         /// <summary>播放上一首媒体。/ Skips to the previous item in the selected media session.</summary>
         public ICommand SkipPreviousCommand { get; }
 
@@ -62,6 +64,7 @@ namespace AFMediaBar.ViewModels.Windows
         /// <param name="mediaSessionService">媒体会话协调器。/ Media session coordinator.</param>
         public MainWindowViewModel(MediaSessionService mediaSessionService)
         {
+            SetPlaybackAsync = mediaSessionService.SetPlaybackAsync;
             SelectMediaSessionCommand = new RelayCommand<string>(key => mediaSessionService.SelectSession(key ?? string.Empty));
             ReconnectMediaSessionCommand = new AsyncRelayCommand(() => mediaSessionService.ReconnectAsync());
             OpenSettingsCommand = new RelayCommand(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));

@@ -95,9 +95,14 @@ namespace AFMediaBar
                 services.AddSingleton<NetEaseMediaProvider>();
                 services.AddSingleton<AimpMediaProvider>();
                 services.AddSingleton<LxMusicMediaProvider>();
+                services.AddSingleton<SodaMusicMediaProvider>();
+                services.AddSingleton<KuwoMusicMediaProvider>();
+                services.AddSingleton<IMediaSourceProvider, YouTubeMusicWebProvider>();
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<AimpMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<RunningPlayerDiagnosticService>();
 
                 // 可剪枝的参与者：每个资源的所有者自己实现回收，协调器只按档位发通知。
@@ -107,6 +112,8 @@ namespace AFMediaBar
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AimpMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<MediaSourceActivationService>();
                 services.AddSingleton<MediaSessionService>();
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<MediaSessionService>());
@@ -117,6 +124,7 @@ namespace AFMediaBar
                 services.AddSingleton<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>();
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>());
                 services.AddSingleton<AFMediaBar.Classes.Services.QQMusic.QQMusicQrLoginService>();
+                services.AddSingleton<AFMediaBar.Classes.Services.NetEaseMusic.NetEaseQrLoginService>();
                 services.AddSingleton<TrackChangeNotificationCoordinator>();
                 services.AddSingleton<MediaSourceProcessResolver>();
                 services.AddSingleton<AudioProcessInfoService>();

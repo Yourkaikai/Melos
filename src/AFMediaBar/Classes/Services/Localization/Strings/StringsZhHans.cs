@@ -281,6 +281,7 @@ internal static class StringsZhHans
         table.Add("Common.AudioControl", "音频控制");
         table.Add("Common.Cancel", "取消");
         table.Add("Common.CapsuleKineticStage", "多频声光剧场");
+        table.Add("Common.CapsuleAlbumBackground", "胶囊背景跟随封面");
         table.Add("Common.Clear", "清除");
         table.Add("Common.DynamicIsland", "灵动岛");
         table.Add("Common.Exit", "退出");
@@ -485,6 +486,10 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Rest.Row.Layout.Title", "内容排列");
         table.Add("DisplayModes.Rhythm.Title", "静谧模式的鼓点边光");
         table.Add("DisplayModes.Rhythm.Description", "低音鼓点让边缘的柔光短暂亮起。");
+        table.Add("DisplayModes.CapsuleBackground.Title", "胶囊背景样式");
+        table.Add("DisplayModes.CapsuleBackground.Description", "透明模式兼容 TranslucentTB 等透明任务栏工具；封面取色模式会让胶囊底色随当前歌曲封面平滑变换");
+        table.Add("DisplayModes.CapsuleBackground.Transparent", "透明（兼容 TranslucentTB）");
+        table.Add("DisplayModes.CapsuleBackground.AlbumColor", "跟随歌曲封面取色");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "胶囊动效");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "剧场模式下，胶囊随鼓点轻震，边缘流光随音乐变化。");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "静谧");
@@ -668,20 +673,27 @@ internal static class StringsZhHans
         table.Add("Media.Notification.Duration.Value", "{0} 秒");
         table.Add("Media.Notification.Enabled.Description", "曲目切换并开始播放时显示当前曲目");
         table.Add("Media.Notification.Enabled.Title", "启用通知");
-        table.Add("Media.QQMusicFavorite.Cookie.Description", "如果无法扫码或使用微信等第三方登录，可在网页版 y.qq.com 复制 Cookie 粘贴到下方；凭据经系统 DPAPI 加密后只存在本机");
+        table.Add("Media.QQMusicFavorite.Cookie.Description", "如扫码遇到网络异常，也可在网页版 y.qq.com 复制 Cookie 粘贴到下方；凭据经系统 DPAPI 加密后只存在本机");
         table.Add("Media.QQMusicFavorite.Cookie.Help", "只需登录一次；凭据失效后红心按钮会提示重新配置");
         table.Add("Media.QQMusicFavorite.Cookie.Placeholder", "在此粘贴 Cookie…");
         table.Add("Media.QQMusicFavorite.Cookie.Title", "手动配置 Cookie（高级）");
         table.Add("Media.QQMusicFavorite.Enabled.Description", "红心跟随当前播放器，在该平台的账号中收藏或取消收藏。");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "显示红心按钮");
-        table.Add("Media.QQMusicFavorite.QrLogin.Button", "扫码登录");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "仅用于同步 QQ 音乐「我喜欢」红心收藏；任务栏歌名与歌词会通过 Windows SMTC 自动显示，无需扫码。");
+        table.Add("Media.QQMusicFavorite.QrLogin.Button", "QQ 扫码登录");
+        table.Add("Media.QQMusicFavorite.QrLogin.WeChatButton", "微信扫码登录");
+        table.Add("Media.QQMusicFavorite.QrLogin.SignOut", "退出登录");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "支持 QQ 或微信扫码同步 QQ 音乐「我喜欢」红心；任务栏歌名与歌词会通过系统媒体控制自动显示，无需扫码。");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ 音乐账号");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ 音乐扫码登录");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "请使用手机 QQ 扫描下方二维码。扫码登录仅用于同步 QQ 音乐「我喜欢」红心收藏，任务栏显示歌名与歌词无需扫码。");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodQQ", "QQ 扫码");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodWeChat", "微信扫码");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "请使用手机 QQ 扫描下方二维码。扫码仅用于同步「我喜欢」红心，任务栏显示歌名与歌词无需扫码。");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatInstruction", "请使用手机微信扫描下方二维码。扫码仅用于同步 QQ 音乐微信账号的「我喜欢」红心。");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "正在获取二维码…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "等待手机 QQ 扫码…");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatWaiting", "等待手机微信扫码…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "已扫码，请在手机 QQ 上确认登录");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatScanned", "已扫码，请在手机微信上确认登录");
         table.Add("Media.QQMusicFavorite.QrDialog.Success", "登录成功！正在保存凭据…");
         table.Add("Media.QQMusicFavorite.QrDialog.Expired", "二维码已过期，请刷新");
         table.Add("Media.QQMusicFavorite.QrDialog.Refresh", "刷新二维码");
@@ -691,8 +703,20 @@ internal static class StringsZhHans
         table.Add("Media.QQMusicFavorite.Status.Expired", "登录已过期，请重新登录");
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Cookie 无法识别，请确认输入的是有效凭据");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "验证失败：网络不可达，稍后再试");
-        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登录：请点击扫码登录");
+        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登录：支持 QQ 或微信扫码登录");
         table.Add("Media.QQMusicFavorite.Status.Valid", "登录有效（QQ {0}）");
+        table.Add("Media.QQMusicFavorite.Status.ValidWeChat", "登录有效（微信 {0}）");
+        table.Add("Media.NetEaseFavorite.QrLogin.Title", "网易云音乐账号");
+        table.Add("Media.NetEaseFavorite.QrLogin.Description", "扫码后直接走云端同步网易云「我喜欢的音乐」，缩进托盘或网页版也能稳稳点红心；不扫码时默认使用免登录客户端模式。");
+        table.Add("Media.NetEaseFavorite.QrLogin.Button", "网易云扫码登录");
+        table.Add("Media.NetEaseFavorite.QrLogin.SignOut", "退出登录");
+        table.Add("Media.NetEaseFavorite.QrDialog.Title", "网易云音乐扫码登录");
+        table.Add("Media.NetEaseFavorite.QrDialog.Instruction", "请打开手机网易云音乐 App 扫一扫（手机号、微信、QQ 等登录的网易云账号通用）。");
+        table.Add("Media.NetEaseFavorite.QrDialog.Waiting", "等待手机网易云音乐 App 扫码…");
+        table.Add("Media.NetEaseFavorite.QrDialog.Scanned", "已扫码，请在手机网易云音乐 App 上确认登录");
+        table.Add("Media.NetEaseFavorite.Status.NotConfigured", "免登录客户端模式（扫码后支持托盘/网页云端同步）");
+        table.Add("Media.NetEaseFavorite.Status.Valid", "云端已绑定（{0}）");
+        table.Add("Media.NetEaseFavorite.Status.Expired", "网易云登录已过期，请重新扫码");
         table.Add("Media.Notification.FixedMonitor.Title", "固定到哪一块显示器");
         table.Add("Media.Notification.Fullscreen.Description", "默认在全屏窗口前抑制通知");
         table.Add("Media.Notification.Fullscreen.Title", "全屏时仍然显示");
@@ -727,6 +751,8 @@ internal static class StringsZhHans
         table.Add("Media.QuickLaunch.Remove", "从列表中移除");
         table.Add("Media.RestComponents.Description", "叠加在静置层右侧的实时频谱组件");
         table.Add("Media.SourceFilter.Description", "仅接收列表内的应用；关闭后列表仍然保留");
+        table.Add("Media.BrowserAutoFollow.Title", "自动跟随浏览器媒体");
+        table.Add("Media.BrowserAutoFollow.Description", "桌面播放器暂停时自动接管浏览器正在播放的音频（适合网页版听歌，网页视频也会同步）；更推荐把常用音乐网页安装为浏览器应用（PWA）");
         table.Add("Media.SourceFilter.EmptyWarning", "来源允许列表已开启但尚未允许任何应用，当前所有媒体源都会被拦截；请在下方开启需要显示的播放器或关闭此开关。");
         table.Add("Media.SourceFilter.Title", "来源允许列表");
         table.Add("Media.SourceList.AddToQuickLaunch", "加入打开列表");
@@ -768,11 +794,29 @@ internal static class StringsZhHans
         table.Add("Menu.MediaSource.UnconnectedItem", "未检测到「{0}」媒体会话（点击查看排查）");
 
         // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.AppliedDesktop", "已设为桌面优先 · 看视频不抢歌词，网页播歌时也可一键切源");
+        table.Add("Onboarding.FirstRun.AppliedWeb", "已开启网页跟随 · 桌面暂停自动切网页音乐，播回桌面即切回");
         table.Add("Onboarding.FirstRun.Body", "播放任意音乐即可自动同步。点击胶囊展开完整卡片，滚轮调节水波音量，Shift + 滚轮切歌；右键可随时打开设置。");
         table.Add("Onboarding.FirstRun.CardGestures", "点胶囊展开卡片 · 悬停滚轮水波调音量（Shift+滚轮切歌）· 按住拖动可换位置 · 右键打开设置");
         table.Add("Onboarding.FirstRun.CardTitle", "欢迎使用 Melos");
         table.Add("Onboarding.FirstRun.GotIt", "知道了");
+        table.Add("Onboarding.FirstRun.ListeningTitle", "你平常怎么听歌？");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "桌面音乐软件");
+        table.Add("Onboarding.FirstRun.OptionSkip", "先跳过");
+        table.Add("Onboarding.FirstRun.OptionWeb", "网页听歌 / 都要");
+        table.Add("Onboarding.FirstRun.QuietTip", "悬停胶囊滚轮调音量 · Shift+滚轮切歌 · 按住拖动可换位");
         table.Add("Onboarding.FirstRun.Title", "Melos 已就绪");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "专辑色胶囊");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "已切回透明胶囊底色 · 兼容 TranslucentTB 等透明任务栏工具");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "已切换封面取色胶囊底色 · 再点可切回透明适配 TranslucentTB");
+        table.Add("Onboarding.PostUpdate.Body", "丝滑歌词过渡已默认开启 · 点击上方按钮可即时试开");
+        table.Add("Onboarding.PostUpdate.BrowserFollowActive", "网页听歌自动跟随");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOff", "已切回桌面优先 · 看视频不抢歌词，可随时在卡片一键切源");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOn", "已开启网页自动跟随 · 桌面暂停自动切到正在播歌的网页标签");
+        table.Add("Onboarding.PostUpdate.EnableBrowserFollow", "网页听歌自动跟随");
+        table.Add("Onboarding.PostUpdate.Headline", "本次新功能已就绪");
+        table.Add("Onboarding.PostUpdate.Title", "已更新至 {0}");
+        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "专辑色胶囊");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "应用音量");
@@ -788,6 +832,7 @@ internal static class StringsZhHans
         table.Add("Panel.Connect.ManualFollowActive", "已手动跟随");
         table.Add("Panel.Connect.NoPlayerHeadline", "已经在放歌？选择你用的软件");
         table.Add("Panel.Connect.NoPlayerHint", "点选你正在使用的音乐软件或网页，查看对应开启步骤。");
+        table.Add("Panel.Connect.BrowserPlayingHint", "检测到浏览器正在播放音频，点下方来源即可一键接管并显示歌词；若希望以后自动跟随网页播放，可在「设置 → 媒体与通知」开启，或将音乐网页安装为浏览器应用（PWA）。");
         table.Add("Panel.Connect.OpenMusicApp", "打开音乐软件");
         table.Add("Panel.Connect.PlayingHeadline", "{0} 还没传来歌名");
         table.Add("Panel.Connect.ReconnectNow", "我开好了，重新连接");
@@ -798,7 +843,7 @@ internal static class StringsZhHans
         table.Add("Panel.Connect.Status.Reconnecting", "正在重新检测播放器…");
         table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
         table.Add("Panel.Connect.Status.StillWaiting", "暂未收到歌名，请确认设置后切一首新歌再试");
-        table.Add("Panel.Connect.WebGuide", "在 Chrome 地址栏打开 chrome://flags/#hardware-media-key-handling（Edge 为 edge://flags/#hardware-media-key-handling），设为 Default 或 Enabled 并重启浏览器，然后开始播放。");
+        table.Add("Panel.Connect.WebGuide", "在 Chrome 地址栏打开 chrome://flags/#hardware-media-key-handling（Edge 为 edge://flags/#hardware-media-key-handling），设为 Default 或 Enabled 并重启浏览器后开始播放。推荐把常用音乐网页安装为浏览器应用（PWA），可自动独立同步且不被视频标签页抢占。");
         table.Add("Panel.Connect.WebPlayback", "网页播放");
         table.Add("Panel.FullPanel.NoMedia", "暂无媒体");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒体会话");
@@ -817,6 +862,10 @@ internal static class StringsZhHans
         table.Add("Panel.FullPanel.Favorite.QQSyncing", "正在同步 QQ 音乐的「我喜欢」…");
         table.Add("Panel.FullPanel.Favorite.QQWriteUnconfirmed", "QQ 音乐歌单尚未确认这次操作，请核对 Melos 与客户端登录的账号。");
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "请打开{0}，查看当前歌曲的红心状态");
+        table.Add("Panel.FullPanel.Favorite.KugouClientUnavailable", "请打开酷狗查看这首歌。如弹出安全验证，请在酷狗里完成。");
+        table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "网易云窗口未就绪 · 点击前往「额外功能」扫码绑定，缩进托盘也能同步红心");
+        table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "网易云登录已过期 · 点击前往「额外功能」重新扫码登录");
+        table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "未在网易云曲库识别到此曲目");
         table.Add("Panel.FullPanel.Favorite.Error", "红心状态获取失败，换歌后自动重试");
         table.Add("Panel.FullPanel.Favorite.Like", "加入我喜欢");
         table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音乐登录已过期，点击前往「额外功能」重新扫码登录");
@@ -889,6 +938,7 @@ internal static class StringsZhHans
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "酷狗音乐");
+        table.Add("Service.MediaSource.Kuwo", "酷我音乐");
         table.Add("Service.MediaSource.LxMusic", "洛雪音乐");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "网易云音乐");
         table.Add("Service.MediaSource.QQMusic", "QQ音乐");

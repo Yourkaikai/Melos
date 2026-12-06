@@ -3,8 +3,8 @@ namespace AFMediaBar.Views.Pages;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services.QQMusic;
@@ -16,16 +16,56 @@ using TextBlock = System.Windows.Controls.TextBlock;
 
 internal static class QQMusicQrLoginDialog
 {
-    public static async Task<QQMusicQrPollResult?> ShowAsync(FrameworkElement owner, QQMusicQrLoginService qrService, CancellationToken cancellationToken = default)
+    public static Task<QQMusicQrPollResult?> ShowAsync(
+        FrameworkElement owner,
+        QQMusicQrLoginService qrService,
+        CancellationToken cancellationToken = default) =>
+        ShowAsync(owner, qrService, QQMusicQrLoginMethod.QQ, cancellationToken);
+
+    public static async Task<QQMusicQrPollResult?> ShowAsync(
+        FrameworkElement owner,
+        QQMusicQrLoginService qrService,
+        QQMusicQrLoginMethod initialMethod,
+        CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested || SettingsWindow.FindDialogHost(owner) is not { } host)
             return null;
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var ct = lifetime.Token;
+        var currentMethod = initialMethod;
+
+        var qqTab = new RadioButton
+        {
+            Content = Translations.Get("Media.QQMusicFavorite.QrDialog.MethodQQ"),
+            GroupName = "QQMusicQrMethod",
+            IsChecked = currentMethod == QQMusicQrLoginMethod.QQ
+        };
+        qqTab.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsCompactOptionStyle");
+
+        var weChatTab = new RadioButton
+        {
+            Content = Translations.Get("Media.QQMusicFavorite.QrDialog.MethodWeChat"),
+            GroupName = "QQMusicQrMethod",
+            IsChecked = currentMethod == QQMusicQrLoginMethod.WeChat
+        };
+        weChatTab.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsCompactOptionStyle");
+
+        var methodGrid = new UniformGrid { Columns = 2, MinWidth = 186 };
+        methodGrid.Children.Add(qqTab);
+        methodGrid.Children.Add(weChatTab);
+
+        var methodTrack = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = methodGrid
+        };
+        methodTrack.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsSegmentTrackStyle");
+
         var ring = new ProgressRing { Width = 30, Height = 30, IsIndeterminate = true };
         ring.SetResourceReference(Control.ForegroundProperty, "AfSettingsPopupAccentBrush");
-        var image = new Image { Width = 164, Height = 164, Stretch = Stretch.Uniform };
+        var image = new Image { Width = 168, Height = 168, Stretch = Stretch.Uniform };
         var qrFrame = new Border
         {
             Background = Brushes.White,
@@ -39,20 +79,22 @@ internal static class QQMusicQrLoginDialog
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var instruction = new TextBlock
         {
-            Text = Translations.Get("Media.QQMusicFavorite.QrDialog.Instruction"),
-            TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
             Margin = new Thickness(0, 0, 0, 12)
         };
         instruction.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsPopupMutedTextBrush");
         var retryButton = new Wpf.Ui.Controls.Button
         {
             Content = Translations.Get("Media.QQMusicFavorite.QrDialog.Refresh"),
-            Icon = new SymbolIcon(SymbolRegular.ArrowReset24), HorizontalAlignment = HorizontalAlignment.Center,
+            Icon = new SymbolIcon(SymbolRegular.ArrowReset24),
+            HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 12, 0, 0)
         };
         retryButton.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsDialogButtonStyle");
 
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(methodTrack);
         stack.Children.Add(instruction);
         stack.Children.Add(qrFrame);
         stack.Children.Add(ring);
@@ -60,30 +102,63 @@ internal static class QQMusicQrLoginDialog
         stack.Children.Add(retryButton);
         var card = new Border
         {
-            Width = 314, CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(1), Padding = new Thickness(18, 16, 18, 16), Child = stack
+            Width = 326,
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(18, 16, 18, 16),
+            Child = stack
         };
         card.SetResourceReference(Border.BackgroundProperty, "AfSettingsWellBrush");
         card.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupDividerBrush");
         var dialog = new ContentDialog(host)
         {
             Title = Translations.Get("Media.QQMusicFavorite.QrDialog.Title"),
-            Content = card, CloseButtonText = Translations.Get("Common.Cancel"),
+            Content = card,
+            CloseButtonText = Translations.Get("Common.Cancel"),
             DefaultButton = ContentDialogButton.Close
         };
         dialog.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsDialogStyle");
 
         TaskCompletionSource<bool>? retry = null;
+        CancellationTokenSource? sessionCts = null;
+
+        void SwitchMethod(QQMusicQrLoginMethod target)
+        {
+            if (currentMethod == target)
+                return;
+            currentMethod = target;
+            sessionCts?.Cancel();
+            retry?.TrySetResult(true);
+        }
+
+        qqTab.Checked += (_, _) => SwitchMethod(QQMusicQrLoginMethod.QQ);
+        weChatTab.Checked += (_, _) => SwitchMethod(QQMusicQrLoginMethod.WeChat);
         retryButton.Click += (_, _) => retry?.TrySetResult(true);
         QQMusicQrPollResult? result = null;
 
-        void Display(QQMusicQrPhase phase, string message)
+        string WaitingText(QQMusicQrLoginMethod m) => Translations.Get(
+            m == QQMusicQrLoginMethod.WeChat
+                ? "Media.QQMusicFavorite.QrDialog.WeChatWaiting"
+                : "Media.QQMusicFavorite.QrDialog.Waiting");
+
+        string ScannedText(QQMusicQrLoginMethod m) => Translations.Get(
+            m == QQMusicQrLoginMethod.WeChat
+                ? "Media.QQMusicFavorite.QrDialog.WeChatScanned"
+                : "Media.QQMusicFavorite.QrDialog.Scanned");
+
+        string InstructionText(QQMusicQrLoginMethod m) => Translations.Get(
+            m == QQMusicQrLoginMethod.WeChat
+                ? "Media.QQMusicFavorite.QrDialog.WeChatInstruction"
+                : "Media.QQMusicFavorite.QrDialog.Instruction");
+
+        void Display(QQMusicQrPhase phase, string message, QQMusicQrLoginMethod method)
         {
             bool showCode = phase is QQMusicQrPhase.WaitingForScan or QQMusicQrPhase.Scanned;
             bool canRetry = phase is QQMusicQrPhase.Expired or QQMusicQrPhase.Error;
-            card.MinHeight = showCode ? 186 : 118;
+            card.MinHeight = showCode ? 236 : 164;
             ring.Visibility = phase == QQMusicQrPhase.Loading ? Visibility.Visible : Visibility.Collapsed;
             qrFrame.Visibility = showCode ? Visibility.Visible : Visibility.Collapsed;
+            instruction.Text = InstructionText(method);
             instruction.Visibility = phase == QQMusicQrPhase.WaitingForScan ? Visibility.Visible : Visibility.Collapsed;
             retryButton.Visibility = canRetry ? Visibility.Visible : Visibility.Collapsed;
             status.Margin = new Thickness(0, showCode || phase == QQMusicQrPhase.Loading ? 12 : 0, 0, 0);
@@ -94,12 +169,17 @@ internal static class QQMusicQrLoginDialog
         {
             while (!ct.IsCancellationRequested)
             {
+                var method = currentMethod;
+                using var roundCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                sessionCts = roundCts;
+                var roundToken = roundCts.Token;
+
                 image.Source = null;
-                Display(QQMusicQrPhase.Loading, Translations.Get("Media.QQMusicFavorite.QrDialog.Loading"));
+                Display(QQMusicQrPhase.Loading, Translations.Get("Media.QQMusicFavorite.QrDialog.Loading"), method);
                 try
                 {
-                    using var session = await qrService.CreateSessionAsync(ct);
-                    ct.ThrowIfCancellationRequested();
+                    using var session = await qrService.CreateSessionAsync(method, roundToken);
+                    roundToken.ThrowIfCancellationRequested();
                     var bitmap = new BitmapImage();
                     using (var stream = new MemoryStream(session.QrBytes))
                     {
@@ -110,17 +190,18 @@ internal static class QQMusicQrLoginDialog
                     }
                     bitmap.Freeze();
                     image.Source = bitmap;
-                    Display(QQMusicQrPhase.WaitingForScan, Translations.Get("Media.QQMusicFavorite.QrDialog.Waiting"));
+                    Display(QQMusicQrPhase.WaitingForScan, WaitingText(method), method);
 
-                    while (true)
+                    while (!roundToken.IsCancellationRequested)
                     {
-                        await Task.Delay(1500, ct);
-                        var poll = await qrService.PollStatusAsync(session, ct);
-                        ct.ThrowIfCancellationRequested();
+                        // 微信长轮询自带服务端等待，只需短间隔；QQ 轮询按 1.5 秒节奏。
+                        await Task.Delay(method == QQMusicQrLoginMethod.WeChat ? 250 : 1500, roundToken);
+                        var poll = await qrService.PollStatusAsync(session, roundToken);
+                        roundToken.ThrowIfCancellationRequested();
                         if (poll.Phase == QQMusicQrPhase.Success)
                         {
-                            Display(poll.Phase, Translations.Get("Media.QQMusicFavorite.QrDialog.Success"));
-                            await Task.Delay(800, ct);
+                            Display(poll.Phase, Translations.Get("Media.QQMusicFavorite.QrDialog.Success"), method);
+                            await Task.Delay(700, ct);
                             result = poll;
                             dialog.Hide(ContentDialogResult.Primary);
                             return;
@@ -129,18 +210,29 @@ internal static class QQMusicQrLoginDialog
                         {
                             Display(poll.Phase, poll.Phase == QQMusicQrPhase.Expired
                                 ? Translations.Get("Media.QQMusicFavorite.QrDialog.Expired")
-                                : string.IsNullOrWhiteSpace(poll.Message) ? Translations.Get("Media.QQMusicFavorite.QrDialog.Failed") : poll.Message);
+                                : string.IsNullOrWhiteSpace(poll.Message) ? Translations.Get("Media.QQMusicFavorite.QrDialog.Failed") : poll.Message,
+                                method);
                             break;
                         }
                         if (poll.Phase is QQMusicQrPhase.Scanned or QQMusicQrPhase.WaitingForScan)
-                            Display(poll.Phase, Translations.Get(poll.Phase == QQMusicQrPhase.Scanned
-                                ? "Media.QQMusicFavorite.QrDialog.Scanned" : "Media.QQMusicFavorite.QrDialog.Waiting"));
+                            Display(poll.Phase, poll.Phase == QQMusicQrPhase.Scanned
+                                ? ScannedText(method) : WaitingText(method), method);
                     }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && roundToken.IsCancellationRequested)
+                {
+                    // 用户切换了 QQ / 微信标签页：立即进入下一轮拉取新二维码。
+                    continue;
                 }
                 catch (Exception)
                 {
                     ct.ThrowIfCancellationRequested();
-                    Display(QQMusicQrPhase.Error, Translations.Get("Media.QQMusicFavorite.QrDialog.Failed"));
+                    Display(QQMusicQrPhase.Error, Translations.Get("Media.QQMusicFavorite.QrDialog.Failed"), method);
+                }
+
+                if (currentMethod != method)
+                {
+                    continue;
                 }
 
                 image.Source = null;

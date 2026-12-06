@@ -1747,21 +1747,34 @@ public partial class TaskBarMediaControl
         var duration = isHovered ? motion.StandardDuration : motion.FastDuration;
         bool transition = !immediate && animateRim;
         var ease = CreateEaseOut();
+        var bgMode = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        bool isAlbumColorBg = bgMode == CapsuleBackgroundMode.AlbumColor;
         if (useGradientGlass)
         {
-            double glassOpacity = (isPlaying ? 0.60 : 0.47) + (isHovered ? 0.12 : 0);
-            if (_capsuleField is { } field)
+            double glassOpacity;
+            if (isAlbumColorBg)
             {
-                glassOpacity = (isPlaying ? 0.50 : 0.41) + (lightEngaged ? 0.08 : 0);
-                // A manual ink choice opposite the taskbar needs its own contrasting ground.
-                if (field.IsLightSurface == _taskbarBackdropIsDark)
-                    glassOpacity = 0.91;
+                glassOpacity = (isPlaying ? 0.88 : 0.80) + (lightEngaged ? 0.06 : 0);
+            }
+            else
+            {
+                // 透明模式（默认，兼容 TranslucentTB）：不铺胶囊底色，仅悬停时给极轻的微光反馈；
+                // 若用户强行指定了与任务栏相反的文字极性，则仍保留可读底衬避免字迹隐身。
+                bool needsForcedInkContrast = _capsuleField is { } field &&
+                    SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic &&
+                    field.IsLightSurface == _taskbarBackdropIsDark;
+                glassOpacity = needsForcedInkContrast
+                    ? 0.88
+                    : (isHovered ? 0.12 : 0.0);
             }
             GlassControlMotion.Animate(CapsuleDarkGlass, Brush.OpacityProperty, glassOpacity, duration, transition);
         }
         else
         {
-            _capsuleSurfaceColors.Set(_capsuleFlatFill, targetBg, transition, duration, ease);
+            var effectiveFlatBg = !isAlbumColorBg && useGlassShell
+                ? Color.FromArgb((byte)(isHovered ? 0x1E : 0x00), targetBg.R, targetBg.G, targetBg.B)
+                : targetBg;
+            _capsuleSurfaceColors.Set(_capsuleFlatFill, effectiveFlatBg, transition, duration, ease);
         }
         _capsuleSurfaceColors.Set(CapsuleBorderStart, borderStops.Start, transition, duration, ease);
         _capsuleSurfaceColors.Set(CapsuleBorderMid, borderStops.Mid, transition, duration, ease);
@@ -1788,7 +1801,10 @@ public partial class TaskBarMediaControl
         var along = double.IsFinite(CapsuleRimGlow.SourcePosition) ? CapsuleRimGlow.SourcePosition : 0.12;
         var center = _isVertical ? new Point(0.12, along) : new Point(along, 0.12);
         CapsuleDarkGlass.Center = CapsuleDarkGlass.GradientOrigin = center;
-        double spread = _capsuleField.HasValue ? 0.66 : 0.92;
+        var bgMode = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        double spread = bgMode == CapsuleBackgroundMode.AlbumColor
+            ? 0.98
+            : (_capsuleField.HasValue ? 0.66 : 0.92);
         CapsuleDarkGlass.RadiusX = _isVertical ? 1.35 : spread;
         CapsuleDarkGlass.RadiusY = _isVertical ? spread : 1.35;
     }

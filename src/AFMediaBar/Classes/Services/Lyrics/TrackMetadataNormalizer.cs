@@ -25,13 +25,29 @@ public readonly record struct NormalizedTrackMetadata(string Title, string Artis
 /// </summary>
 public static class TrackMetadataNormalizer
 {
+    private static readonly Regex LeadingPlaybackGlyphRegex = new(
+        @"^[\s▶▷▸►⏸♪♫🎵🎶]+",
+        RegexOptions.Compiled);
+
     private static readonly Regex FileExtensionRegex = new(
         @"\.(?:mp3|flac|wav|m4a|aac|ogg|opus|ape|wma|alac|dsf|dff|mp4|mkv|webm|mov)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    private static readonly Regex SiteSuffixRegex = new(
-        @"(?:\s*[-–—|]\s*(?:YouTube\s*Music|YouTube|bilibili|B站)|_哔哩哔哩_bilibili)+$",
+    private static readonly Regex ChineseWebMusicSuffixRegex = new(
+        @"(?:\s*[-–—|·]\s*(?:单曲|专辑|歌单|MV|电台)\s*[-–—|·]\s*(?:网易云音乐|云音乐)|\s*[-–—|·]\s*(?:网易云音乐|云音乐|QQ\s*音乐(?:[-–—][^\r\n]*)?|酷狗音乐|酷我音乐|汽水音乐|咪咕音乐))+$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex SiteSuffixRegex = new(
+        @"(?:\s*[-–—|·•]\s*(?:YouTube\s*Music|YouTube|bilibili|B站|Apple\s*Music|Spotify|SoundCloud|TIDAL|Deezer|Qobuz|单曲\s*[-–—|·]\s*(?:网易云音乐|云音乐)|专辑\s*[-–—|·]\s*(?:网易云音乐|云音乐)|歌单\s*[-–—|·]\s*(?:网易云音乐|云音乐)|网易云音乐|云音乐|QQ\s*音乐(?:[-–—][^\r\n]*)?|酷狗音乐|酷我音乐|汽水音乐|咪咕音乐)|\s+on\s+(?:Apple\s*Music|Spotify|SoundCloud)|_哔哩哔哩_bilibili)+$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex SpotifyWebTitleRegex = new(
+        @"^(?<title>.+?)\s*[-–—]\s*song(?:\s+and\s+lyrics)?\s+by\s+(?<artist>.+?)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex BulletSeparatorRegex = new(
+        @"\s+[•·]\s+",
+        RegexOptions.Compiled);
 
     private static readonly Regex BracketedVideoNoiseRegex = new(
         @"\s*[\(\[（【「]\s*(?:Official\s+(?:Music\s+)?Video|Official\s+Audio|Official\s+MV|Official\s+M/V|Official\s+Lyric(?:s)?\s+Video|Official\s+Visualizer|Music\s+Video|Lyric(?:s)?\s+Video|Audio\s+Only|Visualizer|Lyrics?|M/?V|HD|4K|HQ|UHD|1080P|60FPS|官方\s*MV|官方完整版|完整版|高清(?:版)?|纯享(?:版)?|歌词(?:版)?|动态歌词)\s*[\)\]）】」]",
@@ -71,7 +87,23 @@ public static class TrackMetadataNormalizer
         "未知歌手",
         "未知艺术家",
         "bilibili",
-        "哔哩哔哩"
+        "哔哩哔哩",
+        "网易云音乐",
+        "云音乐",
+        "qq音乐",
+        "qq 音乐",
+        "qq music",
+        "酷狗音乐",
+        "酷我音乐",
+        "汽水音乐",
+        "咪咕音乐",
+        "apple music",
+        "spotify",
+        "soundcloud",
+        "music.163.com",
+        "y.qq.com",
+        "open.spotify.com",
+        "music.apple.com"
     };
 
     /// <summary>
@@ -84,7 +116,9 @@ public static class TrackMetadataNormalizer
         string? sourceId = null,
         string? album = null)
     {
-        var cleanedTitle = StripVideoNoise(title);
+        var rawTitle = title?.Trim() ?? string.Empty;
+        var isChineseWebMusicTitle = ChineseWebMusicSuffixRegex.IsMatch(rawTitle);
+        var cleanedTitle = StripVideoNoise(rawTitle);
         var cleanedArtist = CleanArtistChannelNoise(artist);
         var strippedAlbumArtist = StripArtistAlbumSuffix(cleanedArtist, sourceId, album);
         if (!string.Equals(strippedAlbumArtist, cleanedArtist, StringComparison.Ordinal))
@@ -99,7 +133,12 @@ public static class TrackMetadataNormalizer
 
         if (string.IsNullOrEmpty(cleanedArtist) && !string.IsNullOrEmpty(cleanedTitle))
         {
-            if (TrySplitArtistAndTitle(cleanedTitle, out var extractedArtist, out var extractedTitle))
+            if (TrySplitTitleFirstWebMetadata(cleanedTitle, isChineseWebMusicTitle, out var webTitle, out var webArtist))
+            {
+                cleanedTitle = StripVideoNoise(webTitle);
+                cleanedArtist = CleanArtistChannelNoise(webArtist);
+            }
+            else if (TrySplitArtistAndTitle(cleanedTitle, out var extractedArtist, out var extractedTitle))
             {
                 cleanedArtist = CleanArtistChannelNoise(extractedArtist);
                 cleanedTitle = StripVideoNoise(extractedTitle);
@@ -171,12 +210,13 @@ public static class TrackMetadataNormalizer
             return string.Empty;
         }
 
-        var value = title.Trim();
+        var value = LeadingPlaybackGlyphRegex.Replace(title.Trim(), string.Empty).Trim();
         value = FileExtensionRegex.Replace(value, string.Empty).Trim();
         value = SiteSuffixRegex.Replace(value, string.Empty).Trim();
         value = BracketedVideoNoiseRegex.Replace(value, string.Empty).Trim();
         value = TrailingVideoNoiseRegex.Replace(value, string.Empty).Trim();
         value = SiteSuffixRegex.Replace(value, string.Empty).Trim();
+        value = LeadingPlaybackGlyphRegex.Replace(value, string.Empty).Trim();
 
         return string.IsNullOrWhiteSpace(value) ? title.Trim() : value;
     }
@@ -235,6 +275,68 @@ public static class TrackMetadataNormalizer
                 artist = left;
                 title = inner;
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 处理明确按「曲名在前、歌手在后」排布的网页音乐标题：Spotify 网页（<c>Song - song and lyrics by Artist</c> / <c>Song • Artist</c>）
+    /// 与中文音乐网站（如 <c>晴天 - 周杰伦 - 单曲 - 网易云音乐</c>、<c>晴天 - 周杰伦 - QQ音乐</c>）。
+    /// Splits title-first web music titles such as Spotify web (<c>Song - song and lyrics by Artist</c>, <c>Song • Artist</c>)
+    /// and Chinese web music pages (<c>Title - Artist - 网易云音乐/QQ音乐</c>).
+    /// </summary>
+    private static bool TrySplitTitleFirstWebMetadata(
+        string cleanedTitle,
+        bool isChineseWebMusicTitle,
+        out string title,
+        out string artist)
+    {
+        title = string.Empty;
+        artist = string.Empty;
+        if (string.IsNullOrWhiteSpace(cleanedTitle))
+            return false;
+
+        var spotifyMatch = SpotifyWebTitleRegex.Match(cleanedTitle);
+        if (spotifyMatch.Success)
+        {
+            var t = spotifyMatch.Groups["title"].Value.Trim();
+            var a = spotifyMatch.Groups["artist"].Value.Trim();
+            if (!string.IsNullOrWhiteSpace(t) && !string.IsNullOrWhiteSpace(a))
+            {
+                title = t;
+                artist = a;
+                return true;
+            }
+        }
+
+        var bulletMatch = BulletSeparatorRegex.Match(cleanedTitle);
+        if (bulletMatch.Success)
+        {
+            var left = cleanedTitle[..bulletMatch.Index].Trim();
+            var right = cleanedTitle[(bulletMatch.Index + bulletMatch.Length)..].Trim();
+            if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
+            {
+                title = left;
+                artist = right;
+                return true;
+            }
+        }
+
+        if (isChineseWebMusicTitle)
+        {
+            var dashMatch = DashSeparatorRegex.Match(cleanedTitle);
+            if (dashMatch.Success)
+            {
+                var left = cleanedTitle[..dashMatch.Index].Trim();
+                var right = cleanedTitle[(dashMatch.Index + dashMatch.Length)..].Trim();
+                if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
+                {
+                    title = left;
+                    artist = right;
+                    return true;
+                }
             }
         }
 

@@ -281,6 +281,7 @@ internal static class StringsEn
         table.Add("Common.AudioControl", "Audio control");
         table.Add("Common.Cancel", "Cancel");
         table.Add("Common.CapsuleKineticStage", "Acoustic Kinetic Stage");
+        table.Add("Common.CapsuleAlbumBackground", "Album-colored capsule");
         table.Add("Common.Clear", "Clear");
         table.Add("Common.DynamicIsland", "Dynamic island");
         table.Add("Common.Exit", "Exit");
@@ -485,6 +486,10 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Row.Layout.Title", "Content layout");
         table.Add("DisplayModes.Rhythm.Title", "Beat lighting in Quiet mode");
         table.Add("DisplayModes.Rhythm.Description", "Bass hits briefly brighten the rim.");
+        table.Add("DisplayModes.CapsuleBackground.Title", "Capsule background");
+        table.Add("DisplayModes.CapsuleBackground.Description", "Transparent mode stays clear for TranslucentTB and similar taskbar tools; album-color mode smoothly tints the capsule from the active cover art");
+        table.Add("DisplayModes.CapsuleBackground.Transparent", "Transparent (TranslucentTB)");
+        table.Add("DisplayModes.CapsuleBackground.AlbumColor", "Follow album cover color");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "Capsule motion");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "In Stage mode the capsule pulses with the beat and light moves along its rim.");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "Quiet");
@@ -668,20 +673,27 @@ internal static class StringsEn
         table.Add("Media.Notification.Duration.Value", "{0} s");
         table.Add("Media.Notification.Enabled.Description", "Shows the current track when the track changes and playback starts");
         table.Add("Media.Notification.Enabled.Title", "Enable notifications");
-        table.Add("Media.QQMusicFavorite.Cookie.Description", "If unable to scan or using third-party login like WeChat, sign in at y.qq.com and paste your Cookie below; credentials are stored encrypted via Windows DPAPI on this device only");
+        table.Add("Media.QQMusicFavorite.Cookie.Description", "If QR sign-in fails on your network, you can sign in at y.qq.com and paste your Cookie below; credentials are stored encrypted via Windows DPAPI on this device only");
         table.Add("Media.QQMusicFavorite.Cookie.Help", "One sign-in is enough; when the credentials expire the heart button prompts to reconfigure");
         table.Add("Media.QQMusicFavorite.Cookie.Placeholder", "Paste the cookie here…");
         table.Add("Media.QQMusicFavorite.Cookie.Title", "Manual Cookie Configuration (Advanced)");
         table.Add("Media.QQMusicFavorite.Enabled.Description", "The heart saves or removes the current track in the selected music service.");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "Show the heart button");
-        table.Add("Media.QQMusicFavorite.QrLogin.Button", "Scan QR Code");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "Only needed to sync QQ Music \"My Favorites\" hearts. Taskbar track titles and lyrics work automatically via Windows SMTC without scanning.");
+        table.Add("Media.QQMusicFavorite.QrLogin.Button", "Sign in with QQ");
+        table.Add("Media.QQMusicFavorite.QrLogin.WeChatButton", "Sign in with WeChat");
+        table.Add("Media.QQMusicFavorite.QrLogin.SignOut", "Sign out");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "Sign in with QQ or WeChat to sync QQ Music \"My Favorites\" hearts. Taskbar track titles and lyrics work automatically via Windows SMTC without scanning.");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ Music account");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ Music QR Code Login");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "Scan the QR code below with mobile QQ. QR login is only for syncing QQ Music \"My Favorites\" hearts; taskbar track titles and lyrics work automatically via Windows SMTC without scanning.");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodQQ", "QQ QR");
+        table.Add("Media.QQMusicFavorite.QrDialog.MethodWeChat", "WeChat QR");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "Scan the QR code below with mobile QQ. QR login is only for syncing QQ Music \"My Favorites\" hearts; taskbar track titles and lyrics work without scanning.");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatInstruction", "Scan the QR code below with mobile WeChat to sync favorites for your WeChat-linked QQ Music account.");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "Fetching QR code…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "Waiting for scan in mobile QQ…");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatWaiting", "Waiting for scan in mobile WeChat…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "Scanned! Please confirm authorization on mobile QQ");
+        table.Add("Media.QQMusicFavorite.QrDialog.WeChatScanned", "Scanned! Please confirm authorization on mobile WeChat");
         table.Add("Media.QQMusicFavorite.QrDialog.Success", "Login successful! Saving credentials…");
         table.Add("Media.QQMusicFavorite.QrDialog.Expired", "QR code expired, please refresh");
         table.Add("Media.QQMusicFavorite.QrDialog.Refresh", "Refresh QR Code");
@@ -691,8 +703,20 @@ internal static class StringsEn
         table.Add("Media.QQMusicFavorite.Status.Expired", "Login expired, please sign in again");
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Unrecognized cookie; make sure valid credentials were entered");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "Verification failed: network unreachable, try again later");
-        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "Not signed in: click Scan QR Code to log in");
+        table.Add("Media.QQMusicFavorite.Status.NotConfigured", "Not signed in: scan with QQ or WeChat");
         table.Add("Media.QQMusicFavorite.Status.Valid", "Signed in (QQ {0})");
+        table.Add("Media.QQMusicFavorite.Status.ValidWeChat", "Signed in (WeChat {0})");
+        table.Add("Media.NetEaseFavorite.QrLogin.Title", "NetEase Cloud Music account");
+        table.Add("Media.NetEaseFavorite.QrLogin.Description", "Sign in via QR code to sync NetEase favorites directly in the cloud (works even when minimized to tray or on web); falls back to client mode when unsigned.");
+        table.Add("Media.NetEaseFavorite.QrLogin.Button", "NetEase QR Sign-in");
+        table.Add("Media.NetEaseFavorite.QrLogin.SignOut", "Sign out");
+        table.Add("Media.NetEaseFavorite.QrDialog.Title", "NetEase Cloud Music QR Login");
+        table.Add("Media.NetEaseFavorite.QrDialog.Instruction", "Scan with the NetEase Cloud Music mobile app (works for phone, WeChat, QQ, and all NetEase accounts).");
+        table.Add("Media.NetEaseFavorite.QrDialog.Waiting", "Waiting for scan in NetEase Cloud Music app…");
+        table.Add("Media.NetEaseFavorite.QrDialog.Scanned", "Scanned! Please confirm login in the NetEase Cloud Music app");
+        table.Add("Media.NetEaseFavorite.Status.NotConfigured", "Client mode (sign in for reliable tray & web cloud sync)");
+        table.Add("Media.NetEaseFavorite.Status.Valid", "Cloud linked ({0})");
+        table.Add("Media.NetEaseFavorite.Status.Expired", "NetEase sign-in expired, please scan again");
         table.Add("Media.Notification.FixedMonitor.Title", "Pinned monitor");
         table.Add("Media.Notification.Fullscreen.Description", "Notifications are suppressed in front of a full-screen window by default");
         table.Add("Media.Notification.Fullscreen.Title", "Show while full screen");
@@ -727,6 +751,8 @@ internal static class StringsEn
         table.Add("Media.QuickLaunch.Remove", "Remove from list");
         table.Add("Media.RestComponents.Description", "The live spectrum component overlaid on the right side of the rest layer");
         table.Add("Media.SourceFilter.Description", "Only applications in the list are accepted; the list is kept while this is off");
+        table.Add("Media.BrowserAutoFollow.Title", "Auto-follow browser media");
+        table.Add("Media.BrowserAutoFollow.Description", "Automatically take over playing browser audio when desktop players are paused (great for web music, though browser videos will also sync); installing music sites as browser apps (PWA) is recommended");
         table.Add("Media.SourceFilter.EmptyWarning", "The source allow-list is enabled with no allowed apps, so all media sources are currently blocked. Allow a player below or turn this switch off.");
         table.Add("Media.SourceFilter.Title", "Source allow list");
         table.Add("Media.SourceList.AddToQuickLaunch", "Add to launch list");
@@ -768,11 +794,29 @@ internal static class StringsEn
         table.Add("Menu.MediaSource.UnconnectedItem", "No media session from \"{0}\" (click to troubleshoot)");
 
         // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.AppliedDesktop", "Desktop priority · Browser videos stay quiet; switch to web anytime");
+        table.Add("Onboarding.FirstRun.AppliedWeb", "Web follow on · Tracks web music when desktop players pause");
         table.Add("Onboarding.FirstRun.Body", "Play any music to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
         table.Add("Onboarding.FirstRun.CardGestures", "Click capsule for full card · Scroll for water volume (Shift+scroll skips) · Drag to reposition · Right-click for settings");
         table.Add("Onboarding.FirstRun.CardTitle", "Welcome to Melos");
         table.Add("Onboarding.FirstRun.GotIt", "Got it");
+        table.Add("Onboarding.FirstRun.ListeningTitle", "How do you usually listen?");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "Desktop players");
+        table.Add("Onboarding.FirstRun.OptionSkip", "Skip");
+        table.Add("Onboarding.FirstRun.OptionWeb", "Web & Desktop");
+        table.Add("Onboarding.FirstRun.QuietTip", "Scroll capsule for volume · Shift+scroll to skip · Drag to move");
         table.Add("Onboarding.FirstRun.Title", "Melos is ready");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleActive", "Album-color capsule");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOff", "Back to transparent capsule · TranslucentTB-friendly");
+        table.Add("Onboarding.PostUpdate.AlbumCapsuleFeedbackOn", "Album-color capsule active · Click again for transparent");
+        table.Add("Onboarding.PostUpdate.Body", "Fluid lyric transitions are on · Tap above to try new options");
+        table.Add("Onboarding.PostUpdate.BrowserFollowActive", "Web music auto-follow");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOff", "Desktop priority · Videos stay quiet unless switched");
+        table.Add("Onboarding.PostUpdate.BrowserFollowFeedbackOn", "Web auto-follow on · Tracks playing browser tabs when paused");
+        table.Add("Onboarding.PostUpdate.EnableBrowserFollow", "Web music auto-follow");
+        table.Add("Onboarding.PostUpdate.Headline", "What's new in this update");
+        table.Add("Onboarding.PostUpdate.Title", "Updated to {0}");
+        table.Add("Onboarding.PostUpdate.TryAlbumCapsule", "Album-color capsule");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "App volume");
@@ -788,6 +832,7 @@ internal static class StringsEn
         table.Add("Panel.Connect.ManualFollowActive", "Manual follow");
         table.Add("Panel.Connect.NoPlayerHeadline", "Already playing? Pick your player");
         table.Add("Panel.Connect.NoPlayerHint", "Select the music app or browser you're using to see its setup steps.");
+        table.Add("Panel.Connect.BrowserPlayingHint", "Browser audio detected. Click a source below to take over with live lyrics, or enable Auto-follow browser media in Settings → Media & Notifications (or install the music site as a browser PWA).");
         table.Add("Panel.Connect.OpenMusicApp", "Open music app");
         table.Add("Panel.Connect.PlayingHeadline", "{0} hasn't sent a track title yet");
         table.Add("Panel.Connect.ReconnectNow", "Done, reconnect now");
@@ -798,7 +843,7 @@ internal static class StringsEn
         table.Add("Panel.Connect.Status.Reconnecting", "Re-checking players…");
         table.Add("Panel.Connect.Status.SourceAllowed", "Allowed {0}, syncing…");
         table.Add("Panel.Connect.Status.StillWaiting", "No track title yet — skip to a new track after changing the setting and retry");
-        table.Add("Panel.Connect.WebGuide", "Open chrome://flags/#hardware-media-key-handling (or edge://flags/#hardware-media-key-handling), set it to Default or Enabled, restart your browser, and play audio.");
+        table.Add("Panel.Connect.WebGuide", "Open chrome://flags/#hardware-media-key-handling (or edge://flags/#hardware-media-key-handling), set it to Default or Enabled, restart your browser, and play audio. Tip: install music sites as a browser app (PWA) for automatic sync without video tabs hijacking it.");
         table.Add("Panel.Connect.WebPlayback", "Web playback");
         table.Add("Panel.FullPanel.NoMedia", "No media");
         table.Add("Panel.FullPanel.WaitingForMedia", "Waiting for playback");
@@ -817,6 +862,10 @@ internal static class StringsEn
         table.Add("Panel.FullPanel.Favorite.QQSyncing", "Updating your QQ Music favorites…");
         table.Add("Panel.FullPanel.Favorite.QQWriteUnconfirmed", "QQ Music could not confirm the change. Check that Melos and the player use the same QQ Music account.");
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "Open {0} and check the heart for the current song.");
+        table.Add("Panel.FullPanel.Favorite.KugouClientUnavailable", "Open Kugou to check this song. If Kugou asks you to verify your identity, complete the prompt there.");
+        table.Add("Panel.FullPanel.Favorite.NetEaseClientUnavailable", "NetEase window unavailable — click to open Extra features and scan QR for cloud sync");
+        table.Add("Panel.FullPanel.Favorite.NetEaseLoginExpired", "NetEase sign-in expired — click to open Extra features and scan QR code again");
+        table.Add("Panel.FullPanel.Favorite.NetEaseNoMatch", "No trusted NetEase match for this track");
         table.Add("Panel.FullPanel.Favorite.Error", "Heart state unavailable, retries on the next track");
         table.Add("Panel.FullPanel.Favorite.Like", "Add to “I like”");
         table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ Music sign-in expired — click to open Extra features and scan QR code again");
@@ -889,6 +938,7 @@ internal static class StringsEn
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "Kugou Music");
+        table.Add("Service.MediaSource.Kuwo", "Kuwo Music");
         table.Add("Service.MediaSource.LxMusic", "LX Music");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "NetEase Cloud Music");
         table.Add("Service.MediaSource.QQMusic", "QQ Music");

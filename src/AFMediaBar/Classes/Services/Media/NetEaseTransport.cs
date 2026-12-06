@@ -5,7 +5,12 @@ using System.Security;
 using System.Text;
 using System.Text.Json;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
 using Microsoft.Win32;
+using Windows.Media.Control;
+using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
+using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -17,6 +22,81 @@ internal static class NetEaseTransport
     internal static bool IsSource(string? sourceId) =>
         string.Equals(sourceId, NetEaseMediaProvider.MemoryPlayerSourceId, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(Path.GetFileName(sourceId), ExecutableName, StringComparison.OrdinalIgnoreCase);
+
+    internal static async Task<bool?> TrySendSystemAsync(string? selectedSourceId, string name, bool? expectedPlaying,
+        Func<Session, Task<bool>> send, Func<bool> canDispatch, Func<Session, Task> publish)
+    {
+        // The catalog wrapper can continue reporting Paused after the player resumed.
+        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        var matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
+            (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
+                StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+        if (matches.Length == 0 && selectedSourceId is null)
+            return null;
+        if (matches is not [var match])
+            return false;
+
+        var result = await NativeMediaTransport.SendAndReadBackAsync(name, match, current =>
+            SendSystemCommandAsync(expectedPlaying, () => send(current), target =>
+        {
+            var playback = current.GetPlaybackInfo();
+            var controls = playback?.Controls;
+            return CanToggleSystemPlayback(target, playback?.PlaybackStatus,
+                (target ? controls?.IsPlayEnabled : controls?.IsPauseEnabled) == true,
+                controls?.IsPlayPauseToggleEnabled == true);
+        }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
+        if (result.Observed is { } observed && canDispatch()) await publish(observed);
+        return result.Confirmed;
+    }
+
+    // A manually pinned standalone provider can gain a native session without becoming the catalog selection.
+    internal static async Task<MediaSnapshot?> ReadSnapshotAsync(Session session)
+    {
+        var media = await session.TryGetMediaPropertiesAsync();
+        var playback = session.GetPlaybackInfo();
+        if (media is null || playback is null) return null;
+        var time = session.GetTimelineProperties();
+        var duration = Math.Max(0, (time?.EndTime - time?.StartTime)?.TotalSeconds ?? 0);
+        var position = Math.Max(0, (time?.Position - time?.StartTime)?.TotalSeconds ?? 0);
+        var controls = playback.Controls;
+        return MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = session.SourceAppUserModelId, Title = media.Title ?? "", Artist = media.Artist ?? "",
+            IsPlaying = playback.PlaybackStatus == Status.Playing, Duration = duration, Position = position,
+            TimelineUpdatedAt = time?.LastUpdatedTime ?? default, PlaybackRate = playback.PlaybackRate is > 0 ? playback.PlaybackRate.Value : 1,
+            CanPlayPause = controls?.IsPlayPauseToggleEnabled == true || controls?.IsPlayEnabled == true || controls?.IsPauseEnabled == true,
+            CanSkipPrevious = controls?.IsPreviousEnabled == true, CanSkipNext = controls?.IsNextEnabled == true,
+            CanSeek = duration > 0 && controls?.IsPlaybackPositionEnabled == true
+        };
+    }
+
+    internal static MediaSnapshot MergeReadback(MediaSnapshot provider, MediaSnapshot native, DateTimeOffset observedAt)
+    {
+        var sameTrack = string.IsNullOrWhiteSpace(native.Title) || (string.Equals(native.Title.Trim(), provider.Title.Trim(),
+            StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(native.Artist) || string.IsNullOrWhiteSpace(provider.Artist) ||
+            string.Equals(LyricsSearch.CleanArtist(native.Artist), LyricsSearch.CleanArtist(provider.Artist), StringComparison.OrdinalIgnoreCase)));
+        if (!sameTrack)
+            return native with { SourceId = provider.SourceId, SourceName = provider.SourceName };
+        if (native.IsPlaying == provider.IsPlaying) return provider;
+        var anchor = observedAt > provider.TimelineUpdatedAt ? observedAt : provider.TimelineUpdatedAt;
+        return provider with { IsPlaying = native.IsPlaying, Position = TaskbarExperiencePolicy.GetPosition(provider, anchor),
+            TimelineUpdatedAt = anchor };
+    }
+
+    internal static async Task<bool> SendSystemCommandAsync(bool? expectedPlaying, Func<Task<bool>> send,
+        Func<bool, bool> canToggle, Func<Task<bool>> toggle, Func<bool> canDispatch)
+    {
+        if (!canDispatch()) return false;
+        if (await send()) return true;
+        if (expectedPlaying is not { } target || !canDispatch() || !canToggle(target) || !canDispatch())
+            return false;
+        return await toggle();
+    }
+
+    internal static bool CanToggleSystemPlayback(bool play, Status? status, bool absoluteEnabled, bool toggleEnabled) =>
+        toggleEnabled && !absoluteEnabled && (play
+            ? status is Status.Opened or Status.Paused or Status.Stopped
+            : status == Status.Playing);
 
     internal static string? GetProtocolUrl(string command)
     {
