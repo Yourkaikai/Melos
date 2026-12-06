@@ -157,23 +157,23 @@ public readonly record struct AppearanceSettings(
     public const int DefaultBackdropTintOpacityPercent = 60;
 
     /// <summary>
-    /// 自选强调色的出厂值：Windows 默认强调蓝。选到"自定义"但还没挑颜色时用它，界面上因此永远有一个具体颜色可显示。
-    /// Factory value of the custom accent: the Windows default accent blue. It is used when "custom" is selected but no colour has
-    /// been picked yet, so the interface always has a concrete colour to show.
+    /// 自选强调色的出厂值：青蓝高光（#00D2FF）。选到"自定义"但还没挑颜色时用它，界面上因此永远有一个具体颜色可显示。
+    /// Factory value of the custom accent (#00D2FF). Used when "custom" is selected before a colour is picked,
+    /// so the interface always has a concrete colour to show.
     /// </summary>
-    public const string DefaultAccentColorHex = "#0078D4";
+    public const string DefaultAccentColorHex = "#00D2FF";
 
     public static AppearanceSettings Default { get; } = new(
         LatinFontPreset.Inter,
         CjkFontPreset.NotoSansSc,
-        400,
+        200,
         PlayerForegroundMode.Automatic,
         false,
         ApplicationThemeMode.Automatic,
-        ApplicationBackdropMode.Mica,
-        AccentColorMode.System,
+        ApplicationBackdropMode.Acrylic,
+        AccentColorMode.FollowArtwork,
         DefaultAccentColorHex,
-        DefaultBackdropTintOpacityPercent);
+        55);
 
     public AppearanceSettings Normalize()
     {

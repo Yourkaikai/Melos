@@ -1,19 +1,24 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Utils;
 using DrawingIcon = System.Drawing.Icon;
 
 namespace AFMediaBar.Classes.Services.Audio;
 
 /// <summary>
-/// 从音频会话或进程可执行文件读取应用图标，并按来源路径缓存原始图像字节。
-/// Reads application icons from audio sessions or process executables and caches raw image bytes by source path.
+/// 从音频会话或进程可执行文件读取应用图标，并按来源路径有界缓存原始图像字节。
+/// Reads application icons from audio sessions or process executables and caches raw image bytes in a bounded LRU cache.
 /// </summary>
-public sealed class ApplicationIconService
+public sealed class ApplicationIconService : IMemoryPrunable
 {
-    private readonly object _gate = new();
-    private readonly Dictionary<string, byte[]> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaximumCachedIcons = 64;
+    private readonly LruCache<string, byte[]> _cache = new(MaximumCachedIcons);
     private readonly AudioProcessInfoService _processInfo;
+
+    /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
+    public string PruneParticipantName => "audio-app-icons";
 
     /// <summary>
     /// 创建应用图标加载器，并复用进程信息服务解析可执行文件路径。
@@ -22,6 +27,15 @@ public sealed class ApplicationIconService
     public ApplicationIconService(AudioProcessInfoService processInfo)
     {
         _processInfo = processInfo;
+    }
+
+    /// <inheritdoc />
+    public void Prune(MemoryPruneLevel level)
+    {
+        if (level >= MemoryPruneLevel.Idle)
+        {
+            _cache.Clear();
+        }
     }
 
     /// <summary>按会话图标路径和进程路径依次读取图标。 / Reads an icon from the session path and then the process path.</summary>
@@ -43,12 +57,9 @@ public sealed class ApplicationIconService
 
         foreach (var candidate in candidates)
         {
-            lock (_gate)
+            if (_cache.TryGetValue(candidate!, out var cached) && cached is not null)
             {
-                if (_cache.TryGetValue(candidate!, out var cached))
-                {
-                    return cached;
-                }
+                return cached;
             }
 
             var icon = ReadIcon(candidate!);
@@ -57,10 +68,7 @@ public sealed class ApplicationIconService
                 continue;
             }
 
-            lock (_gate)
-            {
-                _cache[candidate!] = icon;
-            }
+            _cache.Set(candidate!, icon);
             return icon;
         }
 

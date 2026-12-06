@@ -23,9 +23,13 @@ namespace AFMediaBar.Classes.Models;
 /// <param name="DisplayName">显示名称（含重复来源编号）Display name (with duplicate source numbering)</param>
 /// <param name="IsPlaying">是否正在播放 Whether currently playing</param>
 /// <param name="IsSelected">是否为当前选中会话 Whether this is the currently selected session</param>
+/// <param name="TrackTitle">当前会话报告的曲目或媒体标题（可为空）Track or media title reported by the session, if available</param>
+/// <param name="IsBrowser">该来源是否属于浏览器标签页会话 Whether this source represents a web browser session</param>
 public sealed record MediaSessionOption(
     string Key,
     string SourceId,
     string DisplayName,
     bool IsPlaying,
-    bool IsSelected);
+    bool IsSelected,
+    string TrackTitle = "",
+    bool IsBrowser = false);

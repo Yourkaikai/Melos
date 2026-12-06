@@ -15,7 +15,7 @@ public sealed class FullPanelPresentationSettingsTests
         var settings = JsonSerializer.Deserialize<AppSettings>("{}");
         Assert.IsNotNull(settings);
         Assert.AreEqual(FullPanelPresentationSettings.Default, settings.FullPanelPresentation);
-        Assert.AreEqual(20, settings.FullPanelPresentation.CoverRevolutionSeconds);
+        Assert.AreEqual(34, settings.FullPanelPresentation.CoverRevolutionSeconds);
         Assert.AreEqual(100, settings.FullPanelPresentation.MotionIntensityPercent);
         Assert.IsFalse(settings.FullPanelPresentation.Compact);
         Assert.IsFalse(settings.FullPanelPresentation.StayOpen);
@@ -28,7 +28,7 @@ public sealed class FullPanelPresentationSettingsTests
     {
         var settings = JsonSerializer.Deserialize<FullPanelPresentationSettings>("{\"Compact\":true}");
         Assert.IsTrue(settings.Compact);
-        Assert.AreEqual(20, settings.CoverRevolutionSeconds);
+        Assert.AreEqual(34, settings.CoverRevolutionSeconds);
         Assert.AreEqual(100, settings.MotionIntensityPercent);
         Assert.IsTrue(settings.LyricsVisible);
         Assert.IsFalse(settings.UseFocusPalette);
@@ -39,8 +39,8 @@ public sealed class FullPanelPresentationSettingsTests
     {
         Assert.AreEqual(12, (new FullPanelPresentationSettings { CoverRevolutionSeconds = 0 }).Normalize().CoverRevolutionSeconds);
         Assert.AreEqual(60, (new FullPanelPresentationSettings { CoverRevolutionSeconds = 900 }).Normalize().CoverRevolutionSeconds);
-        Assert.AreEqual(20, (new FullPanelPresentationSettings { CoverRevolutionSeconds = double.NaN }).Normalize().CoverRevolutionSeconds);
-        Assert.AreEqual(20, (new FullPanelPresentationSettings { CoverRevolutionSeconds = double.PositiveInfinity }).Normalize().CoverRevolutionSeconds);
+        Assert.AreEqual(34, (new FullPanelPresentationSettings { CoverRevolutionSeconds = double.NaN }).Normalize().CoverRevolutionSeconds);
+        Assert.AreEqual(34, (new FullPanelPresentationSettings { CoverRevolutionSeconds = double.PositiveInfinity }).Normalize().CoverRevolutionSeconds);
         Assert.AreEqual(30, (new FullPanelPresentationSettings { MotionIntensityPercent = 34 }).Normalize().MotionIntensityPercent);
         Assert.AreEqual(100, (new FullPanelPresentationSettings { MotionIntensityPercent = int.MaxValue }).Normalize().MotionIntensityPercent);
         Assert.AreEqual(0, (new FullPanelPresentationSettings { MotionIntensityPercent = int.MinValue }).Normalize().MotionIntensityPercent);

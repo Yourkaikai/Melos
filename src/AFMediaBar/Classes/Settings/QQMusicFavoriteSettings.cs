@@ -18,8 +18,8 @@ namespace AFMediaBar.Classes.Settings;
 /// </summary>
 public readonly record struct QQMusicFavoriteSettings(bool Enabled, string? CookieCipher)
 {
-    /// <summary>默认设置：关闭且没有凭据。 / Default: off with no credential.</summary>
-    public static QQMusicFavoriteSettings Default { get; } = new(false, null);
+    /// <summary>默认设置：开启红心入口且不含预置凭据（未登录时不产生后台网络请求）。 / Default: enabled with no stored credential (zero background network calls while unconfigured).</summary>
+    public static QQMusicFavoriteSettings Default { get; } = new(true, null);
 
     /// <summary>
     /// 归一化：空串凭据视为未配置。这里不做解密校验——那需要 DPAPI 与用户会话，交给读取方

@@ -56,6 +56,29 @@ public sealed class ApplicationVolumeService
         GetApplicationsCore(sourceId, sourceName, includeIcons: false)
             .FirstOrDefault(value => value.IsCurrentMedia);
 
+    /// <summary>
+    /// 枚举所有处于活动输出状态（<c>AudioSessionStateActive</c>）的音频进程名；不提取图标，避免诊断路径触发 GDI+ 与缓存增长。
+    /// Enumerates process names that currently own an active (<c>AudioSessionStateActive</c>) WASAPI render session without extracting icons.
+    /// </summary>
+    public IReadOnlyCollection<string> GetActiveAudioProcessNames()
+    {
+        lock (_gate)
+        {
+            var activeProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ForEachSession((processId, processName, _, _, state, _, _, _) =>
+            {
+                if (processId != 0 &&
+                    state == AudioSessionState.Active &&
+                    !string.Equals(processName, SystemSoundsProcessName, StringComparison.OrdinalIgnoreCase))
+                {
+                    activeProcesses.Add(processName);
+                }
+            });
+
+            return activeProcesses;
+        }
+    }
+
     private IReadOnlyList<ApplicationVolumeSnapshot> GetApplicationsCore(
         string? sourceId,
         string? sourceName,

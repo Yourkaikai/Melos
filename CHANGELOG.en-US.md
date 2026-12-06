@@ -2,13 +2,22 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.1
+
+A major experience, compatibility, and memory-stability update addressing Day-1 user feedback.
+
+- **Out-of-the-box parity & refreshed preferences**: New installs default to always-inline capsule controls, click-to-open expanded player, full-capsule scroll water-ripple app volume, default-on heart favorites, and the refreshed frosted-glass Panel Preferences sheet; completely retired the taskbar `MEM XX%` performance monitor and renamed Quick Launch to Open Music App.
+- **Smart Auto placement & 4-edge taskbars**: Added `Auto` dock placement (Start on centered Win11; End beside the tray on left-aligned Win11/Win10 and vertical sidebars, reacting live to Windows alignment changes), 48px @ 150% DPI (32 DIP) cover-only vertical sidebars, vertical album color-field glass, and edge-aligned popup transitions.
+- **Universal player support & built-in connection guide**: Unified 6-state connection panel opened from the idle note, tray, or Settings with active audio-session detection, single-source allow-list unblock, and instant reconnect; added native AIMP 5.40 Remote SDK and LX Music OpenAPI providers, first-class YouTube Music and one-click browser follow, and safe title-only NetEase caption fallback.
+- **Memory, handle, COM & WebView2 hardening**: Fixed NetEase `OpenProcess` handle leaks, deterministic MSAA `IAccessible` COM cleanup for Kugou and NetEase, paused/screen-off polling storms on QQ Music and Kugou, standalone playback Idle-pruning bug, and redundant SMTC thumbnail re-hashing; hardened Focus WebView2 with background-networking flags, minimize/display-off suspend, and close-time deep trim; added GitHub Pages fallback for in-app update checks.
+
 ## V1.0
 
 The first public release of Melos.
 
 - Adaptive taskbar capsule with playback controls, word-by-word lyrics, water-ripple volume feedback, and audio device switching.
-- Expanded player with artwork colors, rotating vinyl, caustics, aurora, and reeded glass.
-- Focus mode puts timed lyrics and playback controls on a separate display.
+- Expanded player with artwork colors, rotating vinyl, color field, caustics, and aurora materials.
+- Focus mode puts timed lyrics and playback controls on a separate display with 28 live shader stages (including reeded glass).
 - Windows x64 installer, portable package, and corresponding source code. [Release notes](RELEASE_NOTES.md)
 - Volume and device menus can reopen during dismissal.
 - Pause, resume or exit a Focus lyric preview independently of your music.

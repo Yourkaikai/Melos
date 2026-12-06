@@ -67,6 +67,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
 
     private Dispatcher? _dispatcher;
     private DispatcherTimer? _timer;
+    private Func<bool>? _playbackActivityProvider;
     private DateTime _mediaActiveAtUtc = DateTime.UtcNow;
     private MemoryPruneLevel _level = MemoryPruneLevel.None;
     private bool _evaluationScheduled;
@@ -97,6 +98,25 @@ public sealed class MemoryPruneCoordinator : IDisposable
         _log = log;
     }
 
+    /// <summary>当前运行中的后台剪枝协调器实例，供静态入口窗口（例如专注模式）订阅档位与触发关窗回收。/ Active coordinator instance for static-entry windows such as Focus mode to subscribe to prune levels and trigger close reclaims.</summary>
+    internal static MemoryPruneCoordinator? Current { get; private set; }
+
+    /// <summary>
+    /// 注册外部播放活跃判定回调，使独立媒体源（如 AIMP、洛雪音乐、无 SMTC 网易云）播放时也被视为活跃媒体，
+    /// 避免听歌过程中误触发空闲剪枝、清空缓存或放慢轮询。
+    /// Registers an external playback-activity callback so standalone providers (AIMP, LX Music, non-SMTC NetEase)
+    /// count as active playback and never trigger Idle cache clearing or poll throttling.
+    /// </summary>
+    /// <param name="provider">返回当前是否有任意媒体源正在播放的回调；传入 <see langword="null"/> 可解除注册。/ Callback returning whether any media source is currently playing, or <see langword="null"/> to clear.</param>
+    public void SetPlaybackActivityProvider(Func<bool>? provider)
+    {
+        Volatile.Write(ref _playbackActivityProvider, provider);
+        if (_started && !_disposed && _level == MemoryPruneLevel.Idle)
+        {
+            RequestMediaEvaluation();
+        }
+    }
+
     /// <summary>档位变化时触发（已在 UI 线程上）；任务栏宿主等非容器构造的界面据此调整自己的计时器。
     /// Raised on the UI thread when the level changes; surfaces that are not built by the container, such as the taskbar host, adjust their own
     /// timers from it.</summary>
@@ -121,6 +141,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         _started = true;
+        Current = this;
         _dispatcher = Dispatcher.CurrentDispatcher;
         ParticipantNames = _participants.Select(participant => participant.PruneParticipantName).ToArray();
 
@@ -232,6 +253,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         var reason = trigger switch
         {
             MemoryTrimTrigger.SettingsWindowClosed => "设置窗口关闭 settings window closed",
+            MemoryTrimTrigger.FocusWindowClosed => "专注窗口关闭 focus window closed",
             MemoryTrimTrigger.PanelClosed => "浮层关闭 panel closed",
             MemoryTrimTrigger.ManualRequest => "用户手动请求 manual request",
             MemoryTrimTrigger.StartupSettled => "启动已安定 post-startup",
@@ -257,19 +279,17 @@ public sealed class MemoryPruneCoordinator : IDisposable
             return;
         }
 
-        if (TryDetectPlayingMedia())
-        {
-            _mediaActiveAtUtc = DateTime.UtcNow;
-        }
-
-        var signals = new MemoryPruneSignals(
+        var resolved = ResolvePruneLevel(
+            DateTime.UtcNow,
+            ref _mediaActiveAtUtc,
+            _power.UserIdle,
             _power.IsSuspended,
             _power.IsSessionLocked,
             _power.IsDisplayOff,
-            DateTime.UtcNow - _mediaActiveAtUtc,
-            _power.UserIdle);
-
-        var resolved = MemoryPrunePolicy.Resolve(signals);
+            Volatile.Read(ref _playbackActivityProvider),
+            DetectSmtcPlayback,
+            out var signals,
+            LogStandalonePlaybackError);
         if (!MemoryPrunePolicy.ShouldApply(resolved, _level, _sinceLastDeepAction.Elapsed))
         {
             return;
@@ -287,6 +307,11 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         _disposed = true;
+        Volatile.Write(ref _playbackActivityProvider, null);
+        if (ReferenceEquals(Current, this))
+        {
+            Current = null;
+        }
         _startupTrimPending = false;
         StopStartupTrimTimer();
         if (_timer is { } timer)
@@ -450,7 +475,66 @@ public sealed class MemoryPruneCoordinator : IDisposable
         return causes.Count == 0 ? "有媒体或用户操作 media or user activity present" : string.Join("；", causes);
     }
 
-    private bool TryDetectPlayingMedia()
+    internal bool IsPlaybackActive() =>
+        DetectPlaybackActive(
+            Volatile.Read(ref _playbackActivityProvider),
+            DetectSmtcPlayback,
+            LogStandalonePlaybackError);
+
+    internal static bool DetectPlaybackActive(
+        Func<bool>? playbackActivityProvider,
+        Func<bool> smtcPlaybackDetector,
+        Action<Exception>? onExternalError = null)
+    {
+        if (playbackActivityProvider is not null)
+        {
+            try
+            {
+                if (playbackActivityProvider())
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                onExternalError?.Invoke(ex);
+            }
+        }
+
+        return smtcPlaybackDetector();
+    }
+
+    internal static MemoryPruneLevel ResolvePruneLevel(
+        DateTime nowUtc,
+        ref DateTime mediaActiveAtUtc,
+        TimeSpan userIdle,
+        bool isSuspended,
+        bool isSessionLocked,
+        bool isDisplayOff,
+        Func<bool>? playbackActivityProvider,
+        Func<bool> smtcPlaybackDetector,
+        out MemoryPruneSignals signals,
+        Action<Exception>? onExternalError = null)
+    {
+        if (DetectPlaybackActive(playbackActivityProvider, smtcPlaybackDetector, onExternalError))
+        {
+            mediaActiveAtUtc = nowUtc;
+        }
+
+        signals = new MemoryPruneSignals(
+            isSuspended,
+            isSessionLocked,
+            isDisplayOff,
+            nowUtc - mediaActiveAtUtc,
+            userIdle);
+
+        return MemoryPrunePolicy.Resolve(signals);
+    }
+
+    private void LogStandalonePlaybackError(Exception ex) =>
+        _log?.Warn("Prune", $"读取独立播放状态失败 / reading standalone playback status failed: {ex.Message}");
+
+    private bool DetectSmtcPlayback()
     {
         if (!_catalog.TryGetSnapshot(out var sessions))
         {

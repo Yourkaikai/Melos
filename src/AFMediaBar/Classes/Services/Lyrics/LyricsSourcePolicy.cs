@@ -102,6 +102,8 @@ public static class LyricsSourcePolicy
             return LyricsSourceCatalog.NetEase;
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.KugouIdFragments))
             return LyricsSourceCatalog.Kugou;
+        if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.SodaMusicIdFragments))
+            return LyricsSourceCatalog.SodaMusic;
         return null;
     }
 }

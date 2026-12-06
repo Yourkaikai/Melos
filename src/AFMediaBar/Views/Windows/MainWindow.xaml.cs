@@ -66,6 +66,8 @@ namespace AFMediaBar.Views.Windows
         private bool _isSystemThemeWatcherActive;
         private bool _isClosing;
         private bool _fullPanelWarmupQueued;
+        private bool _firstRunOnboardingShown;
+        private DispatcherTimer? _firstRunOnboardingTimer;
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
 
@@ -216,6 +218,8 @@ namespace AFMediaBar.Views.Windows
 
             _isClosing = true;
             _taskbarTopologyTimer.Stop();
+            _firstRunOnboardingTimer?.Stop();
+            _firstRunOnboardingTimer = null;
             _taskbarRecoveryCancellation?.Cancel();
             _taskbarRecoveryCancellation?.Dispose();
             _taskbarRecoveryCancellation = null;
@@ -469,6 +473,7 @@ namespace AFMediaBar.Views.Windows
             foreach (var taskbarWindow in taskbarWindows)
             {
                 taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
+                taskbarWindow.SessionsMenuRefreshing -= TaskbarWindow_SessionsMenuRefreshing;
                 taskbarWindow.SuspendForEnvironmentRecovery();
                 taskbarWindow.DetachFromTaskbar();
                 try
@@ -497,15 +502,20 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing)
                 return;
 
+            // 运行中播放器诊断涉及进程与 WASAPI 枚举，仅在打开菜单、面板或设置页时按需执行，避免后台会话抖动触发扫描。
+            // Unconnected-player diagnostics enumerate processes and WASAPI sessions; run them strictly on demand (menu/panel/settings open) instead of on background session changes.
+            IReadOnlyList<UnconnectedPlayerDiagnostic> emptyDiagnostics = Array.Empty<UnconnectedPlayerDiagnostic>();
             foreach (var taskbarWindow in _taskbarWindows)
-                taskbarWindow.ApplySessions(options);
-            _dynamicIslandWindow?.ApplySessions(options);
-            ApplyTraySessions(options);
+                taskbarWindow.ApplySessions(options, emptyDiagnostics);
+            _dynamicIslandWindow?.ApplySessions(options, emptyDiagnostics);
+            ApplyTraySessions(options, emptyDiagnostics);
         }
 
-        private void ApplyTraySessions(IReadOnlyList<MediaSessionOption> options)
+        private void ApplyTraySessions(
+            IReadOnlyList<MediaSessionOption> options,
+            IReadOnlyList<UnconnectedPlayerDiagnostic>? diagnostics = null)
         {
-            TraySessionsMenuItem.IsEnabled = options.Count > 0;
+            diagnostics ??= Array.Empty<UnconnectedPlayerDiagnostic>();
             TraySessionsMenuItem.Items.Clear();
             foreach (var option in options)
             {
@@ -518,6 +528,59 @@ namespace AFMediaBar.Views.Windows
                     CommandParameter = option.Key
                 });
             }
+
+            if (diagnostics.Count > 0)
+            {
+                if (TraySessionsMenuItem.Items.Count > 0)
+                    TraySessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
+
+                foreach (var diagnostic in diagnostics.Take(4))
+                {
+                    var captured = diagnostic;
+                    var key = captured.IsFilteredByAllowList
+                        ? "Menu.MediaSource.FilteredItem"
+                        : "Menu.MediaSource.UnconnectedItem";
+                    var item = new MenuItem
+                    {
+                        Header = Translations.Format(key, captured.DisplayName)
+                    };
+                    item.Click += (_, _) => OpenConnectionGuide(captured.PlayerId);
+                    TraySessionsMenuItem.Items.Add(item);
+                }
+            }
+            else
+            {
+                if (options.Count == 0)
+                {
+                    TraySessionsMenuItem.Items.Add(new MenuItem
+                    {
+                        Header = Translations.Get("Menu.MediaSource.EmptyHint"),
+                        IsEnabled = false
+                    });
+                }
+                else
+                {
+                    TraySessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
+                }
+
+                var guideItem = new MenuItem
+                {
+                    Header = Translations.Get("Menu.MediaSource.ConnectionGuide")
+                };
+                guideItem.Click += (_, _) => OpenConnectionGuide(null);
+                TraySessionsMenuItem.Items.Add(guideItem);
+
+                if (options.Count == 0)
+                {
+                    TraySessionsMenuItem.Items.Add(new MenuItem
+                    {
+                        Header = Translations.Get("Common.ReconnectSmtc"),
+                        Command = ViewModel.ReconnectMediaSessionCommand
+                    });
+                }
+            }
+
+            TraySessionsMenuItem.IsEnabled = TraySessionsMenuItem.Items.Count > 0;
         }
 
         /// <summary>
@@ -608,7 +671,9 @@ namespace AFMediaBar.Views.Windows
                 _dynamicIslandWindow ??= App.Services.GetRequiredService<DynamicIslandWindow>();
                 _dynamicIslandWindow.ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
                 _dynamicIslandWindow.ApplyAppearanceSettings();
-                _dynamicIslandWindow.ApplySessions(_mediaSessionService.CurrentSessionOptions);
+                _dynamicIslandWindow.ApplySessions(
+                    _mediaSessionService.CurrentSessionOptions,
+                    Array.Empty<UnconnectedPlayerDiagnostic>());
                 _dynamicIslandWindow.Show();
                 if (_mediaSessionService.CurrentSnapshot is { } islandSnapshot)
                     _dynamicIslandWindow.ApplySnapshot(islandSnapshot);
@@ -620,6 +685,10 @@ namespace AFMediaBar.Views.Windows
             if (_taskbarWindows.Count == 0)
             {
                 CreateTaskbarWindows();
+                var initialSessions = _mediaSessionService.CurrentSessionOptions;
+                IReadOnlyList<UnconnectedPlayerDiagnostic> emptyDiagnostics = Array.Empty<UnconnectedPlayerDiagnostic>();
+                foreach (var taskbarWindow in _taskbarWindows)
+                    taskbarWindow.ApplySessions(initialSessions, emptyDiagnostics);
                 if (_mediaSessionService.CurrentSnapshot is { } snapshot)
                 {
                     foreach (var taskbarWindow in _taskbarWindows)
@@ -639,7 +708,14 @@ namespace AFMediaBar.Views.Windows
             _effectiveTaskbarTargetSignature = ResolveEffectiveTaskbarTargetSignature();
             ActivateWindowMode(SettingsManager.Current.WindowMode);
             _taskbarTopologyTimer.Start();
-            if (!_fullPanelWarmupQueued)
+            var isFirstRun = App.Services.GetService<SettingsPersistenceService>() is { IsFirstRun: true };
+            if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
+            {
+                _firstRunOnboardingShown = true;
+                _fullPanelWarmupQueued = true;
+                ScheduleFirstRunOnboardingCard();
+            }
+            else if (!_fullPanelWarmupQueued)
             {
                 _fullPanelWarmupQueued = true;
                 Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -821,7 +897,18 @@ namespace AFMediaBar.Views.Windows
                 _mouseInputMonitor,
                 _memoryPruneCoordinator);
             window.OpenFullPanelRequested += TaskbarWindow_OpenFullPanelRequested;
+            window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             return window;
+        }
+
+        private void TaskbarWindow_SessionsMenuRefreshing(object? sender, EventArgs e)
+        {
+            if (_isClosing || sender is not TaskbarWindow taskbarWindow)
+                return;
+
+            taskbarWindow.ApplySessions(
+                _mediaSessionService.CurrentSessionOptions,
+                _mediaSessionService.GetUnconnectedPlayerDiagnostics());
         }
 
         private void TaskbarWindow_OpenFullPanelRequested(object? sender, long mousePressId)
@@ -850,17 +937,112 @@ namespace AFMediaBar.Views.Windows
             panel.OpenPanelPreferences();
         }
 
+        internal void OpenConnectionGuideFromSettings(Window? settingsWindow, string? playerId = null) =>
+            OpenConnectionGuide(playerId, settingsWindow);
+
+        private void ScheduleFirstRunOnboardingCard()
+        {
+            _firstRunOnboardingTimer?.Stop();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (ReferenceEquals(_firstRunOnboardingTimer, timer))
+                    _firstRunOnboardingTimer = null;
+
+                if (_isClosing || _fullPanelWindows.Values.Any(window => window.IsVisible))
+                    return;
+
+                string monitorDeviceId;
+                Rect workArea;
+                if (_taskbarWindows.FirstOrDefault(window => window.IsVisible && PresentationSource.FromVisual(window) is not null) is { } activeTaskbar)
+                {
+                    monitorDeviceId = activeTaskbar.TargetMonitorDeviceId;
+                    workArea = _displayMonitorService.ResolveFixedMonitor(monitorDeviceId)?.WorkArea ?? SystemParameters.WorkArea;
+                }
+                else
+                {
+                    var primary = _displayMonitorService.ResolveFixedMonitor(null);
+                    monitorDeviceId = primary?.DeviceId ?? string.Empty;
+                    workArea = primary?.WorkArea ?? SystemParameters.WorkArea;
+                }
+
+                var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible &&
+                    string.Equals(window.TargetMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
+                    PresentationSource.FromVisual(window) is not null);
+                var panel = GetOrCreateFullPanel(monitorDeviceId);
+                panel.ShowFirstRunOnboardingBanner();
+                if (taskbar is not null && taskbar.GetMediaBarScreenPhysicalBounds().ToRect() is { Width: > 0, Height: > 0 })
+                    panel.ToggleNearTaskbar(taskbar, monitorDeviceId, showOnly: true);
+                else
+                    panel.ShowAtWorkArea(workArea, monitorDeviceId);
+
+                AppLogService.Current?.Info("OOBE", "首次启动玻璃卡片引导已展开 / first-run glass onboarding card presented");
+            };
+            _firstRunOnboardingTimer = timer;
+            timer.Start();
+        }
+
+        private void OpenConnectionGuide(string? playerId, Window? referenceWindow = null)
+        {
+            if (_isClosing)
+                return;
+
+            string monitorDeviceId;
+            Rect workArea;
+            if (referenceWindow is not null && new WindowInteropHelper(referenceWindow).Handle is var handle && handle != IntPtr.Zero)
+            {
+                var monitor = MonitorUtil.GetMonitor(handle);
+                monitorDeviceId = monitor.deviceId;
+                workArea = monitor.workArea;
+            }
+            else if (_taskbarWindows.FirstOrDefault(window => window.IsVisible && PresentationSource.FromVisual(window) is not null) is { } activeTaskbar)
+            {
+                monitorDeviceId = activeTaskbar.TargetMonitorDeviceId;
+                workArea = _displayMonitorService.ResolveFixedMonitor(monitorDeviceId)?.WorkArea ?? SystemParameters.WorkArea;
+            }
+            else
+            {
+                var primary = _displayMonitorService.ResolveFixedMonitor(null);
+                monitorDeviceId = primary?.DeviceId ?? string.Empty;
+                workArea = primary?.WorkArea ?? SystemParameters.WorkArea;
+            }
+
+            var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible &&
+                string.Equals(window.TargetMonitorDeviceId, monitorDeviceId, StringComparison.OrdinalIgnoreCase) &&
+                PresentationSource.FromVisual(window) is not null);
+            var panel = GetOrCreateFullPanel(monitorDeviceId);
+            panel.FocusConnectionGuide(playerId);
+            if (taskbar is not null && taskbar.GetMediaBarScreenPhysicalBounds().ToRect() is { Width: > 0, Height: > 0 })
+                panel.ToggleNearTaskbar(taskbar, monitorDeviceId, showOnly: true);
+            else
+                panel.ShowAtWorkArea(workArea, monitorDeviceId);
+        }
+
         private TaskbarFullPanelWindow GetOrCreateFullPanel(string targetDeviceId)
         {
             if (!_fullPanelWindows.TryGetValue(targetDeviceId, out var panel))
             {
                 panel = _fullPanelFactory();
                 panel.DeactivatingForClose += FullPanelWindow_DeactivatingForClose;
+                panel.QuickLaunchRequested += FullPanelWindow_QuickLaunchRequested;
                 panel.Closed += FullPanelWindow_Closed;
                 _fullPanelWindows[targetDeviceId] = panel;
             }
 
             return panel;
+        }
+
+        private async void FullPanelWindow_QuickLaunchRequested(QuickLaunchEntry entry)
+        {
+            try
+            {
+                await _sourceActivationService.LaunchAsync(entry);
+            }
+            catch (Exception ex)
+            {
+                AppLogService.Current?.Info("QuickOpen", $"打开音乐软件失败 / launch failed: {entry.DisplayName}: {ex.Message}");
+            }
         }
 
         internal static bool ConsumeFullPanelDismissalPress(Dictionary<string, long> dismissalPresses, string target, long pressId) =>
@@ -882,6 +1064,7 @@ namespace AFMediaBar.Views.Windows
             {
                 window.Closed -= FullPanelWindow_Closed;
                 window.DeactivatingForClose -= FullPanelWindow_DeactivatingForClose;
+                window.QuickLaunchRequested -= FullPanelWindow_QuickLaunchRequested;
                 var target = _fullPanelWindows.FirstOrDefault(entry => ReferenceEquals(entry.Value, window)).Key;
                 if (!string.IsNullOrWhiteSpace(target))
                     _fullPanelWindows.Remove(target);
@@ -934,7 +1117,7 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Hide();
-            ApplyTraySessions(_mediaSessionService.CurrentSessionOptions);
+            ApplyTraySessions(_mediaSessionService.CurrentSessionOptions, _mediaSessionService.GetUnconnectedPlayerDiagnostics());
             RebuildTrayQuickOpenMenuItems();
             ReloadTaskbarHostMenuItem.IsEnabled =
                 SettingsManager.Current.WindowMode == WindowMode.Taskbar;

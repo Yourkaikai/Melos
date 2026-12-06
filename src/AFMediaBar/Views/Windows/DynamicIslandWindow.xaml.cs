@@ -8,6 +8,7 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Windows;
 using MenuItem = Wpf.Ui.Controls.MenuItem;
 
@@ -310,10 +311,12 @@ public partial class DynamicIslandWindow : Window
     internal void ClosePlayerMenu() => PlayerMenu.IsOpen = false;
 
     /// <summary>
-    /// 用最新会话列表重建灵动岛的媒体源菜单。
-    /// Rebuilds the dynamic-island media-source menu from the latest session list.
+    /// 用最新会话列表与未连接播放器诊断重建灵动岛的媒体源菜单。
+    /// Rebuilds the dynamic-island media-source menu from the latest session list and unconnected-player diagnostics.
     /// </summary>
-    public void ApplySessions(IReadOnlyList<MediaSessionOption> options)
+    public void ApplySessions(
+        IReadOnlyList<MediaSessionOption> options,
+        IReadOnlyList<UnconnectedPlayerDiagnostic>? diagnostics = null)
     {
         if (_isClosing)
             return;
@@ -332,6 +335,39 @@ public partial class DynamicIslandWindow : Window
                     CommandParameter = option.Key
                 });
             }
+
+            if (diagnostics is { Count: > 0 })
+            {
+                if (SessionsMenuItem.Items.Count > 0)
+                    SessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
+
+                foreach (var diagnostic in diagnostics.Take(4))
+                {
+                    var key = diagnostic.IsFilteredByAllowList
+                        ? "Menu.MediaSource.FilteredItem"
+                        : "Menu.MediaSource.UnconnectedItem";
+                    SessionsMenuItem.Items.Add(new MenuItem
+                    {
+                        Header = Translations.Format(key, diagnostic.DisplayName),
+                        Command = _viewModel.OpenSettingsCommand
+                    });
+                }
+            }
+            else if (options.Count == 0)
+            {
+                SessionsMenuItem.Items.Add(new MenuItem
+                {
+                    Header = Translations.Get("Menu.MediaSource.EmptyHint"),
+                    IsEnabled = false
+                });
+                SessionsMenuItem.Items.Add(new MenuItem
+                {
+                    Header = Translations.Get("Common.ReconnectSmtc"),
+                    Command = _viewModel.ReconnectMediaSessionCommand
+                });
+            }
+
+            SessionsMenuItem.IsEnabled = SessionsMenuItem.Items.Count > 0;
         });
     }
 

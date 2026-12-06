@@ -214,6 +214,8 @@ namespace AFMediaBar.Components
         private bool _isPaused;        // 是否暂停 Whether paused
         private bool _isConnected;
         private bool _isVertical;      // 任务栏是否竖向 Whether taskbar is vertical
+        private TaskbarEdge _taskbarEdge = TaskbarEdge.Bottom;
+        private Border? _verticalPauseBadge;
         private bool _isSmallTaskbar;  // 是否小任务栏 Whether taskbar is small
         private bool _canPlayPause;
         private bool _canSkipPrevious;
@@ -336,11 +338,11 @@ namespace AFMediaBar.Components
         private double _lastAnchorWidth;
 
         /// <summary>
-        /// Hide an empty horizontal capsule when nothing is enabled at rest or the taskbar cannot fit a complete item.
+        /// Hide an empty taskbar capsule (horizontal or vertical) when nothing is enabled at rest or the taskbar cannot fit a complete item.
         /// </summary>
         public bool ShouldHideTaskbarWindow =>
             SettingsManager.Current.TaskbarBarEnabled &&
-            _currentMode == WindowMode.Taskbar && !_isVertical &&
+            _currentMode == WindowMode.Taskbar &&
             _isRestLayerEmpty;
 
         /// <summary>
@@ -384,7 +386,9 @@ namespace AFMediaBar.Components
         public event EventHandler<PlayerSurfaceWheelEventArgs>? OutputDeviceWheelRequested;
         public event EventHandler? VolumeMenuRequested;
         public event EventHandler<PlayerSurfaceWheelEventArgs>? VolumeWheelRequested;
+#pragma warning disable CS0067
         public event EventHandler? QuickLaunchMenuRequested;
+#pragma warning restore CS0067
         public event EventHandler<PlayerSurfaceWheelEventArgs>? QuickLaunchWheelRequested;
         public event EventHandler? OpenTaskManagerRequested;
         public event EventHandler<PlayerSurfaceWheelEventArgs>? WheelRequested;
@@ -460,6 +464,127 @@ namespace AFMediaBar.Components
         public void ApplyQuickLaunchEntries(IReadOnlyList<QuickLaunchEntry> entries)
         {
             _quickLaunchEntries = entries.ToArray();
+            RefreshIdleArtworkTooltip();
+        }
+
+        /// <summary>
+        /// 按任务栏停靠边缘调整控件气泡提示与顶部任务栏完整层入口的方向，避免侧边或顶部任务栏提示裁切。
+        /// Adjusts control tooltip placement and top-edge direct handle alignment for the active taskbar edge so side and top taskbars open inward.
+        /// </summary>
+        public void ApplyTaskbarEdge(TaskbarEdge edge)
+        {
+            _taskbarEdge = edge;
+            var placement = edge switch
+            {
+                TaskbarEdge.Left => System.Windows.Controls.Primitives.PlacementMode.Right,
+                TaskbarEdge.Right => System.Windows.Controls.Primitives.PlacementMode.Left,
+                TaskbarEdge.Top => System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                _ => System.Windows.Controls.Primitives.PlacementMode.Top
+            };
+            _wheelTooltip.Placement = placement;
+            _artworkWheelTooltip.Placement = placement;
+            _quickLaunchTooltip.Placement = placement;
+            if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                TaskbarDirectFullPanelHandle.VerticalAlignment = edge == TaskbarEdge.Top ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        }
+
+        private bool IsCompactVerticalPureCover =>
+            _currentMode == WindowMode.Taskbar &&
+            _isVertical &&
+            TaskbarVerticalLayout.UsesCompactPureCover(
+                MainBorder.Width > 0 ? MainBorder.Width : (_layoutEngine?.CurrentLayout?.Canvas.Width ?? TaskbarVerticalLayout.WidthDip));
+
+        private string BuildCompactVerticalTrackTooltip()
+        {
+            var title = _actualTitle?.Trim() ?? string.Empty;
+            var artist = _actualArtist?.Trim() ?? string.Empty;
+            var trackLine = string.IsNullOrEmpty(title)
+                ? artist
+                : string.IsNullOrEmpty(artist) || string.Equals(title, artist, StringComparison.OrdinalIgnoreCase)
+                    ? title
+                    : $"{title} · {artist}";
+            var lyric = SettingsManager.Current.LyricsEnabled ? (_activeLyric?.Trim() ?? string.Empty) : string.Empty;
+            if (!string.IsNullOrEmpty(lyric) && !string.IsNullOrEmpty(trackLine))
+                return $"{lyric}\n{trackLine}";
+            return !string.IsNullOrEmpty(lyric) ? lyric : trackLine;
+        }
+
+        private void RefreshCompactVerticalTooltip()
+        {
+            if (!_isConnected || !IsCompactVerticalPureCover)
+                return;
+
+            var enabled = !IsVolumeWaterActive;
+            if (_artworkWheelTooltip.IsEnabled != enabled)
+                _artworkWheelTooltip.IsEnabled = enabled;
+            if (!enabled)
+                return;
+
+            var text = BuildCompactVerticalTrackTooltip();
+            if (!string.IsNullOrWhiteSpace(text) && _artworkWheelTooltip.Content as string != text)
+                _artworkWheelTooltip.Content = text;
+        }
+
+        private void UpdateVerticalPauseBadge()
+        {
+            bool shouldShow = _isConnected && !BelievedPlaying && IsCompactVerticalPureCover;
+            if (!shouldShow)
+            {
+                if (_verticalPauseBadge is not null)
+                    _verticalPauseBadge.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_verticalPauseBadge is null && SongImageBorder.Child is Grid hostGrid)
+            {
+                var bars = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var leftBar = new Border
+                {
+                    Width = 2.4,
+                    Height = 7.5,
+                    CornerRadius = new CornerRadius(1.2),
+                    Background = Brushes.White,
+                    Margin = new Thickness(0, 0, 2.2, 0)
+                };
+                var rightBar = new Border
+                {
+                    Width = 2.4,
+                    Height = 7.5,
+                    CornerRadius = new CornerRadius(1.2),
+                    Background = Brushes.White
+                };
+                bars.Children.Add(leftBar);
+                bars.Children.Add(rightBar);
+                _verticalPauseBadge = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(Color.FromArgb(186, 12, 14, 18)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)),
+                    BorderThickness = new Thickness(0.8),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
+                    Child = bars
+                };
+                hostGrid.Children.Add(_verticalPauseBadge);
+            }
+
+            if (_verticalPauseBadge is not null)
+            {
+                double discSize = SongImageBorder.Width > 0 ? SongImageBorder.Width : 28;
+                double badgeSize = Math.Clamp(discSize * 0.44, 13, 18);
+                _verticalPauseBadge.Width = badgeSize;
+                _verticalPauseBadge.Height = badgeSize;
+                _verticalPauseBadge.CornerRadius = new CornerRadius(badgeSize / 2.0);
+                _verticalPauseBadge.Visibility = Visibility.Visible;
+            }
         }
 
         /// <summary>更新音符的快速启动预览提示。 / Updates the note tooltip with the quick-launch preview.</summary>
@@ -517,6 +642,12 @@ namespace AFMediaBar.Components
         /// </summary>
         public void RefreshWheelTooltip()
         {
+            if (_isConnected && IsCompactVerticalPureCover)
+            {
+                RefreshCompactVerticalTooltip();
+                return;
+            }
+
             var slot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
             // 刚滚过的结果要留在屏幕上：只有按键状态真正变了（用户准备用另一个槽位）或指针重新进入时才换回提示。
             // The result of the last scroll stays on screen: the hint only returns once the modifier state actually changed (the user
@@ -698,17 +829,31 @@ namespace AFMediaBar.Components
         private void ApplyArtworkTooltipOwner()
         {
             var owner = _isConnected ? _artworkWheelTooltip : _quickLaunchTooltip;
-            if (ReferenceEquals(SongImageBorder.ToolTip, owner))
+            if (!ReferenceEquals(SongImageBorder.ToolTip, owner))
+            {
+                CloseWheelTooltips();
+                _quickLaunchTooltip.IsOpen = false;
+                SongImageBorder.ToolTip = owner;
+            }
+
+            // 换过来的实例可能还没有内容（从来没有人滚动过），而提示是按悬停自动打开的：先写一次当前提示，
+            // 否则悬停封面会先弹出一个空气泡；无媒体且快速启动为空时也要提示点击可打开待机卡片。
+            // The instance just swapped in may still be empty when nobody has scrolled yet, and the tooltip opens by itself on hover:
+            // writing the current hint once keeps hovering the artwork from popping an empty bubble, and idle mode explains what clicking opens.
+            if (_isConnected)
+                RefreshWheelTooltip();
+            else
+                RefreshIdleArtworkTooltip();
+        }
+
+        private void RefreshIdleArtworkTooltip()
+        {
+            if (_isConnected)
                 return;
 
-            CloseWheelTooltips();
-            _quickLaunchTooltip.IsOpen = false;
-            SongImageBorder.ToolTip = owner;
-            // 换过来的实例可能还没有内容（从来没有人滚动过），而提示是按悬停自动打开的：先写一次当前提示，
-            // 否则悬停封面会先弹出一个空气泡。
-            // The instance just swapped in may still be empty when nobody has scrolled yet, and the tooltip opens by itself on hover:
-            // writing the current hint once keeps hovering the artwork from popping an empty bubble.
-            RefreshWheelTooltip();
+            var idleTip = Translations.Get("Taskbar.Idle.Tooltip");
+            if (_quickLaunchTooltip.Content as string != idleTip)
+                _quickLaunchTooltip.Content = idleTip;
         }
 
         /// <summary>
@@ -849,6 +994,36 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
+        /// 判断一次命中是否落在按钮或独立音频控件上（封面与文字区在未锁定时允许按住拖动，短按仍触发原有点击动作）。
+        /// Reports whether a hit landed on a non-draggable button or audio widget (artwork and text stay draggable when unlocked while short clicks still trigger their bound actions).
+        /// </summary>
+        public bool IsNonDraggableControl(DependencyObject? source)
+        {
+            while (source is not null)
+            {
+                if (source is System.Windows.Controls.Primitives.ButtonBase ||
+                    ReferenceEquals(source, TaskbarOutputDeviceSurface) ||
+                    ReferenceEquals(source, TaskbarOutputDeviceHoverSurface) ||
+                    ReferenceEquals(source, TaskbarVolumeSurface) ||
+                    ReferenceEquals(source, TaskbarVolumeHoverSurface))
+                {
+                    return true;
+                }
+
+                source = AFMediaBar.Classes.Utils.WindowHelper.GetInputParent(source);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 拖动完成后短暂抑制紧随其后的表面点击，避免松开鼠标时误触封面或文字的点击动作。
+        /// Briefly suppresses the trailing surface click after dragging so releasing the mouse does not trigger artwork or text clicks.
+        /// </summary>
+        public void SuppressNextSurfaceClick() =>
+            _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(250);
+
+        /// <summary>
         /// 请求宿主打开任务管理器。抬起事件会被宿主的拖动预览处理器标记为已处理，因此组件自身声明的 MouseLeftButtonUp
         /// 永远不会执行——这也是该功能此前点不开的原因。
         /// Requests the host to open Task Manager. The mouse-up event is marked handled by the host's drag preview handler, so a
@@ -966,7 +1141,7 @@ namespace AFMediaBar.Components
             if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
             ApplyTaskbarExperienceSettings();
             if (enteringVertical) ApplyLyricPresentation();
-            ApplyTaskbarSectionGeometry(MainBorder.Width);
+            ApplyTaskbarSectionGeometry(_isVertical ? MainBorder.Height : MainBorder.Width);
             RaiseDesiredSizeChanged();
         }
 
@@ -997,7 +1172,7 @@ namespace AFMediaBar.Components
         /// </summary>
         public void ApplyPrimaryLength(double primaryLength)
         {
-            _layoutEngine?.ApplyPrimaryLength(primaryLength, renderComponents: _currentMode != WindowMode.Taskbar || _isVertical);
+            _layoutEngine?.ApplyPrimaryLength(primaryLength, renderComponents: _currentMode != WindowMode.Taskbar);
             ApplyTaskbarSectionGeometry(primaryLength);
         }
 
@@ -1145,7 +1320,7 @@ namespace AFMediaBar.Components
             // Settle the single-line presentation before computing positions, even when
             // unchanged text never triggers another resize.
             SongTitle.Margin = isHorizontalTaskbar ? SongLyrics.Margin : new Thickness(0);
-            ApplyTaskbarSectionGeometry(MainBorder.Width);
+            ApplyTaskbarSectionGeometry(_isVertical ? MainBorder.Height : MainBorder.Width);
             if (!IsSpectrumComponentVisible)
                 ApplySpectrum(ReadOnlySpan<float>.Empty);
             RaiseDesiredSizeChanged();
@@ -1217,20 +1392,17 @@ namespace AFMediaBar.Components
         /// </summary>
         private void ApplyTaskbarSectionGeometry(double primaryLength)
         {
+            if (_currentMode == WindowMode.Taskbar && _isVertical)
+            {
+                ApplyVerticalTaskbarGeometry(primaryLength);
+                return;
+            }
+
             // 先按封面自身的比例纠正封面框：下面的文字起点与整条宽度都按封面右缘计算，封面宽度必须是最终值。
             // The artwork box is corrected to the artwork's own aspect first, because the text start and the whole length below are derived
             // from the artwork's right edge, which therefore has to be final.
             ApplyTaskbarArtworkAspect();
-            if (_currentMode == WindowMode.Taskbar && _isVertical)
-            {
-                SetRestComponentVisible(SongImageBorder, true);
-                SetRestComponentVisible(SongInfoStackPanel, _isConnected);
-                // The preset supplies the column width. Each wrapped row takes only its natural height.
-                SongTitleContainer.Height = SongArtistContainer.Height = double.NaN;
-                SongLyricsContainer.Width = SongLyricsSecondaryContainer.Width = SongInfoStackPanel.Width;
-                SongLyricsSecondary.Width = SongInfoStackPanel.Width;
-            }
-            if (_currentMode != WindowMode.Taskbar || _isVertical || !double.IsFinite(primaryLength))
+            if (_currentMode != WindowMode.Taskbar || !double.IsFinite(primaryLength))
             {
                 CapsuleSurfaceReflection.OpacityMask = null;
                 // 几何拿不到有效长度时仍然按现有文字宽度重跑一次跑马灯：一次无效的长度不该让正在滚动的文字退回被裁状态，
@@ -1239,7 +1411,7 @@ namespace AFMediaBar.Components
                 // must not drop a scrolling text back to a cut-off state, because this method and the geometry are the only writers of
                 // that width, and skipping it leaves the previous result on screen.
                 _isRestLayerEmpty = false;
-                if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                if (_currentMode == WindowMode.Taskbar)
                     ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
                 UpdateCapsuleRimSource();
                 return;
@@ -1412,9 +1584,10 @@ namespace AFMediaBar.Components
             TaskbarHoverLayer.Width = textWidth;
             TaskbarHoverLayer.Height = contentHeight;
             TaskbarDirectFullPanelHandle.Width = textWidth;
-            TaskbarDirectFullPanelHandle.VerticalAlignment = VerticalAlignment.Top;
+            TaskbarDirectFullPanelHandle.VerticalAlignment = _taskbarEdge == TaskbarEdge.Top ? VerticalAlignment.Bottom : VerticalAlignment.Top;
             TaskbarDirectFullPanelHandle.Margin = new Thickness(textLeft, 0, 0, 0);
-            TaskbarDirectFullPanelHandle.Height = contentHeight;
+            TaskbarDirectFullPanelHandle.Height = 8;
+            UpdateVerticalPauseBadge();
             if (HoverRevealHost.Visibility == Visibility.Visible && !CanFitTaskbarHoverLayer(experience))
                 HideTaskbarHoverLayer(immediate: true);
             else if (HoverRevealHost.Visibility == Visibility.Visible)
@@ -1429,16 +1602,170 @@ namespace AFMediaBar.Components
             ApplyMarqueeLayout(_lastAnchorWidth);
         }
 
+        private void ApplyVerticalTaskbarGeometry(double primaryLength)
+        {
+            var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+            var restVisibility = ResolveRestVisibility(experience);
+            var artworkVisible = _isConnected || TaskbarRestLayoutPolicy.IsVisible(TaskbarRestComponent.Artwork, restVisibility);
+            _isRestLayerEmpty = !artworkVisible;
+
+            ApplyRestComponentVisibility(new TaskbarRestLayout([], 0));
+            IsSpectrumComponentVisible = false;
+            IsPerformanceComponentVisible = false;
+            CapsuleSurfaceReflection.OpacityMask = null;
+
+            double barWidth = MainBorder.Width > 0 ? MainBorder.Width : TaskbarVerticalLayout.WidthDip;
+            double barHeight = double.IsFinite(primaryLength) && primaryLength > 0
+                ? primaryLength
+                : (MainBorder.Height > 0 ? MainBorder.Height : barWidth);
+            bool compactPureCover = TaskbarVerticalLayout.UsesCompactPureCover(barWidth);
+            var border = MainBorder.BorderThickness;
+            double innerWidth = Math.Max(16, barWidth - border.Left - border.Right);
+            double innerHeight = Math.Max(16, barHeight - border.Top - border.Bottom);
+
+            var capsuleRadius = ResolveCapsuleCornerRadius();
+            MainBorder.CornerRadius = capsuleRadius;
+            TopBorder.CornerRadius = capsuleRadius;
+            var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
+            AmbientGlow.CornerRadius = innerRadius;
+            if (ArtworkAuroraGlow is not null)
+                ArtworkAuroraGlow.CornerRadius = innerRadius;
+
+            double discInset = compactPureCover
+                ? Math.Clamp(innerWidth * 0.08, 1.5, 4.0)
+                : Math.Clamp(innerWidth * 0.14, 4, 8);
+            double maxDisc = _isConnected && !compactPureCover
+                ? innerWidth - 2 * discInset
+                : Math.Min(innerWidth, innerHeight) - 2 * discInset;
+            double discSize = Math.Clamp(maxDisc, 18, 56);
+            double discRadius = discSize / 2.0;
+            SongImageBorder.Width = discSize;
+            SongImageBorder.Height = discSize;
+            var circleRadius = new CornerRadius(discRadius);
+            SongImageBorder.CornerRadius = circleRadius;
+            SongImageHoverOverlay.CornerRadius = circleRadius;
+            if (SongImageBorderClip is not null)
+            {
+                SongImageBorderClip.Center = new Point(discRadius, discRadius);
+                SongImageBorderClip.RadiusX = discRadius;
+                SongImageBorderClip.RadiusY = discRadius;
+            }
+            if (SongImage.Stretch != Stretch.UniformToFill)
+                SongImage.Stretch = Stretch.UniformToFill;
+
+            double discLeft = Math.Max(0, (innerWidth - discSize) / 2.0);
+            double discTop = _isConnected && !compactPureCover
+                ? discInset
+                : Math.Max(0, (innerHeight - discSize) / 2.0);
+            SetRestComponentVisible(SongImageBorder, artworkVisible);
+            Canvas.SetLeft(SongImageBorder, discLeft);
+            Canvas.SetTop(SongImageBorder, discTop);
+            SongImageBorder.Margin = new Thickness(0);
+
+            if (ArtworkAuroraBrush is not null)
+            {
+                var centerX = discLeft + discRadius;
+                var centerY = discTop + discRadius;
+                var haloRadius = discRadius + (compactPureCover ? 2.5 : 4.0);
+                _baseAuroraRadius = haloRadius;
+                ArtworkAuroraBrush.Center = new Point(centerX, centerY);
+                ArtworkAuroraBrush.GradientOrigin = new Point(centerX, centerY);
+                if (!_auroraPulsing)
+                {
+                    ArtworkAuroraBrush.RadiusX = haloRadius;
+                    ArtworkAuroraBrush.RadiusY = haloRadius;
+                }
+            }
+
+            if (compactPureCover)
+            {
+                // 48px / 62px（含 125%–150% 高 DPI）窄侧边任务栏仅展示纯净可点击封面（暂停时叠静态微徽标，悬停内侧显示完整歌名/歌词）。
+                // Narrow sidebars (48px/62px across 100%–150% DPI) render a clean pure-cover totem with static pause badge and inward track/lyric hover tooltip.
+                SetRestComponentVisible(SongInfoStackPanel, false);
+                SongInfoHoverOverlay.Visibility = Visibility.Collapsed;
+                TaskbarRestProgress.Visibility = Visibility.Collapsed;
+                TaskbarDirectFullPanelHandle.Visibility = Visibility.Collapsed;
+                TaskbarDirectFullPanelHandle.IsHitTestVisible = false;
+                UpdateVerticalPauseBadge();
+                if (_isConnected)
+                    RefreshCompactVerticalTooltip();
+                UpdateCapsuleRimSource();
+                var compactDiscCenter = new Point(discLeft + discRadius + border.Left, discTop + discRadius + border.Top);
+                CapsuleKineticStageLayer.SetStageGeometry(compactDiscCenter, discRadius, Rect.Empty);
+                return;
+            }
+
+            UpdateVerticalPauseBadge();
+            double textSideInset = innerWidth >= 50 ? 4 : 3;
+            double textWidth = Math.Max(20, innerWidth - 2 * textSideInset);
+            double textGap = innerWidth >= 50 ? 6 : 4;
+            double textTop = discTop + discSize + textGap;
+            bool showRestProgress = _isConnected && _snapshot.Duration > 0 && experience.RestProgressVisible;
+            double bottomReserve = showRestProgress ? 10 : 6;
+            double textHeight = Math.Max(0, innerHeight - textTop - bottomReserve);
+            bool showText = _isConnected && textHeight >= 12;
+
+            SetRestComponentVisible(SongInfoStackPanel, showText);
+            Canvas.SetLeft(SongInfoStackPanel, textSideInset);
+            Canvas.SetTop(SongInfoStackPanel, textTop);
+            SongInfoStackPanel.Width = textWidth;
+            SongInfoStackPanel.Height = textHeight;
+            SongTitleContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SongArtistContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SongLyricsContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SongLyricsSecondaryContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SongTitleContainer.Width = SongArtistContainer.Width = SongLyricsContainer.Width = SongLyricsSecondaryContainer.Width = textWidth;
+            SongTitle.Width = SongArtist.Width = SongLyrics.Width = SongLyricsSecondary.Width = textWidth;
+            SongLyricsHighlight.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
+            if (SongLyricsActiveGlow is not null)
+                SongLyricsActiveGlow.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
+            SongTitleContainer.Height = SongArtistContainer.Height = double.NaN;
+            SongTitleContainer.MinHeight = 0;
+            SongLyricsContainer.ClearValue(FrameworkElement.HeightProperty);
+            SongLyricsSecondaryContainer.ClearValue(FrameworkElement.HeightProperty);
+            SongMetadataPanel.Margin = new Thickness(0);
+            SongLyricsPanel.Margin = new Thickness(0);
+            SongLyricsPanel.VerticalAlignment = VerticalAlignment.Top;
+
+            Canvas.SetLeft(SongInfoHoverOverlay, textSideInset);
+            Canvas.SetTop(SongInfoHoverOverlay, textTop);
+            SongInfoHoverOverlay.Width = textWidth;
+            SongInfoHoverOverlay.Height = textHeight;
+
+            double progressInset = Math.Clamp(innerWidth * 0.18, 6, 12);
+            TaskbarRestProgress.Width = double.NaN;
+            TaskbarRestProgress.Margin = new Thickness(progressInset, 0, progressInset, 4);
+
+            double handleWidth = Math.Max(18, innerWidth - 12);
+            TaskbarDirectFullPanelHandle.Width = handleWidth;
+            TaskbarDirectFullPanelHandle.Height = 8;
+            TaskbarDirectFullPanelHandle.VerticalAlignment = VerticalAlignment.Top;
+            TaskbarDirectFullPanelHandle.Margin = new Thickness(Math.Max(0, (innerWidth - handleWidth) / 2.0), 0, 0, 0);
+
+            UpdateCapsuleRimSource();
+            var stageDiscCenter = new Point(discLeft + discRadius + border.Left, discTop + discRadius + border.Top);
+            var stageReadingRect = showText
+                ? new Rect(textSideInset + border.Left, textTop + border.Top, textWidth, textHeight)
+                : Rect.Empty;
+            CapsuleKineticStageLayer.SetStageGeometry(stageDiscCenter, discRadius, stageReadingRect);
+            UpdateTaskbarProgress();
+        }
+
         /// <summary>
-        /// 任务栏胶囊的圆角半径：横向为胶囊高度的一半。
-        /// Taskbar capsule radius: half the capsule height in horizontal mode.
+        /// 任务栏胶囊的圆角半径：横向为胶囊高度的一半，竖向空闲为圆形、连接媒体时为柔和圆角卡片以避免底部换行文字被裁切。
+        /// Taskbar capsule radius: half the capsule height in horizontal mode, full circle when vertical idle, and a soft rounded rectangle when connected vertically so wrapped text is never clipped by a semicircular bottom cap.
         /// </summary>
         private CornerRadius ResolveCapsuleCornerRadius()
         {
             if (!_isVertical)
                 return new CornerRadius(ResolveHorizontalTaskbarHeight() / 2);
 
-            return new CornerRadius(Math.Min(MainBorder.Width, MainBorder.Height) / 2);
+            double minDim = Math.Min(MainBorder.Width, MainBorder.Height);
+            double width = MainBorder.Width > 0 ? MainBorder.Width : TaskbarVerticalLayout.WidthDip;
+            if (!_isConnected || minDim <= 0 || TaskbarVerticalLayout.UsesCompactPureCover(width))
+                return new CornerRadius(Math.Max(0, minDim / 2));
+
+            return new CornerRadius(Math.Clamp(minDim * 0.32, 10, 16));
         }
 
         private double ResolveHorizontalTaskbarHeight() => MainBorder.Height > 0
@@ -2683,6 +3010,7 @@ namespace AFMediaBar.Components
                     UpdateProgressTimerState();
                     ApplyTaskbarExperienceSettings();
                     UpdateArtworkSpin();
+                    UpdateVerticalPauseBadge();
                     UpdateAmbientGlowFlow();
                     UpdateArtworkAuroraPulse();
 
@@ -2967,6 +3295,8 @@ namespace AFMediaBar.Components
             SongLyricsSecondaryContainer.Visibility = showSecondary ? Visibility.Visible : Visibility.Collapsed;
             Grid.SetRowSpan(SongLyricsContainer, showSecondary ? 1 : 2);
             ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, showSecondary);
+            if (IsCompactVerticalPureCover)
+                RefreshCompactVerticalTooltip();
             if (!_lyricTransitionPending) RaiseDesiredSizeChanged();
         }
 
@@ -3240,7 +3570,10 @@ namespace AFMediaBar.Components
             // The "components kept without media" list has to be spelled out as well: it is a list field, and the record's generated
             // ToString prints only the list's **type name**, so changing that list while there is no media (which changes the bar length)
             // would be deduplicated away and the bar would keep its old length.
-            var fingerprint = $"{orientation}|{visibleText}|{secondaryText}|{artist}|{SongTitle.FontSize:0.##}|{SongArtist.FontSize:0.##}|{SettingsManager.Current.LayoutLengthScalePercent:0.##}|{SettingsManager.Current.LayoutThicknessScalePercent:0.##}|{SettingsManager.Current.LyricsEnabled}|{SettingsManager.Current.TwoLineLyricsEnabled}|{SettingsManager.Current.LyricsSecondaryLine}|{string.Join(',', LyricsSecondaryLinePolicy.ResolveOrder(SettingsManager.Current.LyricsSecondaryLine))}|{SettingsManager.Current.TaskbarExperience}|{SpectrumSurfaceWidth:0.##}|{SettingsManager.Current.SpectrumComponent.ContentHeightDip:0.##}|{_snapshot.IsConnected}|{_snapshot.Duration > 0}|{_isRestLayerEmpty}|{string.Join(',', SettingsManager.Current.TaskbarExperience.IdleComponents ?? [])}";
+            var verticalBarWidth = verticalTaskbar
+                ? (MainBorder.Width > 0 ? MainBorder.Width : (_layoutEngine?.CurrentLayout?.Canvas.Width ?? TaskbarVerticalLayout.WidthDip))
+                : 0;
+            var fingerprint = $"{orientation}|{verticalBarWidth:0.##}|{visibleText}|{secondaryText}|{artist}|{SongTitle.FontSize:0.##}|{SongArtist.FontSize:0.##}|{SettingsManager.Current.LayoutLengthScalePercent:0.##}|{SettingsManager.Current.LayoutThicknessScalePercent:0.##}|{SettingsManager.Current.LyricsEnabled}|{SettingsManager.Current.TwoLineLyricsEnabled}|{SettingsManager.Current.LyricsSecondaryLine}|{string.Join(',', LyricsSecondaryLinePolicy.ResolveOrder(SettingsManager.Current.LyricsSecondaryLine))}|{SettingsManager.Current.TaskbarExperience}|{SpectrumSurfaceWidth:0.##}|{SettingsManager.Current.SpectrumComponent.ContentHeightDip:0.##}|{_snapshot.IsConnected}|{_snapshot.Duration > 0}|{_isRestLayerEmpty}|{string.Join(',', SettingsManager.Current.TaskbarExperience.IdleComponents ?? [])}";
 
             // 没有订阅者的请求不会被任何宿主消费，因此不能记入指纹；否则订阅后的首次请求会被去重丢弃，
             // 媒体栏在上一次媒体连接之前一直停留在预设长度。
@@ -3263,13 +3596,6 @@ namespace AFMediaBar.Components
             // through here), so the per-frame geometry never has to measure again.
             _measuredMediaTextWidth = textWidth;
             double measuredPrimary = textWidth;
-            if (verticalTaskbar)
-            {
-                // A vertical bar grows by wrapped text height, rather than the length of an unwrapped title.
-                var visiblePanel = lyricsVisible ? (FrameworkElement)SongLyricsPanel : SongMetadataPanel;
-                visiblePanel.Measure(new Size(SongInfoStackPanel.Width, double.PositiveInfinity));
-                measuredPrimary = _isConnected ? Math.Ceiling(visiblePanel.DesiredSize.Height) + 10 : 0;
-            }
             var preset = LayoutPresets.GetLayout(_currentMode, orientation);
             var request = LayoutSizeCalculator.Calculate(
                 preset,
@@ -3279,6 +3605,38 @@ namespace AFMediaBar.Components
                 double.PositiveInfinity,
                 fingerprint,
                 isForcedRefresh);
+            if (verticalTaskbar)
+            {
+                // 窄侧边任务栏（48px/62px 及高 DPI 32 DIP）保持等宽圆形纯封面图腾；宽侧栏（>=75 DIP）按实际宽度测量换行文本高度。
+                // Narrow sidebars (48px/62px and high-DPI 32 DIP) stay a crisp square/circular pure-cover totem; wide sidebars (>=75 DIP) expand for wrapped text.
+                double borderH = MainBorder.BorderThickness.Left + MainBorder.BorderThickness.Right;
+                double borderV = MainBorder.BorderThickness.Top + MainBorder.BorderThickness.Bottom;
+                double innerWidth = Math.Max(16, verticalBarWidth - borderH);
+                double targetHeight = verticalBarWidth;
+                if (_isConnected && !TaskbarVerticalLayout.UsesCompactPureCover(verticalBarWidth))
+                {
+                    double discInset = Math.Clamp(innerWidth * 0.14, 4, 8);
+                    double discSize = Math.Clamp(innerWidth - 2 * discInset, 20, 56);
+                    double textSideInset = innerWidth >= 50 ? 4 : 3;
+                    double columnWidth = Math.Max(20, innerWidth - 2 * textSideInset);
+                    double textGap = innerWidth >= 50 ? 6 : 4;
+                    var visiblePanel = lyricsVisible ? (FrameworkElement)SongLyricsPanel : SongMetadataPanel;
+                    visiblePanel.Measure(new Size(columnWidth, double.PositiveInfinity));
+                    double measuredTextHeight = Math.Ceiling(visiblePanel.DesiredSize.Height);
+                    bool showProgress = _snapshot.Duration > 0 && SettingsManager.Current.TaskbarExperience.Normalize().RestProgressVisible;
+                    double bottomReserve = showProgress ? 10 : 6;
+                    targetHeight = Math.Clamp(
+                        borderV + discInset + discSize + textGap + measuredTextHeight + bottomReserve,
+                        verticalBarWidth,
+                        240);
+                }
+
+                request = request with
+                {
+                    Width = verticalBarWidth,
+                    Height = targetHeight
+                };
+            }
             if (_currentMode == WindowMode.Taskbar && orientation == LayoutOrientation.Horizontal)
             {
                 var experience = SettingsManager.Current.TaskbarExperience.Normalize();
@@ -3337,9 +3695,11 @@ namespace AFMediaBar.Components
 
             if (!_isConnected)
             {
-                if (_currentMode == WindowMode.Taskbar && !_isVertical)
+                if (_currentMode == WindowMode.Taskbar)
                 {
-                    QuickLaunchMenuRequested?.Invoke(this, EventArgs.Empty);
+                    // 点击闲置小月牙始终打开统一待机/连接面板；「打开音乐软件」作为面板/菜单内次级入口，不再劫持闲置图标主点击。
+                    // Clicking the idle emblem always opens the unified standby/connection panel; quick-launch lives inside the panel/menu as a secondary action so it never hijacks the emblem click.
+                    RequestOpenFullPanel();
                     e.Handled = true;
                 }
                 return;
@@ -3381,6 +3741,7 @@ namespace AFMediaBar.Components
                     UpdateProgressTimerState();
                     PlayPauseRequested?.Invoke(this, targetPlaying);
                     UpdateArtworkSpin();
+                    UpdateVerticalPauseBadge();
                     UpdateAmbientGlowFlow();
                     UpdateArtworkAuroraPulse();
                     UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver);
@@ -3414,7 +3775,7 @@ namespace AFMediaBar.Components
 
             if (!_isConnected)
             {
-                if (_currentMode == WindowMode.Taskbar && !_isVertical && SongImageBorder.IsMouseOver && _quickLaunchEntries.Count > 0)
+                if (_currentMode == WindowMode.Taskbar && SongImageBorder.IsMouseOver && _quickLaunchEntries.Count > 0)
                 {
                     QuickLaunchWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
                     e.Handled = true;
@@ -3430,9 +3791,9 @@ namespace AFMediaBar.Components
                 var interaction = SettingsManager.Current.Interaction.Normalize();
                 var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, shiftDown, leftDown, rightDown);
 
-                // 全局滚轮手势只属于封面与文字区（见 ResolveGlobalWheelSurface）；但当胶囊已进入全胶囊水流音量模式时，
-                // 整个水胶囊表面都连贯承接音量滚轮，避免指针轻移后滚轮中断。
-                bool allowWholeWaterCapsule = IsVolumeWaterActive && resolvedAction == WheelAction.CurrentApplicationVolume;
+                // 当解析动作是当前应用音量时，整颗胶囊表面从第一格滚轮起直接承接水流音量手势（设备与音量按钮已在上方放行）。
+                // When the resolved action is current application volume, the entire capsule surface accepts water-ripple volume scrolling from the very first tick (output-device and volume buttons already exited above).
+                bool allowWholeWaterCapsule = resolvedAction == WheelAction.CurrentApplicationVolume;
                 if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
                     return;
 
@@ -3584,13 +3945,13 @@ namespace AFMediaBar.Components
             TaskbarRestProgress.Value = position;
             TaskbarHoverProgress.Maximum = Math.Max(1, _snapshot.Duration);
             TaskbarHoverProgress.Value = position;
-            if (_currentMode == WindowMode.Taskbar && !_isVertical)
+            if (_currentMode == WindowMode.Taskbar)
             {
                 var experience = SettingsManager.Current.TaskbarExperience;
                 TaskbarRestProgress.Visibility = hasDuration && experience.RestProgressVisible && SongInfoStackPanel.Visibility == Visibility.Visible
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-                TaskbarHoverProgress.Visibility = hasDuration && experience.HoverControls.ProgressVisible
+                TaskbarHoverProgress.Visibility = !_isVertical && hasDuration && experience.HoverControls.ProgressVisible
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             }

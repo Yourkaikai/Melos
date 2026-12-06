@@ -81,21 +81,30 @@ public sealed class QQMusicQrLoginService
         {
             Timeout = TimeSpan.FromSeconds(10)
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        client.DefaultRequestHeaders.Referrer = new Uri("https://xui.ptlogin2.qq.com/");
+        try
+        {
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+            client.DefaultRequestHeaders.Referrer = new Uri("https://xui.ptlogin2.qq.com/");
 
-        var showUrl = string.Format(CultureInfo.InvariantCulture, PtqrShowUrl, Random.Shared.NextDouble());
-        using var resp = await client.GetAsync(showUrl, cancellationToken).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+            var showUrl = string.Format(CultureInfo.InvariantCulture, PtqrShowUrl, Random.Shared.NextDouble());
+            using var resp = await client.GetAsync(showUrl, cancellationToken).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
 
-        var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-        var cookies = handler.CookieContainer.GetCookies(new Uri("https://ssl.ptlogin2.qq.com"));
-        var qrsig = cookies["qrsig"]?.Value ?? string.Empty;
-        var token = ComputePtqrToken(qrsig);
+            var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            var cookies = handler.CookieContainer.GetCookies(new Uri("https://ssl.ptlogin2.qq.com"));
+            var qrsig = cookies["qrsig"]?.Value ?? string.Empty;
+            var token = ComputePtqrToken(qrsig);
 
-        AppLogService.Current?.Info("QQMusicQr", $"已获取登录二维码: bytes={bytes.Length}, hasQrsig={!string.IsNullOrEmpty(qrsig)}");
+            AppLogService.Current?.Info("QQMusicQr", $"已获取登录二维码: bytes={bytes.Length}, hasQrsig={!string.IsNullOrEmpty(qrsig)}");
 
-        return new QQMusicQrSession(bytes, qrsig, token, client, handler);
+            return new QQMusicQrSession(bytes, qrsig, token, client, handler);
+        }
+        catch
+        {
+            client.Dispose();
+            handler.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

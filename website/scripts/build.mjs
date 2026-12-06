@@ -39,6 +39,7 @@ await build({ define, cacheDir });
 
 await writeFile(new URL('release.json', dist), JSON.stringify({ ...release, downloads }, null, 2) + '\n');
 await copyFile(new URL('../../COPYING', import.meta.url), new URL('COPYING.txt', dist));
+await copyFile(new URL('../../docs/latest.json', import.meta.url), new URL('latest.json', dist));
 
 // Embed the same download links in the HTML served to browsers without JavaScript.
 const server = await createServer({

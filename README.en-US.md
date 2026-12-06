@@ -16,8 +16,9 @@
   <p>
     <a href="README.md">简体中文</a> · English
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.0 (Website)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.0">GitHub Releases</a> ·
+    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.1 (Website)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe"><b>Direct Installer (Melos-Setup-V1.1.exe)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.1">GitHub Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -27,82 +28,114 @@
 
 </div>
 
+> **Not a developer? Skip cloning and grab the installer directly:**
+>
+> - **Direct download**: [Download `Melos-Setup-V1.1.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe) or visit the [Melos download page](https://yourkaikai.github.io/Melos/#download).
+> - **China high-speed mirror**: [Quark Drive mirror (no passcode)](https://pan.quark.cn/s/927fe427485d) — download `Melos-Setup-V1.1.exe`.
+> - **Do not click the green `Code -> Download ZIP` button**: that downloads source code, not a runnable Windows installer.
+
+---
+
 ## Overview
 
 Windows 11 centers your taskbar icons and leaves the far left empty. When gaming or working across two monitors, the second screen often sits blank too.
 
-Melos is a free, open-source music companion for the Windows taskbar. It reads Windows Global System Media Transport Controls (GSMTC) sessions and puts artwork, title, artist, progress, and word-by-word live lyrics on the far left of your taskbar. Hover to control playback or scroll to adjust volume with an optical water wave, open the album-colored expanded player, or send Focus mode to a second display in one click.
+Melos is a free, open-source music companion for the Windows 10 / 11 taskbar. It reads Windows Global System Media Transport Controls (GSMTC) sessions plus official local player APIs to put a rotating vinyl cover, title, artist, live spectrum, progress, and word-by-word lyrics right in your taskbar — automatically adapting to centered, left-aligned, top, bottom, and vertical side taskbars:
 
-Melos runs as its own process and hosts its WPF media bar in a taskbar child window with zero Explorer injection. Spotify, Apple Music, NetEase Cloud Music, QQ Music, Kugou Music, Soda Music, and browsers must publish a Windows media session. Some players require enabling system media controls or media keys first. Play/pause, skipping, seeking, shuffle, and repeat depend on the active player's capabilities.
+- **Always-visible inline controls**: Previous, play/pause, and next stay cleanly inline without needing hover switching.
+- **Click to open the expanded card**: Click anywhere on the capsule's cover or text to open the album-colored full player (featuring **Color Field**, **Caustics**, and **Aurora** materials).
+- **Scroll for optical water volume**: Scroll over the capsule to adjust the active player's volume with blown-glass water ripples; hold `Shift + Scroll` to skip tracks.
+- **Second-display Focus mode**: 28 live shader stages (including Reeded Glass, Borealis, and Lagoon Caustics) that launch fullscreen onto a secondary display in one click.
+
+Melos runs as a standalone WPF process with **zero Explorer injection**. At steady idle, Task Manager Private Working Set stays around **8.5 MB** (~0% CPU) with **zero WebView2 processes** until Focus mode is opened; Focus WebView2 auto-suspends when minimized or when the display sleeps and reclaims memory on close.
 
 ## Features
 
 | Category | Capabilities |
 | --- | --- |
-| Media | Previous, play/pause, next, seeking, and source switching |
-| Live lyrics | Word-by-word lyrics in the taskbar and expanded player, with source preferences, per-track timing adjustments, and optional translations |
-| Taskbar layout | Avoids icons and system areas, progressively collapses in tight spaces, and can attach to the taskbar on a selected display |
-| Expanded player | Rotating vinyl, cover-derived colors, caustics, aurora, and reeded glass |
-| Focus mode | A separate window for synced lyrics and playback controls, with 28 live shader stages and one-click second-display placement |
-| Audio output | Hover-scroll optical water volume, per-app volume view, one-click default output switching, and spatial audio settings |
-| At a glance | Quick launch, spectrum, system metrics, and track change notifications |
-| Player favorites | QQ Music and NetEase Cloud Music support account favorites. Spotify-specific controls and favorites require a working Spotify authorization configuration |
+| Media | Always-inline previous, play/pause, next, seeking, source switching, and return-to-auto-follow |
+| Live lyrics | Word-by-word lyrics in the taskbar and expanded player, with source preferences, per-track timing offsets, and bilingual translations |
+| 4-edge & left-align layout | **Smart Auto placement**: docks Start on centered Win11, End beside the tray on left-aligned Win11/Win10 and vertical side taskbars, supports drag placement and 48px cover-only vertical sidebars |
+| Expanded player | Rotating vinyl, cover-derived color field, **Color Field / Caustics / Aurora** materials, and live audio waveform |
+| Focus mode | Separate window for synced lyrics and controls, with **28 live shader stages** (including Reeded Glass) and one-click second-display placement |
+| Audio output | Scroll-over-capsule water-ripple app volume, per-app mixer, output device switching, and spatial audio settings |
+| Quick access | Open music app shortcut, mirrored live spectrum, and track-change notifications |
+| Player favorites | Heart button enabled by default: NetEase Cloud Music (zero-config local desktop state), QQ Music (QR / cookie sign-in), and Spotify (with authorization) |
 
-Kugou Music for Windows 20.1 supports play, pause, skipping, a read-only timeline, and five playback modes in Melos: sequential, repeat all, shuffle, repeat one, and play one then stop.
+## 3-Step Quick Start
+
+1. **Install**: Run **`Melos-Setup-V1.1.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
+2. **Play a track**: While idle, Melos rests as a quiet note icon. Start playing in any music app and the capsule appears automatically.
+3. **Track not showing? Click the note icon**: Clicking the idle note (or tray **Can't find track?**) opens the built-in connection guide that detects your running player, shows only the exact setup steps for that app, and reconnects immediately when you click **Reconnect**.
+
+### Packages & Requirements
+
+- **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime**, with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
+- **Focus mode**: Uses Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; [download here](https://developer.microsoft.com/microsoft-edge/webview2/#download) if missing on stripped Windows 10 builds).
+- **Release files** (identical across GitHub Releases and the Quark mirror):
+  1. **Installer (Recommended)**: `Melos-Setup-V1.1.exe` (122.1 MiB / 128.0 MB)
+  2. **Portable**: `Melos-V1.1-win-x64.zip` (143.6 MiB / 150.6 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
+  3. **Source**: `Melos-V1.1-source.zip`
+
+<details>
+<summary><b>SHA-256 verification &amp; Windows SmartScreen note</b></summary>
+
+Compare your download against `SHA256SUMS.txt` on the [V1.1 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.1):
+
+```powershell
+Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
+# Expected: bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036
+```
+
+> **Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, click **More info -> Run anyway** to install.
+
+</details>
+
+## Supported Music Players
+
+> After changing a player's media-control setting, **skip to a new track** and click **Reconnect** in Melos. Avoid launching music players "As Administrator", as elevated processes block standard-privilege volume control and local reads.
+
+| Player | Connection | Setup & Notes | Title | Skip | Seek | Lyrics |
+| --- | --- | --- | :---: | :---: | :---: | --- |
+| **Spotify** | Windows SMTC | Settings -> Display -> enable *Show desktop overlay when using media keys*. | ✅ | ✅ | ✅ | Online synced |
+| **Apple Music (Windows)** | Windows SMTC | Microsoft Store app works out of the box. | ✅ | ✅ | ✅ | Online synced |
+| **YouTube Music (PWA / Desktop)** | Windows SMTC (first-class) | Auto-detected; strips `- YouTube` / `Official MV` / `- Topic` noise for accurate lyrics. | ✅ | ✅ | ✅ | Online synced |
+| **Chrome / Edge / Firefox / Brave / Arc** | Windows SMTC | Auto-follows when no desktop player is active; when a desktop player is paused and the browser plays, click **Follow browser** in the panel (with one-click return to auto-follow). If silent, check `chrome://flags/#hardware-media-key-handling`. | ✅ | ✅ | ✅ | Online synced (cleaned) |
+| **NetEase Cloud Music** | Windows SMTC (preferred) / caption fallback | In v3.x: Settings -> General / Shortcuts -> enable *System Media Controls (SMTC)* (older builds can use BetterNCM `InfLink-rs`). Caption fallback runs in clean title-only mode without fake progress bars. | ✅ | With SMTC | With SMTC | Online synced |
+| **QQ Music** | Windows SMTC | Settings -> General / Hotkeys -> enable *System Media Controls (SMTC)*, then switch tracks. | ✅ | ✅ | ✅ | QQ / Online synced |
+| **Kugou Music** | Windows SMTC + desktop bridge | Windows 20.1+ supports skip and 5 repeat modes; progress bar is view-only. | ✅ | ✅ | View-only | Kugou / Online synced |
+| **Soda Music** | Windows SMTC | Works automatically once playing; prioritizes Soda lyrics. | ✅ | ✅ | ✅ | Soda / Online synced |
+| **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and click Reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
+| **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
+| **AnyListen** | Windows SMTC | Ensure SMTC is enabled in app settings, then reconnect. | ✅ | ✅ | Varies | Online synced |
+| **foobar2000** | Built-in SMTC / plugin | Recent official builds include built-in Windows media integration; legacy versions can install `foo_mediacontrol`. | ✅ | ✅ | ✅ | Online matched |
+| **MusicBee** | Plugin SMTC | Install `mb_MediaControl` into `Plugins`, enable it, and restart MusicBee. | ✅ | ✅ | ✅ | Online matched |
+| **Salt Player / PotPlayer / VLC / WMP** | Windows SMTC | Keep system media key / SMTC integration enabled; strips `.flac/.mp3` extensions automatically. | ✅ | ✅ | ✅ | Online matched |
+
+Uninstall the installer build via Windows Installed Apps, or exit and delete the folder for portable builds. Settings and cache live in `%LOCALAPPDATA%\AFMediaBar`. Check for updates in Settings (with dual GitHub Raw + GitHub Pages manifest fallback). Report issues on [GitHub Issues](https://github.com/Yourkaikai/Melos/issues).
 
 ## How It Works
 
 ```mermaid
 flowchart LR
-    A[Media apps] -->|GSMTC sessions| B[Melos]
+    A[Media apps] -->|GSMTC / Official local APIs| B[Melos]
     C[Windows Core Audio] -->|Devices, volume, loopback| B
-    D[Windows taskbar] -->|Position and auto-hide state| B
-    B --> E[WPF taskbar child window]
+    D[Windows taskbar] -->|4-edge placement & auto-hide| B
+    B --> E[Standalone WPF taskbar child window]
 ```
 
-Melos uses public Windows APIs to read playback and audio information. Its WPF process renders the taskbar interface.
-
-## Installation
-
-- **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Microsoft's .NET 10 support for Windows 10 is limited to LTSC and Enterprise editions in their support lifecycle. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime** (installer ~122.0 MiB / 127.9 MB, portable ~145.8 MiB / 152.9 MB), with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
-- **Focus mode**: Uses Microsoft Edge WebView2 Runtime (pre-installed on Windows 11). Install it from Microsoft if missing on stripped Windows 10 builds. [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)
-
-Get the V1.0 files from the [Melos download page](https://yourkaikai.github.io/Melos/#download) or [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.0). Verify integrity with `SHA256SUMS.txt` from the same release:
-
-1. **Installer (Recommended)**: Run `Melos-Setup-V1.0.exe` (122.0 MiB / 127.9 MB). Installs per-user by default (no UAC elevation required) with a choice of install path and optional desktop shortcut.
-2. **Portable**: Extract `Melos-V1.0-win-x64.zip` (145.8 MiB / 152.9 MB) and run `AFMediaBar.exe`. Keep the `Assets` folder beside it.
-3. **Source**: Download `Melos-V1.0-source.zip` (77.8 MiB / 81.6 MB) from the same page.
-
-```powershell
-Get-FileHash .\Melos-Setup-V1.0.exe -Algorithm SHA256
-# Expected: 4c5829a299596165d4c649d119a673c7ffaaf26b01b1b85021de23f47e8d6d46
-```
-
-> **Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. If Windows shows an unknown publisher prompt on first launch, click **More info -> Run anyway** after checking the SHA-256 hash above.
-
-### 60-Second Quick Start
-
-1. **Play a song first**: While idle, Melos leaves only a subtle note icon in the taskbar. Start playing in any music app and the capsule appears on the far left of your taskbar.
-2. **Quick gestures**: Hover and scroll over the capsule for optical water volume; click the capsule to expand the player; click the Focus button to move synced lyrics onto a second display.
-3. **If your track does not appear, check system media controls in your player**:
-   - **Spotify**: Settings -> Display -> enable *Show desktop overlay when using media keys*
-   - **NetEase Cloud Music**: Settings -> Shortcuts / General -> enable *System Media Controls (SMTC)*
-   - **QQ Music**: Settings -> General / Hotkeys -> enable *System Media Controls*
-   - **Chrome / Edge**: Enabled by default for web media playback
-   - After updating player settings, right-click the Melos tray icon and choose **Reconnect player**.
-
-Remove the installed build through Windows Installed Apps. To remove the portable build, quit Melos and delete its extracted directory. Settings and cache are stored in `%LOCALAPPDATA%\AFMediaBar`. Check for updates in Settings. Found a bug or have a feature request? Open an issue on [GitHub Issues](https://github.com/Yourkaikai/Melos/issues).
+Melos uses public Windows APIs and official local player APIs to read playback and audio state. Its standalone WPF process renders the taskbar interface with zero Explorer injection.
 
 ## Privacy and Security
 
-- Media data, system metrics, and volume controls are handled locally. Melos contains no advertising, telemetry, or analytics.
-- When online lyric sources are enabled, Melos uses the title, artist, album, or duration to look up lyrics. Sources can be reordered or disabled in Settings.
-- Account favorites and other platform-specific controls depend on the player's interfaces and account access. NetEase uses the desktop sign-in, and QQ Music requires the same account as its desktop app.
-- Melos runs with the current user's rights and uses public Windows APIs. Report security issues privately as described in [SECURITY.md](SECURITY.md).
+- Media state and volume controls run locally. Melos has no ads, telemetry, or analytics.
+- When online lyric sources are enabled, Melos sends only normalized title, artist, album, or duration to look up lyrics. Sources can be reordered or disabled in Settings.
+- Account favorites rely on each player's interface or authorization. NetEase uses local desktop state; QQ Music uses QR/cookie sign-in matching the desktop client.
+- Melos runs with current-user privileges. Report security issues privately via [SECURITY.md](SECURITY.md).
 
 ## Building from Source
 
-You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run these commands from the source root.
+You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run from the repository root:
 
 ```powershell
 dotnet restore .\src\AFMediaBar.slnx
@@ -111,7 +144,7 @@ dotnet test .\src\AFMediaBar.slnx -c Release --no-build
 dotnet run --project .\src\AFMediaBar\AFMediaBar.csproj
 ```
 
-Use the following command to publish the self-contained application and its assets.
+Publish a self-contained win-x64 build:
 
 ```powershell
 dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\publish
@@ -130,16 +163,16 @@ dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-c
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Bug reports should include the Windows version, the Melos version, the media player, and exact reproduction steps. Product changes are recorded in the [changelog](CHANGELOG.en-US.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Include your Windows version, Melos version, media player, and reproduction steps in bug reports. Product changes are recorded in [CHANGELOG.en-US.md](CHANGELOG.en-US.md).
 
 ## License and Credits
 
-Melos is maintained by Yourkaikai and distributed under [GPL-3.0-or-later](COPYING). The following upstream projects and their contributors made Melos possible. Bundled third-party components retain their existing notices and licenses.
+Melos is maintained by Yourkaikai under [GPL-3.0-or-later](COPYING). Upstream projects retain their original notices and licenses:
 
-- AF Media Bar was started by AmorFate and is available under the [MIT License](LICENSE). [Upstream repository](https://github.com/Fervent-Tempo/AF-Media-Bar) · [Upstream contributors](docs/contributors.json)
-- Window, taskbar, and artwork code includes components from FluentFlyout under GPL-3.0-or-later. [FluentFlyout](https://github.com/unchihugo/FluentFlyout)
-- Caustics, aurora, and other materials use Meer Bahadin's MIT-licensed GradFlow. [GradFlow](https://github.com/meerbahadin/gradflow) · [GradFlow license notice](src/AFMediaBar/Resources/Shaders/GradFlow-LICENSE.txt)
+- AF Media Bar by AmorFate under [MIT License](LICENSE). [Upstream repository](https://github.com/Fervent-Tempo/AF-Media-Bar) · [Upstream contributors](docs/contributors.json)
+- FluentFlyout components under GPL-3.0-or-later. [FluentFlyout](https://github.com/unchihugo/FluentFlyout)
+- GradFlow shaders by Meer Bahadin under MIT License. [GradFlow](https://github.com/meerbahadin/gradflow) · [GradFlow license notice](src/AFMediaBar/Resources/Shaders/GradFlow-LICENSE.txt)
 
 ## Sponsorship
 
-Use the site's **Support Melos** panel to support Melos. The upstream creator AmorFate accepts contributions on [Afdian](https://ifdian.net/a/amorfate).
+Use the site's **Support Melos** dialog to support Melos. Upstream creator AmorFate accepts contributions on [Afdian](https://ifdian.net/a/amorfate).

@@ -19,9 +19,9 @@ public static class ScaledLayoutFactory
     public static LayoutSchema Create(LayoutSchema source, double lengthScale, double thicknessScale, double mediaFontScale = 1)
     {
         lengthScale = Math.Clamp(lengthScale, 0.7, 1.25);
-        thicknessScale = Math.Clamp(thicknessScale, 0.7, 1.25);
-        mediaFontScale = Math.Clamp(mediaFontScale, 0.5, 2);
         var isVertical = source.Orientation == LayoutOrientation.Vertical;
+        thicknessScale = Math.Clamp(thicknessScale, isVertical ? TaskbarVerticalLayout.MinimumScaleFactor : 0.7, 1.25);
+        mediaFontScale = Math.Clamp(mediaFontScale, 0.5, 2);
 
         var components = source.Components.Select(component => new ComponentConfig
         {
@@ -35,7 +35,7 @@ public static class ScaledLayoutFactory
                 component.Bounds.Y * thicknessScale,
                 component.Bounds.Width * thicknessScale,
                 component.Bounds.Height * thicknessScale),
-            Properties = ScaleVisualProperties(component.Properties, thicknessScale, mediaFontScale)
+            Properties = ScaleVisualProperties(component.Properties, thicknessScale, mediaFontScale, isVertical)
         }).ToList();
 
         var primaryGapDelta = 0d;
@@ -83,7 +83,8 @@ public static class ScaledLayoutFactory
     private static Dictionary<string, object> ScaleVisualProperties(
         IReadOnlyDictionary<string, object> properties,
         double thicknessScale,
-        double mediaFontScale)
+        double mediaFontScale,
+        bool isVertical)
     {
         var result = new Dictionary<string, object>(properties);
         foreach (var key in new[] { "cornerRadius", "placeholderIconSize" })
@@ -93,12 +94,18 @@ public static class ScaledLayoutFactory
         }
 
         // 文字字号同时受横轴粗细和用户字号设置影响；两种缩放都只在数据层完成，渲染引擎只读取结果。
+        // 竖向窄任务栏（48–62 DIP）会把横轴缩到 0.525–0.675，文字字号保底不低于 10 DIP 以免失真不可读。
         // Text sizes follow both the cross-axis thickness and the user font-size setting; both scalings stay in the data
-        // layer and the render engine only reads the result.
+        // layer and the render engine only reads the result. Narrow vertical taskbars (48–62 DIP) shrink thickness down to
+        // 0.525–0.675, so vertical font sizes stay legible at 10 DIP minimum.
+        var fontScale = isVertical ? Math.Max(thicknessScale, 0.80) : thicknessScale;
         foreach (var key in new[] { "titleFontSize", "artistFontSize", "lyricsFontSize" })
         {
             if (result.TryGetValue(key, out var value) && value is double number)
-                result[key] = number * thicknessScale * mediaFontScale;
+            {
+                var scaled = number * fontScale * mediaFontScale;
+                result[key] = isVertical ? Math.Max(10.0, scaled) : scaled;
+            }
         }
 
         return result;

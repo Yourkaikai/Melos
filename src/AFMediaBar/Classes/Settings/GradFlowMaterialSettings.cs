@@ -18,7 +18,7 @@ public readonly record struct GradFlowMaterialSettings
     public string Color3 { get; init; } = "#466EFF";
     public static GradFlowMaterialSettings Aurora { get; } = new();
     public static GradFlowMaterialSettings Caustics { get; } = new()
-    { Speed=.6,Scale=1,Noise=.08,Color1="#1496BE",Color2="#042850",Color3="#BEFFF5" };
+    { Speed=.5,Scale=1,Noise=.08,Color1="#1496BE",Color2="#042850",Color3="#BEFFF5" };
     public GradFlowMaterialSettings Normalize() => this with
     {
         Speed=Finite(Speed,0,2,.5,2), Scale=Finite(Scale,.5,3,1.2,2), Noise=Finite(Noise,0,.5,.1,2),

@@ -20,8 +20,16 @@ internal static class QQMusicRemovalConfirmation
         }
     }
 
-    internal sealed record Button(Element Confirm, Element Cancel, Element Root)
+    internal sealed record Button(Element Confirm, Element Cancel, Element Root, IReadOnlyList<IAccessible> Owned) : IDisposable
     {
+        public void Dispose()
+        {
+            foreach (var node in Owned)
+            {
+                ReleaseNode(node);
+            }
+        }
+
         internal bool TryInvoke(nint hwnd, Func<bool> stillOurRequest)
         {
             try
@@ -71,15 +79,27 @@ internal static class QQMusicRemovalConfirmation
     internal static Button? FindButton(nint hwnd)
     {
         var iid = typeof(IAccessible).GUID;
+        var acquired = new List<IAccessible>();
+        var retained = new List<IAccessible>();
         try
         {
             if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var root) != 0 || root is null)
                 return null;
+            acquired.Add(root);
             bool exactPrompt = false;
             var buttons = new List<Element>();
             Element? cancel = null;
             Visit(root, 0, 0, null);
-            return exactPrompt && cancel != null && buttons.Count == 1 ? new(buttons[0], cancel, new(root, 0)) : null;
+            if (exactPrompt && cancel != null && buttons.Count == 1)
+            {
+                var confirm = buttons[0];
+                retained.Add(root);
+                if (!ReferenceEquals(confirm.Node, root)) retained.Add(confirm.Node);
+                if (!ReferenceEquals(cancel.Node, root) && !ReferenceEquals(cancel.Node, confirm.Node)) retained.Add(cancel.Node);
+                return new Button(confirm, cancel, new(root, 0), retained);
+            }
+
+            return null;
 
             void Visit(IAccessible node, int id, int depth, Element? parentButton)
             {
@@ -102,14 +122,42 @@ internal static class QQMusicRemovalConfirmation
                 if (AccessibleChildren(node, 0, children.Length, children, out var count) < 0) return;
                 foreach (var child in children.Take(count))
                 {
-                    if (child is IAccessible accessible) Visit(accessible, 0, depth + 1, parentButton);
+                    if (child is IAccessible accessible)
+                    {
+                        acquired.Add(accessible);
+                        Visit(accessible, 0, depth + 1, parentButton);
+                    }
                     else if (child is int childId && childId > 0) Visit(node, childId, depth + 1, parentButton);
                 }
             }
         }
         catch (Exception ex) when (IsProviderError(ex))
         {
+            retained.Clear();
             return null;
+        }
+        finally
+        {
+            var skipped = new HashSet<IAccessible>(ReferenceEqualityComparer.Instance);
+            foreach (var item in acquired)
+            {
+                if (retained.Any(r => ReferenceEquals(r, item)) && skipped.Add(item))
+                    continue;
+                ReleaseNode(item);
+            }
+        }
+    }
+
+    private static void ReleaseNode(IAccessible? node)
+    {
+        if (node is null) return;
+        try
+        {
+            if (Marshal.IsComObject(node))
+                Marshal.ReleaseComObject(node);
+        }
+        catch (Exception ex) when (IsProviderError(ex))
+        {
         }
     }
 

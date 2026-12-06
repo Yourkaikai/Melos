@@ -96,7 +96,8 @@ public sealed class UpdateManifestClient
             null);
     }
 
-    /// <summary>当前会尝试的端点列表，已包含测试覆盖变量。/ Endpoints that will be attempted, including the test override.</summary>
+    /// <summary>当前会尝试的端点列表，已包含测试覆盖变量；主端点失败时回退到同一仓库发布的一方 GitHub Pages 清单。
+    /// Endpoints that will be attempted, including the test override; falls back to the first-party GitHub Pages manifest published from the same repository.</summary>
     public static IReadOnlyList<string> ResolveEndpoints()
     {
         var overridden = Environment.GetEnvironmentVariable(ManifestUrlOverrideVariable);
@@ -105,7 +106,11 @@ public sealed class UpdateManifestClient
             return [overridden.Trim()];
         }
 
-        return ["https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json"];
+        return
+        [
+            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json",
+            "https://yourkaikai.github.io/Melos/latest.json"
+        ];
     }
 
     private static async Task<(string? Content, string? FailureReason)> ReadEndpointAsync(

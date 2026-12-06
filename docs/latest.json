@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "mandatory": false,
-  "title": "Melos V1.0",
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.0",
+  "title": "Melos V1.1",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.1",
   "changelog": [
-    "音量和设备菜单可在淡出时重新打开。",
-    "专注歌词试播支持独立暂停、继续和退出。",
-    "官网试听跟随音频状态，支持浏览器返回和减少动态效果。",
-    "Melos 标识换用炭黑与雾银配色，官网和 Windows 应用图标同步更新。"
+    "开箱即与宣传片一致：常驻极简播控、点胶囊展开完整播放器、悬停滚轮玻璃水调当前应用音量、红心默认开启，彻底移除任务栏 MEM 性能监测。",
+    "新增智能自动定位与四边任务栏适配：左对齐 Win11 / Win10 与左右竖向任务栏稳定停靠托盘侧，支持 48px 纯封面竖栏与自由拖动。",
+    "内置 10 秒统一连接指引，原生接入 AIMP 5.40 与洛雪音乐 OpenAPI，一等支持 YouTube Music 与浏览器播歌一键跟随。",
+    "深度治理内存、句柄与 COM 泄漏，Focus 模式 WebView2 支持息屏/最小化挂起与关窗深度回收，更新检查新增国内可用兜底线路。"
   ],
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.0/Melos-Setup-V1.0.exe",
-      "size": 127896266,
-      "sha256": "4c5829a299596165d4c649d119a673c7ffaaf26b01b1b85021de23f47e8d6d46"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe",
+      "size": 128049991,
+      "sha256": "bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036"
     }
   ]
 }

@@ -60,27 +60,36 @@ internal static class NetEaseProgress
             var iid = typeof(IAccessible).GUID;
             foreach (var renderer in Renderers(host, processId))
             {
-                if (!Owns(renderer, processId) || !NativeMethods.IsWindowVisible(renderer) ||
-                    AccessibleObjectFromWindow(renderer, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                    document is null || !GetClientRect(renderer, out var client)) continue;
-                var bar = Descendants(document, 18, CancellationToken.None).Take(420)
-                    .FirstOrDefault(node => Role(node) == 20 && Name(node) == "播放进度调节");
-                if (bar is null) continue;
+                var acquired = new List<IAccessible>();
+                try
+                {
+                    if (!Owns(renderer, processId) || !NativeMethods.IsWindowVisible(renderer) ||
+                        AccessibleObjectFromWindow(renderer, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                        document is null || !GetClientRect(renderer, out var client)) continue;
+                    acquired.Add(document);
+                    var bar = Descendants(document, 18, CancellationToken.None, acquired).Take(420)
+                        .FirstOrDefault(node => Role(node) == 20 && Name(node) == "播放进度调节");
+                    if (bar is null) continue;
 
-                document.accLocation(out int left, out int top, out _, out _, 0);
-                bar.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-                var x = barLeft - left;
-                var y = barTop - top + height / 2;
-                if (width < 100 || height <= 0 || x < 0 || x + width > client.Right + 2 || y < 0 || y >= client.Bottom)
-                    continue;
+                    document.accLocation(out int left, out int top, out _, out _, 0);
+                    bar.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
+                    var x = barLeft - left;
+                    var y = barTop - top + height / 2;
+                    if (width < 100 || height <= 0 || x < 0 || x + width > client.Right + 2 || y < 0 || y >= client.Bottom)
+                        continue;
 
-                if (!stillSelected() || !Owns(renderer, processId)) return null;
-                // Keep endpoint clicks just inside the track's hit area.
-                var position = Math.Clamp(x + 1 + (int)Math.Round((width - 1) * fraction), x + 1,
-                    Math.Min(x + width, client.Right) - 1);
-                var down = SendPointer(renderer, 0x201, 1, position, y);
-                var up = SendPointer(renderer, 0x202, 0, position, y);
-                return down && up;
+                    if (!stillSelected() || !Owns(renderer, processId)) return null;
+                    // Keep endpoint clicks just inside the track's hit area.
+                    var position = Math.Clamp(x + 1 + (int)Math.Round((width - 1) * fraction), x + 1,
+                        Math.Min(x + width, client.Right) - 1);
+                    var down = SendPointer(renderer, 0x201, 1, position, y);
+                    var up = SendPointer(renderer, 0x202, 0, position, y);
+                    return down && up;
+                }
+                finally
+                {
+                    ReleaseAccessibles(acquired);
+                }
             }
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidOperationException or

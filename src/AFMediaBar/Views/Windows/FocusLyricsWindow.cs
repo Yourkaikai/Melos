@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -23,6 +24,9 @@ public sealed class FocusLyricsWindow : Window
 {
     private const string HostName = "focus.melos.example";
     private const string PageUrl = "https://" + HostName + "/focus.html";
+    // Focus mode only serves local virtual-host assets and cancels all external navigations,
+    // so disable Chromium component downloads and background network traffic.
+    private const string BrowserArguments = "--disable-component-update --disable-background-networking";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -30,6 +34,7 @@ public sealed class FocusLyricsWindow : Window
     private static FocusLyricsWindow? _current;
 
     private readonly MediaSessionService _media;
+    private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
     private CoreWebView2? _core;
     private FocusState? _lastState;
@@ -38,12 +43,17 @@ public sealed class FocusLyricsWindow : Window
     private long _lastSentAt;
     private bool _fullScreen = true;
     private bool _placementQueued;
+    private bool _backgroundPruned;
+    private int _suspendVersion;
     private bool _ready;
     private bool _closed;
+
+    private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned;
 
     private FocusLyricsWindow(MediaSessionService media)
     {
         _media = media;
+        _pruneCoordinator = MemoryPruneCoordinator.Current;
         SetResourceReference(TitleProperty, "Loc.Panel.Utility.FocusLyrics");
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
@@ -57,11 +67,17 @@ public sealed class FocusLyricsWindow : Window
             CreationProperties = new CoreWebView2CreationProperties
             {
                 UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "AFMediaBar", "FocusWebView2")
+                    "AFMediaBar", "FocusWebView2"),
+                AdditionalBrowserArguments = BrowserArguments
             }
         };
         Content = _browser;
         _media.SnapshotChanged += OnSnapshotChanged;
+        if (_pruneCoordinator is not null)
+        {
+            _backgroundPruned = _pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
+            _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
+        }
         Loaded += InitializePage;
         DpiChanged += (_, _) => QueueFullScreenPlacement();
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -165,6 +181,8 @@ public sealed class FocusLyricsWindow : Window
             _core.WebMessageReceived += OnWebMessage;
             _core.ProcessFailed += OnProcessFailed;
             _core.Navigate(PageUrl);
+            if (ShouldSuspendBrowser)
+                SyncBrowserSuspension();
         }
         catch (Exception ex)
         {
@@ -225,8 +243,15 @@ public sealed class FocusLyricsWindow : Window
                 case "ready":
                     _ready = true;
                     _lastState = null;
-                    PublishState();
-                    if (IsActive) _browser.Focus();
+                    if (ShouldSuspendBrowser)
+                    {
+                        SyncBrowserSuspension();
+                    }
+                    else
+                    {
+                        PublishState();
+                        if (IsActive) _browser.Focus();
+                    }
                     break;
                 case "close":
                     _ = Dispatcher.BeginInvoke(new Action(() => { if (!_closed) Close(); }));
@@ -256,21 +281,72 @@ public sealed class FocusLyricsWindow : Window
         else Dispatcher.InvokeAsync(PublishState, DispatcherPriority.Background);
     }
 
+    private void OnPruneLevelChanged(object? sender, MemoryPruneLevelChangedEventArgs e)
+    {
+        if (_closed) return;
+        var pruned = e.Level >= MemoryPruneLevel.DisplayOff;
+        if (_backgroundPruned == pruned) return;
+        _backgroundPruned = pruned;
+        SyncBrowserSuspension();
+    }
+
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        SyncBrowserSuspension();
+    }
+
+    private void SyncBrowserSuspension()
+    {
         if (_browser is null || _closed) return;
-        _browser.Visibility = WindowState == WindowState.Minimized ? Visibility.Hidden : Visibility.Visible;
-        if (_browser.IsVisible)
+        var version = ++_suspendVersion;
+        if (ShouldSuspendBrowser)
         {
-            _lastState = null;
-            PublishState();
+            _browser.Visibility = Visibility.Hidden;
+            if (_core is { IsSuspended: false } core)
+                _ = SuspendBrowserAsync(core, version);
+            return;
+        }
+
+        _browser.Visibility = Visibility.Visible;
+        if (_core is { IsSuspended: true } suspendedCore)
+        {
+            try
+            {
+                suspendedCore.Resume();
+            }
+            catch (Exception ex)
+            {
+                if (!_closed) AppLogService.Current?.Warn("FocusLyrics", $"恢复 WebView2 失败 / WebView2 resume failed: {ex.Message}");
+            }
+        }
+
+        _lastState = null;
+        PublishState();
+    }
+
+    private async Task SuspendBrowserAsync(CoreWebView2 core, int version)
+    {
+        try
+        {
+            // Let WPF propagate Visibility.Hidden to CoreWebView2Controller.IsVisible before TrySuspendAsync,
+            // which requires IsVisible == false and otherwise fails with ERROR_INVALID_STATE.
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (_closed || version != _suspendVersion || !ShouldSuspendBrowser ||
+                !ReferenceEquals(_core, core) || _browser.Visibility == Visibility.Visible || core.IsSuspended)
+                return;
+
+            await core.TrySuspendAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!_closed) AppLogService.Current?.Warn("FocusLyrics", $"挂起 WebView2 失败 / WebView2 suspend failed: {ex.Message}");
         }
     }
 
     private void PublishState()
     {
-        if (!_ready || _core is null || _closed || WindowState == WindowState.Minimized) return;
+        if (!_ready || _core is null || _closed || ShouldSuspendBrowser || _core.IsSuspended) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
@@ -326,8 +402,11 @@ public sealed class FocusLyricsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _suspendVersion++;
         _current = null;
         _media.SnapshotChanged -= OnSnapshotChanged;
+        if (_pruneCoordinator is not null)
+            _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         Loaded -= InitializePage;
         if (_core is not null)
@@ -336,8 +415,10 @@ public sealed class FocusLyricsWindow : Window
             _core.NavigationCompleted -= OnNavigationCompleted;
             _core.WebMessageReceived -= OnWebMessage;
             _core.ProcessFailed -= OnProcessFailed;
+            _core = null;
         }
         _browser.Dispose();
+        (_pruneCoordinator ?? MemoryPruneCoordinator.Current)?.RequestTrim(MemoryTrimTrigger.FocusWindowClosed);
         base.OnClosed(e);
     }
 

@@ -73,10 +73,14 @@ public sealed class OnlineArtworkService
             return null;
         }
 
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist);
+        var queryTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
+        var queryArtist = normalized.Artist;
+
         var track = new TrackMetadata
         {
-            Title = title,
-            Artist = artist,
+            Title = queryTitle,
+            Artist = queryArtist,
             Album = album
         };
 

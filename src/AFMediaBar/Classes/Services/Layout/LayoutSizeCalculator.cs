@@ -25,7 +25,8 @@ public static class LayoutSizeCalculator
         bool isForcedRefresh = false)
     {
         spacingScale = Math.Clamp(spacingScale, 0.7, 1.25);
-        thicknessScale = Math.Clamp(thicknessScale, 0.7, 1.25);
+        var isVertical = layout.Orientation == LayoutOrientation.Vertical;
+        thicknessScale = Math.Clamp(thicknessScale, isVertical ? TaskbarVerticalLayout.MinimumScaleFactor : 0.7, 1.25);
 
         var scaledComponents = layout.Components
             .Where(component => component.IsVisible)
@@ -39,7 +40,6 @@ public static class LayoutSizeCalculator
             })
             .ToList();
 
-        var isVertical = layout.Orientation == LayoutOrientation.Vertical;
         var basePrimary = isVertical ? layout.Canvas.Height : layout.Canvas.Width;
         var contentComponent = scaledComponents.FirstOrDefault(component => component.AutoSizePrimary)
             ?? scaledComponents.FirstOrDefault(component => component.Id == "song-info");

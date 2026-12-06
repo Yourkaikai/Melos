@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -14,14 +17,32 @@ using AFMediaBar.Resources;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
-/// 读取网易云客户端内存并提供更精确的进度、歌曲标识、封面和歌词。
-/// Reads NetEase client memory and provides precise progress, song identity, artwork, and lyrics.
+/// 读取网易云客户端内存（或在其内存签名不可用时回退到窗口标题）并提供更精确的进度、歌曲标识、封面和歌词。
+/// Reads NetEase client memory (or falls back to the window caption when the memory signature is unavailable)
+/// and provides precise progress, song identity, artwork, and lyrics.
 /// </summary>
-public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
+public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
 {
     internal const string MemoryPlayerSourceId = "cloudmusic";
+    internal const string NetEaseProviderKey = "provider:cloudmusic";
     internal const string NetEaseWindowClass = "OrpheusBrowserHost";
+    private const string CaptionIdentityPrefix = "caption:";
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(233);
+    private static readonly TimeSpan[] MemoryRetryBackoff =
+    [
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(15),
+        TimeSpan.FromSeconds(60)
+    ];
+
+    private static readonly HashSet<string> StaticWindowTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "网易云音乐",
+        "網易雲音樂",
+        "NetEase Cloud Music",
+        "CloudMusic",
+        "迷你播放器"
+    };
 
     /// <summary>
     /// 空闲档位的轮询周期。空闲意味着已经有五分钟没有媒体、十分钟没有用户操作：此时连"有没有在放"都不需要每秒问四次，
@@ -29,6 +50,7 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
     /// The poll period at the idle level. Idle means no media for five minutes and no user input for ten, so "is anything playing" does not need to be
     /// asked four times a second: once every two seconds still follows a play press closely while cutting memory reads to a twelfth.
     /// </summary>
+    private const int PausedPollIntervalMilliseconds = 1_500;
     private const int IdlePollIntervalMilliseconds = 2_000;
 
     /// <summary>
@@ -42,20 +64,28 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
-    private readonly LruCache<string, BitmapImage?> _artworkCache = new(ArtworkCacheCapacity);
-    private readonly HashSet<string> _pendingArtwork = new(StringComparer.OrdinalIgnoreCase);
+    private readonly OnlineArtworkService _onlineArtworkService;
+    private readonly RunningPlayerDiagnosticService? _diagnosticService;
+    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.OrdinalIgnoreCase);
     private readonly LyricsCache _lyricsCache = new();
+    private readonly object _lookupGate = new();
+    private readonly object _memoryGate = new();
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private CancellationTokenSource? _lyricsLookup;
     private CancellationTokenSource? _cancellation;
     private NetEase? _memoryPlayer;
     private int _memoryPlayerId;
+    private int _failedMemoryPlayerId;
+    private int _memoryFailureCount;
+    private DateTimeOffset _nextMemoryRetryAtUtc;
     private bool _canSendTransport;
     private PlayerInfo? _currentInfo;
     private MediaSnapshot? _currentSnapshot;
     private bool _hasReportedAvailability;
     private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
     private int _version;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
 
     /// <summary>
     /// 轮询周期。剪枝会改写它，而轮询线程在另一个线程上读取，因此这是一个 volatile 字段而不是配置常量。
@@ -65,17 +95,32 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
 
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
 
+    /// <inheritdoc />
+    public string ProviderKey => NetEaseProviderKey;
+
+    /// <inheritdoc />
+    public string PrimarySourceId => MemoryPlayerSourceId;
+
     /// <summary>
     /// 创建网易云来源提供器；实际进程读取在显式启动后进行，并由本实例负责释放。
     /// Creates the NetEase source provider; process reading begins only after explicit start and is owned by this instance.
     /// </summary>
-    public NetEaseMediaProvider(LyricsService lyricsService)
-        : this(lyricsService, Application.Current.Dispatcher) { }
+    public NetEaseMediaProvider(
+        LyricsService lyricsService,
+        OnlineArtworkService? onlineArtworkService = null,
+        RunningPlayerDiagnosticService? diagnosticService = null)
+        : this(lyricsService, Application.Current.Dispatcher, onlineArtworkService, diagnosticService) { }
 
-    internal NetEaseMediaProvider(LyricsService lyricsService, Dispatcher dispatcher)
+    internal NetEaseMediaProvider(
+        LyricsService lyricsService,
+        Dispatcher dispatcher,
+        OnlineArtworkService? onlineArtworkService = null,
+        RunningPlayerDiagnosticService? diagnosticService = null)
     {
         _dispatcher = dispatcher;
         _lyricsService = lyricsService;
+        _onlineArtworkService = onlineArtworkService ?? new OnlineArtworkService();
+        _diagnosticService = diagnosticService;
         SettingsManager.SettingsChanged += OnSettingsChanged;
     }
 
@@ -111,6 +156,33 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         _sessionSnapshot = snapshot;
     }
 
+    /// <inheritdoc />
+    public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
+    {
+        var verb = command switch
+        {
+            MediaTransportCommand.Play => "play",
+            MediaTransportCommand.Pause => "pause",
+            MediaTransportCommand.TogglePlayPause => _currentSnapshot?.IsPlaying == true ? "pause" : "play",
+            MediaTransportCommand.Previous => "previous",
+            MediaTransportCommand.Next => "next",
+            _ => null
+        };
+        if (verb is null)
+        {
+            return false;
+        }
+
+        return await NetEaseTransport.TrySendAsync(verb).ConfigureAwait(false) == true;
+    }
+
+    async Task<bool> IControllableMediaSourceProvider.TrySeekAsync(
+        MediaSnapshot snapshot,
+        double positionSeconds,
+        Func<bool>? stillSelected,
+        CancellationToken cancellationToken) =>
+        await TrySeekAsync(snapshot, positionSeconds, stillSelected).ConfigureAwait(false) == true;
+
     internal async Task<bool?> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null)
     {
         if (!_canSendTransport || !double.IsFinite(positionSeconds) || !NetEaseTransport.IsSource(snapshot.SourceId) ||
@@ -122,8 +194,19 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         // the loaded song ID after the client process check, before sending the seek.
         var playerId = _memoryPlayerId;
         var target = Math.Clamp(positionSeconds, 0, current.Duration);
-        bool IsSameTrack() => _memoryPlayerId == playerId && (stillSelected?.Invoke() ?? true) &&
-            _memoryPlayer?.GetPlayerInfo(expected.Title)?.Identity == expected.Identity;
+        bool IsSameTrack()
+        {
+            if (stillSelected is not null && !stillSelected())
+            {
+                return false;
+            }
+
+            lock (_memoryGate)
+            {
+                return _memoryPlayerId == playerId &&
+                    _memoryPlayer?.GetPlayerInfo(expected.Title)?.Identity == expected.Identity;
+            }
+        }
 
         if (NetEaseProgress.IsMainWindowForeground(playerId) &&
             await NetEaseTransport.TrySeekAsync(target, playerId,
@@ -150,6 +233,25 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         _ = PollAsync(cancellation, cancellation.Token);
     }
 
+    /// <inheritdoc />
+    public void ForceRefreshNow()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        lock (_memoryGate)
+        {
+            _failedMemoryPlayerId = 0;
+            _memoryFailureCount = 0;
+            _nextMemoryRetryAtUtc = default;
+        }
+
+        Start();
+        SignalWake();
+    }
+
     /// <summary>
     /// 停止轮询并释放当前播放器读取器，阻止释放后继续发布快照。
     /// Stops polling and disposes the active player reader so no snapshots are published after disposal.
@@ -165,8 +267,33 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
         _cancellation?.Cancel();
-        _memoryPlayer?.Dispose();
-        _memoryPlayer = null;
+        ResetMemoryPlayer(clearFailureBackoff: true);
+        _wakeSignal.Dispose();
+    }
+
+    private void SignalWake()
+    {
+        try
+        {
+            if (!_isDisposed && _wakeSignal.CurrentCount == 0)
+            {
+                _wakeSignal.Release();
+            }
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task WaitNextPollAsync(int milliseconds, CancellationToken token)
+    {
+        try
+        {
+            await _wakeSignal.WaitAsync(milliseconds, token).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
@@ -251,15 +378,18 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
                 if (playerInfo is { } info && ShouldUseMemoryPlayerInfo(info))
                 {
                     PublishPlayerInfo(info, DateTimeOffset.UtcNow, token);
+                    var delay = !info.Pause
+                        ? _pollIntervalMilliseconds
+                        : Math.Max(_pollIntervalMilliseconds, PausedPollIntervalMilliseconds);
+                    await WaitNextPollAsync(delay, token);
                 }
                 else
                 {
                     _currentInfo = null;
                     CancelLyricsLookup();
                     PublishSnapshot(null);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds), token);
                 }
-
-                await Task.Delay(_pollIntervalMilliseconds, token);
             }
         }
         catch (OperationCanceledException)
@@ -281,40 +411,160 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         var hwnd = NativeMethods.FindWindow(NetEaseWindowClass, null);
         if (hwnd == IntPtr.Zero)
         {
-            ResetMemoryPlayer();
+            ResetMemoryPlayer(clearFailureBackoff: true);
             return null;
         }
 
         NativeMethods.GetWindowThreadProcessId(hwnd, out var processId);
         if (processId <= 0)
         {
-            ResetMemoryPlayer();
+            ResetMemoryPlayer(clearFailureBackoff: true);
             return null;
         }
 
-        if (_memoryPlayer is null || !_memoryPlayer.Validate(processId))
+        var now = DateTimeOffset.UtcNow;
+        lock (_memoryGate)
         {
-            _memoryPlayer?.Dispose();
-            _memoryPlayer = new NetEase(processId);
-            _memoryPlayerId = processId;
-            _canSendTransport = NetEaseTransport.CanSend(processId);
-        }
+            if (_memoryPlayer is null || !_memoryPlayer.Validate(processId))
+            {
+                if (_failedMemoryPlayerId == processId && now < _nextMemoryRetryAtUtc)
+                {
+                    return TryReadWindowCaptionFallback(hwnd, processId);
+                }
 
-        // SMTC 报出的曲名随基线快照一起传进去：私人FM 的 fmPlay 队列在按 id 查不到当前曲目时只按 currentIndex
-        // 兜底，而队列可能是上一次私人FM 会话留下的，因此那一条 MUST 与 SMTC 的曲名对得上才会被采纳。
-        // The title SMTC reports travels with the baseline snapshot: the private-FM fmPlay queue falls back to currentIndex when the
-        // current track cannot be found by id, and that queue may be left over from a previous FM session, so such an entry is
-        // accepted only when its title matches the one SMTC reports.
-        return _memoryPlayer.GetPlayerInfo(_sessionSnapshot.IsConnected ? _sessionSnapshot.Title : null);
+                _memoryPlayer?.Dispose();
+                _memoryPlayer = null;
+                try
+                {
+                    _memoryPlayer = new NetEase(processId);
+                    _memoryPlayerId = processId;
+                    _failedMemoryPlayerId = 0;
+                    _memoryFailureCount = 0;
+                    _nextMemoryRetryAtUtc = default;
+                    _canSendTransport = NetEaseTransport.CanSend(processId);
+                }
+                catch (Exception ex)
+                {
+                    var firstFailureForPid = _failedMemoryPlayerId != processId;
+                    _failedMemoryPlayerId = processId;
+                    _memoryFailureCount = firstFailureForPid ? 1 : Math.Min(_memoryFailureCount + 1, MemoryRetryBackoff.Length);
+                    var delay = MemoryRetryBackoff[Math.Clamp(_memoryFailureCount - 1, 0, MemoryRetryBackoff.Length - 1)];
+                    _nextMemoryRetryAtUtc = now + delay;
+                    if (firstFailureForPid)
+                    {
+                        AppLogService.Current?.Warn(
+                            "NetEase",
+                            $"网易云内存读取初始化失败，已启用退避与窗口标题回退 / memory reader unavailable (pid={processId}, retry in {delay.TotalSeconds:0}s): {ex.GetType().Name}: {ex.Message}");
+                    }
+
+                    return TryReadWindowCaptionFallback(hwnd, processId);
+                }
+            }
+
+            // SMTC 报出的曲名随基线快照一起传进去：私人FM 的 fmPlay 队列在按 id 查不到当前曲目时只按 currentIndex
+            // 兜底，而队列可能是上一次私人FM 会话留下的，因此那一条 MUST 与 SMTC 的曲名对得上才会被采纳。
+            // The title SMTC reports travels with the baseline snapshot: the private-FM fmPlay queue falls back to currentIndex when the
+            // current track cannot be found by id, and that queue may be left over from a previous FM session, so such an entry is
+            // accepted only when its title matches the one SMTC reports.
+            return _memoryPlayer.GetPlayerInfo(_sessionSnapshot.IsConnected ? _sessionSnapshot.Title : null);
+        }
     }
 
-    private void ResetMemoryPlayer()
+    private PlayerInfo? TryReadWindowCaptionFallback(nint hwnd, int processId)
     {
-        _memoryPlayer?.Dispose();
-        _memoryPlayer = null;
-        _memoryPlayerId = 0;
-        _canSendTransport = false;
-        _currentInfo = null;
+        // When an SMTC session for NetEase is already active, let SMTC handle metadata rather than overriding with caption-only info.
+        if (_sessionSnapshot.IsConnected && CanHandle(_sessionSnapshot.SourceId))
+        {
+            return null;
+        }
+
+        var caption = ReadWindowCaption(hwnd);
+        if (!TryParseWindowCaption(caption, out var title, out var artist))
+        {
+            return null;
+        }
+
+        _memoryPlayerId = processId;
+        _canSendTransport = NetEaseTransport.CanSend(processId);
+        // Safe title-only mode: reflect real WASAPI AudioSessionStateActive instead of assuming playing,
+        // and keep Duration/Schedule at 0 so progress/syllables stay cleanly hidden.
+        var isActivelyPlaying = _diagnosticService?.HasActiveAudioSession("cloudmusic") == true;
+        return new PlayerInfo
+        {
+            Identity = $"{CaptionIdentityPrefix}{title}\u001f{artist}",
+            Title = title,
+            Artists = artist,
+            Album = string.Empty,
+            Cover = string.Empty,
+            Duration = 0,
+            Schedule = 0,
+            Pause = !isActivelyPlaying,
+            Url = string.Empty
+        };
+    }
+
+    /// <summary>
+    /// 从网易云主窗口标题（<c>曲名 - 歌手</c>）中安全解析曲目信息；静态应用标题一律返回 <see langword="false"/>。
+    /// Safely parses track metadata from a NetEase main-window caption (<c>Title - Artist</c>), rejecting static app titles.
+    /// </summary>
+    internal static bool TryParseWindowCaption(string? caption, out string title, out string artist)
+    {
+        title = string.Empty;
+        artist = string.Empty;
+        if (string.IsNullOrWhiteSpace(caption))
+        {
+            return false;
+        }
+
+        var trimmed = caption.Trim();
+        if (StaticWindowTitles.Contains(trimmed))
+        {
+            return false;
+        }
+
+        var separatorIndex = trimmed.LastIndexOf(" - ", StringComparison.Ordinal);
+        if (separatorIndex <= 0 || separatorIndex + 3 >= trimmed.Length)
+        {
+            return false;
+        }
+
+        var left = trimmed[..separatorIndex].Trim();
+        var right = trimmed[(separatorIndex + 3)..].Trim();
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right) || StaticWindowTitles.Contains(right))
+        {
+            return false;
+        }
+
+        title = left;
+        artist = right;
+        return true;
+    }
+
+    private static string ReadWindowCaption(nint hwnd)
+    {
+        var buffer = new StringBuilder(512);
+        return GetWindowText(hwnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : string.Empty;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint hwnd, StringBuilder output, int length);
+
+    private void ResetMemoryPlayer(bool clearFailureBackoff = false)
+    {
+        lock (_memoryGate)
+        {
+            _memoryPlayer?.Dispose();
+            _memoryPlayer = null;
+            _memoryPlayerId = 0;
+            _canSendTransport = false;
+            _currentInfo = null;
+            if (clearFailureBackoff)
+            {
+                _failedMemoryPlayerId = 0;
+                _memoryFailureCount = 0;
+                _nextMemoryRetryAtUtc = default;
+            }
+        }
         CancelLyricsLookup();
         _version++;
     }
@@ -345,18 +595,30 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
             CancelLyricsLookup();
         _currentInfo = info;
 
-        var hasCachedArtwork = _artworkCache.TryGetValue(info.Cover, out var artwork);
+        var artworkKey = !string.IsNullOrWhiteSpace(info.Cover) ? info.Cover : info.Identity;
+        var hasCachedArtwork = _artworkCache.TryGetValue(artworkKey, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(info.Identity, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
             lyrics = _currentSnapshot?.Lyrics;
         PublishSnapshot(CreateSnapshot(info, sampledAt, artwork, lyrics));
-        if (!hasCachedArtwork && !string.IsNullOrWhiteSpace(info.Cover) && _pendingArtwork.Add(info.Cover))
-            _ = LoadArtworkAsync(info.Cover, version, token);
-        if (!hasCachedLyrics && _lyricsLookup is null)
+        if (!hasCachedArtwork && !string.IsNullOrWhiteSpace(artworkKey) && _pendingArtwork.TryAdd(artworkKey, 0))
+            _ = LoadArtworkAsync(artworkKey, info, version, token);
+        if (!hasCachedLyrics)
         {
-            var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
-            _lyricsLookup = lookup;
-            _ = LoadLyricsAsync(info, lookup);
+            CancellationTokenSource? lookup = null;
+            lock (_lookupGate)
+            {
+                if (_lyricsLookup is null && !_isDisposed)
+                {
+                    lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    _lyricsLookup = lookup;
+                }
+            }
+
+            if (lookup is not null)
+            {
+                _ = LoadLyricsAsync(info, lookup);
+            }
         }
     }
 
@@ -399,14 +661,17 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
             DispatcherPriority.Background);
     }
 
-    private async Task LoadArtworkAsync(string coverUrl, int version, CancellationToken token)
+    private async Task LoadArtworkAsync(string artworkKey, PlayerInfo info, int version, CancellationToken token)
     {
         try
         {
-            var artwork = await ArtworkLoader.GetImageFromUrlAsync(coverUrl, token);
-            _artworkCache.Set(coverUrl, artwork);
+            ImageSource? artwork = !string.IsNullOrWhiteSpace(info.Cover)
+                ? await ArtworkLoader.GetImageFromUrlAsync(info.Cover, token)
+                : await _onlineArtworkService.GetArtworkAsync(info.Title, info.Artists, info.Album, token);
+            _artworkCache.Set(artworkKey, artwork);
             if (artwork is not null && !_isDisposed && version == _version &&
-                _currentInfo is { } info && string.Equals(info.Cover, coverUrl, StringComparison.OrdinalIgnoreCase) &&
+                _currentInfo is { } currentInfo &&
+                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal) &&
                 _currentSnapshot is { } current)
             {
                 PublishSnapshot(current with { Artwork = artwork });
@@ -417,25 +682,47 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         }
         catch
         {
-            _artworkCache.Set(coverUrl, null);
+            _artworkCache.Set(artworkKey, null);
         }
         finally
         {
-            _pendingArtwork.Remove(coverUrl);
+            _pendingArtwork.TryRemove(artworkKey, out _);
         }
     }
 
     private void CancelLyricsLookup()
     {
-        var previous = _lyricsLookup;
-        _lyricsLookup = null;
-        previous?.Cancel();
+        CancellationTokenSource? previous;
+        lock (_lookupGate)
+        {
+            previous = _lyricsLookup;
+            _lyricsLookup = null;
+        }
+
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private async Task LoadLyricsAsync(PlayerInfo info, CancellationTokenSource lookup)
     {
-        bool IsCurrentLookup() => !_isDisposed && lookup == _lyricsLookup && !lookup.IsCancellationRequested &&
-            _currentInfo?.Identity == info.Identity;
+        bool IsCurrentLookup()
+        {
+            lock (_lookupGate)
+            {
+                return !_isDisposed && ReferenceEquals(lookup, _lyricsLookup) && !lookup.IsCancellationRequested &&
+                    _currentInfo?.Identity == info.Identity;
+            }
+        }
 
         void ShowLyrics(LyricsResult? result)
         {
@@ -445,7 +732,13 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
 
         try
         {
-            var request = new LyricsRequest(info.Title, info.Artists, info.Album, info.Duration, info.Identity,
+            var isCaptionFallback = info.Identity.StartsWith(CaptionIdentityPrefix, StringComparison.Ordinal);
+            var request = new LyricsRequest(
+                info.Title,
+                info.Artists,
+                info.Album,
+                info.Duration > 0 ? info.Duration : null,
+                isCaptionFallback ? null : info.Identity,
                 SourceAppId: MemoryPlayerSourceId);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics);
             if (!IsCurrentLookup()) return;
@@ -463,7 +756,10 @@ public sealed class NetEaseMediaProvider : IMediaSourceProvider, IMemoryPrunable
         }
         finally
         {
-            if (lookup == _lyricsLookup) _lyricsLookup = null;
+            lock (_lookupGate)
+            {
+                if (ReferenceEquals(lookup, _lyricsLookup)) _lyricsLookup = null;
+            }
             lookup.Dispose();
         }
     }

@@ -24,6 +24,11 @@ public sealed class StartupRegistrationService
     /// <returns>失败原因；成功时为 null。/ The failure reason, or null on success.</returns>
     public string? Apply(bool enabled)
     {
+        // 沙盒隔离运行期间不得改写用户本机的 HKCU 开机启动项。
+        // Never mutate the user's real HKCU Run key when running inside an isolated data-dir sandbox.
+        if (SettingsPersistenceService.HasIsolatedDataDirectoryOverride)
+            return null;
+
         var executable = ResolveExecutablePath();
         if (executable is null)
             return Translations.Get("Service.Startup.ExecutablePathUnavailable");

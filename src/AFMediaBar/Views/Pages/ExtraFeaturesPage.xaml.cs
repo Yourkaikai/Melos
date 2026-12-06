@@ -25,9 +25,12 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         InitializeComponent();
     }
 
-    /// <summary>页面首次加载时执行入场揭示。/ Reveals the page on first load.</summary>
-    private void OnPageLoaded(object sender, System.Windows.RoutedEventArgs e) =>
+    /// <summary>页面首次加载时执行入场揭示并刷新运行中播放器诊断。/ Reveals the page on load and refreshes running-player diagnostics.</summary>
+    private void OnPageLoaded(object sender, System.Windows.RoutedEventArgs e)
+    {
+        ViewModel.RefreshDiagnostics();
         SettingsRevealAnimator.Play(sender as System.Windows.Controls.Panel);
+    }
 
     private async Task OpenQQMusicQrLoginAsync(CancellationToken cancellationToken)
     {
@@ -41,6 +44,15 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         {
             AppLogService.Current?.Info("QQMusicQr", $"扫码登录异常 / qr login error: {ex.Message}");
         }
+    }
+
+    private void OpenConnectionGuide_Click(object sender, System.Windows.RoutedEventArgs e)
+    {
+        var playerId = (sender as FrameworkElement)?.Tag as string;
+        Application.Current.Windows
+            .OfType<Windows.MainWindow>()
+            .FirstOrDefault()
+            ?.OpenConnectionGuideFromSettings(Window.GetWindow(this), playerId);
     }
 
     private void BrowseQuickLaunch_Click(object sender, System.Windows.RoutedEventArgs e)

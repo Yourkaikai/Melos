@@ -12,6 +12,12 @@ public static class MediaSourceFilterPolicy
             return true;
         if (string.IsNullOrWhiteSpace(sourceId))
             return false;
-        return settings.AllowedSourceIds!.Contains(sourceId.Trim(), StringComparer.OrdinalIgnoreCase);
+        var trimmed = sourceId.Trim();
+        if (settings.AllowedSourceIds!.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            return true;
+
+        var family = MediaSourceKindPolicy.TryResolveCanonicalFamily(trimmed);
+        return family is not null && settings.AllowedSourceIds!.Any(allowed =>
+            string.Equals(MediaSourceKindPolicy.TryResolveCanonicalFamily(allowed), family, StringComparison.Ordinal));
     }
 }

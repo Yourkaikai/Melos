@@ -59,7 +59,7 @@ public sealed class SettingsPersistenceServiceTests
             DynamicIslandEdge = DynamicIslandEdge.Right,
             DynamicIslandEdgeDocked = false,
             TaskbarExperience = new TaskbarExperienceSettings(
-                false,
+                true,
                 true,
                 TaskbarInformationDensity.Information,
                 TaskbarContentLayout.CenteredStack,
@@ -67,9 +67,14 @@ public sealed class SettingsPersistenceServiceTests
                 TaskbarLengthMode.Fixed,
                 444)
             {
+                ComponentSpacingDip = 12,
                 MediaTextAlignment = TaskbarMediaTextAlignment.Right,
                 SpectrumVisible = false,
-                PerformanceVisible = false,
+                PerformanceVisible = true,
+                RhythmModeEnabled = false,
+                CapsuleMotionMode = CapsuleMotionMode.Quiet,
+                FullPanelEntryVisible = true,
+                MediaFontSizePercent = 100,
                 HoverControls = new TaskbarHoverControlsSettings(true, true, false, false, false),
                 // 静置层组件顺序与"无媒体时保留"是列表字段：列表在记录生成的 ToString 里只打印类型名，
                 // 因此只有真正写进文件再读回来才能证明它们被序列化了。
@@ -89,10 +94,10 @@ public sealed class SettingsPersistenceServiceTests
                 PlayerClickAction.TogglePlayPause,
                 WheelAction.SwitchMediaSource,
                 InteractionModifier.RightMouseButton,
-                WheelAction.PreviousNext,
+                WheelAction.OutputDevice,
                 TrayClickAction.OpenSettings,
-                TrayWheelBehavior.AdjustVolume,
                 TrayWheelBehavior.SwitchOutputDevice,
+                TrayWheelBehavior.AdjustVolume,
                 DisableWheelHints: false),
             TaskbarSurface = new ModeSurfaceSettings(PlayerSurfaceStyle.ThemeTint, 72, 12),
             LyricsTextAlignment = LyricsTextAlignment.Right,
@@ -136,15 +141,25 @@ public sealed class SettingsPersistenceServiceTests
         Assert.AreEqual(700, SettingsManager.Current.Appearance.FontWeight);
         Assert.AreEqual(120, SettingsManager.Current.DynamicIslandLeft);
         Assert.AreEqual(PlayerClickAction.ActivateSource, SettingsManager.Current.Interaction.ArtworkClickAction);
+        Assert.AreEqual(PlayerClickAction.TogglePlayPause, SettingsManager.Current.Interaction.TextClickAction);
         Assert.AreEqual(WheelAction.SwitchMediaSource, SettingsManager.Current.Interaction.PrimaryWheelAction);
+        Assert.AreEqual(WheelAction.OutputDevice, SettingsManager.Current.Interaction.ChordWheelAction);
+        Assert.AreEqual(TrayWheelBehavior.SwitchOutputDevice, SettingsManager.Current.Interaction.TrayPrimaryWheelAction);
+        Assert.AreEqual(TrayWheelBehavior.AdjustVolume, SettingsManager.Current.Interaction.TrayChordWheelAction);
         Assert.AreEqual(InteractionModifier.RightMouseButton, SettingsManager.Current.Interaction.Modifier);
+        Assert.IsTrue(SettingsManager.Current.TaskbarExperience.HoverLayerEnabled);
         Assert.AreEqual(TaskbarInformationDensity.Information, SettingsManager.Current.TaskbarExperience.Density);
         Assert.AreEqual(new TaskbarFullPanelSettings(true, false, true, false), SettingsManager.Current.TaskbarExperience.FullPanel);
         Assert.AreEqual(TaskbarLengthMode.Fixed, SettingsManager.Current.TaskbarExperience.LengthMode);
         Assert.AreEqual(444, SettingsManager.Current.TaskbarExperience.FixedLengthDip);
+        Assert.AreEqual(12, SettingsManager.Current.TaskbarExperience.ComponentSpacingDip);
         Assert.AreEqual(TaskbarMediaTextAlignment.Right, SettingsManager.Current.TaskbarExperience.MediaTextAlignment);
         Assert.IsFalse(SettingsManager.Current.TaskbarExperience.SpectrumVisible);
         Assert.IsFalse(SettingsManager.Current.TaskbarExperience.PerformanceVisible);
+        Assert.IsFalse(SettingsManager.Current.TaskbarExperience.RhythmModeEnabled);
+        Assert.AreEqual(CapsuleMotionMode.Quiet, SettingsManager.Current.TaskbarExperience.CapsuleMotionMode);
+        Assert.IsTrue(SettingsManager.Current.TaskbarExperience.FullPanelEntryVisible);
+        Assert.AreEqual(100, SettingsManager.Current.TaskbarExperience.MediaFontSizePercent);
         Assert.IsTrue(SettingsManager.Current.TaskbarExperience.OutputDeviceVisible);
         Assert.IsTrue(SettingsManager.Current.TaskbarExperience.VolumeVisible);
         CollectionAssert.AreEqual(
@@ -157,7 +172,6 @@ public sealed class SettingsPersistenceServiceTests
         CollectionAssert.AreEqual(
             new[]
             {
-                TaskbarRestComponent.Performance,
                 TaskbarRestComponent.Volume
             },
             SettingsManager.Current.TaskbarExperience.IdleComponents!.ToArray());
@@ -223,7 +237,7 @@ public sealed class SettingsPersistenceServiceTests
         Assert.AreEqual(-20, SettingsManager.Current.TaskbarBarCrossAxisOffsetDip);
         Assert.IsNull(SettingsManager.Current.DynamicIslandLeft);
         Assert.AreEqual(WindowMode.Taskbar, SettingsManager.Current.WindowMode);
-        Assert.AreEqual(TrayWheelBehavior.SwitchOutputDevice, SettingsManager.Current.TrayWheelBehavior);
+        Assert.AreEqual(TrayWheelBehavior.AdjustVolume, SettingsManager.Current.TrayWheelBehavior);
         Assert.IsTrue(SettingsManager.Current.LyricsEnabled);
         Assert.AreEqual(GlobalInteractionSettings.Default, SettingsManager.Current.Interaction);
     }
@@ -574,7 +588,7 @@ public sealed class SettingsPersistenceServiceTests
         var original = SettingsManager.Current.TaskbarExperience;
 
         viewModel.SwitchToFloatingBallModeCommand.Execute(null);
-        viewModel.HoverLayerEnabled = false;
+        viewModel.HoverLayerEnabled = true;
 
         Assert.IsTrue(viewModel.IsFloatingBallMode);
         Assert.IsTrue(viewModel.IsUnimplementedMode);
@@ -832,7 +846,7 @@ public sealed class SettingsPersistenceServiceTests
             writer.Initialize();
             SettingsManager.SetTaskbarExperienceSettings(TaskbarExperienceSettings.Default with
             {
-                CapsuleMotionMode = CapsuleMotionMode.KineticStage,
+                CapsuleMotionMode = CapsuleMotionMode.Quiet,
                 CapsuleMotionIntensityPercent = 134
             });
             writer.Flush();
@@ -842,8 +856,11 @@ public sealed class SettingsPersistenceServiceTests
         using var reader = new SettingsPersistenceService(_directory);
         reader.Initialize();
 
-        Assert.AreEqual(CapsuleMotionMode.KineticStage, SettingsManager.Current.TaskbarExperience.CapsuleMotionMode);
+        Assert.AreEqual(CapsuleMotionMode.Quiet, SettingsManager.Current.TaskbarExperience.CapsuleMotionMode);
         Assert.AreEqual(130, SettingsManager.Current.TaskbarExperience.CapsuleMotionIntensityPercent);
+
+        var invalidMode = (TaskbarExperienceSettings.Default with { CapsuleMotionMode = (CapsuleMotionMode)99 }).Normalize();
+        Assert.AreEqual(CapsuleMotionMode.KineticStage, invalidMode.CapsuleMotionMode);
 
         var zeroNormalized = (TaskbarExperienceSettings.Default with { CapsuleMotionIntensityPercent = 0 }).Normalize();
         Assert.AreEqual(100, zeroNormalized.CapsuleMotionIntensityPercent);
@@ -853,6 +870,181 @@ public sealed class SettingsPersistenceServiceTests
 
         var highNormalized = (TaskbarExperienceSettings.Default with { CapsuleMotionIntensityPercent = 240 }).Normalize();
         Assert.AreEqual(150, highNormalized.CapsuleMotionIntensityPercent);
+    }
+
+    [TestMethod]
+    public void BrandNewInstallPersistsPromoParityDefaultsAndMarksFirstRunOnlyOnce()
+    {
+        using (var firstLaunch = new SettingsPersistenceService(_directory))
+        {
+            firstLaunch.Initialize();
+            Assert.IsTrue(firstLaunch.IsFirstRun, "全新目录首次加载必须标记为首次启动。");
+
+            var current = SettingsManager.Current;
+            Assert.AreEqual(PlayerClickAction.OpenFullPanel, current.Interaction.ArtworkClickAction);
+            Assert.AreEqual(PlayerClickAction.OpenFullPanel, current.Interaction.TextClickAction);
+            Assert.AreEqual(WheelAction.CurrentApplicationVolume, current.Interaction.PrimaryWheelAction);
+            Assert.AreEqual(InteractionModifier.Shift, current.Interaction.Modifier);
+            Assert.AreEqual(WheelAction.PreviousNext, current.Interaction.ChordWheelAction);
+            Assert.AreEqual(TrayWheelBehavior.AdjustVolume, current.Interaction.TrayPrimaryWheelAction);
+            Assert.AreEqual(TrayWheelBehavior.SwitchOutputDevice, current.Interaction.TrayChordWheelAction);
+            Assert.AreEqual(TrayWheelBehavior.AdjustVolume, current.TrayWheelBehavior);
+
+            Assert.AreEqual(TaskbarBarPosition.Auto, current.Position);
+            Assert.IsTrue(current.TaskbarBarBackgroundBlur);
+            Assert.AreEqual(34, current.FullPanelPresentation.CoverRevolutionSeconds);
+            Assert.AreEqual(0.5, current.FullPanelPresentation.CausticsMaterial.Speed, 0.0001);
+            Assert.IsTrue(current.QQMusicFavorite.Enabled);
+            Assert.IsNull(current.QQMusicFavorite.CookieCipher);
+
+            Assert.IsFalse(current.TaskbarExperience.HoverLayerEnabled);
+            Assert.IsTrue(current.TaskbarExperience.FullLayerEnabled);
+            Assert.IsFalse(current.TaskbarExperience.FullPanelEntryVisible);
+            Assert.IsFalse(current.TaskbarExperience.PerformanceVisible);
+            Assert.AreEqual(5, current.TaskbarExperience.ComponentSpacingDip);
+            Assert.IsTrue(current.TaskbarExperience.RhythmModeEnabled);
+            Assert.AreEqual(CapsuleMotionMode.KineticStage, current.TaskbarExperience.CapsuleMotionMode);
+            Assert.AreEqual(125, current.TaskbarExperience.MediaFontSizePercent);
+            Assert.AreEqual(TaskbarContentLayout.CompactInline, current.TaskbarExperience.ContentLayout);
+            Assert.AreEqual(285, current.TaskbarExperience.FixedLengthDip);
+            Assert.AreEqual(TaskbarHoverControlsSettings.Default, current.TaskbarExperience.HoverControls);
+
+            Assert.AreEqual(LyricsTextAlignment.Left, current.LyricsTextAlignment);
+            Assert.AreEqual(SpectrumStyle.MirroredBars, current.SpectrumComponent.Style);
+            Assert.AreEqual(30, current.SpectrumComponent.RefreshRateHz);
+            Assert.AreEqual(18, current.SpectrumComponent.ContentHeightDip);
+
+            Assert.AreEqual(AccentColorMode.FollowArtwork, current.Appearance.AccentColorMode);
+            Assert.AreEqual(ApplicationBackdropMode.Acrylic, current.Appearance.BackdropMode);
+            Assert.AreEqual(200, current.Appearance.FontWeight);
+            Assert.AreEqual("#00D2FF", current.Appearance.AccentColor);
+            Assert.AreEqual(55, current.Appearance.ResolveBackdropTintOpacityPercent());
+            Assert.AreEqual(new ModeSurfaceSettings(PlayerSurfaceStyle.Automatic, 65, 10), current.TaskbarSurface);
+            Assert.AreEqual(new ModeSurfaceSettings(PlayerSurfaceStyle.Automatic, 70, 12), current.DynamicIslandSurface);
+        }
+
+        using var secondLaunch = new SettingsPersistenceService(_directory);
+        secondLaunch.Initialize();
+        Assert.IsFalse(secondLaunch.IsFirstRun, "已存在设置文件后的二次启动不得再触发首次引导。");
+    }
+
+    [TestMethod]
+    public void ExistingV1SettingsFileLoadsUntouchedAndPreservesUserChoices()
+    {
+        Directory.CreateDirectory(_directory);
+        var main = Path.Combine(_directory, "settings.json");
+        var v1Json = $$"""
+            {
+              "schemaVersion": {{SettingsPersistenceService.CurrentSchemaVersion}},
+              "settings": {
+                "appearance": {
+                  "latinFont": "Inter",
+                  "cjkFont": "NotoSansSc",
+                  "fontWeight": 400,
+                  "playerForegroundMode": "Automatic",
+                  "enhancedReadability": false,
+                  "applicationThemeMode": "Automatic",
+                  "backdropMode": "Mica",
+                  "accentColorMode": "System",
+                  "accentColor": "#0078D4",
+                  "backdropTintOpacityPercent": 60
+                },
+                "trayWheelBehavior": "SwitchOutputDevice",
+                "lyricsTextAlignment": "Center",
+                "taskbarExperience": {
+                  "hoverLayerEnabled": true,
+                  "fullLayerEnabled": true,
+                  "density": "Balanced",
+                  "contentLayout": "AdaptiveStack",
+                  "fullPanel": {
+                    "mediaInfoVisible": true,
+                    "mediaControlsVisible": true,
+                    "audioControlsVisible": true,
+                    "lyricsVisible": false
+                  },
+                  "lengthMode": "FollowContent",
+                  "fixedLengthDip": 360,
+                  "componentSpacingDip": 12,
+                  "performanceVisible": true,
+                  "rhythmModeEnabled": false,
+                  "capsuleMotionMode": "Quiet",
+                  "fullPanelEntryVisible": true,
+                  "mediaFontSizePercent": 100
+                },
+                "interaction": {
+                  "artworkClickAction": "TogglePlayPause",
+                  "textClickAction": "ActivateSource",
+                  "primaryWheelAction": "PreviousNext",
+                  "modifier": "Shift",
+                  "chordWheelAction": "SwitchMediaSource",
+                  "trayClickAction": "OpenAudioControl",
+                  "trayPrimaryWheelAction": "SwitchOutputDevice",
+                  "trayChordWheelAction": "AdjustVolume",
+                  "disableWheelHints": false
+                },
+                "spectrumComponent": {
+                  "bandCount": 9,
+                  "refreshRateHz": 20,
+                  "sensitivityPercent": 100,
+                  "style": "Bars",
+                  "contentHeightDip": 26
+                }
+              }
+            }
+            """;
+        File.WriteAllText(main, v1Json);
+
+        using var service = new SettingsPersistenceService(_directory);
+        service.Initialize();
+
+        Assert.IsFalse(service.IsFirstRun, "升级自已有 V1.0 配置文件不得判定为首次安装。");
+        Assert.AreEqual(v1Json, File.ReadAllText(main), "既有 schemaVersion=2 配置文件不得在加载时被改写。");
+
+        var current = SettingsManager.Current;
+        Assert.AreEqual(AccentColorMode.System, current.Appearance.AccentColorMode);
+        Assert.AreEqual(TrayWheelBehavior.SwitchOutputDevice, current.TrayWheelBehavior);
+        Assert.AreEqual(LyricsTextAlignment.Center, current.LyricsTextAlignment);
+        Assert.IsTrue(current.TaskbarExperience.HoverLayerEnabled);
+        Assert.IsTrue(current.TaskbarExperience.FullPanelEntryVisible);
+        Assert.IsFalse(current.TaskbarExperience.PerformanceVisible, "已下线的任务栏性能监测必须在归一化时强制关闭。");
+        Assert.AreEqual(12, current.TaskbarExperience.ComponentSpacingDip);
+        Assert.IsFalse(current.TaskbarExperience.RhythmModeEnabled);
+        Assert.AreEqual(CapsuleMotionMode.Quiet, current.TaskbarExperience.CapsuleMotionMode);
+        Assert.AreEqual(100, current.TaskbarExperience.MediaFontSizePercent);
+        Assert.AreEqual(TaskbarContentLayout.AdaptiveStack, current.TaskbarExperience.ContentLayout);
+        Assert.AreEqual(PlayerClickAction.TogglePlayPause, current.Interaction.ArtworkClickAction);
+        Assert.AreEqual(PlayerClickAction.ActivateSource, current.Interaction.TextClickAction);
+        Assert.AreEqual(WheelAction.PreviousNext, current.Interaction.PrimaryWheelAction);
+        Assert.AreEqual(WheelAction.SwitchMediaSource, current.Interaction.ChordWheelAction);
+        Assert.AreEqual(TrayWheelBehavior.SwitchOutputDevice, current.Interaction.TrayPrimaryWheelAction);
+        Assert.AreEqual(TrayWheelBehavior.AdjustVolume, current.Interaction.TrayChordWheelAction);
+        Assert.AreEqual(SpectrumStyle.Bars, current.SpectrumComponent.Style);
+        Assert.AreEqual(20, current.SpectrumComponent.RefreshRateHz);
+    }
+
+    [TestMethod]
+    public void ResetDisplayModesClearsManualPaddingAndPlacementChangesNotifyLayout()
+    {
+        SettingsManager.Replace(new AppSettings());
+        var layoutEvents = 0;
+        EventHandler<LayoutSettingsChangedEventArgs> handler = (_, _) => layoutEvents++;
+        SettingsManager.LayoutSettingsChanged += handler;
+        try
+        {
+            SettingsManager.Current.Position = TaskbarBarPosition.End;
+            Assert.AreEqual(1, layoutEvents, "修改停靠位置必须触发 LayoutSettingsChanged。");
+
+            SettingsManager.Current.TaskbarBarManualPadding = 48;
+            Assert.AreEqual(2, layoutEvents, "修改手动偏移必须触发 LayoutSettingsChanged。");
+
+            SettingsManager.ResetDisplayModes();
+            Assert.AreEqual(TaskbarBarPosition.Auto, SettingsManager.Current.Position);
+            Assert.AreEqual(0, SettingsManager.Current.TaskbarBarManualPadding, "重置显示模式必须同步清空手动偏移。");
+        }
+        finally
+        {
+            SettingsManager.LayoutSettingsChanged -= handler;
+        }
     }
 
     private static DisplayMonitorInfo Monitor(string id, bool primary) =>

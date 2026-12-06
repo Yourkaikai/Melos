@@ -1,6 +1,6 @@
 export type Locale = 'zh' | 'en';
 export type TrackId = 'ordinary-girl' | 'amber' | 'teal' | 'alabaster';
-export type ShaderMode = 'default' | 'caustics' | 'aurora' | 'glass';
+export type ShaderMode = 'default' | 'caustics' | 'aurora';
 export type FocusStageId = 'sea' | 'aurora' | 'caustics' | 'reeded' | 'amber';
 type Localized = Record<Locale, string>;
 
@@ -184,13 +184,16 @@ export const SITE_COPY = {
     },
     arch: {
       players: [
-        { name: 'QQ 音乐', note: '登录与桌面客户端相同的 QQ 音乐账号，即可在播放器里收藏歌曲。' },
-        { name: '网易云音乐', note: '沿用桌面客户端的登录状态，在任务栏切歌或收藏到「我喜欢」。' },
-        { name: 'Spotify', note: '可读取系统媒体会话。Spotify 专用控制需要账号授权。' },
-        { name: 'Apple Music', note: '在 Windows 版 Apple Music 播放时，Melos 可读取它提供的系统媒体会话。' },
-        { name: '酷狗音乐', note: '支持切歌与播放模式切换。进度条显示当前位置。' },
-        { name: '汽水音乐', note: '播放歌曲后，可在任务栏查看曲目信息。可用操作取决于客户端。' },
-        { name: '浏览器媒体会话', note: '网页播放器需要向 Windows 提供媒体会话，才能显示在任务栏中。' },
+        { name: 'QQ 音乐', note: '开启「系统媒体控制（SMTC）」即可同步曲目、进度与逐字歌词；扫码或 Cookie 登录后支持红心收藏。' },
+        { name: '网易云音乐', note: '新版开启 SMTC 可切歌与读进度；未开 SMTC 时自动进入安全仅识别歌名模式，并支持零配置红心收藏。' },
+        { name: 'Spotify', note: '在设置 → 显示中开启「使用媒体键时显示桌面叠加层」即可同步；账号授权后支持专用控制与收藏。' },
+        { name: 'Apple Music', note: 'Windows 商店版原生支持 SMTC，开始播放即可自动同步封面、进度与歌词。' },
+        { name: '酷狗音乐', note: 'Windows 20.1+ 支持切歌、5 种播放模式与酷狗词源；进度条仅供查看。' },
+        { name: '汽水音乐', note: '桌面端开始播放即可自动同步，优先匹配汽水逐字歌词。' },
+        { name: 'YouTube Music / 浏览器', note: 'YouTube Music 一等支持并自动清洗 MV/Topic 后缀；Chrome / Edge 等网页播歌支持桌面暂停时一键跟随。' },
+        { name: '洛雪音乐 (LX Music)', note: '安装版原生支持 SMTC；便携版或同步洛雪歌词可在设置开启开放 API（默认 23330 端口）直连。' },
+        { name: 'AIMP', note: '无需插件，通过官方 5.40 Remote SDK 原生读取本地曲目、进度与播放控制。' },
+        { name: 'foobar2000 / MusicBee / AnyListen', note: '新版 foobar2000 内置 SMTC（老版用 foo_mediacontrol），MusicBee 装 mb_MediaControl，AnyListen / 椒盐 / PotPlayer 开 SMTC 即可。' },
       ],
     },
     community: {
@@ -222,13 +225,16 @@ export const SITE_COPY = {
     },
     arch: {
       players: [
-        { name: 'QQ Music', note: 'Sign in with the same QQ Music account as the desktop app to save tracks to your library.' },
-        { name: 'NetEase Cloud Music', note: 'Use your desktop session to skip tracks or save a song to your favorites.' },
-        { name: 'Spotify', note: 'Windows supplies the media session. Spotify-specific controls require account authorization.' },
-        { name: 'Apple Music', note: 'Melos can read the Windows media session provided by the Apple Music desktop app.' },
-        { name: 'Kugou Music', note: 'Skip tracks, change the playback mode, and see the current position.' },
-        { name: 'Soda Music', note: 'See the current track in the taskbar. Available controls depend on the desktop app.' },
-        { name: 'Browser media sessions', note: 'A web player appears in the taskbar when it shares a media session with Windows.' },
+        { name: 'QQ Music', note: 'Enable System Media Controls (SMTC) for track, timeline, and synced lyrics; sign in to save favorites.' },
+        { name: 'NetEase Cloud Music', note: 'Enable SMTC in v3.x for full controls, or fall back to safe title-only mode; supports zero-config desktop heart sync.' },
+        { name: 'Spotify', note: 'Enable "Show desktop overlay when using media keys" in Display settings; optional authorization adds Connect controls.' },
+        { name: 'Apple Music', note: 'Microsoft Store edition works out of the box via Windows SMTC.' },
+        { name: 'Kugou Music', note: 'Windows 20.1+ supports track skipping, 5 repeat modes, and Kugou lyrics; progress bar is view-only.' },
+        { name: 'Soda Music', note: 'Works automatically once playing and prioritizes Soda synced lyrics.' },
+        { name: 'YouTube Music & Browsers', note: 'First-class YouTube Music cleaning plus one-click browser follow when desktop players are paused.' },
+        { name: 'LX Music', note: 'Installer supports SMTC; portable builds or native LX lyrics connect directly via OpenAPI (port 23330).' },
+        { name: 'AIMP', note: 'Plugin-free native integration via the official AIMP 5.40 Remote SDK.' },
+        { name: 'foobar2000 / MusicBee / AnyListen', note: 'Modern foobar2000 has built-in SMTC (or foo_mediacontrol for legacy), MusicBee uses mb_MediaControl, and AnyListen / Salt Player / PotPlayer use SMTC.' },
       ],
     },
     community: {

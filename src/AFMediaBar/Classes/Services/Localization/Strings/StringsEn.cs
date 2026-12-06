@@ -296,7 +296,7 @@ internal static class StringsEn
         table.Add("Common.Group.LyricsSources", "Lyric sources");
         table.Add("Common.Group.MediaBarText", "Media bar text");
         table.Add("Common.Group.MediaBarWidth", "Width");
-        table.Add("Common.Group.QuickLaunch", "Quick launch");
+        table.Add("Common.Group.QuickLaunch", "Open music apps");
         table.Add("Common.Group.RestLayerComponents", "Rest-layer components");
         table.Add("Common.Group.ScreenAndPlacement", "Position");
         table.Add("Common.Group.SettingsFile", "Settings file");
@@ -339,7 +339,7 @@ internal static class StringsEn
         table.Add("Common.Save", "Save");
         table.Add("Common.Settings", "Settings");
         table.Add("Common.SwitchMediaSource", "Switch media source");
-        table.Add("Common.QuickOpen", "Quick open");
+        table.Add("Common.QuickOpen", "Open music app");
         table.Add("Common.SwitchOutputDevice", "Switch output device");
         table.Add("Common.SwitchPlayer", "Switch player");
         table.Add("Common.TargetMonitor", "Target monitor");
@@ -355,7 +355,7 @@ internal static class StringsEn
         table.Add("Diagram.LayerFull.Label.Performance", "Performance");
         table.Add("Diagram.LayerFull.Label.Playback", "Playback");
         table.Add("Diagram.LayerHover.Caption", "Hovering reveals playback, switching, output device, volume, and progress controls, each with its own switch on the next page.");
-        table.Add("Diagram.LayerRest.Caption", "Cover and title are always shown; the spectrum and performance components sit on the right and are switched in \"Media and notifications → Rest-layer components\".");
+        table.Add("Diagram.LayerRest.Caption", "Cover and title are always shown; the spectrum component sits on the right and is switched in \"Media and notifications → Rest-layer components\".");
         table.Add("Diagram.LyricsAlignment.Caption", "It only decides which side the lyrics take; title and artist alignment is a separate setting on the \"Display mode\" page.");
         table.Add("Diagram.LyricsTwoLine.Caption", "The first line is the current line; the second is the next line or a translation and is hidden when the rest layer runs out of room.");
         table.Add("Diagram.LyricsTwoLine.Label.FirstLine", "First line");
@@ -424,6 +424,10 @@ internal static class StringsEn
         table.Add("DisplayModes.Placement.Orientation.Auto", "Automatic (follow the taskbar)");
         table.Add("DisplayModes.Placement.Orientation.Horizontal", "Force horizontal");
         table.Add("DisplayModes.Placement.Orientation.Vertical", "Force vertical");
+        table.Add("DisplayModes.Placement.Position.Auto", "Automatic");
+        table.Add("DisplayModes.Placement.Position.Center", "Center");
+        table.Add("DisplayModes.Placement.Position.End", "Right / Bottom");
+        table.Add("DisplayModes.Placement.Position.Start", "Left / Top");
         table.Add("DisplayModes.Placement.ResetAction", "Reset");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Description", "Keeps clear of the taskbar icon area so nothing is covered");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Title", "Avoid taskbar icons");
@@ -434,6 +438,8 @@ internal static class StringsEn
         table.Add("DisplayModes.Placement.Row.Offset.Title", "Edge offset");
         table.Add("DisplayModes.Placement.Row.Orientation.Description", "Follows the taskbar orientation automatically, or forces horizontal or vertical");
         table.Add("DisplayModes.Placement.Row.Orientation.Title", "Orientation");
+        table.Add("DisplayModes.Placement.Row.Position.Description", "Automatic detects centered, left-aligned, or side taskbars and picks the steadiest free slot; when unlocked, you can also drag the capsule directly to any open slot.");
+        table.Add("DisplayModes.Placement.Row.Position.Title", "Dock position");
         table.Add("DisplayModes.Placement.Row.Reset.Description", "Returns to the position that automatic avoidance calculates");
         table.Add("DisplayModes.Rest.Component.Artwork", "Artwork");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "The current track's artwork; without media it is a note, and clicking it or wheeling over it picks a player");
@@ -445,8 +451,8 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Component.OutputDevice.Description", "Opens the output-device menu on click and switches devices on the wheel");
         table.Add("DisplayModes.Rest.Component.Performance", "Performance monitor");
         table.Add("DisplayModes.Rest.Component.Performance.Description", "Cycles through memory, processor, and other metrics at the sampling interval");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "Quick-launch note");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "The note shown without media; clicking it or wheeling over it picks a player");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "Standby note");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "The note shown without media; clicking it opens the connection guide and music-app launcher");
         table.Add("DisplayModes.Rest.Component.Spectrum", "Spectrum");
         table.Add("DisplayModes.Rest.Component.Spectrum.Description", "The live spectrum of the current output device; it moves with any sound, regardless of the foreground player");
         table.Add("DisplayModes.Rest.Component.Volume", "Volume button");
@@ -461,7 +467,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "Which components stay on the media bar while no media source exists; with nothing checked the whole bar is hidden");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "Shown without media");
         table.Add("DisplayModes.Rest.Idle.Notice", "The artwork and the media text are not listed here: with no media they have nothing to display and are therefore never shown. Keeping only the note still lets a player be picked by wheeling over it.");
-        table.Add("DisplayModes.Rest.Notice", "The spectrum and performance components are switched and tuned under \"Media and notifications → Rest-layer components\"; the media text size is under \"Appearance → Media bar text\". The spectrum captures everything the current output device plays.");
+        table.Add("DisplayModes.Rest.Notice", "The spectrum component is switched and tuned under \"Media and notifications → Rest-layer components\"; the media text size is under \"Appearance → Media bar text\". The spectrum captures everything the current output device plays.");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "The order is the left-to-right arrangement inside the bar; the artwork and the media text are pinned to the front and the other four can move up and down");
         table.Add("DisplayModes.Rest.Order.Expander.Title", "Rest-layer component order");
         table.Add("DisplayModes.Rest.Order.Notice", "The artwork and the media text are pinned to the front of the bar and take no part in ordering (their two rows carry no move buttons).");
@@ -623,9 +629,36 @@ internal static class StringsEn
 
         // ---- Media ----
         table.Add("Media.Badge.EnableFirst", "Enable first");
+        table.Add("Media.Diagnostic.Description", "These players are running but are not reporting media to Melos or are blocked by filters");
+        table.Add("Media.Diagnostic.Guide.Aimp", "Melos supports AIMP natively via its Remote API — start playing any track in AIMP and it will connect automatically without plugins.");
+        table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player under Detected sources above, or turn off the source allow-list.");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "Modern foobar2000 includes built-in Windows media controls—play a track and ensure SMTC is enabled in Preferences; install foo_mediacontrol only on older builds.");
+        table.Add("Media.Diagnostic.Guide.GenericSmtc", "Start playback in the player and ensure System Media Transport Controls (SMTC) are enabled in its settings, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Kugou", "Start playback in a recent KuGou desktop build with system media controls enabled, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.LxMusic", "Use the installed build of LX Music for native SMTC, or enable Open API (default port 23330) in LX Music Settings so Melos connects automatically.");
+        table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee does not emit Windows SMTC by default — install the mb_MediaControl plugin, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.NetEase", "Play a track first; if the title still does not appear, enable SMTC in NetEase 3.x Settings, avoid running it as Administrator, skip to a new track, and click Reconnect.");
+        table.Add("Media.Diagnostic.Guide.PotPlayer", "Start playing audio or video in PotPlayer and ensure system media-key / SMTC integration is enabled.");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "Enable System Media Transport Controls (SMTC) in QQ Music Settings → General / Hotkeys, skip a track, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.SodaMusic", "Start playback in Soda Music, then click Re-scan to sync its Windows media session.");
+        table.Add("Media.Diagnostic.Guide.Spotify", "Enable \"Show desktop overlay when using media keys\" in Spotify Settings → Display, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Vlc", "Start playback in VLC and ensure Windows media control integration is enabled.");
+        table.Add("Media.Diagnostic.OpenGuide", "Connection guide");
+        table.Add("Media.Diagnostic.Refresh", "Re-scan");
+        table.Add("Media.Diagnostic.RefreshRow.Description", "If a playing app is missing from Switch media source, re-scan here and follow its setup steps");
+        table.Add("Media.Diagnostic.RefreshRow.Title", "Detect running players");
+        table.Add("Media.Diagnostic.Status.ConnectedEmptyTitle", "Session connected, but no track title reported yet");
+        table.Add("Media.Diagnostic.Status.Filtered", "Blocked by the source allow-list");
+        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "Audio detected, but no media session reported");
+        table.Add("Media.Diagnostic.Status.Refreshed", "Re-scanned media sessions and running players.");
+        table.Add("Media.Diagnostic.Status.RunningWithoutSmtc", "Running, but no media session reported");
+        table.Add("Media.Diagnostic.Title", "Running players not connected");
         table.Add("Media.Dialog.Browse.Filter", "Applications and shortcuts (*.exe;*.lnk)|*.exe;*.lnk");
         table.Add("Media.Dialog.Browse.Title", "Select a media application or shortcut");
-        table.Add("Media.Header.Subtitle", "Media sources, quick launch, rest-layer components, and track notifications");
+        table.Add("Media.Header.Subtitle", "Media sources, music-app launcher, live spectrum, and track notifications");
         table.Add("Media.Metric.ProcessMemory.Title", "Memory used by this application");
         table.Add("Media.Metric.SystemMemory.Description", "At least one metric is required, so the last one cannot be turned off");
         table.Add("Media.Metric.SystemMemory.Title", "System memory");
@@ -686,15 +719,17 @@ internal static class StringsEn
         table.Add("Media.QuickLaunch.Entries.Description", "Reordering affects only the launch priority of this list");
         table.Add("Media.QuickLaunch.Entries.Title", "Added entries");
         table.Add("Media.QuickLaunch.EntryCount", "{0} items");
-        table.Add("Media.QuickLaunch.FromNote.Description", "Clicking the note icon opens the quick launch list; the wheel previews it and the last entry launches about 1.2 seconds after scrolling stops");
-        table.Add("Media.QuickLaunch.FromNote.Title", "Launch from the note icon when no media is playing");
+        table.Add("Media.QuickLaunch.FromNote.Description", "Launch your favorite players from the connection panel, context menu, or tray; wheel over the note to preview and launch the last entry after ~1.2 s");
+        table.Add("Media.QuickLaunch.FromNote.Title", "Music app launch list");
+        table.Add("Media.QuickLaunch.Hint", "\"Open music apps\" only launches the player app and does not bind song metadata. Showing titles and lyrics requires Windows SMTC or a built-in player integration above.");
         table.Add("Media.QuickLaunch.MoveDown", "Move down one position");
         table.Add("Media.QuickLaunch.MoveUp", "Move up one position");
-        table.Add("Media.QuickLaunch.Remove", "Remove from quick launch");
-        table.Add("Media.RestComponents.Description", "The two components overlaid on the right side of the rest layer");
+        table.Add("Media.QuickLaunch.Remove", "Remove from list");
+        table.Add("Media.RestComponents.Description", "The live spectrum component overlaid on the right side of the rest layer");
         table.Add("Media.SourceFilter.Description", "Only applications in the list are accepted; the list is kept while this is off");
+        table.Add("Media.SourceFilter.EmptyWarning", "The source allow-list is enabled with no allowed apps, so all media sources are currently blocked. Allow a player below or turn this switch off.");
         table.Add("Media.SourceFilter.Title", "Source allow list");
-        table.Add("Media.SourceList.AddToQuickLaunch", "Add to quick launch");
+        table.Add("Media.SourceList.AddToQuickLaunch", "Add to launch list");
         table.Add("Media.SourceList.AddToQuickLaunch.ToolTip", "Only players whose launch method can be located automatically can be added; when none is found, use \"Browse for an application or shortcut\".");
         table.Add("Media.SourceList.Allow", "Allow");
         table.Add("Media.SourceList.Description", "A player appears here only after it has been run once");
@@ -719,18 +754,52 @@ internal static class StringsEn
         table.Add("Media.Spectrum.Style.Waveform", "Waveform");
         table.Add("Media.Spectrum.Visible.Description", "A live audio spectrum on the right side of the rest layer");
         table.Add("Media.Spectrum.Visible.Title", "Show spectrum");
-        table.Add("Media.Status.AddedToQuickLaunch", "Added to quick launch.");
+        table.Add("Media.Status.AddedToQuickLaunch", "Added to Open music apps.");
         table.Add("Media.Status.AlreadyFirst", "The entry is already first in the list.");
-        table.Add("Media.Status.AlreadyInQuickLaunch", "This application is already in the quick launch list.");
+        table.Add("Media.Status.AlreadyInQuickLaunch", "This application is already in Open music apps.");
         table.Add("Media.Status.AlreadyLast", "The entry is already last in the list.");
         table.Add("Media.Status.OnlyExistingFiles", "Only existing EXE or LNK files can be added.");
         table.Add("Media.Status.SourceLaunchUnresolved", "The launch method of this source cannot be resolved; browse for an EXE or LNK file.");
+
+        // ---- Menu ----
+        table.Add("Menu.MediaSource.ConnectionGuide", "Can't see song title? Connection guide");
+        table.Add("Menu.MediaSource.EmptyHint", "No active media sources detected");
+        table.Add("Menu.MediaSource.FilteredItem", "\"{0}\" is blocked by the source allow-list (click to adjust)");
+        table.Add("Menu.MediaSource.UnconnectedItem", "No media session from \"{0}\" (click to troubleshoot)");
+
+        // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.Body", "Play any music to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
+        table.Add("Onboarding.FirstRun.CardGestures", "Click capsule for full card · Scroll for water volume (Shift+scroll skips) · Drag to reposition · Right-click for settings");
+        table.Add("Onboarding.FirstRun.CardTitle", "Welcome to Melos");
+        table.Add("Onboarding.FirstRun.GotIt", "Got it");
+        table.Add("Onboarding.FirstRun.Title", "Melos is ready");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "App volume");
         table.Add("Panel.AudioFlyout.Refresh", "Refresh audio status");
         table.Add("Panel.AudioFlyout.SpatialAudio", "Spatial sound");
         table.Add("Panel.CompactMenu.WindowTitle", "Taskbar quick menu");
+        table.Add("Panel.Connect.AllowSingleSource", "Allow {0}");
+        table.Add("Panel.Connect.BackToPlayer", "Back to player");
+        table.Add("Panel.Connect.ChooseSourceHeadline", "Which source should Melos follow?");
+        table.Add("Panel.Connect.CopiedFlagsUrl", "Copied — paste into address bar");
+        table.Add("Panel.Connect.CopyFlagsUrl", "Copy Chrome flags URL");
+        table.Add("Panel.Connect.FilteredHeadline", "{0} is excluded by your source filter");
+        table.Add("Panel.Connect.ManualFollowActive", "Manual follow");
+        table.Add("Panel.Connect.NoPlayerHeadline", "Already playing? Pick your player");
+        table.Add("Panel.Connect.NoPlayerHint", "Select the music app or browser you're using to see its setup steps.");
+        table.Add("Panel.Connect.OpenMusicApp", "Open music app");
+        table.Add("Panel.Connect.PlayingHeadline", "{0} hasn't sent a track title yet");
+        table.Add("Panel.Connect.ReconnectNow", "Done, reconnect now");
+        table.Add("Panel.Connect.RestoreAutoFollow", "Restore auto-follow");
+        table.Add("Panel.Connect.RunningBody", "Start playing a track and the title and artwork will appear here automatically.");
+        table.Add("Panel.Connect.RunningHeadline", "Detected {0}");
+        table.Add("Panel.Connect.ShowSteps", "Already playing? See setup steps");
+        table.Add("Panel.Connect.Status.Reconnecting", "Re-checking players…");
+        table.Add("Panel.Connect.Status.SourceAllowed", "Allowed {0}, syncing…");
+        table.Add("Panel.Connect.Status.StillWaiting", "No track title yet — skip to a new track after changing the setting and retry");
+        table.Add("Panel.Connect.WebGuide", "Open chrome://flags/#hardware-media-key-handling (or edge://flags/#hardware-media-key-handling), set it to Default or Enabled, restart your browser, and play audio.");
+        table.Add("Panel.Connect.WebPlayback", "Web playback");
         table.Add("Panel.FullPanel.NoMedia", "No media");
         table.Add("Panel.FullPanel.WaitingForMedia", "Waiting for playback");
         table.Add("Panel.FullPanel.StandbyHeadline", "Play music to sync");
@@ -762,8 +831,8 @@ internal static class StringsEn
         table.Add("Panel.Performance.Memory", "Memory");
         table.Add("Panel.Performance.ProcessMemory", "App");
         table.Add("Panel.QuickLaunch.Empty", "No applications added yet");
-        table.Add("Panel.QuickLaunch.Preview", "Quick launch: {0}");
-        table.Add("Panel.QuickLaunch.Title", "Quick launch");
+        table.Add("Panel.QuickLaunch.Preview", "Open music app: {0}");
+        table.Add("Panel.QuickLaunch.Title", "Open music app");
         table.Add("Panel.Repeat.All", "Repeat all");
         table.Add("Panel.Repeat.Off", "Repeat off");
         table.Add("Panel.Repeat.Once", "Play current track once");
@@ -814,14 +883,17 @@ internal static class StringsEn
         table.Add("Search.Lyrics.Display.Description", "Show lyrics and highlight them as sung");
         table.Add("Search.Lyrics.Sources.Description", "Source priority and matching rules");
         table.Add("Search.MediaAndNotifications.MediaSource.Description", "Source allow list and detected sources");
-        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "Launching a player from the note glyph when no media is playing");
-        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "Spectrum and performance components overlaid on the right of the rest layer");
+        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "Launch favorite music apps from the connection panel or tray menu");
+        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "Live spectrum component overlaid on the right of the rest layer");
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "Showing the current track when a new track starts playing");
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "Kugou Music");
+        table.Add("Service.MediaSource.LxMusic", "LX Music");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "NetEase Cloud Music");
         table.Add("Service.MediaSource.QQMusic", "QQ Music");
+        table.Add("Service.MediaSource.SaltPlayer", "Salt Player");
+        table.Add("Service.MediaSource.SodaMusic", "Soda Music");
         table.Add("Service.MediaSource.Unknown", "Unknown source");
         table.Add("Service.Startup.ExecutablePathUnavailable", "The program path could not be determined, so the startup entry cannot be written");
         table.Add("Service.Startup.RegistryKeyUnavailable", "The startup registry key could not be opened");
@@ -861,6 +933,9 @@ internal static class StringsEn
         // ---- Shell ----
         table.Add("Shell.QuickLaunch.Status.Failed", "The application could not be started; check that it is still available.");
         table.Add("Shell.QuickLaunch.Status.InvalidTarget", "The launch target is no longer valid; add it again on the Media and notifications page.");
+
+        // ---- Taskbar ----
+        table.Add("Taskbar.Idle.Tooltip", "Click to open Standby card · Right-click for settings");
 
         // ---- Update ----
         table.Add("Update.Channel.Accelerated", "Accelerated mirror {0}");

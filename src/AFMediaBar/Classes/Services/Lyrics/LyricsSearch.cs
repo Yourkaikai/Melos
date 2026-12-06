@@ -38,7 +38,7 @@ public static class LyricsSearch
             return string.Empty;
         }
 
-        var cleaned = TitleNoiseRegex.Replace(title, string.Empty);
+        var cleaned = TitleNoiseRegex.Replace(TrackMetadataNormalizer.StripVideoNoise(title), string.Empty);
         cleaned = TrailingNoiseRegex.Replace(cleaned, string.Empty);
         cleaned = cleaned.Trim();
 
@@ -73,8 +73,8 @@ public static class LyricsSearch
         // Without separators (legacy callers, direct test calls) the built-in single-character set keeps the pre-feature
         // behaviour; with separators configured the split follows the user's list exactly (multi-character, literal, Ordinal).
         var primary = artistSeparators is { Count: > 0 }
-            ? ArtistSeparatorPolicy.PrimaryArtist(artist, artistSeparators)
-            : SplitWithBuiltInSeparators(artist);
+            ? ArtistSeparatorPolicy.PrimaryArtist(TrackMetadataNormalizer.CleanArtistChannelNoise(artist), artistSeparators)
+            : SplitWithBuiltInSeparators(TrackMetadataNormalizer.CleanArtistChannelNoise(artist));
         var stripped = ArtistParenthesesRegex.Replace(primary, string.Empty).Trim();
         return string.IsNullOrEmpty(stripped) ? primary : stripped;
     }

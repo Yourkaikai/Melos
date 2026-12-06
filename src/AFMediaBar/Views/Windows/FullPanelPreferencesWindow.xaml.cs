@@ -37,7 +37,7 @@ public partial class FullPanelPreferencesWindow : Window
     private TaskbarFullPanelSettings? _displayedSections;
     private readonly TranslateTransform _sheetOffset = new();
     private Vector _towardCard = new(0, 6);
-    private double? _openingHeight;
+    private (int X, int Y, int W, int H)? _lastDockedRect;
 
     internal FullPanelPreferencesWindow(Window owner)
     {
@@ -76,43 +76,90 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void PositionBesideCard()
     {
-        var owner = _panelOwner;
-        if (_closed || !owner.IsLoaded) return;
-        var face = owner.FindName("HeroDeck") as FrameworkElement ?? owner;
-        if (face.ActualWidth <= 0 || face.ActualHeight <= 0 || PresentationSource.FromVisual(face) is null) return;
-        var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(owner).Handle);
-        if (monitor.dpiX == 0 || monitor.dpiY == 0 || monitor.workArea.IsEmpty) return;
+        if (!TryResolvePlacementContext(out var work, out var card, out var physLeft, out var physTop, out var sx, out var sy))
+            return;
 
-        var pixels = monitor.workArea;
-        double sx = monitor.dpiX / 96d, sy = monitor.dpiY / 96d;
-        var work = new Rect(0, 0, pixels.Width / sx, pixels.Height / sy);
-        var first = face.PointToScreen(new Point());
-        var last = face.PointToScreen(new Point(face.ActualWidth, face.ActualHeight));
-        var card = new Rect(new Point((first.X - pixels.Left) / sx, (first.Y - pixels.Top) / sy),
-                            new Point((last.X - pixels.Left) / sx, (last.Y - pixels.Top) / sy));
-        MaxWidth = Math.Max(1, work.Width);
         double heightLimit = Math.Min(568, work.Height);
         if (_userPositioned || !work.IntersectsWith(card))
         {
             MaxHeight = heightLimit;
             return;
         }
+
         double width = Math.Min(Width, MaxWidth);
         var available = ResolveSheetBounds(work, card, new Size(width, heightLimit));
+        bool anchorBottom;
+        if (available.Left >= card.Right || available.Right <= card.Left)
+        {
+            if (card.Bottom >= work.Top + available.Height)
+            {
+                anchorBottom = true;
+                available.Y = Math.Clamp(card.Bottom - available.Height, work.Top, work.Bottom - available.Height);
+            }
+            else
+            {
+                anchorBottom = false;
+                available.Y = Math.Clamp(card.Top, work.Top, work.Bottom - available.Height);
+            }
+        }
+        else
+        {
+            anchorBottom = available.Bottom <= card.Top + 1;
+        }
+
         MaxHeight = available.Height;
+        SheetMotionRoot.VerticalAlignment = anchorBottom ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        _towardCard = available.Left >= card.Right ? new Vector(-7, 0)
+            : available.Right <= card.Left ? new Vector(7, 0)
+            : new Vector(0, available.Top >= card.Bottom ? -6 : 6);
+
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero || ActualHeight <= 0) return;
-        var bounds = ResolveSheetBounds(work, card, new Size(width, Math.Min(ActualHeight, MaxHeight)));
-        _openingHeight ??= bounds.Height;
-        if (bounds.Left >= card.Right || bounds.Right <= card.Left)
-            bounds.Y = Math.Clamp(card.Bottom - _openingHeight.Value, work.Top, work.Bottom - bounds.Height);
-        _towardCard = bounds.Left >= card.Right ? new Vector(-7, 0)
-            : bounds.Right <= card.Left ? new Vector(7, 0)
-            : new Vector(0, bounds.Top >= card.Bottom ? -6 : 6);
-        // Use physical screen coordinates here. Neighboring monitors may have different DIP origins.
-        NativeMethods.SetWindowPos(handle, 0,
-            (int)Math.Round(pixels.Left + bounds.Left * sx), (int)Math.Round(pixels.Top + bounds.Top * sy), 0, 0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        if (handle == IntPtr.Zero) return;
+
+        if (SizeToContent != SizeToContent.Manual)
+            SizeToContent = SizeToContent.Manual;
+        if (Math.Abs(Height - available.Height) > 0.5)
+            Height = available.Height;
+
+        var rect = (
+            X: (int)Math.Round(physLeft + available.Left * sx),
+            Y: (int)Math.Round(physTop + available.Top * sy),
+            W: Math.Max(1, (int)Math.Round(available.Width * sx)),
+            H: Math.Max(1, (int)Math.Round(available.Height * sy))
+        );
+        if (_lastDockedRect != rect)
+        {
+            // Use physical screen coordinates here. Neighboring monitors may have different DIP origins.
+            NativeMethods.SetWindowPos(handle, 0, rect.X, rect.Y, rect.W, rect.H,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            _lastDockedRect = rect;
+        }
+    }
+
+    private bool TryResolvePlacementContext(out Rect work, out Rect card, out double physLeft, out double physTop, out double sx, out double sy)
+    {
+        work = card = default;
+        physLeft = physTop = 0;
+        sx = sy = 1;
+        var owner = _panelOwner;
+        if (_closed || !owner.IsLoaded) return false;
+        var face = owner.FindName("HeroDeck") as FrameworkElement ?? owner;
+        if (face.ActualWidth <= 0 || face.ActualHeight <= 0 || PresentationSource.FromVisual(face) is null) return false;
+        var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(owner).Handle);
+        if (monitor.dpiX == 0 || monitor.dpiY == 0 || monitor.workArea.IsEmpty) return false;
+
+        var pixels = monitor.workArea;
+        physLeft = pixels.Left;
+        physTop = pixels.Top;
+        sx = monitor.dpiX / 96d;
+        sy = monitor.dpiY / 96d;
+        work = new Rect(0, 0, pixels.Width / sx, pixels.Height / sy);
+        var first = face.PointToScreen(new Point());
+        var last = face.PointToScreen(new Point(face.ActualWidth, face.ActualHeight));
+        card = new Rect(new Point((first.X - pixels.Left) / sx, (first.Y - pixels.Top) / sy),
+                        new Point((last.X - pixels.Left) / sx, (last.Y - pixels.Top) / sy));
+        MaxWidth = Math.Max(1, work.Width);
+        return true;
     }
 
     internal static Rect ResolveSheetBounds(Rect workArea, Rect card, Size sheet)
@@ -175,6 +222,8 @@ public partial class FullPanelPreferencesWindow : Window
                 LyricsLayoutButton.IsChecked = lyrics;
                 WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
                 SquareLayoutButton.IsChecked = sleeve && preferences.SquareSleeve;
+                if (!lyrics && !sleeve)
+                    PlaceChoiceIndicator(LayoutChoices, false);
             }
             if (themeChanged || reconcileControls)
             {
@@ -341,12 +390,12 @@ public partial class FullPanelPreferencesWindow : Window
         }
         sheet.IsHitTestVisible = open;
         var duration = open ? motion.StandardDuration : motion.ExitDuration;
-        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.XProperty, open ? 0 : offset.X, duration, motion.UseTransitions);
-        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.YProperty, open ? 0 : offset.Y, duration, motion.UseTransitions);
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.XProperty, open ? 0 : offset.X, duration, motion.UseTransitions, easing: SmoothOutEase);
+        GlassControlMotion.Animate(_sheetOffset, TranslateTransform.YProperty, open ? 0 : offset.Y, duration, motion.UseTransitions, easing: SmoothOutEase);
         GlassControlMotion.Animate(sheet, OpacityProperty, open ? 1 : 0, duration, motion.UseTransitions, completed: () =>
         {
             if (!open && _dismissing && !_closed) Close();
-        });
+        }, easing: SmoothOutEase);
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

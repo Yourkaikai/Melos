@@ -38,7 +38,6 @@ export function CraftSection({
     { value: 'default' as ShaderMode, label: zh ? '原色光场' : 'Color Field' },
     { value: 'caustics' as ShaderMode, label: zh ? '水纹' : 'Caustics' },
     { value: 'aurora' as ShaderMode, label: zh ? '极光' : 'Aurora' },
-    { value: 'glass' as ShaderMode, label: zh ? '长虹玻璃' : 'Reeded' },
   ] as const;
 
   const isDaylight = Boolean(track.isLight);
@@ -60,7 +59,7 @@ export function CraftSection({
           <GradFlowCanvas
             mode={bgShaderMode}
             colors={track.shaderColors}
-            scale={material === 'glass' ? 0.92 : 1.08}
+            scale={1.08}
             speed={player.playing ? 0.68 : 0.34}
             noise={0.12}
             intensity={0.78}

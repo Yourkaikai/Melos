@@ -18,8 +18,8 @@ namespace AFMediaBar.Components;
 public sealed class GradFlowColorPicker : Button
 {
     private static readonly string[] ChannelNames = ["R", "G", "B"];
-    private readonly Border _swatch = new() { Width = 13, Height = 13, CornerRadius = new(4), BorderThickness = new(1), Margin = new(0, 0, 6, 0) };
-    private readonly TextBlock _label = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _swatch = new() { Width = 14, Height = 14, CornerRadius = new(4), BorderThickness = new(1), Margin = new(0, 0, 6, 0) };
+    private readonly TextBlock _label = new() { FontSize = 11.5, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
     private Popup? _popup;
     private TextBox? _hex;
     private Slider[]? _channels;
@@ -44,7 +44,8 @@ public sealed class GradFlowColorPicker : Button
 
     public GradFlowColorPicker()
     {
-        _swatch.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupDividerBrush");
+        _swatch.SetResourceReference(Border.BorderBrushProperty, "AfSettingsButtonHoverStrokeBrush");
+        _label.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsPrimaryTextBrush");
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         row.Children.Add(_swatch);
         row.Children.Add(_label);
@@ -135,10 +136,10 @@ public sealed class GradFlowColorPicker : Button
         input.ColumnDefinitions.Add(new ColumnDefinition());
         _preview = new Border
         {
-            Width = settingsOwner is null ? 36 : 64, Margin = new(0, 0, 8, 0), BorderThickness = new(1), CornerRadius = new(7),
+            Width = settingsOwner is null ? 36 : 64, Margin = new(0, 0, 8, 0), BorderThickness = new(1), CornerRadius = new(8),
             Background = _swatch.Background
         };
-        _preview.SetResourceReference(Border.BorderBrushProperty, "AfSettingsPopupRimBrush");
+        _preview.SetResourceReference(Border.BorderBrushProperty, settingsOwner is null ? "AfSettingsPopupRimBrush" : "AfPanelHairlineBrush");
         input.Children.Add(_preview);
         _hex = new TextBox
         {
@@ -209,10 +210,17 @@ public sealed class GradFlowColorPicker : Button
 
         var shadow = new Border
         {
-            CornerRadius = new(12),
+            CornerRadius = new(settingsOwner is null ? 12 : 14),
             SnapsToDevicePixels = false,
             IsHitTestVisible = false,
-            Effect = new DropShadowEffect { BlurRadius = 20, Direction = 270, Opacity = 0.34, ShadowDepth = 6, Color = Colors.Black }
+            Effect = new DropShadowEffect
+            {
+                BlurRadius = settingsOwner is null ? 20 : 24,
+                Direction = 270,
+                Opacity = settingsOwner is null ? 0.34 : 0.50,
+                ShadowDepth = 6,
+                Color = Colors.Black
+            }
         };
         shadow.SetResourceReference(Border.BackgroundProperty, "AfSettingsPlayerMenuSurfaceBrush");
 
@@ -220,7 +228,7 @@ public sealed class GradFlowColorPicker : Button
         {
             Padding = new(14),
             Width = 260,
-            CornerRadius = new(12),
+            CornerRadius = new(settingsOwner is null ? 12 : 14),
             BorderThickness = new(1),
             SnapsToDevicePixels = false,
             Child = body
@@ -241,14 +249,14 @@ public sealed class GradFlowColorPicker : Button
             host.Resources.MergedDictionaries.Add(settingsOwner.Resources);
             host.SetResourceReference(TextElement.FontFamilyProperty, "AfSettingsTypeface");
             KeyboardNavigation.SetTabNavigation(body, KeyboardNavigationMode.Cycle);
-            _hex.MinHeight = 36;
+            _hex.MinHeight = 34;
             _hex.Padding = new Thickness(10, 4, 10, 4);
             _hex.SetResourceReference(StyleProperty, "AfSettingsInputStyle");
+            _hex.SetResourceReference(Control.BackgroundProperty, "AfPanelRecessedBrush");
+            _hex.SetResourceReference(Control.BorderBrushProperty, "AfSettingsButtonStrokeBrush");
             _hex.SetResourceReference(FocusVisualStyleProperty, "AfSettingsFocusVisualStyle");
             cancel.SetResourceReference(StyleProperty, "ActionButton");
-            apply.SetResourceReference(StyleProperty, "ActionButton");
-            apply.SetResourceReference(ForegroundProperty, "AfSettingsPopupAccentBrush");
-            apply.SetResourceReference(BorderBrushProperty, "AfSettingsPopupAccentBrush");
+            apply.SetResourceReference(StyleProperty, "AccentActionButton");
         }
         else
         {

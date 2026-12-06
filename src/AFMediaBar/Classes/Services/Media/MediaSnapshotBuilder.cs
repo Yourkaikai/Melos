@@ -32,6 +32,9 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     private readonly LyricsCache _lyricsCache = new();
     private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
     private CancellationTokenSource? _lyricsLookup;
+    private CancellationTokenSource? _onlineArtworkLookup;
+    private string? _lastSmtcArtworkIdentity;
+    private ImageSource? _lastSmtcArtwork;
     private LyricsResult? _lyricPreview;
     private LyricsRequest? _selectedLyricsRequest;
     private readonly HashSet<string> _pendingArtwork = new(StringComparer.Ordinal);
@@ -70,9 +73,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         }
 
         CancelLyricsLookup();
+        CancelOnlineArtworkLookup();
         _lyricsCache.Clear();
         _lyricsCacheGeneration++;
         _artworkCache.Clear();
+        _lastSmtcArtworkIdentity = null;
+        _lastSmtcArtwork = null;
 
         // 封面缩略图与主色缓存也归本构建器管：它们是本类在构建快照时填进去的（见 Build），因此也由本类丢弃，
         // 而不是让某个"清理服务"隔着模块去动别人的静态缓存。
@@ -115,13 +121,17 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     /// Builds an immutable media snapshot from a stable session; asynchronous artwork or lyrics results are published separately.
     /// </summary>
     public MediaSnapshot? Build(MediaSession? session, bool isStarted,
-        GlobalSystemMediaTransportControlsSession? freshControlSession = null)
+        GlobalSystemMediaTransportControlsSession? freshControlSession = null,
+        bool refreshArtwork = true)
     {
         if (session is null || !isStarted)
         {
             _selectedLyricsKey = null;
             _selectedLyricsRequest = null;
+            _lastSmtcArtworkIdentity = null;
+            _lastSmtcArtwork = null;
             CancelLyricsLookup();
+            CancelOnlineArtworkLookup();
             QQTimeline.Select(null, string.Empty, string.Empty);
             return MediaSnapshot.Disconnected;
         }
@@ -173,14 +183,35 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             duration = timeline?.Duration ?? 0;
             updatedAt = timeline?.UpdatedAt ?? default;
         }
-        ImageSource? artwork = ArtworkLoader.GetThumbnail(songInfo.Thumbnail);
-        if (artwork is null && !string.IsNullOrWhiteSpace(title))
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId);
+        var enrichmentTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
+        var enrichmentArtist = normalized.Artist;
+        var smtcArtworkIdentity = $"{session.Id}\u001f{title}\u001f{artist}\u001f{songInfo.AlbumTitle ?? string.Empty}";
+        var sameArtworkIdentity = string.Equals(_lastSmtcArtworkIdentity, smtcArtworkIdentity, StringComparison.Ordinal);
+        if (!sameArtworkIdentity)
         {
-            var artworkKey = BuildArtworkKey(session.Id, title, artist);
-            artwork = GetOnlineArtwork(artworkKey, title, artist, songInfo.AlbumTitle);
+            CancelOnlineArtworkLookup();
         }
-        BitmapHelper.GetDominantColors(1);
-        var lyrics = GetLyrics(session.Id, sourceId, title, artist, songInfo.AlbumTitle ?? string.Empty,
+
+        ImageSource? artwork;
+        if (!refreshArtwork && sameArtworkIdentity && _lastSmtcArtwork is not null)
+        {
+            artwork = _lastSmtcArtwork;
+        }
+        else
+        {
+            artwork = ArtworkLoader.GetThumbnail(songInfo.Thumbnail);
+            _lastSmtcArtworkIdentity = smtcArtworkIdentity;
+            _lastSmtcArtwork = artwork;
+            BitmapHelper.GetDominantColors(1);
+        }
+
+        if (artwork is null && !string.IsNullOrWhiteSpace(enrichmentTitle))
+        {
+            var artworkKey = BuildArtworkKey(session.Id, enrichmentTitle, enrichmentArtist);
+            artwork = GetOnlineArtwork(artworkKey, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle);
+        }
+        var lyrics = GetLyrics(session.Id, sourceId, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle ?? string.Empty,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
         return new MediaSnapshot(
@@ -224,32 +255,65 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         }
 
         _pendingArtwork.Add(key);
-        _ = LoadOnlineArtworkAsync(key, title, artist, album);
+        CancelOnlineArtworkLookup();
+        var lookup = new CancellationTokenSource();
+        _onlineArtworkLookup = lookup;
+        _ = LoadOnlineArtworkAsync(key, title, artist, album, lookup);
         return null;
     }
 
-    private async Task LoadOnlineArtworkAsync(string key, string title, string artist, string? album)
+    private void CancelOnlineArtworkLookup()
+    {
+        var previous = _onlineArtworkLookup;
+        _onlineArtworkLookup = null;
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task LoadOnlineArtworkAsync(string key, string title, string artist, string? album, CancellationTokenSource lookup)
     {
         var generation = _lyricsCacheGeneration;
         try
         {
-            var image = await _onlineArtworkService.GetArtworkAsync(title, artist, album, CancellationToken.None);
-            if (generation == _lyricsCacheGeneration)
+            var image = await _onlineArtworkService.GetArtworkAsync(title, artist, album, lookup.Token);
+            if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
                 _artworkCache.Set(key, image);
             }
         }
+        catch (OperationCanceledException) when (lookup.IsCancellationRequested)
+        {
+        }
         catch
         {
-            if (generation == _lyricsCacheGeneration)
+            if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
                 _artworkCache.Set(key, null);
             }
         }
         finally
         {
+            var cancelled = lookup.IsCancellationRequested;
             _pendingArtwork.Remove(key);
-            EnrichmentCompleted?.Invoke();
+            if (ReferenceEquals(_onlineArtworkLookup, lookup))
+            {
+                _onlineArtworkLookup = null;
+            }
+            lookup.Dispose();
+            if (!cancelled)
+            {
+                EnrichmentCompleted?.Invoke();
+            }
         }
     }
 

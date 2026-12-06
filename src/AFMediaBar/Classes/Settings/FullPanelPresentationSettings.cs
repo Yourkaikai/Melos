@@ -20,7 +20,7 @@ public readonly record struct FullPanelPresentationSettings
     public FullPanelPresentationSettings() { }
 
     // Kept for older serialized presentation settings.
-    public double CoverRevolutionSeconds { get; init; } = 20;
+    public double CoverRevolutionSeconds { get; init; } = 34;
     public int MotionIntensityPercent { get; init; } = 100;
     public PlayerVisualTheme VisualTheme { get; init; } = PlayerVisualTheme.Default;
     public bool UseFocusPalette { get; init; }

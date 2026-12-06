@@ -9,6 +9,10 @@ public sealed class KugouClientControlsTests
     [DataTestMethod]
     [DataRow("kugou", true)]
     [DataRow("KuGou", true)]
+    [DataRow("KuGou.exe", true)]
+    [DataRow(@"C:\Program Files (x86)\KuGou\KGMusic\KuGou.exe", true)]
+    [DataRow("kgmusic.exe", true)]
+    [DataRow("KuGouMusic.exe", true)]
     [DataRow("chrome.exe", false)]
     [DataRow("chrome-kugou", false)]
     [DataRow("Kugou.WAVE", false)]
@@ -38,6 +42,8 @@ public sealed class KugouClientControlsTests
     public void RequiresTheCurrentTrackCaptionRatherThanAnyKugouWindow()
     {
         Assert.IsTrue(KugouClientControls.MatchesCaption("Melo QA sample A - 酷狗音乐 ", "Melo QA sample A", ""));
+        Assert.IsTrue(KugouClientControls.MatchesCaption("晴天 - 周杰伦 - 酷狗音乐", "晴天", "周杰伦"));
+        Assert.IsTrue(KugouClientControls.MatchesCaption("周杰伦 - 晴天 - 酷狗音乐", "晴天", "周杰伦"));
         Assert.IsFalse(KugouClientControls.MatchesCaption("Melo QA sample B - 酷狗音乐 ", "Melo QA sample A", ""));
         Assert.IsFalse(KugouClientControls.MatchesCaption("桌面歌词 - 酷狗音乐", "Melo QA sample A", ""));
         Assert.IsFalse(KugouClientControls.MatchesCaption("Melo QA sample A - Chrome", "Melo QA sample A", ""));

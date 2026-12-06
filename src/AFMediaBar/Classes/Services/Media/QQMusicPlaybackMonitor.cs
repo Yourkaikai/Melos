@@ -15,6 +15,7 @@ internal sealed class QQMusicPlaybackMonitor
         public GlobalSystemMediaTransportControlsSession? ControlSession { get; init; }
     }
 
+    private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromMilliseconds(1750);
     private readonly Func<Task<Sample?>> _readAsync;
     private readonly TimeProvider _clock;
     private readonly QQMusicTrackTimeline _trackTimeline;
@@ -30,13 +31,14 @@ internal sealed class QQMusicPlaybackMonitor
     private Sample? _sample;
     private Sample? _lastTimeline;
     private DateTimeOffset _lastObservedPause;
+    private DateTimeOffset _lastMetadataReadAt;
     private bool _waitingForResumeTimeline;
 
     public QQMusicPlaybackMonitor(Func<Task<Sample?>>? readAsync = null, TimeProvider? clock = null,
         QQMusicTrackTimeline? trackTimeline = null, Func<QQMusicTrackPreview.Track?>? recoveryCaption = null)
     {
-        _readAsync = readAsync ?? (() => ReadCurrentSessionAsync(recoveryCaption));
         _clock = clock ?? TimeProvider.System;
+        _readAsync = readAsync ?? (() => ReadCurrentSessionAsync(recoveryCaption));
         _trackTimeline = trackTimeline ?? new QQMusicTrackTimeline(_clock);
     }
 
@@ -75,6 +77,7 @@ internal sealed class QQMusicPlaybackMonitor
         _generation++;
         _sample = _lastTimeline = null;
         _lastObservedPause = default;
+        _lastMetadataReadAt = default;
         _waitingForResumeTimeline = false;
         WaitingForCommandSample = false;
         // The same poll that discovered a new title also read its transport and clock.
@@ -88,6 +91,7 @@ internal sealed class QQMusicPlaybackMonitor
     public void Invalidate()
     {
         _generation++;
+        _lastMetadataReadAt = default;
         WaitingForCommandSample = true;
     }
 
@@ -224,7 +228,7 @@ internal sealed class QQMusicPlaybackMonitor
         };
     }
 
-    private static async Task<Sample?> ReadCurrentSessionAsync(Func<QQMusicTrackPreview.Track?>? recoveryCaption)
+    private async Task<Sample?> ReadCurrentSessionAsync(Func<QQMusicTrackPreview.Track?>? recoveryCaption)
     {
         try
         {
@@ -233,6 +237,7 @@ internal sealed class QQMusicPlaybackMonitor
             if (manager?.GetSessions() is not { } sessions) return null;
             var matches = sessions.Where(s => string.Equals(s?.SourceAppUserModelId, SourceId,
                 StringComparison.OrdinalIgnoreCase)).ToArray();
+            GlobalSystemMediaTransportControlsSessionMediaProperties? matchedProps = null;
             if (matches.Length == 1) selected = matches[0];
             else if (matches.Length > 1 && recoveryCaption?.Invoke() is { } caption)
             {
@@ -247,14 +252,12 @@ internal sealed class QQMusicPlaybackMonitor
                     if (props is null || QQMusicTrackPreview.Track.From(props.Title ?? "", props.Artist ?? "") != caption) continue;
                     if (selected is not null) return null;
                     selected = candidate;
+                    matchedProps = props;
                 }
             }
             if (selected is null)
                 return null;
 
-            var metadata = await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
-            if (metadata is null)
-                return null;
             if (selected.GetPlaybackInfo() is not { } playback)
                 return null;
             var playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
@@ -269,7 +272,35 @@ internal sealed class QQMusicPlaybackMonitor
             }
             var duration = timeline is null ? 0 : Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
             var position = timeline is null ? 0 : Math.Clamp((timeline.Position - timeline.StartTime).TotalSeconds, 0, duration);
-            return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default, metadata.Title ?? "", metadata.Artist ?? "")
+
+            var now = _clock.GetUtcNow();
+            var previous = _fresh;
+            var canReuseMetadata = matchedProps is null &&
+                                   !WaitingForCommandSample &&
+                                   previous is { Title.Length: > 0 } prev &&
+                                   prev.Playing == playing &&
+                                   Math.Abs(duration - prev.Duration) < 0.1 &&
+                                   position >= prev.Position - 1.5 &&
+                                   now - _lastMetadataReadAt < MetadataRefreshInterval;
+
+            string title;
+            string artist;
+            if (canReuseMetadata && previous is { } reused)
+            {
+                title = reused.Title;
+                artist = reused.Artist;
+            }
+            else
+            {
+                var metadata = matchedProps ?? await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
+                if (metadata is null)
+                    return null;
+                title = metadata.Title ?? "";
+                artist = metadata.Artist ?? "";
+                _lastMetadataReadAt = now;
+            }
+
+            return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default, title, artist)
             {
                 ControlSession = selected
             };

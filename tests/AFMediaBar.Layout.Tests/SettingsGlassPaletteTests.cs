@@ -304,6 +304,141 @@ public sealed class SettingsGlassPaletteTests
     }
 
     [TestMethod]
+    public void PanelPreferences_ObsidianHierarchy_PopulatesAllTokensAndPreservesContrast()
+    {
+        string[] panelKeys =
+        [
+            "AfPanelSheetRimBrush",
+            "AfPanelHeaderAuraBrush",
+            "AfPanelRecessedBrush",
+            "AfPanelHairlineBrush",
+            "AfPanelSelectedPillBrush",
+            "AfPanelActivePillInkBrush",
+            "AfPanelThemeCardSelectedBrush",
+            "AfPanelThemeCardRimBrush",
+            "AfPanelPrimaryButtonFillBrush",
+            "AfPanelPrimaryButtonHoverBrush",
+            "AfPanelPrimaryButtonPressedBrush",
+            "AfPanelAccentRimBrush",
+            "AfPanelAccentWashBrush",
+            "AfPanelAccentBadgeBgBrush",
+            "AfPanelSliderFillBrush",
+            "AfPanelControlTopSheenBrush",
+            "AfPanelGhostFillBrush",
+            "AfPanelGhostHoverBrush",
+            "AfPanelChipCheckInkBrush"
+        ];
+
+        string[] drySolidKeys =
+        [
+            "AfPanelSelectedPillBrush",
+            "AfSettingsSwitchFillBrush",
+            "AfPanelSliderFillBrush",
+            "AfPanelSheetRimBrush",
+            "AfPanelAccentRimBrush",
+            "AfPanelThemeCardRimBrush"
+        ];
+
+        var originalAppearance = SettingsManager.Current.Appearance;
+        var originalPresentation = SettingsManager.Current.FullPanelPresentation;
+        try
+        {
+            foreach (var focus in new[] { false, true })
+            {
+                SettingsManager.SetFullPanelPresentationSettings(FullPanelPresentationSettings.Default with { UseFocusPalette = focus });
+                foreach (var dark in new[] { false, true })
+                {
+                    SettingsManager.SetAppearanceSettings(originalAppearance with
+                    {
+                        ApplicationThemeMode = dark ? ApplicationThemeMode.Dark : ApplicationThemeMode.Light
+                    });
+
+                    foreach (var (name, cover) in TenHues)
+                    {
+                        var theme = SettingsGlassPalette.ResolveSurfaceTheme(SolidArtwork(cover), followCardPolarity: false);
+                        Assert.AreEqual(dark, theme.IsDark);
+
+                        var resources = new ResourceDictionary();
+                        SettingsGlassPalette.ApplyPanelPreferences(resources, theme, highContrast: false);
+
+                        foreach (var key in panelKeys)
+                            Assert.IsInstanceOfType<Brush>(resources[key], $"Missing '{key}' for {name} (dark={dark}, focus={focus})");
+                        foreach (var key in drySolidKeys)
+                            Assert.IsInstanceOfType<SolidColorBrush>(resources[key], $"'{key}' must be dry SolidColorBrush (dark={dark})");
+
+                        Assert.AreSame(Brushes.Transparent, resources["AfPanelHeaderAuraBrush"]);
+                        Assert.AreSame(Brushes.Transparent, resources["AfPanelControlTopSheenBrush"]);
+                        Assert.AreSame(Brushes.Transparent, resources["AfPanelAccentWashBrush"]);
+
+                        var ground = ((SolidColorBrush)resources["AfSettingsMenuSurfaceBrush"]).Color;
+                        var chamber = ((SolidColorBrush)resources["AfSettingsWellBrush"]).Color;
+                        var recessed = ((SolidColorBrush)resources["AfPanelRecessedBrush"]).Color;
+                        var primary = ((SolidColorBrush)resources["AfSettingsPrimaryTextBrush"]).Color;
+                        var muted = ((SolidColorBrush)resources["AfSettingsMutedTextBrush"]).Color;
+                        var subtle = ((SolidColorBrush)resources["AfSettingsSubtleTextBrush"]).Color;
+                        var accent = ((SolidColorBrush)resources["AfSettingsPopupAccentBrush"]).Color;
+                        var knobOn = ((SolidColorBrush)resources["AfSettingsSwitchKnobOnBrush"]).Color;
+                        var selectedPill = ((SolidColorBrush)resources["AfPanelSelectedPillBrush"]).Color;
+                        var activePillInk = ((SolidColorBrush)resources["AfPanelActivePillInkBrush"]).Color;
+
+                        foreach (var (tokenName, color) in new[]
+                        {
+                            ("AfSettingsMenuSurfaceBrush", ground),
+                            ("AfSettingsWellBrush", chamber),
+                            ("AfPanelRecessedBrush", recessed),
+                            ("AfSettingsPopupAccentBrush", accent),
+                            ("AfSettingsPrimaryTextBrush", primary),
+                            ("AfSettingsMutedTextBrush", muted),
+                            ("AfSettingsSubtleTextBrush", subtle),
+                            ("AfPanelSelectedPillBrush", selectedPill),
+                            ("AfPanelActivePillInkBrush", activePillInk)
+                        })
+                        {
+                            var ok = OklchColor.FromColor(color);
+                            Assert.IsTrue(ok.C <= 0.015, $"{name} (dark={dark}) {tokenName} chroma too high: C={ok.C:F4}");
+                            Assert.IsTrue(color.B >= color.R, $"{name} (dark={dark}) {tokenName} must be cool/neutral (B >= R), got #{color.R:X2}{color.G:X2}{color.B:X2}");
+                        }
+
+                        Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(activePillInk, selectedPill) >= 14.0,
+                            $"{name} (dark={dark}): active pill ink contrast too low");
+
+                        if (dark)
+                        {
+                            var groundOk = OklchColor.FromColor(ground);
+                            var chamberOk = OklchColor.FromColor(chamber);
+                            var recessedOk = OklchColor.FromColor(recessed);
+
+                            Assert.AreEqual(255, ground.A);
+                            Assert.IsTrue(groundOk.L <= 0.15, $"{name}: obsidian ground too bright L={groundOk.L:F3}");
+                            Assert.IsTrue(chamberOk.L >= groundOk.L + 0.030, $"{name}: chamber lacks elevation over ground");
+                            Assert.IsTrue(recessedOk.L < chamberOk.L, $"{name}: recessed groove must sit below chamber");
+
+                            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(primary, ground) >= 12.0, $"{name}: primary contrast too low");
+                            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(muted, ground) >= 6.0, $"{name}: muted contrast too low");
+                            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(subtle, ground) >= 4.5, $"{name}: subtle contrast too low");
+                            Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(knobOn, accent) >= 14.0, $"{name}: switch knob contrast too low");
+                        }
+                    }
+                }
+            }
+
+            var hcResources = new ResourceDictionary();
+            SettingsGlassPalette.ApplyPanelPreferences(
+                hcResources,
+                new SettingsGlassPalette.SurfaceTheme(Colors.Black, Colors.White, IsDark: true, IsLightCard: false),
+                highContrast: true);
+            foreach (var key in panelKeys)
+                Assert.IsInstanceOfType<Brush>(hcResources[key], $"Missing '{key}' in highContrast");
+            Assert.AreSame(SystemColors.HighlightBrush, hcResources["AfPanelSelectedPillBrush"]);
+        }
+        finally
+        {
+            SettingsManager.SetAppearanceSettings(originalAppearance);
+            SettingsManager.SetFullPanelPresentationSettings(originalPresentation);
+        }
+    }
+
+    [TestMethod]
     public void CustomSelectComboBoxes_StretchToggleButtonAcrossFullHitAreaUnderWpfUi()
     {
         Exception? failure = null;

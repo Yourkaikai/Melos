@@ -49,12 +49,42 @@ public sealed class SettingsPersistenceService : IDisposable
     private bool _initialized;
     private bool _disposed;
     private bool _dirty;
+    private bool _isFirstRun;
     private int? _loadedSchemaVersion;
+
+    /// <summary>可选环境变量名：指定后将设置与日志隔离写入该目录，用于沙盒验证而不影响本机正式配置。 / Optional environment variable overriding the app data root so isolated sandboxes never touch the user's real profile.</summary>
+    public const string DataDirectoryEnvironmentVariable = "AFMEDIABAR_DATA_DIR";
+
+    /// <summary>当前进程是否启用了隔离数据目录覆盖。 / Whether the current process is running with an isolated data-directory override.</summary>
+    public static bool HasIsolatedDataDirectoryOverride =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable));
+
+    /// <summary>
+    /// 解析应用默认数据目录：当 <see cref="DataDirectoryEnvironmentVariable"/> 非空且路径合法时使用它，否则回退到 <c>%LOCALAPPDATA%\AFMediaBar</c>。
+    /// Resolves the default app data directory, honoring <see cref="DataDirectoryEnvironmentVariable"/> when valid, or falling back to <c>%LOCALAPPDATA%\AFMediaBar</c>.
+    /// </summary>
+    public static string ResolveDefaultDataDirectory(string? envOverride = null)
+    {
+        var candidate = (envOverride ?? Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable))?.Trim();
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            try
+            {
+                return Path.GetFullPath(candidate);
+            }
+            catch (Exception)
+            {
+                // Invalid path characters fall back safely to LocalApplicationData.
+            }
+        }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AFMediaBar");
+    }
 
     /// <summary>创建设置存储服务；目录和防抖间隔可覆盖以便测试。 / Creates the settings store; directory and debounce can be overridden for tests.</summary>
     public SettingsPersistenceService(string? directoryPath = null, TimeSpan? debounce = null)
     {
-        _directoryPath = directoryPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AFMediaBar");
+        _directoryPath = directoryPath ?? ResolveDefaultDataDirectory();
         _settingsPath = Path.Combine(_directoryPath, "settings.json");
         _backupPath = _settingsPath + ".bak";
         _userDefaultsPath = Path.Combine(_directoryPath, "user-defaults.json");
@@ -63,6 +93,18 @@ public sealed class SettingsPersistenceService : IDisposable
     }
 
     public string SettingsPath => _settingsPath;
+
+    /// <summary>
+    /// 指示本次启动前是否完全不存在设置文件（即首次全新安装），用于在首次启动时展示一次性引导提示。
+    /// Indicates whether no settings file existed before this launch (a true first run), used to present a one-shot welcome tip.
+    /// </summary>
+    public bool IsFirstRun
+    {
+        get
+        {
+            lock (_gate) return _isFirstRun;
+        }
+    }
 
     /// <summary>在 Host 启动前加载设置并订阅后续变化。 / Loads settings before Host startup and subscribes to later changes.</summary>
     public void Initialize()
@@ -193,6 +235,7 @@ public sealed class SettingsPersistenceService : IDisposable
     private void LoadCore()
     {
         _loadedSchemaVersion = null;
+        var hadExistingFile = File.Exists(_settingsPath) || File.Exists(_backupPath);
 
         AppSettings? loaded = null;
         if (File.Exists(_settingsPath))
@@ -215,6 +258,7 @@ public sealed class SettingsPersistenceService : IDisposable
             catch (Exception exception) { Debug.WriteLine($"[Settings] Invalid settings backup: {exception.Message}"); }
         }
 
+        _isFirstRun = !hadExistingFile && loaded is null;
         SettingsManager.Replace((loaded ?? new AppSettings()).Normalize());
         AppLogService.Current?.Info(
             "Settings",
@@ -328,8 +372,9 @@ public sealed class SettingsPersistenceService : IDisposable
 
         private static TEnum DefaultValue()
         {
-            object value = typeof(TEnum) == typeof(TrayWheelBehavior) ? TrayWheelBehavior.SwitchOutputDevice :
-                typeof(TEnum) == typeof(LyricsSecondaryLineMode) ? LyricsSecondaryLineMode.Translation :                typeof(TEnum) == typeof(TaskbarBarPosition) ? TaskbarBarPosition.Start :
+            object value = typeof(TEnum) == typeof(TrayWheelBehavior) ? TrayWheelBehavior.AdjustVolume :
+                typeof(TEnum) == typeof(LyricsSecondaryLineMode) ? LyricsSecondaryLineMode.Translation :
+                typeof(TEnum) == typeof(TaskbarBarPosition) ? TaskbarBarPosition.Auto :
                 typeof(TEnum) == typeof(LayoutOrientationMode) ? LayoutOrientationMode.Auto :
                 typeof(TEnum) == typeof(DynamicIslandBackgroundMode) ? DynamicIslandBackgroundMode.SystemTheme :
                 typeof(TEnum) == typeof(TrackChangeNotificationPosition) ? TrackChangeNotificationPosition.BottomLeft :
@@ -340,17 +385,17 @@ public sealed class SettingsPersistenceService : IDisposable
                 typeof(TEnum) == typeof(CjkFontPreset) ? CjkFontPreset.SystemDefault :
                 typeof(TEnum) == typeof(PlayerForegroundMode) ? PlayerForegroundMode.Automatic :
                 typeof(TEnum) == typeof(ApplicationThemeMode) ? ApplicationThemeMode.Automatic :
-                typeof(TEnum) == typeof(ApplicationBackdropMode) ? ApplicationBackdropMode.Mica :
-                typeof(TEnum) == typeof(WheelAction) ? WheelAction.PreviousNext :
-                typeof(TEnum) == typeof(PlayerClickAction) ? PlayerClickAction.TogglePlayPause :
+                typeof(TEnum) == typeof(ApplicationBackdropMode) ? ApplicationBackdropMode.Acrylic :
+                typeof(TEnum) == typeof(WheelAction) ? WheelAction.CurrentApplicationVolume :
+                typeof(TEnum) == typeof(PlayerClickAction) ? PlayerClickAction.OpenFullPanel :
                 typeof(TEnum) == typeof(InteractionModifier) ? InteractionModifier.Shift :
                 typeof(TEnum) == typeof(TrayClickAction) ? TrayClickAction.OpenAudioControl :
                 typeof(TEnum) == typeof(TaskbarInformationDensity) ? TaskbarInformationDensity.Balanced :
-                typeof(TEnum) == typeof(TaskbarContentLayout) ? TaskbarContentLayout.AdaptiveStack :
+                typeof(TEnum) == typeof(TaskbarContentLayout) ? TaskbarContentLayout.CompactInline :
                 typeof(TEnum) == typeof(TaskbarMediaTextAlignment) ? TaskbarMediaTextAlignment.Left :
                 typeof(TEnum) == typeof(TaskbarLengthMode) ? TaskbarLengthMode.FollowContent :
                 typeof(TEnum) == typeof(PlayerSurfaceStyle) ? PlayerSurfaceStyle.Automatic :
-                typeof(TEnum) == typeof(LyricsTextAlignment) ? LyricsTextAlignment.Center : default(TEnum);
+                typeof(TEnum) == typeof(LyricsTextAlignment) ? LyricsTextAlignment.Left : default(TEnum);
             return (TEnum)value;
         }
     }

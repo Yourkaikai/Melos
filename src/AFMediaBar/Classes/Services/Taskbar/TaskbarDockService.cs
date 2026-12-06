@@ -1,5 +1,6 @@
 // Taskbar docking engine, ported from FluentFlyout
 // (https://github.com/ManualDinosaur/FluentFlyout, GPL-3.0-or-later).
+using System.Runtime.InteropServices;
 using System.Text;
 using AFMediaBar.Classes.Utils;
 using static AFMediaBar.Classes.Interop.NativeMethods;
@@ -170,20 +171,86 @@ public class TaskbarDockService : ITaskbarDockService
     }
 
     /// <summary>
-    /// 根据任务栏物理矩形判断其是否为左右侧竖向任务栏。
-    /// Determines whether the taskbar is docked vertically from its physical rectangle.
+    /// 获取任务栏停靠的屏幕边缘；优先按任务栏矩形与所在显示器边界计算，缺失时回退到系统 AppBar 查询。
+    /// Gets the screen edge to which the taskbar is docked, preferring taskbar-vs-monitor geometry with an AppBar query fallback.
     /// </summary>
-    public bool IsTaskbarVertical(IntPtr taskbarHandle)
+    public TaskbarEdge GetTaskbarEdge(IntPtr taskbarHandle)
     {
+        if (taskbarHandle == IntPtr.Zero)
+            return TaskbarEdge.Bottom;
+
         if (!TryGetTaskbarRect(taskbarHandle, out var rect))
+            return TryQueryPrimaryAppBarEdge() ?? TaskbarEdge.Bottom;
+
+        var monitor = MonitorUtil.GetMonitor(taskbarHandle);
+        TaskbarEdge? appBarFallback = monitor.monitorArea.IsEmpty || monitor.monitorArea.Width <= 0 || monitor.monitorArea.Height <= 0
+            ? TryQueryPrimaryAppBarEdge()
+            : null;
+        return ResolveEdge(rect, monitor.monitorArea, appBarFallback);
+    }
+
+    /// <summary>
+    /// 根据任务栏物理像素矩形与显示器物理边界解析停靠边缘，同时兼容自动隐藏与第三方竖向/顶部任务栏工具。
+    /// Resolves the docked edge from the taskbar's physical rectangle and its monitor bounds, handling auto-hide and third-party side/top taskbar tools.
+    /// </summary>
+    public static TaskbarEdge ResolveEdge(RECT taskbarRect, Rect monitorBounds, TaskbarEdge? appBarFallback = null)
+    {
+        var width = taskbarRect.Right - taskbarRect.Left;
+        var height = taskbarRect.Bottom - taskbarRect.Top;
+        if (width <= 0 || height <= 0)
+            return appBarFallback ?? TaskbarEdge.Bottom;
+
+        var hasMonitorBounds = !monitorBounds.IsEmpty && monitorBounds.Width > 0 && monitorBounds.Height > 0;
+        if (height > width)
         {
-            return false;
+            if (hasMonitorBounds)
+            {
+                var centerX = (taskbarRect.Left + taskbarRect.Right) / 2.0;
+                var distanceToLeft = centerX - monitorBounds.Left;
+                var distanceToRight = monitorBounds.Right - centerX;
+                return distanceToLeft <= distanceToRight ? TaskbarEdge.Left : TaskbarEdge.Right;
+            }
+
+            return appBarFallback is TaskbarEdge.Left or TaskbarEdge.Right
+                ? appBarFallback.Value
+                : TaskbarEdge.Left;
         }
 
-        var width = rect.Right - rect.Left;
-        var height = rect.Bottom - rect.Top;
-        return height > width;
+        if (hasMonitorBounds)
+        {
+            var centerY = (taskbarRect.Top + taskbarRect.Bottom) / 2.0;
+            var distanceToTop = centerY - monitorBounds.Top;
+            var distanceToBottom = monitorBounds.Bottom - centerY;
+            return distanceToTop < distanceToBottom ? TaskbarEdge.Top : TaskbarEdge.Bottom;
+        }
+
+        return appBarFallback is TaskbarEdge.Top or TaskbarEdge.Bottom
+            ? appBarFallback.Value
+            : TaskbarEdge.Bottom;
     }
+
+    private static TaskbarEdge? TryQueryPrimaryAppBarEdge()
+    {
+        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>() };
+        if (SHAppBarMessage(ABM_GETTASKBARPOS, ref data) == IntPtr.Zero)
+            return null;
+
+        return data.uEdge switch
+        {
+            ABE_LEFT => TaskbarEdge.Left,
+            ABE_TOP => TaskbarEdge.Top,
+            ABE_RIGHT => TaskbarEdge.Right,
+            ABE_BOTTOM => TaskbarEdge.Bottom,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// 根据任务栏停靠边缘判断其是否为左右侧竖向任务栏。
+    /// Determines whether the taskbar is docked vertically from its resolved screen edge.
+    /// </summary>
+    public bool IsTaskbarVertical(IntPtr taskbarHandle) =>
+        GetTaskbarEdge(taskbarHandle) is TaskbarEdge.Left or TaskbarEdge.Right;
 
     /// <summary>
     /// 将顶层媒体窗口转换为 Explorer 任务栏子窗口；调用方仍负责关闭前执行解挂。

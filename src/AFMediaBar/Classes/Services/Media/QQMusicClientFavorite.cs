@@ -99,11 +99,14 @@ internal static class QQMusicClientFavorite
                     if (dialogs.Length == 1 && CanAct() &&
                         QQMusicRemovalConfirmation.FindButton(dialogs[0]) is { } button)
                     {
-                        if (button.TryInvoke(dialogs[0], CanAct))
+                        using (button)
                         {
-                            // A provider can accept the default action before its dialog actually closes.
-                            for (var attempt = 0; attempt < 6 && IsStillOpen(); attempt++)
-                                await Task.Delay(100, token).ConfigureAwait(false);
+                            if (button.TryInvoke(dialogs[0], CanAct))
+                            {
+                                // A provider can accept the default action before its dialog actually closes.
+                                for (var attempt = 0; attempt < 6 && IsStillOpen(); attempt++)
+                                    await Task.Delay(100, token).ConfigureAwait(false);
+                            }
                         }
                     }
                     if (IsStillOpen())

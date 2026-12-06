@@ -11,7 +11,7 @@ using AFMediaBar.Resources;
 
 namespace AFMediaBar.ViewModels.Pages;
 
-/// <summary>额外功能页的来源、快捷启动、频谱、性能和通知设置。 / Settings for sources, launchers, spectrum, metrics, and notifications.</summary>
+/// <summary>额外功能页的来源、打开音乐软件、频谱和通知设置。 / Settings for sources, music-app launchers, spectrum, and notifications.</summary>
 public partial class ExtraFeaturesViewModel : ObservableObject
 {
     private readonly MediaSessionService _mediaSessions;
@@ -45,8 +45,16 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private string? _qqMusicFavoriteStatusKey;
 
     public ObservableCollection<MediaSourceSettingItem> Sources { get; } = [];
+    public ObservableCollection<RunningPlayerDiagnosticItem> UnconnectedPlayers { get; } = [];
     public ObservableCollection<QuickLaunchEntry> QuickLaunchEntries { get; } = [];
     public IReadOnlyList<DisplayMonitorOption> MonitorOptions { get; private set; } = [];
+
+    /// <summary>是否存在运行中但未接入的音乐播放器（控制诊断卡片显隐）。/ Whether any running music player lacks an active media session.</summary>
+    public bool HasUnconnectedPlayers => UnconnectedPlayers.Count > 0;
+
+    /// <summary>来源允许列表已启用但尚未允许任何应用时的警示显隐。/ Whether to warn that the allow-list is enabled with zero allowed sources.</summary>
+    public bool IsAllowListEmptyWarningVisible =>
+        SmtcFilterEnabled && (SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds?.Count ?? 0) == 0;
 
     /// <summary>快速启动条目数，显示在「已添加的启动项」行里；单位词属于文案，因此读数由代码拼。/ Number of quick launch entries, shown in the "added entries" row; the unit word is text, so the reading is composed in code.</summary>
     public string QuickLaunchEntryCountText => Translations.Format("Media.QuickLaunch.EntryCount", QuickLaunchEntries.Count);
@@ -119,6 +127,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         RefreshMonitors();
+        RefreshDiagnostics();
         OnPropertyChanged(string.Empty);
     }
 
@@ -130,6 +139,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             if (_isRefreshing || value == SmtcFilterEnabled) return;
             SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { Enabled = value });
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
+            RefreshDiagnostics();
         }
     }
 
@@ -210,67 +221,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     public int SpectrumSensitivityStepPercent => SpectrumComponentSettings.SensitivityStepPercent;
 
     /// <summary>
-    /// 性能组件的采样间隔，界面以秒为单位。设置里存的仍是毫秒，写入前吸附到滑杆步长上，
-    /// 因此读数与滑杆位置永远一致。
-    /// Sampling interval of the performance component, expressed in seconds for the interface. The stored value stays in
-    /// milliseconds and is snapped onto the slider step before it is written, so the reading and the slider position always
-    /// agree.
-    /// </summary>
-    public double PerformanceRefreshIntervalSeconds
-    {
-        get => SettingsManager.Current.PerformanceComponent.RefreshIntervalMilliseconds / 1000d;
-        set
-        {
-            var milliseconds = PerformanceComponentSettings.SnapRefreshIntervalMilliseconds((int)Math.Round(value * 1000));
-            SettingsManager.SetPerformanceComponentSettings(
-                SettingsManager.Current.PerformanceComponent with { RefreshIntervalMilliseconds = milliseconds });
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(PerformanceRefreshIntervalText));
-        }
-    }
-
-    /// <summary>采样间隔滑杆旁的读数，带单位。/ The reading next to the sampling-interval slider, with its unit.</summary>
-    public string PerformanceRefreshIntervalText => Translations.Format("Media.Performance.RefreshInterval.Value", PerformanceRefreshIntervalSeconds);
-
-    /// <summary>采样间隔滑杆的下限（秒）。 / Lower bound of the sampling-interval slider, in seconds.</summary>
-    public double MinimumPerformanceRefreshIntervalSeconds => PerformanceComponentSettings.MinimumRefreshIntervalMilliseconds / 1000d;
-
-    /// <inheritdoc cref="MinimumPerformanceRefreshIntervalSeconds" />
-    public double MaximumPerformanceRefreshIntervalSeconds => PerformanceComponentSettings.MaximumRefreshIntervalMilliseconds / 1000d;
-
-    /// <inheritdoc cref="MinimumPerformanceRefreshIntervalSeconds" />
-    public double PerformanceRefreshIntervalStepSeconds => PerformanceComponentSettings.RefreshIntervalStepMilliseconds / 1000d;
-
-    public bool OpenTaskManagerOnMetricsClick
-    {
-        get => SettingsManager.Current.PerformanceComponent.OpenTaskManagerOnClick;
-        set { SettingsManager.SetPerformanceComponentSettings(SettingsManager.Current.PerformanceComponent with { OpenTaskManagerOnClick = value }); OnPropertyChanged(); }
-    }
-
-    public bool ShowSystemMemory { get => HasMetric(MetricKind.SystemMemory); set => SetMetric(MetricKind.SystemMemory, value); }
-    public bool ShowSystemCpu { get => HasMetric(MetricKind.SystemCpu); set => SetMetric(MetricKind.SystemCpu, value); }
-    public bool ShowSystemGpu { get => HasMetric(MetricKind.SystemGpu); set => SetMetric(MetricKind.SystemGpu, value); }
-    public bool ShowProcessMemory { get => HasMetric(MetricKind.ProcessMemory); set => SetMetric(MetricKind.ProcessMemory, value); }
-
-    /// <summary>
-    /// 该指标当前能否取消勾选。性能组件至少需要一个指标，因此最后一个勾选项的复选框必须禁用；
-    /// 原实现只是静默忽略取消操作、复选框却照常可点，用户会以为界面失灵。
-    /// Whether a metric may currently be unchecked. The performance component needs at least one metric, so the
-    /// last checked box must be disabled; the previous behaviour silently ignored the click while leaving the
-    /// box enabled, which read as a broken control.
-    /// </summary>
-    public bool CanUncheckSystemMemory => CanUncheck(MetricKind.SystemMemory);
-
-    /// <inheritdoc cref="CanUncheckSystemMemory" />
-    public bool CanUncheckSystemCpu => CanUncheck(MetricKind.SystemCpu);
-
-    /// <inheritdoc cref="CanUncheckSystemMemory" />
-    public bool CanUncheckSystemGpu => CanUncheck(MetricKind.SystemGpu);
-
-    /// <inheritdoc cref="CanUncheckSystemMemory" />
-    public bool CanUncheckProcessMemory => CanUncheck(MetricKind.ProcessMemory);
-
-    /// <summary>
     /// 频谱组件是否显示在静置层。它和参数放在同一页，这样“这个组件要不要用”和“它怎么表现”
     /// 不会分处两个页面。
     /// Whether the spectrum component shows on the rest layer. It lives on the same page as its parameters so
@@ -283,18 +233,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         {
             SettingsManager.SetTaskbarExperienceSettings(
                 SettingsManager.Current.TaskbarExperience with { SpectrumVisible = value });
-            OnPropertyChanged();
-        }
-    }
-
-    /// <inheritdoc cref="SpectrumVisible" />
-    public bool PerformanceVisible
-    {
-        get => SettingsManager.Current.TaskbarExperience.PerformanceVisible;
-        set
-        {
-            SettingsManager.SetTaskbarExperienceSettings(
-                SettingsManager.Current.TaskbarExperience with { PerformanceVisible = value });
             OnPropertyChanged();
         }
     }
@@ -455,6 +393,45 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         AddQuickLaunch(new QuickLaunchEntry(Guid.NewGuid().ToString("N"), Path.GetFileNameWithoutExtension(path), kind.Value, Path.GetFullPath(path)));
     }
 
+    /// <summary>一键放行被来源允许列表拦截的单个播放器并立即刷新会话。/ Allows a single allow-list-filtered player source and refreshes media sessions immediately.</summary>
+    [RelayCommand]
+    private void AllowDiagnosticSource(RunningPlayerDiagnosticItem? item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.SourceId))
+        {
+            return;
+        }
+
+        _mediaSessions.AllowSourceAndRefresh(item.SourceId);
+        RefreshSources();
+        RefreshDiagnostics();
+        SetStatus("Media.Diagnostic.Status.Refreshed");
+    }
+
+    /// <summary>重新连接播放器会话并重新扫描正在运行的本地音乐播放器。/ Reconnects media sessions and re-scans running local music players.</summary>
+    [RelayCommand]
+    private async Task RefreshMediaDiagnosticsAsync()
+    {
+        await _mediaSessions.ReconnectAsync();
+        RefreshSources();
+        RefreshDiagnostics();
+        SetStatus("Media.Diagnostic.Status.Refreshed");
+    }
+
+    /// <summary>刷新未接入运行中播放器的诊断条目列表。/ Refreshes diagnostic entries for running players without an active session.</summary>
+    public void RefreshDiagnostics()
+    {
+        var diagnostics = _mediaSessions.GetUnconnectedPlayerDiagnostics();
+        UnconnectedPlayers.Clear();
+        foreach (var diagnostic in diagnostics)
+        {
+            UnconnectedPlayers.Add(new RunningPlayerDiagnosticItem(diagnostic));
+        }
+
+        OnPropertyChanged(nameof(HasUnconnectedPlayers));
+        OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
+    }
+
     public void ResetExtraFeatures() => SettingsManager.ResetExtraFeatures();
 
     /// <summary>
@@ -501,20 +478,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     private void SaveQuickLaunch(IEnumerable<QuickLaunchEntry> entries) =>
         SettingsManager.SetQuickLaunchSettings(new QuickLaunchSettings(entries.ToArray()));
 
-    private bool HasMetric(MetricKind metric) => SettingsManager.Current.PerformanceComponent.Metrics!.Contains(metric);
-
-    private bool CanUncheck(MetricKind metric) =>
-        !HasMetric(metric) || SettingsManager.Current.PerformanceComponent.Metrics!.Count > 1;
-
-    private void SetMetric(MetricKind metric, bool enabled)
-    {
-        var metrics = SettingsManager.Current.PerformanceComponent.Metrics!.ToList();
-        if (enabled && !metrics.Contains(metric)) metrics.Add(metric);
-        if (!enabled && metrics.Count > 1) metrics.Remove(metric);
-        SettingsManager.SetPerformanceComponentSettings(SettingsManager.Current.PerformanceComponent with { Metrics = metrics });
-        RaiseMetricProperties();
-    }
-
     private void UpdateNotification(TrackChangeNotificationSettings settings)
     {
         SettingsManager.SetTrackChangeNotificationSettings(settings);
@@ -528,7 +491,11 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         OnPropertyChanged(nameof(CanSelectTrackChangeNotificationMonitor));
     }
 
-    private void OnDiscoveredSourcesChanged(IReadOnlyList<MediaSourceDescriptor> sources) => RefreshSources();
+    private void OnDiscoveredSourcesChanged(IReadOnlyList<MediaSourceDescriptor> sources)
+    {
+        RefreshSources();
+        RefreshDiagnostics();
+    }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
@@ -555,22 +522,19 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         try
         {
             RefreshSources();
+            RefreshDiagnostics();
             QuickLaunchEntries.Clear();
             foreach (var entry in SettingsManager.Current.QuickLaunch.Entries ?? []) QuickLaunchEntries.Add(entry);
             RefreshMonitors();
             OnPropertyChanged(nameof(SmtcFilterEnabled));
+            OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
             OnPropertyChanged(nameof(SpectrumBandCount));
             OnPropertyChanged(nameof(SpectrumBandCountText));
             OnPropertyChanged(nameof(SpectrumRefreshRateHz));
             OnPropertyChanged(nameof(SpectrumSensitivityPercent));
             OnPropertyChanged(nameof(SpectrumStyle));
-            OnPropertyChanged(nameof(PerformanceRefreshIntervalSeconds));
-            OnPropertyChanged(nameof(PerformanceRefreshIntervalText));
-            OnPropertyChanged(nameof(OpenTaskManagerOnMetricsClick));
             OnPropertyChanged(nameof(SpectrumVisible));
-            OnPropertyChanged(nameof(PerformanceVisible));
             OnPropertyChanged(nameof(QQMusicFavoriteEnabled));
-            RaiseMetricProperties();
             UpdateNotification(Notification);
         }
         finally { _isRefreshing = false; }
@@ -596,6 +560,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         var allowed = Sources.Where(source => source.IsAllowed).Select(source => source.Descriptor.SourceId).ToArray();
         SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AllowedSourceIds = allowed });
+        OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
+        RefreshDiagnostics();
     }
 
     private void RefreshMonitors()
@@ -610,18 +576,6 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             $"{index + 1}. {monitor.DeviceName}{(monitor.IsPrimary ? Translations.Get("Common.Monitor.PrimarySuffix") : string.Empty)}",
             monitor.IsPrimary)).ToArray();
         OnPropertyChanged(nameof(MonitorOptions));
-    }
-
-    private void RaiseMetricProperties()
-    {
-        OnPropertyChanged(nameof(ShowSystemMemory));
-        OnPropertyChanged(nameof(ShowSystemCpu));
-        OnPropertyChanged(nameof(ShowSystemGpu));
-        OnPropertyChanged(nameof(ShowProcessMemory));
-        OnPropertyChanged(nameof(CanUncheckSystemMemory));
-        OnPropertyChanged(nameof(CanUncheckSystemCpu));
-        OnPropertyChanged(nameof(CanUncheckSystemGpu));
-        OnPropertyChanged(nameof(CanUncheckProcessMemory));
     }
 }
 
@@ -639,4 +593,58 @@ public partial class MediaSourceSettingItem : ObservableObject
     }
 
     partial void OnIsAllowedChanged(bool value) => AllowedChanged?.Invoke(this);
+}
+
+/// <summary>设置页中展示的“运行中但未接入”播放器诊断条目。/ Diagnostic row in settings for a running player not currently connected to Melos.</summary>
+public sealed class RunningPlayerDiagnosticItem
+{
+    /// <summary>稳定的播放器标识（如 netease）。/ Stable player identifier (such as netease).</summary>
+    public string PlayerId { get; }
+
+    /// <summary>可放行的来源标识。/ Canonical or matched source identifier for allow-list recovery.</summary>
+    public string SourceId { get; }
+
+    /// <summary>是否被来源允许列表拦截。/ Whether the player is currently excluded by the source allow-list.</summary>
+    public bool IsFilteredByAllowList { get; }
+
+    /// <summary>单源放行按钮文案。/ One-click single-source allow button label.</summary>
+    public string AllowButtonText { get; }
+
+    /// <summary>播放器显示名称。/ Player display name.</summary>
+    public string DisplayName { get; }
+
+    /// <summary>检测到的进程名。/ Detected process name.</summary>
+    public string ProcessName { get; }
+
+    /// <summary>状态摘要文案（如未上报 SMTC、空标题或被允许列表拦截）。/ Status summary text.</summary>
+    public string StatusText { get; }
+
+    /// <summary>针对该播放器的排查指南。/ Actionable troubleshooting guide for this player.</summary>
+    public string GuideText { get; }
+
+    /// <summary>合并状态与指南的描述文本，供设置行直接绑定。/ Combined status and guide description bound by the settings row.</summary>
+    public string FullDescription => $"{StatusText} · {GuideText}";
+
+    /// <summary>由底层诊断记录构建界面展示项。/ Builds the presentation item from an underlying diagnostic record.</summary>
+    public RunningPlayerDiagnosticItem(UnconnectedPlayerDiagnostic diagnostic)
+    {
+        PlayerId = diagnostic.PlayerId;
+        SourceId = diagnostic.SourceId;
+        IsFilteredByAllowList = diagnostic.State == PlayerDiagnosticState.FilteredByAllowList || diagnostic.IsFilteredByAllowList;
+        DisplayName = diagnostic.DisplayName;
+        ProcessName = diagnostic.ProcessName;
+        AllowButtonText = Translations.Format("Panel.Connect.AllowSingleSource", diagnostic.DisplayName);
+        StatusText = Translations.Get(diagnostic.State switch
+        {
+            PlayerDiagnosticState.FilteredByAllowList => "Media.Diagnostic.Status.Filtered",
+            PlayerDiagnosticState.ConnectedEmptyTitle => "Media.Diagnostic.Status.ConnectedEmptyTitle",
+            PlayerDiagnosticState.PlayingWithoutSmtc => "Media.Diagnostic.Status.PlayingWithoutSmtc",
+            _ => diagnostic.IsFilteredByAllowList
+                ? "Media.Diagnostic.Status.Filtered"
+                : diagnostic.HasAudioSession
+                    ? "Media.Diagnostic.Status.PlayingWithoutSmtc"
+                    : "Media.Diagnostic.Status.RunningWithoutSmtc"
+        });
+        GuideText = Translations.Get(diagnostic.GuideKey);
+    }
 }

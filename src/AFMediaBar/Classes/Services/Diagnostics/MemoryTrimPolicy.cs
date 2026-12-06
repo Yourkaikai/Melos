@@ -32,7 +32,13 @@ public enum MemoryTrimTrigger
     /// The auto-hidden taskbar stayed collapsed for a while: collect only managed objects that are already unreachable and leave the working set alone,
     /// avoiding hard page faults on the next edge reveal.
     /// </summary>
-    TaskbarHidden = 5
+    TaskbarHidden = 5,
+
+    /// <summary>
+    /// 专注模式窗口关闭：卸载 WebView2 宿主后做一次深度回收，及时把互操作和窗口相关冷页交还系统。
+    /// The Focus mode window closed: after tearing down the WebView2 host, run a deep reclaim so interop and host pages return to the OS promptly.
+    /// </summary>
+    FocusWindowClosed = 6
 }
 
 /// <summary>
@@ -115,6 +121,7 @@ public static class MemoryTrimPolicy
         // The settings window holds the largest visual tree and the most caches, and it is not something the user opens and closes in a loop; a manual
         // request obviously goes as deep as it can.
         MemoryTrimTrigger.SettingsWindowClosed => MemoryTrimStrength.Deep,
+        MemoryTrimTrigger.FocusWindowClosed => MemoryTrimStrength.Deep,
         MemoryTrimTrigger.ManualRequest => MemoryTrimStrength.Deep,
 
         // 启动后的那一次也按最深来：它的全部意义就是把"启动时读进来、之后不会再碰"的冷页面交还系统；只收垃圾等于什么都没做

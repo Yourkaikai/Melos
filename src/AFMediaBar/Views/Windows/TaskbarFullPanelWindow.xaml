@@ -55,6 +55,89 @@
                 <GradientStop Color="Transparent" Offset="1" />
             </LinearGradientBrush>
             <SolidColorBrush x:Key="HeroPlayButtonGlyphBrush" Color="#FFFFFF" />
+            <Style x:Key="HiFiConnectPrimaryPillButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Foreground" Value="#0E1218" />
+                <Setter Property="Background" Value="#EDF3FC" />
+                <Setter Property="BorderBrush" Value="#44FFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Pill"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="13"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.92" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.80" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.45" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="HiFiConnectSecondaryPillButton" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Foreground" Value="#EEF3FA" />
+                <Setter Property="Background" Value="#1EFFFFFF" />
+                <Setter Property="BorderBrush" Value="#30FFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="10,4.5" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Pill"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="12"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Pill" Property="Background" Value="#30FFFFFF" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.82" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Pill" Property="Opacity" Value="0.42" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="HiFiConnectChipButton" TargetType="Button" BasedOn="{StaticResource HiFiConnectSecondaryPillButton}">
+                <Setter Property="Padding" Value="9,3.5" />
+                <Setter Property="FontSize" Value="11" />
+                <Style.Triggers>
+                    <Trigger Property="Tag" Value="Active">
+                        <Setter Property="Background" Value="#42FFFFFF" />
+                        <Setter Property="BorderBrush" Value="#88FFFFFF" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </ui:FluentWindow.Resources>
 
@@ -737,8 +820,96 @@
                         </Grid>
                     </Grid>
 
+                    <!-- =========================================================================
+                         Z=3: UNIFIED ALWAYS-REACHABLE 6-STATE CONNECTION PANEL & SOURCE SWITCHER
+                         Independent of LyricsVisible and MediaControlsSection visibility.
+                         ========================================================================= -->
+                    <Border x:Name="SourceFollowStrip" Panel.ZIndex="3" Visibility="Collapsed"
+                            VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                            Margin="240,10,48,0" Padding="10,6" CornerRadius="12"
+                            Background="#D6141822" BorderBrush="#30FFFFFF" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="SourceFollowPromptText" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#F7F9FD" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                <WrapPanel x:Name="SourceFollowButtonsPanel" Orientation="Horizontal" />
+                            </StackPanel>
+                            <Button x:Name="SourceFollowDismissButton" Grid.Column="1" Width="22" Height="22"
+                                    VerticalAlignment="Top" Margin="6,-1,0,0" Content="×" FontSize="13" Padding="0"
+                                    Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                    Click="SourceFollowDismissButton_Click" />
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="ConnectionGuideOverlay" Panel.ZIndex="3" Visibility="Collapsed"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            Margin="224,0,0,0" Background="#E4121620">
+                        <ScrollViewer x:Name="ConnectionGuideScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Padding="22,16,48,14">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="ConnectionHeadlineText" FontSize="15.5" FontWeight="SemiBold"
+                                           Foreground="#F7F9FD" TextWrapping="Wrap" />
+                                <TextBlock x:Name="ConnectionBodyText" Margin="0,6,0,0" FontSize="12"
+                                           LineHeight="18" Foreground="#D4DCEB" TextWrapping="Wrap" />
+                                <WrapPanel x:Name="ConnectionChipsPanel" Margin="0,8,0,0" Orientation="Horizontal"
+                                           Visibility="Collapsed" />
+                                <WrapPanel x:Name="ConnectionActionsPanel" Margin="0,10,0,0" Orientation="Horizontal">
+                                    <Button x:Name="ConnectionPrimaryActionButton" Margin="0,0,8,6"
+                                            Style="{StaticResource HiFiConnectPrimaryPillButton}"
+                                            Click="ConnectionPrimaryActionButton_Click" />
+                                    <Button x:Name="ConnectionCopyFlagsButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            Content="{DynamicResource Loc.Panel.Connect.CopyFlagsUrl}"
+                                            Click="ConnectionCopyFlagsButton_Click" />
+                                    <Button x:Name="ConnectionShowStepsButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            Content="{DynamicResource Loc.Panel.Connect.ShowSteps}"
+                                            Click="ConnectionShowStepsButton_Click" />
+                                    <Button x:Name="ConnectionOpenMusicAppButton" Margin="0,0,8,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            Content="{DynamicResource Loc.Panel.Connect.OpenMusicApp}"
+                                            Click="ConnectionOpenMusicAppButton_Click" />
+                                    <Button x:Name="ConnectionBackToPlayerButton" Margin="0,0,0,6" Visibility="Collapsed"
+                                            Style="{StaticResource HiFiConnectSecondaryPillButton}"
+                                            Content="{DynamicResource Loc.Panel.Connect.BackToPlayer}"
+                                            Click="ConnectionBackToPlayerButton_Click" />
+                                </WrapPanel>
+                                <TextBlock x:Name="ConnectionStatusText" Margin="0,2,0,0" FontSize="11"
+                                           Foreground="#A8B8D0" TextWrapping="Wrap" Visibility="Collapsed"
+                                           AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <Border x:Name="FirstRunGuideBanner" Panel.ZIndex="4" Visibility="Collapsed"
+                            VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                            Margin="240,10,48,0" Padding="11,7" CornerRadius="13"
+                            Background="#EC141923" BorderBrush="#3CFFFFFF" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <TextBlock x:Name="FirstRunGuideTitleText" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="#F7F9FD" Text="{DynamicResource Loc.Onboarding.FirstRun.CardTitle}" />
+                                <TextBlock x:Name="FirstRunGuideBodyText" Margin="0,2,0,0" FontSize="11" LineHeight="15.5"
+                                           Foreground="#D2DCEA" TextWrapping="Wrap"
+                                           Text="{DynamicResource Loc.Onboarding.FirstRun.CardGestures}" />
+                            </StackPanel>
+                            <Button x:Name="FirstRunGuideDismissButton" Grid.Column="1" VerticalAlignment="Center"
+                                    Style="{StaticResource HiFiConnectPrimaryPillButton}"
+                                    Content="{DynamicResource Loc.Onboarding.FirstRun.GotIt}"
+                                    Click="FirstRunGuideDismissButton_Click" />
+                        </Grid>
+                    </Border>
+
                     <!-- Align the melody shortcut with the settings button. -->
-                    <Button x:Name="MelodyHoverHintButton" Panel.ZIndex="3" Style="{StaticResource HiFiMelodyHintButton}"
+                    <Button x:Name="MelodyHoverHintButton" Panel.ZIndex="4" Style="{StaticResource HiFiMelodyHintButton}"
                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,48,0"
                             Height="28" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" IsTabStop="False"
                             AutomationProperties.Name="{DynamicResource Loc.Panel.Melody.ChooseStyle}"
@@ -759,7 +930,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="PanelMoreButton" Panel.ZIndex="3" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    <Button x:Name="PanelMoreButton" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Top"
                             Width="28" Height="28" Margin="0,10,15,0"
                             ToolTip="{DynamicResource Loc.Panel.Utility.Settings}"
                             AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
@@ -782,6 +953,11 @@
                             <Ellipse x:Name="MorePinnedDot" Width="3" Height="3"
                                      HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                      Fill="{DynamicResource HiFiDockInkStrongBrush}" Visibility="Collapsed" />
+                            <Ellipse x:Name="UpdateBadgeDot" Width="6" Height="6"
+                                     HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Margin="0,0.5,0.5,0"
+                                     Fill="#FF4D4F" Stroke="#CC10141C" StrokeThickness="0.8"
+                                     Visibility="Collapsed" />
                         </Grid>
                     </Button>
 

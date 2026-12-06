@@ -277,7 +277,11 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
     /// </summary>
     public const int SensitivityStepPercent = 10;
 
-    public static SpectrumComponentSettings Default { get; } = new(DefaultBandCount, 20, 100);
+    public static SpectrumComponentSettings Default { get; } = new(DefaultBandCount, 30, 100)
+    {
+        Style = SpectrumStyle.MirroredBars,
+        ContentHeightDip = 18
+    };
 
     public SpectrumComponentSettings Normalize() => new(
         Math.Clamp(BandCount, MinimumBandCount, MaximumBandCount),
@@ -484,8 +488,8 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>静置层是否显示媒体控制按钮组（上一首、播放/暂停、下一首）。 / Whether the rest layer shows media controls buttons.</summary>
     public bool MediaControlsVisible { get; init; } = true;
 
-    /// <summary>静置层是否显示性能组件。 / Whether the rest layer shows the performance component.</summary>
-    public bool PerformanceVisible { get; init; } = true;
+    /// <summary>兼容旧版配置的性能组件开关；V1.1 已下线任务栏性能监测，规范化时固定关闭。 / Legacy performance-monitor flag retained for older settings files; retired in V1.1 and always normalized to false.</summary>
+    public bool PerformanceVisible { get; init; } = false;
 
     /// <summary>
     /// 静置层是否显示底部的播放进度条。关闭后只在媒体报告了时长时消失的那条进度不再绘制，
@@ -598,13 +602,21 @@ public readonly record struct TaskbarExperienceSettings(
     public const double MaximumStoredFixedLengthDip = 4096;
 
     public static TaskbarExperienceSettings Default { get; } = new(
-        true,
+        false,
         true,
         TaskbarInformationDensity.Balanced,
-        TaskbarContentLayout.AdaptiveStack,
+        TaskbarContentLayout.CompactInline,
         TaskbarFullPanelSettings.Default,
         TaskbarLengthMode.FollowContent,
-        360);
+        285)
+    {
+        ComponentSpacingDip = 5,
+        PerformanceVisible = false,
+        RhythmModeEnabled = true,
+        CapsuleMotionMode = CapsuleMotionMode.KineticStage,
+        FullPanelEntryVisible = false,
+        MediaFontSizePercent = 125
+    };
 
     public TaskbarExperienceSettings Normalize()
     {
@@ -622,6 +634,7 @@ public readonly record struct TaskbarExperienceSettings(
             ComponentSpacingDip = double.IsFinite(ComponentSpacingDip)
                 ? Math.Clamp(ComponentSpacingDip, MinimumComponentSpacingDip, MaximumComponentSpacingDip)
                 : defaults.ComponentSpacingDip,
+            PerformanceVisible = false,
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it
             // falls back to the default instead of being clamped to the minimum.
@@ -668,7 +681,9 @@ public readonly record struct TaskbarExperienceSettings(
         var result = new List<TaskbarRestComponent>(components.Count);
         foreach (var component in components)
         {
-            if (Enum.IsDefined(component) && !result.Contains(component))
+            // V1.1 已移除任务栏性能监测组件，自动剔除旧配置文件中的 Performance 条目，同时保留其它自定义顺序与空列表语义。
+            // The taskbar performance monitor is retired in V1.1; strip legacy Performance entries while preserving other custom order and empty-list semantics.
+            if (Enum.IsDefined(component) && component != TaskbarRestComponent.Performance && !result.Contains(component))
             {
                 result.Add(component);
             }
@@ -696,14 +711,14 @@ public readonly record struct GlobalInteractionSettings(
     bool DisableWheelHints)
 {
     public static GlobalInteractionSettings Default { get; } = new(
-        PlayerClickAction.TogglePlayPause,
-        PlayerClickAction.ActivateSource,
-        WheelAction.PreviousNext,
+        PlayerClickAction.OpenFullPanel,
+        PlayerClickAction.OpenFullPanel,
+        WheelAction.CurrentApplicationVolume,
         InteractionModifier.Shift,
-        WheelAction.SwitchMediaSource,
+        WheelAction.PreviousNext,
         TrayClickAction.OpenAudioControl,
-        TrayWheelBehavior.SwitchOutputDevice,
         TrayWheelBehavior.AdjustVolume,
+        TrayWheelBehavior.SwitchOutputDevice,
         DisableWheelHints: false);
 
     public GlobalInteractionSettings Normalize()
@@ -738,7 +753,13 @@ public readonly record struct ModeSurfaceSettings(
     int BackgroundOpacityPercent,
     double CornerRadiusDip)
 {
-    public static ModeSurfaceSettings Default { get; } = new(PlayerSurfaceStyle.Automatic, 100, 6);
+    public static ModeSurfaceSettings Default { get; } = new(PlayerSurfaceStyle.Automatic, 65, 10);
+
+    /// <summary>任务栏胶囊的默认表面外观（65% 不透明度、10 DIP 圆角）。 / Default surface appearance for the taskbar capsule (65% opacity, 10 DIP corner radius).</summary>
+    public static ModeSurfaceSettings TaskbarDefault { get; } = new(PlayerSurfaceStyle.Automatic, 65, 10);
+
+    /// <summary>灵动岛的默认表面外观（70% 不透明度、12 DIP 圆角）。 / Default surface appearance for Dynamic Island (70% opacity, 12 DIP corner radius).</summary>
+    public static ModeSurfaceSettings DynamicIslandDefault { get; } = new(PlayerSurfaceStyle.Automatic, 70, 12);
 
     public ModeSurfaceSettings Normalize()
     {

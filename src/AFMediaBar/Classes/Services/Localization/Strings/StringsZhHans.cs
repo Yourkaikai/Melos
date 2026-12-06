@@ -296,7 +296,7 @@ internal static class StringsZhHans
         table.Add("Common.Group.LyricsSources", "歌词来源");
         table.Add("Common.Group.MediaBarText", "媒体栏文字");
         table.Add("Common.Group.MediaBarWidth", "宽度");
-        table.Add("Common.Group.QuickLaunch", "快速启动");
+        table.Add("Common.Group.QuickLaunch", "打开音乐软件");
         table.Add("Common.Group.RestLayerComponents", "静置层组件");
         table.Add("Common.Group.ScreenAndPlacement", "位置");
         table.Add("Common.Group.SettingsFile", "设置文件");
@@ -339,7 +339,7 @@ internal static class StringsZhHans
         table.Add("Common.Save", "保存");
         table.Add("Common.Settings", "设置");
         table.Add("Common.SwitchMediaSource", "切换媒体源");
-        table.Add("Common.QuickOpen", "快速打开");
+        table.Add("Common.QuickOpen", "打开音乐软件");
         table.Add("Common.SwitchOutputDevice", "切换输出设备");
         table.Add("Common.SwitchPlayer", "切换播放器");
         table.Add("Common.TargetMonitor", "目标显示器");
@@ -355,7 +355,7 @@ internal static class StringsZhHans
         table.Add("Diagram.LayerFull.Label.Performance", "性能");
         table.Add("Diagram.LayerFull.Label.Playback", "播放控制");
         table.Add("Diagram.LayerHover.Caption", "鼠标移入时出现播放、切换、输出设备、音量与进度控制，可在下页逐项开关。");
-        table.Add("Diagram.LayerRest.Caption", "始终显示封面与标题；频谱和性能组件叠加在右侧，其开关位于「媒体与通知 → 静置层组件」。");
+        table.Add("Diagram.LayerRest.Caption", "始终显示封面与标题；频谱组件叠加在右侧，其开关位于「媒体与通知 → 静置层组件」。");
         table.Add("Diagram.LyricsAlignment.Caption", "仅决定歌词靠哪一侧；标题与歌手的对齐是「显示模式」页中的另一项设置。");
         table.Add("Diagram.LyricsTwoLine.Caption", "第一行为当前句；第二行为下一句或翻译，静置层空间不足时不显示。");
         table.Add("Diagram.LyricsTwoLine.Label.FirstLine", "第一行");
@@ -424,6 +424,10 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Placement.Orientation.Auto", "自动（跟随任务栏）");
         table.Add("DisplayModes.Placement.Orientation.Horizontal", "强制横向");
         table.Add("DisplayModes.Placement.Orientation.Vertical", "强制纵向");
+        table.Add("DisplayModes.Placement.Position.Auto", "智能自动");
+        table.Add("DisplayModes.Placement.Position.Center", "居中");
+        table.Add("DisplayModes.Placement.Position.End", "靠右 / 靠下");
+        table.Add("DisplayModes.Placement.Position.Start", "靠左 / 靠上");
         table.Add("DisplayModes.Placement.ResetAction", "重置");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Description", "自动避开任务栏图标区域，避免遮挡");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Title", "避开任务栏图标");
@@ -434,6 +438,8 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Placement.Row.Offset.Title", "边缘偏移");
         table.Add("DisplayModes.Placement.Row.Orientation.Description", "自动跟随任务栏方向，也可强制横向或纵向");
         table.Add("DisplayModes.Placement.Row.Orientation.Title", "排列方向");
+        table.Add("DisplayModes.Placement.Row.Position.Description", "「智能自动」会自动识别任务栏居中、靠左或侧边停靠并选择最稳固的空位；解锁位置后也可直接按住胶囊拖动到任意空位。");
+        table.Add("DisplayModes.Placement.Row.Position.Title", "停靠位置");
         table.Add("DisplayModes.Placement.Row.Reset.Description", "恢复到自动避让计算出的位置");
         table.Add("DisplayModes.Rest.Component.Artwork", "封面");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "当前曲目的封面；没有媒体时是音符，点击它或在其上滚动可挑选播放器");
@@ -445,8 +451,8 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Rest.Component.OutputDevice.Description", "点击打开输出设备菜单，在其上滚动切换设备");
         table.Add("DisplayModes.Rest.Component.Performance", "性能监控");
         table.Add("DisplayModes.Rest.Component.Performance.Description", "按采样间隔轮换显示内存、处理器等指标");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "快速启动小音符");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "没有媒体时显示的音符，点击它或在其上滚动可挑选播放器");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "待机音符");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "没有媒体时显示的小音符，点击可打开连接指引与播放器入口");
         table.Add("DisplayModes.Rest.Component.Spectrum", "频谱");
         table.Add("DisplayModes.Rest.Component.Spectrum.Description", "当前输出设备的实时频谱；有声音就动，与前台播放器无关");
         table.Add("DisplayModes.Rest.Component.Volume", "音量按钮");
@@ -461,7 +467,7 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "没有媒体来源时媒体栏上还留哪些组件；一个都不勾选时整条媒体栏隐藏");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "没有媒体时显示");
         table.Add("DisplayModes.Rest.Idle.Notice", "封面与媒体文字不在这里：没有媒体时它们没有任何内容可显示，因此一定不显示；只留小音符时仍可从它上面滚动挑选播放器。");
-        table.Add("DisplayModes.Rest.Notice", "频谱与性能组件的开关和参数在「媒体与通知 → 静置层组件」；媒体文字大小在「外观 → 媒体栏文字」。频谱采集的是当前输出设备的全部声音。");
+        table.Add("DisplayModes.Rest.Notice", "频谱组件的开关和参数在「媒体与通知 → 静置层组件」；媒体文字大小在「外观 → 媒体栏文字」。频谱采集的是当前输出设备的全部声音。");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "顺序即媒体栏里从左到右的排列；封面与媒体文字固定在最前面，其余四个可以上下移动");
         table.Add("DisplayModes.Rest.Order.Expander.Title", "静置层组件顺序");
         table.Add("DisplayModes.Rest.Order.Notice", "封面与媒体文字固定在媒体栏最前面，不参与排序（前两行没有上下移按钮）。");
@@ -623,9 +629,36 @@ internal static class StringsZhHans
 
         // ---- Media ----
         table.Add("Media.Badge.EnableFirst", "需先启用");
+        table.Add("Media.Diagnostic.Description", "以下播放器正在运行，但未向 Melos 报告媒体信息或已被过滤");
+        table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支持 AIMP 远程接口，请先在 AIMP 中开始播放任意歌曲，无需额外插件即可自动显示歌名与进度。");
+        table.Add("Media.Diagnostic.Guide.AnyListen", "请先在 AnyListen 中播放歌曲，并确认版本已启用系统媒体控制（SMTC），随后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.AppleMusic", "请先在 Apple Music 中开始播放歌曲，然后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "请在上方「已检测来源」中开启该播放器的允许开关，或关闭「来源允许列表」。");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "新版 foobar2000 已内置 Windows 媒体控制支持，请先直接播放歌曲并确认偏好设置中已启用系统媒体控制；仅旧版本需额外安装 foo_mediacontrol 组件。");
+        table.Add("Media.Diagnostic.Guide.GenericSmtc", "请先在播放器中开始播放，并确认其设置中已开启「系统媒体控制（SMTC）」，然后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.Kugou", "请先开始播放歌曲并确保酷狗音乐为较新桌面版（已开启系统媒体控制），随后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.LxMusic", "建议使用洛雪音乐安装版以原生支持系统媒体控制；免安装版可在洛雪「设置 → 开放 API」开启本地服务（默认 23330 端口），Melos 将自动接入。");
+        table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 默认不向 Windows 报告媒体信息，请安装 mb_MediaControl 插件开启 SMTC 后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "请先播放一首歌曲；如仍未显示，请在网易云 3.x「设置 → 常规 / 快捷键」开启系统媒体控制（SMTC），确认未以管理员身份运行，切歌后点击「重新连接」。");
+        table.Add("Media.Diagnostic.Guide.PotPlayer", "请先在 PotPlayer 中开始播放音频或视频，并确认已启用系统媒体键/SMTC 支持。");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "请在 QQ 音乐「设置 → 常规设置 / 热键」中开启「系统媒体控制（SMTC）」，切歌后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.SaltPlayer", "请确认椒盐音乐为支持 Windows SMTC 的桌面版本并开始播放歌曲，随后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.SodaMusic", "请先在汽水音乐中开始播放歌曲，再点击“重新检测”以同步系统媒体会话。");
+        table.Add("Media.Diagnostic.Guide.Spotify", "请在 Spotify「设置 → 显示」中开启「使用媒体键时显示桌面叠加层」，然后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.Vlc", "请先在 VLC 中播放音频或视频；如仍未显示，请确认系统媒体控制接口已启用。");
+        table.Add("Media.Diagnostic.OpenGuide", "查看连接指引");
+        table.Add("Media.Diagnostic.Refresh", "重新检测");
+        table.Add("Media.Diagnostic.RefreshRow.Description", "如果在“切换媒体源”中找不到正在放歌的播放器，可点击这里重新扫描并查看开启步骤");
+        table.Add("Media.Diagnostic.RefreshRow.Title", "检测运行中的播放器");
+        table.Add("Media.Diagnostic.Status.ConnectedEmptyTitle", "已连接会话，但尚未返回曲名");
+        table.Add("Media.Diagnostic.Status.Filtered", "已被“来源允许列表”拦截");
+        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "检测到音频输出，但未报告媒体会话");
+        table.Add("Media.Diagnostic.Status.Refreshed", "已重新扫描媒体会话与运行中的播放器。");
+        table.Add("Media.Diagnostic.Status.RunningWithoutSmtc", "正在运行，但未报告媒体会话");
+        table.Add("Media.Diagnostic.Title", "检测到未连接的音乐播放器");
         table.Add("Media.Dialog.Browse.Filter", "应用和快捷方式 (*.exe;*.lnk)|*.exe;*.lnk");
         table.Add("Media.Dialog.Browse.Title", "选择媒体应用或快捷方式");
-        table.Add("Media.Header.Subtitle", "媒体来源、快速启动、静置层组件与曲目通知");
+        table.Add("Media.Header.Subtitle", "媒体来源、打开音乐软件、实时频谱与曲目通知");
         table.Add("Media.Metric.ProcessMemory.Title", "本程序内存");
         table.Add("Media.Metric.SystemMemory.Description", "至少保留一项，最后一项无法取消");
         table.Add("Media.Metric.SystemMemory.Title", "系统内存");
@@ -686,15 +719,17 @@ internal static class StringsZhHans
         table.Add("Media.QuickLaunch.Entries.Description", "调整顺序只影响本列表的启动优先级");
         table.Add("Media.QuickLaunch.Entries.Title", "已添加的启动项");
         table.Add("Media.QuickLaunch.EntryCount", "{0} 项");
-        table.Add("Media.QuickLaunch.FromNote.Description", "点击音符打开快速启动列表；滚轮预览，停止约 1.2 秒后启动最后一项");
-        table.Add("Media.QuickLaunch.FromNote.Title", "无媒体时从音符启动");
+        table.Add("Media.QuickLaunch.FromNote.Description", "在连接面板、右键菜单和托盘菜单中一键打开常用播放器；在音符上滚轮预览，停止约 1.2 秒后打开最后一项");
+        table.Add("Media.QuickLaunch.FromNote.Title", "常用音乐软件列表");
+        table.Add("Media.QuickLaunch.Hint", "「打开音乐软件」仅用于一键启动播放器，不会自动绑定歌名显示；显示歌词与歌名需要播放器上报系统媒体控制（SMTC）或处于上方已连接来源中。");
         table.Add("Media.QuickLaunch.MoveDown", "下移一位");
         table.Add("Media.QuickLaunch.MoveUp", "上移一位");
-        table.Add("Media.QuickLaunch.Remove", "从快速启动中移除");
-        table.Add("Media.RestComponents.Description", "叠加在静置层右侧的两个小组件");
+        table.Add("Media.QuickLaunch.Remove", "从列表中移除");
+        table.Add("Media.RestComponents.Description", "叠加在静置层右侧的实时频谱组件");
         table.Add("Media.SourceFilter.Description", "仅接收列表内的应用；关闭后列表仍然保留");
+        table.Add("Media.SourceFilter.EmptyWarning", "来源允许列表已开启但尚未允许任何应用，当前所有媒体源都会被拦截；请在下方开启需要显示的播放器或关闭此开关。");
         table.Add("Media.SourceFilter.Title", "来源允许列表");
-        table.Add("Media.SourceList.AddToQuickLaunch", "加入快速启动");
+        table.Add("Media.SourceList.AddToQuickLaunch", "加入打开列表");
         table.Add("Media.SourceList.AddToQuickLaunch.ToolTip", "只有能自动找到启动方式的播放器才能加入；找不到时请用「浏览程序或快捷方式」。");
         table.Add("Media.SourceList.Allow", "允许");
         table.Add("Media.SourceList.Description", "先运行一次播放器，它才会出现在这里");
@@ -719,18 +754,52 @@ internal static class StringsZhHans
         table.Add("Media.Spectrum.Style.Waveform", "波形图");
         table.Add("Media.Spectrum.Visible.Description", "在静置层右侧显示实时音频频谱");
         table.Add("Media.Spectrum.Visible.Title", "显示频谱");
-        table.Add("Media.Status.AddedToQuickLaunch", "已添加到快速启动。");
+        table.Add("Media.Status.AddedToQuickLaunch", "已添加到「打开音乐软件」列表。");
         table.Add("Media.Status.AlreadyFirst", "已经在列表最前面。");
-        table.Add("Media.Status.AlreadyInQuickLaunch", "该应用已在快速启动列表中。");
+        table.Add("Media.Status.AlreadyInQuickLaunch", "该应用已在「打开音乐软件」列表中。");
         table.Add("Media.Status.AlreadyLast", "已经在列表最后面。");
         table.Add("Media.Status.OnlyExistingFiles", "只能添加现有的 EXE 或 LNK 文件。");
         table.Add("Media.Status.SourceLaunchUnresolved", "无法解析该来源的安全启动方式，请浏览 EXE 或 LNK。");
+
+        // ---- Menu ----
+        table.Add("Menu.MediaSource.ConnectionGuide", "找不到歌名？查看连接指引");
+        table.Add("Menu.MediaSource.EmptyHint", "未检测到正在播放的媒体源");
+        table.Add("Menu.MediaSource.FilteredItem", "「{0}」已被来源允许列表拦截（点击调整）");
+        table.Add("Menu.MediaSource.UnconnectedItem", "未检测到「{0}」媒体会话（点击查看排查）");
+
+        // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.Body", "播放任意音乐即可自动同步。点击胶囊展开完整卡片，滚轮调节水波音量，Shift + 滚轮切歌；右键可随时打开设置。");
+        table.Add("Onboarding.FirstRun.CardGestures", "点胶囊展开卡片 · 悬停滚轮水波调音量（Shift+滚轮切歌）· 按住拖动可换位置 · 右键打开设置");
+        table.Add("Onboarding.FirstRun.CardTitle", "欢迎使用 Melos");
+        table.Add("Onboarding.FirstRun.GotIt", "知道了");
+        table.Add("Onboarding.FirstRun.Title", "Melos 已就绪");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "应用音量");
         table.Add("Panel.AudioFlyout.Refresh", "刷新音频状态");
         table.Add("Panel.AudioFlyout.SpatialAudio", "空间音效");
         table.Add("Panel.CompactMenu.WindowTitle", "任务栏快捷菜单");
+        table.Add("Panel.Connect.AllowSingleSource", "允许 {0}");
+        table.Add("Panel.Connect.BackToPlayer", "返回播放器");
+        table.Add("Panel.Connect.ChooseSourceHeadline", "你想跟随哪一个？");
+        table.Add("Panel.Connect.CopiedFlagsUrl", "已复制，粘贴到地址栏即可");
+        table.Add("Panel.Connect.CopyFlagsUrl", "复制 Chrome 标志地址");
+        table.Add("Panel.Connect.FilteredHeadline", "{0} 被你的来源设置排除了");
+        table.Add("Panel.Connect.ManualFollowActive", "已手动跟随");
+        table.Add("Panel.Connect.NoPlayerHeadline", "已经在放歌？选择你用的软件");
+        table.Add("Panel.Connect.NoPlayerHint", "点选你正在使用的音乐软件或网页，查看对应开启步骤。");
+        table.Add("Panel.Connect.OpenMusicApp", "打开音乐软件");
+        table.Add("Panel.Connect.PlayingHeadline", "{0} 还没传来歌名");
+        table.Add("Panel.Connect.ReconnectNow", "我开好了，重新连接");
+        table.Add("Panel.Connect.RestoreAutoFollow", "恢复自动跟随");
+        table.Add("Panel.Connect.RunningBody", "播放一首歌，歌名和封面会自动显示在这里。");
+        table.Add("Panel.Connect.RunningHeadline", "发现 {0}");
+        table.Add("Panel.Connect.ShowSteps", "已经在放歌？查看开启步骤");
+        table.Add("Panel.Connect.Status.Reconnecting", "正在重新检测播放器…");
+        table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
+        table.Add("Panel.Connect.Status.StillWaiting", "暂未收到歌名，请确认设置后切一首新歌再试");
+        table.Add("Panel.Connect.WebGuide", "在 Chrome 地址栏打开 chrome://flags/#hardware-media-key-handling（Edge 为 edge://flags/#hardware-media-key-handling），设为 Default 或 Enabled 并重启浏览器，然后开始播放。");
+        table.Add("Panel.Connect.WebPlayback", "网页播放");
         table.Add("Panel.FullPanel.NoMedia", "暂无媒体");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒体会话");
         table.Add("Panel.FullPanel.StandbyHeadline", "播放音乐以自动同步");
@@ -762,8 +831,8 @@ internal static class StringsZhHans
         table.Add("Panel.Performance.Memory", "内存");
         table.Add("Panel.Performance.ProcessMemory", "应用");
         table.Add("Panel.QuickLaunch.Empty", "尚未添加应用");
-        table.Add("Panel.QuickLaunch.Preview", "快速启动：{0}");
-        table.Add("Panel.QuickLaunch.Title", "快速启动");
+        table.Add("Panel.QuickLaunch.Preview", "打开音乐软件：{0}");
+        table.Add("Panel.QuickLaunch.Title", "打开音乐软件");
         table.Add("Panel.Repeat.All", "列表循环");
         table.Add("Panel.Repeat.Off", "循环关闭");
         table.Add("Panel.Repeat.Once", "单曲播放");
@@ -814,14 +883,17 @@ internal static class StringsZhHans
         table.Add("Search.Lyrics.Display.Description", "显示歌词和逐字高亮");
         table.Add("Search.Lyrics.Sources.Description", "来源优先顺序与匹配规则");
         table.Add("Search.MediaAndNotifications.MediaSource.Description", "来源允许列表与已检测来源");
-        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "无媒体时从音符启动播放器");
-        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "叠加在静置层右侧的频谱与性能组件");
+        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "从连接面板或托盘菜单一键打开常用音乐软件");
+        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "叠加在静置层右侧的实时频谱组件");
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "曲目切换并开始播放时显示当前曲目");
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "酷狗音乐");
+        table.Add("Service.MediaSource.LxMusic", "洛雪音乐");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "网易云音乐");
         table.Add("Service.MediaSource.QQMusic", "QQ音乐");
+        table.Add("Service.MediaSource.SaltPlayer", "椒盐音乐");
+        table.Add("Service.MediaSource.SodaMusic", "汽水音乐");
         table.Add("Service.MediaSource.Unknown", "未知来源");
         table.Add("Service.Startup.ExecutablePathUnavailable", "无法确定程序路径，无法写入启动项");
         table.Add("Service.Startup.RegistryKeyUnavailable", "无法打开启动项注册表键");
@@ -861,6 +933,9 @@ internal static class StringsZhHans
         // ---- Shell ----
         table.Add("Shell.QuickLaunch.Status.Failed", "无法启动此应用，请检查应用是否仍可用。");
         table.Add("Shell.QuickLaunch.Status.InvalidTarget", "启动目标已失效，请在媒体与通知中重新添加。");
+
+        // ---- Taskbar ----
+        table.Add("Taskbar.Idle.Tooltip", "点击打开待机卡片 · 右键打开设置");
 
         // ---- Update ----
         table.Add("Update.Channel.Accelerated", "加速站点 {0}");

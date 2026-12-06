@@ -199,14 +199,183 @@ internal static partial class SettingsGlassPalette
         Apply(palette, theme.IsDark, theme.Accent, highContrast);
         ApplyPopup(palette, theme.Surface, theme.Accent, theme.IsDark, highContrast);
         ApplyPopupControls(palette, theme.Surface, theme.Accent, theme.IsDark, highContrast);
-        if (!theme.IsDark || highContrast) return;
 
-        // Keep the sheet and its popups on one near-black ground. Groups sit one step above it.
-        var tint = CurateWorkspaceTint(OklchColor.FromColor(theme.Surface), dark: true);
-        var ground = SolidOklch(0.132, tint.C * 0.22, tint.H);
+        if (highContrast)
+        {
+            palette["AfPanelSheetRimBrush"] = SystemColors.WindowTextBrush;
+            palette["AfPanelHeaderAuraBrush"] = Brushes.Transparent;
+            palette["AfPanelRecessedBrush"] = SystemColors.ControlBrush;
+            palette["AfPanelHairlineBrush"] = SystemColors.GrayTextBrush;
+            palette["AfPanelSelectedPillBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelActivePillInkBrush"] = SystemColors.HighlightTextBrush;
+            palette["AfPanelThemeCardSelectedBrush"] = SystemColors.WindowBrush;
+            palette["AfPanelThemeCardRimBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelPrimaryButtonFillBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelPrimaryButtonHoverBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelPrimaryButtonPressedBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelAccentRimBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelAccentWashBrush"] = Brushes.Transparent;
+            palette["AfPanelAccentBadgeBgBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelSliderFillBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelControlTopSheenBrush"] = Brushes.Transparent;
+            palette["AfPanelGhostFillBrush"] = SystemColors.ControlBrush;
+            palette["AfPanelGhostHoverBrush"] = SystemColors.HighlightBrush;
+            palette["AfPanelChipCheckInkBrush"] = SystemColors.HighlightTextBrush;
+            return;
+        }
+
+        if (!theme.IsDark)
+        {
+            // Dry Matte Cool-Alabaster Monochrome (SolidColorBrush only, B >= R, zero gradients/sheens).
+            var lightGround = PearlSolid("#F7F7FA");
+            var lightChamber = PearlSolid("#EFEFF4");
+            var lightRecessed = PearlSolid("#E6E6EE");
+            var lightControlIdle = PearlSolid("#FFFFFF");
+            var lightControlHover = PearlSolid("#F1F1F6");
+            var lightPrimaryFill = PearlSolid("#111115");
+
+            palette["AfSettingsMenuSurfaceBrush"] = palette["AfSettingsPlayerMenuSurfaceBrush"] = lightGround;
+            palette["AfSettingsPopupBrush"] = palette["AppMenuBackgroundBrush"] = palette["ContextMenuBackground"] = lightGround;
+            palette["AfSettingsWellBrush"] = lightChamber;
+            palette["AfPanelRecessedBrush"] = palette["AfSettingsSwitchOffFillBrush"] = lightRecessed;
+
+            palette["AfSettingsControlFillBrush"] = palette["AfSettingsButtonFillBrush"] = palette["AfSettingsPopupControlFillBrush"] = lightControlIdle;
+            palette["AfSettingsControlHoverBrush"] = palette["AfSettingsButtonHoverBrush"] = palette["AfSettingsPopupControlHoverBrush"] = lightControlHover;
+            palette["AfSettingsControlPressedBrush"] = PearlSolid("#E4E4EC");
+
+            palette["AfSettingsSelectedTextBrush"] = palette["AfSettingsPopupHoverTextBrush"] = lightPrimaryFill;
+            palette["AfSettingsPrimaryTextBrush"] = palette["AfSettingsPopupTextBrush"] = PearlSolid("#18181E");
+            palette["AfSettingsMutedTextBrush"] = palette["AfSettingsPopupMutedTextBrush"] = PearlSolid("#54545C");
+            palette["AfSettingsSubtleTextBrush"] = PearlSolid("#6E6E76");
+
+            palette["AfSettingsPopupAccentBrush"] = palette["AfSettingsAccentIndicatorBrush"] = lightPrimaryFill;
+            palette["AfPanelSheetRimBrush"] = PearlSolid("#D8D8E2");
+            palette["AfSettingsPopupRimBrush"] = PearlSolid("#D4D4DF");
+            palette["AfPanelHeaderAuraBrush"] = Brushes.Transparent;
+            palette["AfPanelControlTopSheenBrush"] = Brushes.Transparent;
+            palette["AfPanelAccentWashBrush"] = Brushes.Transparent;
+            palette["AfSettingsPopupSheenBrush"] = Brushes.Transparent;
+            palette["AfSettingsSelectionSheenBrush"] = Brushes.Transparent;
+
+            palette["AfPanelHairlineBrush"] = PearlSolid("#DFDFE8");
+            palette["AfSettingsPopupDividerBrush"] = palette["AfSettingsDividerBrush"] = PearlSolid("#E3E3EC");
+            palette["AfSettingsButtonStrokeBrush"] = palette["AfSettingsStrokeBrush"] = PearlSolid("#DCDCE4");
+            palette["AfSettingsButtonHoverStrokeBrush"] = palette["AfSettingsStrokeHoverBrush"] = PearlSolid("#C4C4D0");
+            palette["AfSettingsHoverBrush"] = PearlSolid("#EAEAF1");
+
+            palette["AfPanelSelectedPillBrush"] = palette["AfSettingsSelectionBrush"] = lightPrimaryFill;
+            palette["AfPanelActivePillInkBrush"] = PearlSolid("#FAFAFC");
+            palette["AfSettingsSelectionHoverBrush"] = PearlSolid("#24242C");
+            palette["AfPanelThemeCardSelectedBrush"] = PearlSolid("#FFFFFF");
+            palette["AfPanelThemeCardRimBrush"] = PearlSolid("#141418");
+            palette["AfPanelPrimaryButtonFillBrush"] = lightPrimaryFill;
+            palette["AfPanelPrimaryButtonHoverBrush"] = PearlSolid("#24242C");
+            palette["AfPanelPrimaryButtonPressedBrush"] = PearlSolid("#09090B");
+            palette["AfPanelAccentRimBrush"] = PearlSolid("#9C9CAA");
+            palette["AfPanelAccentBadgeBgBrush"] = lightPrimaryFill;
+            palette["AfPanelChipCheckInkBrush"] = PearlSolid("#FAFAFC");
+
+            palette["AfSettingsPopupSelectedBrush"] = PearlSolid("#E4E4EC");
+            palette["AfSettingsPopupSelectedHoverBrush"] = PearlSolid("#DADAE4");
+            palette["AfSettingsPopupHoverBrush"] = PearlSolid("#EFEFF4");
+
+            palette["AfPanelSliderFillBrush"] = palette["AfSettingsSliderFillBrush"] = PearlSolid("#141418");
+            palette["AfSettingsSliderTrackBrush"] = PearlSolid("#D4D4DF");
+            palette["AfSettingsSliderThumbFillBrush"] = PearlSolid("#111115");
+            palette["AfSettingsSliderThumbStrokeBrush"] = PearlSolid("#FFFFFF");
+            palette["AfSettingsSwitchOutlineBrush"] = PearlSolid("#C6C6D2");
+            palette["AfSettingsSwitchFillBrush"] = PearlSolid("#141418");
+            palette["AfSettingsSwitchOnStrokeBrush"] = PearlSolid("#141418");
+            palette["AfSettingsSwitchKnobOffBrush"] = PearlSolid("#7A7A88");
+            palette["AfSettingsSwitchKnobOnBrush"] = PearlSolid("#FFFFFF");
+            palette["AfSettingsFocusBrush"] = PearlSolid("#6C6C7A");
+            palette["AfSettingsScrollThumbBrush"] = PearlSolid("#C8C8D4");
+            palette["AfSettingsScrollThumbHoverBrush"] = PearlSolid("#A8A8B6");
+            palette["AfPanelGhostFillBrush"] = PearlSolid("#ECECF2");
+            palette["AfPanelGhostHoverBrush"] = PearlSolid("#E2E2EA");
+            return;
+        }
+
+        // Dry Matte Cool-Zinc Monochrome (SolidColorBrush only, B >= R, zero gloss, zero gradients, zero yellow).
+        var ground = PearlSolid("#09090B");
+        var recessed = PearlSolid("#0D0D10");
+        var chamber = PearlSolid("#111114");
+        var controlIdle = PearlSolid("#16161B");
+        var controlHover = PearlSolid("#25252C");
+        var controlPressed = PearlSolid("#121216");
+        var crispWhite = PearlSolid("#F4F4F6");
+        var jetBlack = PearlSolid("#09090B");
+
         palette["AfSettingsMenuSurfaceBrush"] = palette["AfSettingsPlayerMenuSurfaceBrush"] = ground;
         palette["AfSettingsPopupBrush"] = palette["AppMenuBackgroundBrush"] = palette["ContextMenuBackground"] = ground;
-        palette["AfSettingsWellBrush"] = SolidOklch(0.190, tint.C * 0.38, tint.H);
+        palette["AfSettingsWellBrush"] = chamber;
+        palette["AfPanelRecessedBrush"] = recessed;
+
+        palette["AfSettingsControlFillBrush"] = palette["AfSettingsButtonFillBrush"] = palette["AfSettingsPopupControlFillBrush"] = controlIdle;
+        palette["AfSettingsControlHoverBrush"] = palette["AfSettingsButtonHoverBrush"] = palette["AfSettingsPopupControlHoverBrush"] = controlHover;
+        palette["AfSettingsControlPressedBrush"] = controlPressed;
+
+        // Crisp high-contrast inverted white active pills & primary buttons
+        palette["AfPanelSelectedPillBrush"] = palette["AfSettingsSelectionBrush"] = crispWhite;
+        palette["AfPanelActivePillInkBrush"] = jetBlack;
+        palette["AfSettingsSelectionHoverBrush"] = PearlSolid("#FFFFFF");
+        palette["AfPanelPrimaryButtonFillBrush"] = crispWhite;
+        palette["AfPanelPrimaryButtonHoverBrush"] = PearlSolid("#FFFFFF");
+        palette["AfPanelPrimaryButtonPressedBrush"] = PearlSolid("#D8D8E0");
+
+        // Dry matte selected visual-design card + machined cool-platinum rim
+        palette["AfPanelThemeCardSelectedBrush"] = PearlSolid("#1E1E25");
+        palette["AfPanelThemeCardRimBrush"] = PearlSolid("#D4D4DE");
+
+        // Dropdown menu states
+        palette["AfSettingsPopupSelectedBrush"] = PearlSolid("#202027");
+        palette["AfSettingsPopupSelectedHoverBrush"] = PearlSolid("#292932");
+        palette["AfSettingsPopupHoverBrush"] = PearlSolid("#1B1B22");
+
+        // Zero oil / zero sheen / zero aura
+        palette["AfPanelHeaderAuraBrush"] = Brushes.Transparent;
+        palette["AfPanelControlTopSheenBrush"] = Brushes.Transparent;
+        palette["AfPanelAccentWashBrush"] = Brushes.Transparent;
+        palette["AfSettingsPopupSheenBrush"] = Brushes.Transparent;
+        palette["AfSettingsSelectionSheenBrush"] = Brushes.Transparent;
+
+        // Uniform dry matte borders
+        palette["AfPanelSheetRimBrush"] = PearlSolid("#25252D");
+        palette["AfSettingsPopupRimBrush"] = PearlSolid("#282831");
+        palette["AfPanelHairlineBrush"] = PearlSolid("#1F1F26");
+        palette["AfSettingsPopupDividerBrush"] = palette["AfSettingsDividerBrush"] = PearlSolid("#1D1D24");
+        palette["AfSettingsButtonStrokeBrush"] = palette["AfSettingsStrokeBrush"] = PearlSolid("#292933");
+        palette["AfSettingsButtonHoverStrokeBrush"] = palette["AfSettingsStrokeHoverBrush"] = PearlSolid("#3E3E4B");
+        palette["AfPanelAccentRimBrush"] = PearlSolid("#464654");
+        palette["AfSettingsHoverBrush"] = PearlSolid("#19191F");
+        palette["AfPanelGhostFillBrush"] = PearlSolid("#141419");
+        palette["AfPanelGhostHoverBrush"] = PearlSolid("#1E1E25");
+
+        // 4-tier cool-zinc ink hierarchy
+        palette["AfSettingsSelectedTextBrush"] = palette["AfSettingsPopupHoverTextBrush"] = PearlSolid("#FAFAFC");
+        palette["AfSettingsPrimaryTextBrush"] = palette["AfSettingsPopupTextBrush"] = PearlSolid("#E4E4EA");
+        palette["AfSettingsMutedTextBrush"] = palette["AfSettingsPopupMutedTextBrush"] = PearlSolid("#93939A");
+        palette["AfSettingsSubtleTextBrush"] = PearlSolid("#7D7D84");
+
+        // Solid monochrome switches, sliders, badges, focus & scrollbar
+        palette["AfSettingsPopupAccentBrush"] = palette["AfSettingsAccentIndicatorBrush"] = crispWhite;
+        palette["AfPanelAccentBadgeBgBrush"] = crispWhite;
+        palette["AfPanelChipCheckInkBrush"] = jetBlack;
+
+        palette["AfSettingsSwitchOffFillBrush"] = recessed;
+        palette["AfSettingsSwitchOutlineBrush"] = PearlSolid("#32323C");
+        palette["AfSettingsSwitchFillBrush"] = crispWhite;
+        palette["AfSettingsSwitchOnStrokeBrush"] = crispWhite;
+        palette["AfSettingsSwitchKnobOffBrush"] = PearlSolid("#7C7C88");
+        palette["AfSettingsSwitchKnobOnBrush"] = jetBlack;
+
+        palette["AfSettingsSliderTrackBrush"] = PearlSolid("#26262F");
+        palette["AfPanelSliderFillBrush"] = palette["AfSettingsSliderFillBrush"] = crispWhite;
+        palette["AfSettingsSliderThumbFillBrush"] = PearlSolid("#FFFFFF");
+        palette["AfSettingsSliderThumbStrokeBrush"] = jetBlack;
+        palette["AfSettingsFocusBrush"] = PearlSolid("#8A8A98");
+        palette["AfSettingsScrollThumbBrush"] = PearlSolid("#30303A");
+        palette["AfSettingsScrollThumbHoverBrush"] = PearlSolid("#4C4C5A");
     }
 
     internal static void ApplyPopup(ResourceDictionary palette, Color surface, Color accent, bool highContrast) =>

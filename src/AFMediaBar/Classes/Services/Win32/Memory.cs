@@ -12,15 +12,29 @@ internal static class Memory
 {
     public static bool FindPattern(string pattern, int processId, nint address, out nint pointer)
     {
-        var memory = new ProcessMemory(processId);
+        pointer = nint.Zero;
+        using var memory = new ProcessMemory(processId);
+        if (!memory.IsValid)
+        {
+            return false;
+        }
 
         var ntOffset = memory.ReadInt32(address, 0x3C);
+        if (ntOffset <= 0 || ntOffset > 0x10000)
+        {
+            return false;
+        }
+
         var ntHeader = address + ntOffset;
 
         // IMAGE
         var fileHeader = ntHeader + 4;
         var sections = memory.ReadInt16(ntHeader, 6);
         var sectionSize = memory.ReadInt16(fileHeader, 16);
+        if (sections <= 0 || sections > 128 || sectionSize < 0)
+        {
+            return false;
+        }
 
         // OPT HEADER
         var optHeader = fileHeader + 20;
@@ -29,7 +43,7 @@ internal static class Memory
         var cursor = sectionHeader;
 
         var pStart = nint.Zero;
-        var memoryBlock = new List<byte>();
+        byte[]? textSection = null;
 
         for (var i = 0; i < sections; i++)
         {
@@ -38,27 +52,33 @@ internal static class Memory
             if (name == 0x747865742E)
             {
                 var offset = memory.ReadInt32(cursor, 12);
+                var size = memory.ReadInt32(cursor, 8);
+                if (offset <= 0 || size <= 0 || size > 64 * 1024 * 1024)
+                {
+                    return false;
+                }
 
                 pStart = address + offset;
-
-                var size = memory.ReadInt32(cursor, 8);
-                var buffer = memory.ReadBytes(pStart, size);
-                memoryBlock.AddRange(buffer);
-
+                textSection = memory.ReadBytes(pStart, size);
                 break;
             }
 
             cursor += 40;
         }
 
-        pointer = FindPattern(pattern, pStart, memoryBlock);
+        if (textSection is null || textSection.Length == 0)
+        {
+            return false;
+        }
+
+        pointer = FindPattern(pattern, pStart, textSection);
 
         return pointer != nint.Zero;
     }
 
-    private static nint FindPattern(string pattern, nint pStart, List<byte> memoryBlock)
+    private static nint FindPattern(string pattern, nint pStart, byte[] memoryBlock)
     {
-        if (pattern.Length == 0 || pStart == nint.Zero || memoryBlock.Count == 0)
+        if (pattern.Length == 0 || pStart == nint.Zero || memoryBlock.Length == 0)
         {
             return nint.Zero;
         }
@@ -67,15 +87,15 @@ internal static class Memory
         var first = bytes[0];
         var result = nint.Zero;
 
-        var range = memoryBlock.Count - bytes.Length;
+        var range = memoryBlock.Length - bytes.Length;
 
         for (var i = 0; i < range; i++)
         {
             if (first != 0xFFFF)
             {
-                i = memoryBlock.IndexOf((byte)first, i);
+                i = Array.IndexOf(memoryBlock, (byte)first, i);
 
-                if (i == -1)
+                if (i == -1 || i >= range)
                 {
                     break;
                 }
@@ -141,8 +161,10 @@ internal static class Memory
 /// </summary>
 internal sealed class ProcessMemory : IDisposable
 {
-    private readonly nint _process;
+    private nint _process;
     private bool _disposed;
+
+    public bool IsValid => !_disposed && _process != nint.Zero;
 
     public ProcessMemory(nint process)
         => _process = process;
@@ -150,7 +172,15 @@ internal sealed class ProcessMemory : IDisposable
     public ProcessMemory(int processId)
         => _process = OpenProcess(0x0010, IntPtr.Zero, processId);
 
+    ~ProcessMemory() => Dispose(disposing: false);
+
     public void Dispose()
+    {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    private void Dispose(bool disposing)
     {
         if (_disposed)
         {
@@ -158,14 +188,27 @@ internal sealed class ProcessMemory : IDisposable
         }
 
         _disposed = true;
-        CloseHandle(_process);
+        var handle = Interlocked.Exchange(ref _process, nint.Zero);
+        if (handle != nint.Zero)
+        {
+            CloseHandle(handle);
+        }
     }
 
     public byte[] ReadBytes(IntPtr offset, int length)
     {
-        var bytes = new byte[length];
-        ReadProcessMemory(_process, offset, bytes, length, IntPtr.Zero);
+        if (length <= 0)
+        {
+            return Array.Empty<byte>();
+        }
 
+        var bytes = new byte[length];
+        if (!IsValid)
+        {
+            return bytes;
+        }
+
+        ReadProcessMemory(_process, offset, bytes, length, IntPtr.Zero);
         return bytes;
     }
 

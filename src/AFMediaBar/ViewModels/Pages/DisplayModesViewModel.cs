@@ -272,10 +272,12 @@ public partial class DisplayModesViewModel : ObservableObject
     private void RefreshRestComponentEntries()
     {
         var experience = SettingsManager.Current.TaskbarExperience.Normalize();
-        var order = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder);
+        var order = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder)
+            .Where(component => component != TaskbarRestComponent.Performance)
+            .ToArray();
         var kept = TaskbarRestLayoutPolicy.ResolveIdleComponents(experience.IdleComponents);
 
-        var orderUnchanged = RestOrderEntries.Count == order.Count &&
+        var orderUnchanged = RestOrderEntries.Count == order.Length &&
                              RestOrderEntries.Select(entry => entry.Component).SequenceEqual(order);
         var idleUnchanged = IdleComponentEntries.Count == IdleVisibilityOrder.Count &&
                             IdleComponentEntries.Select(entry => entry.Component).SequenceEqual(IdleVisibilityOrder) &&
@@ -316,6 +318,8 @@ public partial class DisplayModesViewModel : ObservableObject
         RestOrderEntries.Clear();
         foreach (var component in order)
         {
+            if (component == TaskbarRestComponent.Performance)
+                continue;
             RestOrderEntries.Add(new TaskbarRestComponentSettingItem(
                 component,
                 canMove: !TaskbarRestLayoutPolicy.FixedOrder.Contains(component),
@@ -347,7 +351,6 @@ public partial class DisplayModesViewModel : ObservableObject
         TaskbarRestComponent.Artwork,
         TaskbarRestComponent.Spectrum,
         TaskbarRestComponent.MediaControls,
-        TaskbarRestComponent.Performance,
         TaskbarRestComponent.OutputDevice,
         TaskbarRestComponent.Volume
     ];
@@ -413,7 +416,8 @@ public partial class DisplayModesViewModel : ObservableObject
             .Where(entry => entry.CanMove)
             .Select(entry => entry.Component)
             .ToArray();
-        var isDefault = ordered.SequenceEqual(TaskbarRestLayoutPolicy.DefaultTailOrder);
+        var isDefault = ordered.SequenceEqual(
+            TaskbarRestLayoutPolicy.DefaultTailOrder.Where(component => component != TaskbarRestComponent.Performance));
         UpdateExperience(SettingsManager.Current.TaskbarExperience with
         {
             RestComponentOrder = isDefault ? null : ordered
@@ -611,6 +615,19 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
+    public TaskbarBarPosition TaskbarPosition
+    {
+        get => SettingsManager.Current.Position;
+        set
+        {
+            if (_isRefreshing || SettingsManager.Current.Position == value) return;
+            SettingsManager.Current.TaskbarBarManualPadding = 0;
+            SettingsManager.Current.Position = value;
+            SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
+            OnPropertyChanged();
+        }
+    }
+
     public bool IsTaskbarPositionLocked
     {
         get => SettingsManager.Current.TaskbarBarPositionLocked;
@@ -711,9 +728,10 @@ public partial class DisplayModesViewModel : ObservableObject
     [RelayCommand]
     private void ResetTaskbarPosition()
     {
-        SettingsManager.Current.Position = TaskbarBarPosition.Start;
+        SettingsManager.Current.Position = TaskbarBarPosition.Auto;
         SettingsManager.Current.TaskbarBarManualPadding = 0;
         TaskbarCrossAxisOffsetDip = 0;
+        OnPropertyChanged(nameof(TaskbarPosition));
         SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
     }
 
@@ -944,7 +962,7 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(DynamicIslandBackgroundMode)); OnPropertyChanged(nameof(DynamicIslandEdge));
             OnPropertyChanged(nameof(IslandSurfaceStyle)); OnPropertyChanged(nameof(IslandSurfaceOpacityPercent));
             OnPropertyChanged(nameof(IslandSurfaceCornerRadiusDip));
-            RaiseExperience(); OnPropertyChanged(nameof(Orientation)); OnPropertyChanged(nameof(IsTaskbarPositionLocked));
+            RaiseExperience(); OnPropertyChanged(nameof(Orientation)); OnPropertyChanged(nameof(TaskbarPosition)); OnPropertyChanged(nameof(IsTaskbarPositionLocked));
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons)); OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
             RefreshMonitorOptions();
             RaiseNotification();

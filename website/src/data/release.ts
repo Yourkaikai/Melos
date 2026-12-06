@@ -24,14 +24,14 @@ export const MELOS_SITE_URL = 'https://yourkaikai.github.io/Melos/';
 export const MELOS_DOWNLOAD_PAGE_URL = 'https://yourkaikai.github.io/Melos/#download';
 export const MELOS_REPO_URL = 'https://github.com/Yourkaikai/Melos';
 export const MELOS_ISSUES_URL = 'https://github.com/Yourkaikai/Melos/issues/new/choose';
-export const MELOS_RELEASES_URL = 'https://github.com/Yourkaikai/Melos/releases/tag/V1.0';
+export const MELOS_RELEASES_URL = 'https://github.com/Yourkaikai/Melos/releases/tag/V1.1';
 
 /**
  * Domestic high-speed mirror configuration (permanent public Quark Drive share
- * containing Melos-Setup-V1.0.exe, Melos-V1.0-win-x64.zip, and SHA256SUMS.txt).
+ * containing Melos-Setup-V1.1.exe, Melos-V1.1-win-x64.zip, and SHA256SUMS.txt).
  */
 export const MELOS_MIRRORS = {
-  quarkShareUrl: 'https://pan.quark.cn/s/29003f138489' as string,
+  quarkShareUrl: 'https://pan.quark.cn/s/927fe427485d' as string,
 } as const;
 
 /** Community & feedback links (leave group fields empty until ready). */

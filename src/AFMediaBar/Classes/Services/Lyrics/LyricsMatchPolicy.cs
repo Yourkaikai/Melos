@@ -146,7 +146,8 @@ public static class LyricsMatchPolicy
         return title;
     }
 
-    private static string TitleKey(string title) => SoundtrackNote.Replace(FeaturedCredit.Replace(title, ""), "");
+    private static string TitleKey(string title) =>
+        SoundtrackNote.Replace(FeaturedCredit.Replace(TrackMetadataNormalizer.StripVideoNoise(title), ""), "");
 
     private static (string Name, string? Rating) AlbumAndRating(string? text)
     {
@@ -209,7 +210,9 @@ public static class LyricsMatchPolicy
     {
         var guests = FeaturedCredit.Matches(title).Select(match => match.Groups["guest"].Value);
         var result = new List<HashSet<string>>();
-        foreach (var name in artists.Concat(guests).SelectMany(value => ArtistSeparatorPolicy.Split(value, separators)))
+        foreach (var name in artists.Select(TrackMetadataNormalizer.CleanArtistChannelNoise)
+                     .Concat(guests)
+                     .SelectMany(value => ArtistSeparatorPolicy.Split(value, separators)))
         {
             var normalized = NormalizeText(name);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalized };

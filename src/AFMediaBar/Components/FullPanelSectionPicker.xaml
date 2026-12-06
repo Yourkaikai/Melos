@@ -4,28 +4,101 @@
              Focusable="False">
     <StackPanel>
         <TextBlock Text="{DynamicResource Loc.Panel.Preferences.VisibleSections}"
-                   Foreground="{DynamicResource AfSettingsMutedTextBrush}" FontSize="11" Margin="2,0,0,4" />
-        <WrapPanel>
-            <WrapPanel.Resources>
-                <Style TargetType="CheckBox">
-                    <EventSetter Event="Checked" Handler="Section_Changed" />
-                    <EventSetter Event="Unchecked" Handler="Section_Changed" />
-                    <Setter Property="Padding" Value="4,4,7,4" />
-                    <Setter Property="Margin" Value="0,0,4,0" />
-                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-                    <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
-                    <Setter Property="Cursor" Value="Hand" />
-                    <Style.Triggers>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.66" />
-                            <Setter Property="Cursor" Value="Arrow" />
-                        </Trigger>
-                    </Style.Triggers>
-                </Style>
-            </WrapPanel.Resources>
-            <CheckBox x:Name="MediaInfo" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaInfo.Title}" />
-            <CheckBox x:Name="Transport" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaControls.Title}" />
-            <CheckBox x:Name="Audio" Content="{DynamicResource Loc.Common.AudioControl}" />
-        </WrapPanel>
+                   Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                   FontSize="11.5"
+                   FontWeight="Medium"
+                   Margin="1,0,0,5" />
+        <Border Background="{DynamicResource AfPanelRecessedBrush}"
+                BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="3"
+                SnapsToDevicePixels="False">
+            <UniformGrid Columns="3" Margin="-1.5,0">
+                <UniformGrid.Resources>
+                    <Style TargetType="CheckBox">
+                        <EventSetter Event="Checked" Handler="Section_Changed" />
+                        <EventSetter Event="Unchecked" Handler="Section_Changed" />
+                        <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+                        <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                        <Setter Property="FontSize" Value="12" />
+                        <Setter Property="FontWeight" Value="Normal" />
+                        <Setter Property="MinHeight" Value="28" />
+                        <Setter Property="Padding" Value="4,3" />
+                        <Setter Property="Margin" Value="1.5,0" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="CheckBox">
+                                    <Border x:Name="KeySurface"
+                                            CornerRadius="7"
+                                            BorderThickness="1"
+                                            Background="Transparent"
+                                            BorderBrush="Transparent"
+                                            SnapsToDevicePixels="False">
+                                        <StackPanel Margin="{TemplateBinding Padding}"
+                                                    Orientation="Horizontal"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                            <Ellipse x:Name="StatusDot"
+                                                     Width="4.5"
+                                                     Height="4.5"
+                                                     Margin="0,0,5.5,0"
+                                                     VerticalAlignment="Center"
+                                                     Fill="{DynamicResource AfSettingsSwitchOutlineBrush}"
+                                                     Opacity="0.45" />
+                                            <ContentPresenter VerticalAlignment="Center"
+                                                              RecognizesAccessKey="True"
+                                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                            <Setter TargetName="StatusDot" Property="Opacity" Value="0.78" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfPanelThemeCardSelectedBrush}" />
+                                            <Setter TargetName="KeySurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+                                            <Setter TargetName="StatusDot" Property="Fill" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                            <Setter TargetName="StatusDot" Property="Opacity" Value="1" />
+                                            <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </Trigger>
+                                        <MultiTrigger>
+                                            <MultiTrigger.Conditions>
+                                                <Condition Property="IsChecked" Value="True" />
+                                                <Condition Property="IsMouseOver" Value="True" />
+                                            </MultiTrigger.Conditions>
+                                            <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                                            <Setter TargetName="KeySurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                                        </MultiTrigger>
+                                        <MultiTrigger>
+                                            <MultiTrigger.Conditions>
+                                                <Condition Property="IsChecked" Value="True" />
+                                                <Condition Property="IsPressed" Value="True" />
+                                            </MultiTrigger.Conditions>
+                                            <Setter TargetName="KeySurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                            <Setter TargetName="KeySurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+                                        </MultiTrigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.55" />
+                                            <Setter Property="Cursor" Value="Arrow" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </UniformGrid.Resources>
+                <CheckBox x:Name="MediaInfo" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaInfo.Title}" />
+                <CheckBox x:Name="Transport" Content="{DynamicResource Loc.DisplayModes.Full.Row.MediaControls.Title}" />
+                <CheckBox x:Name="Audio" Content="{DynamicResource Loc.Common.AudioControl}" />
+            </UniformGrid>
+        </Border>
     </StackPanel>
 </UserControl>

@@ -19,34 +19,43 @@ internal static class NetEaseClientFavorite
     private static readonly SemaphoreSlim WriteGate = new(1, 1);
 
     internal static Task<bool?> ReadAsync(MediaSnapshot snapshot, CancellationToken token) =>
-        Task.Run(() => ReadHeart(snapshot, token)?.Liked, token);
+        Task.Run(() => ReadHeart(snapshot, token, keepButton: false)?.Liked, token);
 
     internal static async Task<bool?> SetAsync(MediaSnapshot snapshot, bool liked, CancellationToken token)
     {
         await WriteGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            return await Task.Run(async () =>
+            return await Task.Run<bool?>(async () =>
             {
-                var heart = ReadHeart(snapshot, token);
-                if (heart is null || heart.Liked == liked)
-                    return heart?.Liked;
-
-                token.ThrowIfCancellationRequested();
+                var heart = ReadHeart(snapshot, token, keepButton: true);
+                if (heart is null)
+                    return null;
                 try
                 {
-                    heart.Button.accDoDefaultAction(0);
+                    if (heart.Liked == liked)
+                        return heart.Liked;
+
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        heart.Button?.accDoDefaultAction(0);
+                    }
+                    catch (COMException)
+                    {
+                        // CEF may replace the button before the accessibility call returns.
+                        // Check the new button without dispatching another toggle.
+                    }
                 }
-                catch (COMException)
+                finally
                 {
-                    // CEF may replace the button before the accessibility call returns.
-                    // Check the new button without dispatching another toggle.
+                    ReleaseAccessible(heart.Button);
                 }
 
                 for (var attempt = 0; attempt < 24; attempt++)
                 {
                     await Task.Delay(200, token).ConfigureAwait(false);
-                    if (ReadHeart(snapshot, token) is not { } next || next.Liked != liked)
+                    if (ReadHeart(snapshot, token, keepButton: false) is not { } next || next.Liked != liked)
                         continue;
                     if (next.IconLiked == liked && heart.IconLiked != liked)
                         return liked;
@@ -64,14 +73,14 @@ internal static class NetEaseClientFavorite
         }
     }
 
-    private sealed record Heart(IAccessible Button, bool IconLiked, LibraryState? Library)
+    private sealed record Heart(IAccessible? Button, bool IconLiked, LibraryState? Library)
     {
         internal bool Liked => Library?.Liked ?? IconLiked;
     }
 
     private sealed record LibraryState(long SongId, string Playlist, long UpdatedAt, bool Liked);
 
-    private static Heart? ReadHeart(MediaSnapshot snapshot, CancellationToken token)
+    private static Heart? ReadHeart(MediaSnapshot snapshot, CancellationToken token, bool keepButton)
     {
         if (!snapshot.IsConnected ||
             !MediaSourceKindPolicy.MatchesSourceId(snapshot.SourceId, MediaSourceKindPolicy.NetEaseIdFragments) ||
@@ -90,28 +99,42 @@ internal static class NetEaseClientFavorite
             foreach (var hwnd in Renderers(host, pid))
             {
                 token.ThrowIfCancellationRequested();
-                var iid = typeof(IAccessible).GUID;
-                if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                    document is null)
-                    continue;
+                var acquired = new List<IAccessible>();
+                IAccessible? preserved = null;
+                try
+                {
+                    var iid = typeof(IAccessible).GUID;
+                    if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                        document is null)
+                        continue;
+                    acquired.Add(document);
 
-                // The player footer is near the end of the document. Search from that end
-                // so a long playlist or settings page does not have to be traversed.
-                var button = Descendants(document, 18, token).Take(420).FirstOrDefault(node =>
-                    Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null);
-                if (button?.accParent is not IAccessible track)
-                    continue;
-                var textGroups = Children(track).TakeWhile(child => Role(child) != ButtonRole).Select(child => string.Concat(
-                    Descendants(child, 5, token).Where(node => Role(node) == TextRole)
-                        .Select(Name).Reverse()).Trim()).Where(value => value.Length > 0).ToArray();
-                if (textGroups.Length != 2 || !textGroups[0].Equals(snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                    !SameArtist(textGroups[1], snapshot.Artist))
-                    continue;
+                    // The player footer is near the end of the document. Search from that end
+                    // so a long playlist or settings page does not have to be traversed.
+                    var button = Descendants(document, 18, token, acquired).Take(420).FirstOrDefault(node =>
+                        Role(node) == ButtonRole && LikedIcon(Name(node).Split(' ', 2)[0]) is not null);
+                    if (button?.accParent is not IAccessible track)
+                        continue;
+                    acquired.Add(track);
+                    var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole).Select(child => string.Concat(
+                        Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
+                            .Select(Name).Reverse()).Trim()).Where(value => value.Length > 0).ToArray();
+                    if (textGroups.Length != 2 || !textGroups[0].Equals(snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        !SameArtist(textGroups[1], snapshot.Artist))
+                        continue;
 
-                var icon = Descendants(button, 3, token).FirstOrDefault(node => Role(node) == ImageRole);
-                var liked = icon is null ? null : LikedIcon(Name(icon));
-                if (liked.HasValue && liked == LikedIcon(Name(button).Split(' ', 2)[0]))
-                    return new Heart(button, liked.Value, ReadLibrary(snapshot, player.StartTime));
+                    var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
+                    var liked = icon is null ? null : LikedIcon(Name(icon));
+                    if (liked.HasValue && liked == LikedIcon(Name(button).Split(' ', 2)[0]))
+                    {
+                        preserved = keepButton ? button : null;
+                        return new Heart(preserved, liked.Value, ReadLibrary(snapshot, player.StartTime));
+                    }
+                }
+                finally
+                {
+                    ReleaseAccessibles(acquired, preserved);
+                }
             }
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or
@@ -287,18 +310,19 @@ internal static class NetEaseClientFavorite
     internal static int Role(IAccessible node) => Convert.ToInt32(node.get_accRole(0));
     internal static string Name(IAccessible node) => node.get_accName(0) ?? string.Empty;
 
-    internal static IEnumerable<IAccessible> Descendants(IAccessible node, int depth, CancellationToken token)
+    internal static IEnumerable<IAccessible> Descendants(IAccessible node, int depth, CancellationToken token,
+        ICollection<IAccessible>? acquired = null)
     {
         token.ThrowIfCancellationRequested();
         yield return node;
         if (depth == 0)
             yield break;
-        foreach (var child in Children(node).Reverse())
-        foreach (var descendant in Descendants(child, depth - 1, token))
+        foreach (var child in Children(node, acquired).Reverse())
+        foreach (var descendant in Descendants(child, depth - 1, token, acquired))
             yield return descendant;
     }
 
-    private static IEnumerable<IAccessible> Children(IAccessible node)
+    private static IEnumerable<IAccessible> Children(IAccessible node, ICollection<IAccessible>? acquired)
     {
         int count = Math.Min(node.accChildCount, 512);
         if (count <= 0)
@@ -306,7 +330,42 @@ internal static class NetEaseClientFavorite
         var children = new object[count];
         if (AccessibleChildren(node, 0, count, children, out var received) < 0)
             return [];
-        return children.Take(received).OfType<IAccessible>();
+        var items = children.Take(received).OfType<IAccessible>().ToArray();
+        if (acquired is not null)
+        {
+            foreach (var item in items)
+                acquired.Add(item);
+        }
+        return items;
+    }
+
+    internal static void ReleaseAccessibles(IEnumerable<IAccessible> acquired, IAccessible? preserve = null)
+    {
+        var skippedPreserved = false;
+        foreach (var item in acquired)
+        {
+            if (preserve is not null && !skippedPreserved && ReferenceEquals(item, preserve))
+            {
+                skippedPreserved = true;
+                continue;
+            }
+
+            ReleaseAccessible(item);
+        }
+    }
+
+    internal static void ReleaseAccessible(IAccessible? item)
+    {
+        if (item is null)
+            return;
+        try
+        {
+            if (Marshal.IsComObject(item))
+                Marshal.ReleaseComObject(item);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidOperationException or ArgumentException)
+        {
+        }
     }
 
     [DllImport("oleacc.dll")]

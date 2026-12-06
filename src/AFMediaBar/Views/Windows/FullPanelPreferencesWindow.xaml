@@ -5,7 +5,7 @@
     xmlns:components="clr-namespace:AFMediaBar.Components"
     xmlns:settings="clr-namespace:AFMediaBar.Classes.Settings"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-    Width="358"
+    Width="366"
     SizeToContent="Height"
     ResizeMode="NoResize"
     WindowStyle="None"
@@ -28,22 +28,34 @@
 
     <Window.Resources>
         <Style x:Key="SectionTitle" BasedOn="{StaticResource AfSettingsSectionTitleStyle}" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
-        <Style x:Key="RowLabel" BasedOn="{StaticResource SectionTitle}" TargetType="TextBlock">
-            <Setter Property="Margin" Value="0,3,8,3" />
-            <Setter Property="FontWeight" Value="Medium" />
+        <Style x:Key="SectionEyebrow" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="RowLabel" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,1,10,1" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
         <Style x:Key="Note" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="LineHeight" Value="15" />
             <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
-            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
@@ -63,25 +75,70 @@
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
 
+        <Style x:Key="SheetScrollViewerStyle" TargetType="{x:Type ScrollViewer}">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollViewer}">
+                        <Grid Background="{TemplateBinding Background}">
+                            <ScrollContentPresenter
+                                x:Name="PART_ScrollContentPresenter"
+                                Margin="{TemplateBinding Padding}"
+                                CanContentScroll="{TemplateBinding CanContentScroll}"
+                                CanHorizontallyScroll="False"
+                                CanVerticallyScroll="False"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            <ScrollBar
+                                x:Name="PART_VerticalScrollBar"
+                                HorizontalAlignment="Right"
+                                Margin="0,4,2,4"
+                                Opacity="0.58"
+                                AutomationProperties.AutomationId="VerticalScrollBar"
+                                Maximum="{TemplateBinding ScrollableHeight}"
+                                Minimum="0"
+                                Orientation="Vertical"
+                                Style="{StaticResource AfPopupScrollBarStyle}"
+                                ViewportSize="{TemplateBinding ViewportHeight}"
+                                Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
+                                Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger SourceName="PART_VerticalScrollBar" Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PART_VerticalScrollBar" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="ChoiceTrack" BasedOn="{StaticResource AfSettingsSegmentTrackStyle}" TargetType="Border">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="3" />
             <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="SnapsToDevicePixels" Value="False" />
         </Style>
 
         <Style x:Key="SheetChoice" BasedOn="{StaticResource AfSettingsCompactOptionStyle}" TargetType="RadioButton">
-            <Setter Property="MinHeight" Value="62" />
+            <Setter Property="MinHeight" Value="64" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.96" />
-            <Setter Property="Padding" Value="4,4" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="Padding" Value="4,3" />
             <Setter Property="Margin" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="ContentTemplate">
                 <Setter.Value>
                     <DataTemplate>
-                        <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Left" />
                     </DataTemplate>
                 </Setter.Value>
             </Setter>
@@ -89,31 +146,44 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Grid Background="Transparent">
-                            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
-                                <Border x:Name="HoverSheen" Background="{DynamicResource AfSettingsHoverBrush}" CornerRadius="7" Opacity="0" />
-                                <Border x:Name="PressedShade" Background="{DynamicResource AfSettingsControlPressedBrush}" CornerRadius="7" Opacity="0" />
-                                <StackPanel Margin="5,5,5,4">
-                                    <components:PanelThemeSwatch Height="32" Focusable="False" IsHitTestVisible="False"
-                                        Theme="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
-                                        Source="{Binding PreviewArtwork.Source, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    <Grid Margin="3,4,3,0">
-                                        <ContentPresenter Margin="0,0,13,0" HorizontalAlignment="Left"
-                                                          TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
-                                        <Path x:Name="SelectedMark" Visibility="Hidden" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                              Stroke="{DynamicResource AfSettingsPopupAccentBrush}" StrokeThickness="1.6"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M 1,4 L 3.5,6.5 9,1" />
-                                    </Grid>
-                                </StackPanel>
-                            </Grid>
+                            <Border x:Name="CardHover" CornerRadius="9.5" BorderThickness="1"
+                                    Background="Transparent" BorderBrush="Transparent" SnapsToDevicePixels="False" />
+                            <StackPanel Margin="4.5,4.5,4.5,4">
+                                <components:PanelThemeSwatch x:Name="ThemeSwatch" Height="34" Opacity="0.78" Focusable="False" IsHitTestVisible="False"
+                                    Theme="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                    Source="{Binding PreviewArtwork.Source, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Grid Margin="3,5,2,0">
+                                    <ContentPresenter Margin="0,0,10,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
+                                    <Ellipse x:Name="SelectedBadge"
+                                             Width="5"
+                                             Height="5"
+                                             Margin="0,0,2,0"
+                                             HorizontalAlignment="Right"
+                                             VerticalAlignment="Center"
+                                             Fill="{DynamicResource AfPanelAccentBadgeBgBrush}"
+                                             Visibility="Hidden" />
+                                </Grid>
+                            </StackPanel>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CardHover" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                <Setter TargetName="CardHover" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
+                                <Setter TargetName="ThemeSwatch" Property="Opacity" Value="0.94" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
                             </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="CardHover" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ThemeSwatch" Property="Opacity" Value="0.88" />
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CardHover" Property="Background" Value="Transparent" />
+                                <Setter TargetName="CardHover" Property="BorderBrush" Value="Transparent" />
+                                <Setter TargetName="ThemeSwatch" Property="Opacity" Value="1" />
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
-                                <Setter TargetName="SelectedMark" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="HoverSheen" Property="Background" Value="{DynamicResource AfSettingsSelectionSheenBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="SelectedBadge" Property="Visibility" Value="Visible" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -124,10 +194,11 @@
         <Style x:Key="LayoutChoice" BasedOn="{StaticResource AfSettingsCompactOptionStyle}" TargetType="RadioButton">
             <Setter Property="MinHeight" Value="31" />
             <Setter Property="Margin" Value="0" />
-            <Setter Property="Padding" Value="3,4" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.96" />
+            <Setter Property="Padding" Value="4,3" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="ContentTemplate">
                 <Setter.Value>
                     <DataTemplate>
@@ -139,27 +210,37 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Grid Background="Transparent">
-                            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
-                                <Border x:Name="HoverSheen" Background="{DynamicResource AfSettingsHoverBrush}" CornerRadius="8" Opacity="0" />
-                                <Border x:Name="PressedShade" Background="{DynamicResource AfSettingsControlPressedBrush}" CornerRadius="8" Opacity="0" />
-                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Path x:Name="SelectedMark" Margin="0,0,5,0" Visibility="Collapsed" VerticalAlignment="Center"
-                                          Stroke="{DynamicResource AfSettingsPopupAccentBrush}" StrokeThickness="1.6"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M 1,4 L 3.5,6.5 9,1" />
-                                    <ContentPresenter Grid.Column="1" TextElement.Foreground="{TemplateBinding Foreground}" RecognizesAccessKey="True" />
-                                </Grid>
+                            <Border x:Name="SegmentHover" CornerRadius="9" Background="Transparent" SnapsToDevicePixels="False" />
+                            <Grid x:Name="LabelHost" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
+                                <ContentPresenter x:Name="InactiveLabel"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}"
+                                                  RecognizesAccessKey="True" />
+                                <ContentPresenter x:Name="ActiveLabel"
+                                                  Opacity="0"
+                                                  TextElement.Foreground="{DynamicResource AfPanelActivePillInkBrush}"
+                                                  TextElement.FontWeight="SemiBold"
+                                                  RecognizesAccessKey="True" />
                             </Grid>
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SelectedMark" Property="Visibility" Value="Visible" />
-                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SegmentHover" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
                             </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="SegmentHover" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SegmentHover" Property="Background" Value="Transparent" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsPressed" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="LabelHost" Property="Opacity" Value="0.82" />
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -171,45 +252,98 @@
         </DataTemplate>
 
         <Style x:Key="MelodyOption" BasedOn="{StaticResource AfSettingsSelectItemStyle}" TargetType="ComboBoxItem">
+            <Setter Property="FontSize" Value="12.5" />
             <Setter Property="ContentTemplate" Value="{StaticResource WrapLabel}" />
         </Style>
 
         <Style x:Key="SheetSelect" BasedOn="{StaticResource AfSettingsSelectStyle}" TargetType="ComboBox">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="MinHeight" Value="29" />
+            <Setter Property="Background" Value="{DynamicResource AfPanelRecessedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
             <EventSetter Event="Loaded" Handler="Select_Loaded" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                </Trigger>
+                <Trigger Property="IsDropDownOpen" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource AfSettingsWellBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsDividerBrush}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="ActionButton" TargetType="Button">
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1.015" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.965" />
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Padding" Value="10,5" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="29" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid Background="Transparent">
-                            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
-                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" />
-                                <Border x:Name="HoverSheen" Opacity="0" CornerRadius="9"
-                                        Background="{DynamicResource AfSettingsButtonHoverBrush}"
-                                        BorderThickness="1" BorderBrush="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                                <Border x:Name="PressedShade" Opacity="0" CornerRadius="9" Background="{DynamicResource AfSettingsControlPressedBrush}" />
-                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
-                            </Grid>
-                        </Grid>
+                        <Border x:Name="ButtonSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.70" />
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.52" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="AccentActionButton" BasedOn="{StaticResource ActionButton}" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource AfPanelPrimaryButtonFillBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="8" SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.42" />
                                 <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -222,28 +356,102 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelGhostHoverBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GhostPillAction" BasedOn="{StaticResource ActionButton}" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="MinHeight" Value="23" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelGhostHoverBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="HeaderClose" BasedOn="{StaticResource QuietAction}" TargetType="Button">
-            <Setter Property="Width" Value="32" />
-            <Setter Property="Height" Value="32" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinHeight" Value="26" />
             <Setter Property="Padding" Value="0" />
         </Style>
 
         <Style x:Key="FooterAction" BasedOn="{StaticResource QuietAction}" TargetType="Button">
-            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="FontSize" Value="12" />
             <Setter Property="ContentTemplate" Value="{StaticResource WrapLabel}" />
         </Style>
 
         <Style x:Key="PanelToggle" TargetType="CheckBox">
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="MinHeight" Value="33" />
+            <Setter Property="Padding" Value="8,5" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.HoverScale" Value="1" />
-            <Setter Property="components:GlassControlMotion.PressedScale" Value="0.988" />
             <EventSetter Event="Loaded" Handler="Switch_StateChanged" />
             <EventSetter Event="Checked" Handler="Switch_StateChanged" />
             <EventSetter Event="Unchecked" Handler="Switch_StateChanged" />
@@ -251,32 +459,36 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Grid Background="Transparent">
-                            <Grid x:Name="Surface" RenderTransformOrigin="0.5,0.5">
-                                <Border x:Name="HoverSheen" Background="{DynamicResource AfSettingsHoverBrush}" CornerRadius="9" Opacity="0" />
-                                <Border x:Name="PressedShade" Background="{DynamicResource AfSettingsControlPressedBrush}" CornerRadius="9" Opacity="0" />
-                                <DockPanel Margin="{TemplateBinding Padding}">
-                                    <Grid DockPanel.Dock="Right" Width="36" Height="20" Margin="7,0,0,0" VerticalAlignment="Center">
-                                        <Border x:Name="SwitchTrack" CornerRadius="10" BorderThickness="1"
-                                                Background="{DynamicResource AfSettingsSwitchOffFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOutlineBrush}" />
-                                        <Border x:Name="SwitchOnTrack" CornerRadius="10" BorderThickness="1" Opacity="0"
-                                                Background="{DynamicResource AfSettingsSwitchFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOnStrokeBrush}" />
-                                        <Border x:Name="SwitchKnob" Width="14" Height="14" Margin="3,0" CornerRadius="7"
-                                                HorizontalAlignment="Left" VerticalAlignment="Center" Background="{DynamicResource AfSettingsSwitchKnobOffBrush}">
-                                            <Border.Effect>
-                                                <DropShadowEffect BlurRadius="4" Direction="270" Opacity="0.26" ShadowDepth="1" Color="#000000" />
-                                            </Border.Effect>
-                                        </Border>
+                            <Border x:Name="RowSurface" CornerRadius="9" Background="Transparent" SnapsToDevicePixels="False" />
+                            <DockPanel Margin="{TemplateBinding Padding}">
+                                <Grid DockPanel.Dock="Right" Width="36" Height="20" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <Border x:Name="SwitchTrack" CornerRadius="10" BorderThickness="1"
+                                            Background="{DynamicResource AfSettingsSwitchOffFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOutlineBrush}" />
+                                    <Border x:Name="SwitchOnTrack" CornerRadius="10" BorderThickness="1" Opacity="0"
+                                            Background="{DynamicResource AfSettingsSwitchFillBrush}" BorderBrush="{DynamicResource AfSettingsSwitchOnStrokeBrush}" />
+                                    <Grid x:Name="SwitchKnob" Width="14" Height="14" Margin="3,0"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Border CornerRadius="7" Background="{DynamicResource AfSettingsSwitchKnobOffBrush}" />
+                                        <Border x:Name="SwitchKnobOn" CornerRadius="7" Opacity="0" Background="{DynamicResource AfSettingsSwitchKnobOnBrush}" />
                                     </Grid>
-                                    <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
-                                </DockPanel>
-                            </Grid>
+                                </Grid>
+                                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
+                            </DockPanel>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SwitchKnob" Property="Background" Value="{DynamicResource AfSettingsSwitchKnobOnBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.68" />
+                                <Setter Property="Opacity" Value="0.55" />
+                                <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -299,18 +511,17 @@
         <Style x:Key="PrefsSlider" BasedOn="{StaticResource AfSettingsRowSliderStyle}" TargetType="Slider">
             <Setter Property="IsMoveToPointEnabled" Value="False" />
             <Setter Property="Width" Value="Auto" />
-            <Setter Property="Height" Value="28" />
+            <Setter Property="Height" Value="24" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="components:GlassSliderMotion.Enabled" Value="True" />
-            <Setter Property="components:GlassControlMotion.MotionStrength" Value="{DynamicResource SheetControlMotionStrength}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid Background="Transparent">
-                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="3" RenderTransformOrigin="0.5,0.5">
-                                <Border CornerRadius="2" Background="{DynamicResource AfSettingsSliderTrackBrush}" />
+                            <Grid x:Name="RailSurface" Margin="8,0" VerticalAlignment="Center" Height="4">
+                                <Border CornerRadius="2"
+                                        Background="{DynamicResource AfSettingsSliderTrackBrush}" />
                                 <Border x:Name="PART_SelectionRange" CornerRadius="2" HorizontalAlignment="Left"
-                                        Background="{DynamicResource AfSettingsSliderFillBrush}" />
+                                        Background="{DynamicResource AfPanelSliderFillBrush}" />
                             </Grid>
                             <Thumb Focusable="False" IsTabStop="False" Cursor="Hand"
                                    DragStarted="SliderRail_Drag" DragDelta="SliderRail_Drag">
@@ -323,18 +534,25 @@
                                     <RepeatButton IsHitTestVisible="False" Command="{x:Static Slider.DecreaseLarge}" Style="{StaticResource SliderTrackButton}" />
                                 </Track.DecreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Width="16" Height="24" Cursor="Hand" Focusable="False">
+                                    <Thumb Width="18" Height="22" Cursor="Hand" Focusable="False">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Grid Background="Transparent">
-                                                    <Grid x:Name="ThumbSurface" Opacity="0" RenderTransformOrigin="0.5,0.5">
-                                                        <Border Width="14" Height="20" CornerRadius="7" Opacity="0.32"
-                                                                Background="{DynamicResource AfSettingsSliderFillBrush}" />
-                                                    </Grid>
-                                                    <Border Width="6" Height="14" CornerRadius="3" BorderThickness="0.75"
-                                                            Background="{DynamicResource AfSettingsSliderThumbFillBrush}"
-                                                            BorderBrush="{DynamicResource AfSettingsSliderThumbStrokeBrush}" />
+                                                    <Ellipse x:Name="ThumbHalo" Width="18" Height="18" Opacity="0"
+                                                             Fill="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                                    <Ellipse Width="12" Height="12"
+                                                             Fill="{DynamicResource AfSettingsSliderThumbFillBrush}"
+                                                             Stroke="{DynamicResource AfSettingsSliderThumbStrokeBrush}"
+                                                             StrokeThickness="1.5" />
                                                 </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbHalo" Property="Opacity" Value="0.16" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="ThumbHalo" Property="Opacity" Value="0.26" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -346,7 +564,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.65" />
+                                <Setter Property="Opacity" Value="0.58" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -359,49 +577,56 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Expander">
-                        <StackPanel>
-                            <ToggleButton x:Name="HeaderSite"
-                                          Style="{x:Null}"
-                                          HorizontalAlignment="Stretch"
-                                          HorizontalContentAlignment="Stretch"
-                                          Content="{TemplateBinding Header}"
-                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                                          FocusVisualStyle="{DynamicResource AfSettingsFocusVisualStyle}"
-                                          AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
-                                          components:GlassControlMotion.Enabled="True"
-                                          components:GlassControlMotion.HoverScale="1"
-                                          components:GlassControlMotion.PressedScale="0.987"
-                                          Cursor="Hand">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="Surface" MinHeight="32" Padding="9,4" CornerRadius="9" RenderTransformOrigin="0.5,0.5"
-                                                Background="{DynamicResource AfSettingsButtonFillBrush}"
-                                                BorderBrush="{DynamicResource AfSettingsButtonStrokeBrush}" BorderThickness="1">
-                                            <DockPanel>
-                                                <Path x:Name="Chevron" DockPanel.Dock="Right" Margin="10,0,2,0" VerticalAlignment="Center"
-                                                      Data="M 0,0 L 4,4 L 8,0" RenderTransformOrigin="0.5,0.5"
-                                                      Stroke="{DynamicResource AfSettingsMutedTextBrush}" StrokeThickness="1.25"
-                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                <ContentPresenter VerticalAlignment="Center" />
-                                            </DockPanel>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
-                                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                                            </Trigger>
-                                            <Trigger Property="IsPressed" Value="True">
-                                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <Border x:Name="ExpandViewport" Height="0" ClipToBounds="True" Visibility="Collapsed">
-                                <ContentPresenter x:Name="ExpandSite" ContentSource="Content" VerticalAlignment="Top"
-                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
-                            </Border>
-                        </StackPanel>
+                        <Border x:Name="DrawerFrame"
+                                Background="{DynamicResource AfSettingsWellBrush}"
+                                BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                SnapsToDevicePixels="False">
+                            <StackPanel>
+                                <ToggleButton x:Name="HeaderSite"
+                                              Style="{x:Null}"
+                                              HorizontalAlignment="Stretch"
+                                              HorizontalContentAlignment="Stretch"
+                                              Content="{TemplateBinding Header}"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                              FocusVisualStyle="{DynamicResource AfSettingsFocusVisualStyle}"
+                                              AutomationProperties.Name="{TemplateBinding AutomationProperties.Name}"
+                                              Cursor="Hand">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Surface" MinHeight="34" Padding="11,6" CornerRadius="11"
+                                                    Background="Transparent" SnapsToDevicePixels="False">
+                                                <DockPanel>
+                                                    <Path x:Name="Chevron" DockPanel.Dock="Right" Margin="10,0,2,0" VerticalAlignment="Center"
+                                                          Data="M 0,0 L 3.8,3.8 L 7.6,0" RenderTransformOrigin="0.5,0.5"
+                                                          Stroke="{DynamicResource AfSettingsMutedTextBrush}" StrokeThickness="1.35"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                                    <ContentPresenter VerticalAlignment="Center" />
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
+                                                    <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Surface" Property="CornerRadius" Value="11,11,0,0" />
+                                                    <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <Border x:Name="ExpandViewport" Height="0" ClipToBounds="True" Visibility="Collapsed">
+                                    <ContentPresenter x:Name="ExpandSite" ContentSource="Content" VerticalAlignment="Top"
+                                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -409,13 +634,13 @@
     </Window.Resources>
 
     <Grid x:Name="SheetMotionRoot" Margin="10">
-        <Border x:Name="SheetShadow" CornerRadius="16" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
+        <Border x:Name="SheetShadow" CornerRadius="18" Background="{DynamicResource AfSettingsMenuSurfaceBrush}" IsHitTestVisible="False" SnapsToDevicePixels="False">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="22" Direction="270" Opacity="0.36" ShadowDepth="6" Color="#000000" />
+                <DropShadowEffect BlurRadius="22" Direction="270" Opacity="0.46" ShadowDepth="6" Color="#000000" />
             </Border.Effect>
         </Border>
-        <Border x:Name="SheetSurface" CornerRadius="16" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
-                BorderThickness="1" BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
+        <Border x:Name="SheetSurface" CornerRadius="18" Background="{DynamicResource AfSettingsMenuSurfaceBrush}"
+                BorderThickness="1" BorderBrush="{DynamicResource AfPanelSheetRimBrush}"
                 SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled">
             <Grid>
                 <Grid.RowDefinitions>
@@ -424,45 +649,50 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <DockPanel Margin="15,8,10,1" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
-                    <Button
-                        x:Name="CloseSheetButton"
-                        DockPanel.Dock="Right"
-                        Margin="6,0,0,0"
-                        AutomationProperties.Name="{DynamicResource Loc.Settings.Window.Close}"
-                        ToolTip="{DynamicResource Loc.Settings.Window.Close}"
-                        Style="{StaticResource HeaderClose}"
-                        Click="Done_Click">
-                        <ui:SymbolIcon FontSize="14" Symbol="Dismiss24" />
-                    </Button>
-                    <TextBlock FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"
-                               Text="{DynamicResource Loc.Panel.Utility.Settings}" />
-                </DockPanel>
+                <StackPanel Grid.Row="0">
+                    <DockPanel Margin="16,10,10,8" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                        <Button
+                            x:Name="CloseSheetButton"
+                            DockPanel.Dock="Right"
+                            Margin="6,0,0,0"
+                            AutomationProperties.Name="{DynamicResource Loc.Settings.Window.Close}"
+                            ToolTip="{DynamicResource Loc.Settings.Window.Close}"
+                            Style="{StaticResource HeaderClose}"
+                            Click="Done_Click">
+                            <ui:SymbolIcon FontSize="12" Symbol="Dismiss24" />
+                        </Button>
+                        <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                   Text="{DynamicResource Loc.Panel.Utility.Settings}" />
+                    </DockPanel>
+                    <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
+                </StackPanel>
 
                 <ScrollViewer
                     x:Name="PreferencesScroll"
                     Grid.Row="1"
-                    Padding="7,4,7,6"
-                    Style="{StaticResource AfPopupScrollViewerStyle}"
+                    Padding="16,6,16,7"
+                    Style="{StaticResource SheetScrollViewerStyle}"
                     VerticalScrollBarVisibility="Auto"
                     HorizontalScrollBarVisibility="Disabled"
                     CanContentScroll="False"
                     Focusable="False">
-                    <StackPanel Margin="8,0">
-                        <DockPanel Margin="0,0,0,2">
-                            <Button x:Name="OpenFocusButton" DockPanel.Dock="Right" Style="{StaticResource QuietAction}"
-                                    MinHeight="28" Padding="8,3" Click="OpenFocus_Click"
+                    <StackPanel>
+                        <DockPanel Margin="0,1,0,5">
+                            <Button x:Name="OpenFocusButton" DockPanel.Dock="Right" Style="{StaticResource GhostPillAction}"
+                                    Click="OpenFocus_Click"
                                     AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.FullscreenFocus}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="{DynamicResource Loc.Panel.Preferences.FullscreenFocus}" VerticalAlignment="Center" />
-                                    <Path Margin="6,0,1,0" VerticalAlignment="Center" Data="M 1,7 L 7,1 M 2,1 L 7,1 7,6"
-                                          Stroke="{DynamicResource AfSettingsMutedTextBrush}" StrokeThickness="1.3" StrokeLineJoin="Round"
+                                    <Path Margin="5,0,0,0" VerticalAlignment="Center" Data="M 1,7 L 7,1 M 2,1 L 7,1 7,6"
+                                          Opacity="0.88"
+                                          Stroke="{DynamicResource AfSettingsPrimaryTextBrush}" StrokeThickness="1.35" StrokeLineJoin="Round"
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </StackPanel>
                             </Button>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Layout}" />
+                            <TextBlock Margin="2,0,0,0" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.Layout}" />
                         </DockPanel>
-                        <Border Style="{StaticResource ChoiceTrack}" Margin="0,0,0,7">
+                        <Border Style="{StaticResource ChoiceTrack}" Margin="0,0,0,9">
                             <Grid x:Name="LayoutChoices" KeyboardNavigation.DirectionalNavigation="Cycle"
                                   RadioButton.Checked="ChoiceIndicator_Checked" Loaded="Choices_Loaded" SizeChanged="Choices_SizeChanged">
                                 <Grid.ColumnDefinitions>
@@ -472,8 +702,8 @@
                                 </Grid.ColumnDefinitions>
                                 <Canvas x:Name="LayoutIndicatorTrack" Grid.ColumnSpan="3" IsHitTestVisible="False">
                                     <Border x:Name="LayoutIndicator" Width="0" Height="{Binding ActualHeight, ElementName=LayoutIndicatorTrack}"
-                                            CornerRadius="8" Background="{DynamicResource AfSettingsSelectionBrush}"
-                                            BorderBrush="{DynamicResource AfSettingsPopupAccentBrush}" BorderThickness="1" />
+                                            CornerRadius="9" Background="{DynamicResource AfPanelSelectedPillBrush}"
+                                            BorderThickness="0" />
                                 </Canvas>
                                 <RadioButton x:Name="LyricsLayoutButton" GroupName="PlayerLayout" Style="{StaticResource LayoutChoice}"
                                          Content="{DynamicResource Loc.Panel.Preferences.LayoutLyrics}" Checked="Layout_Checked" Click="Layout_Click" />
@@ -483,8 +713,9 @@
                                          Content="{DynamicResource Loc.Panel.FullPanel.SquareSleeve}" Checked="Layout_Checked" Click="Layout_Click" />
                             </Grid>
                         </Border>
-                        <TextBlock Margin="1,2,0,5" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.VisualTheme}" />
-                        <Border Margin="0,0,0,6" Style="{StaticResource ChoiceTrack}">
+
+                        <TextBlock Margin="2,0,0,5" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.VisualTheme}" />
+                        <Border Margin="0,0,0,9" Style="{StaticResource ChoiceTrack}" Padding="3.5" CornerRadius="13">
                             <Grid x:Name="ThemeChoices" KeyboardNavigation.DirectionalNavigation="Cycle"
                                   RadioButton.Checked="ChoiceIndicator_Checked" Loaded="Choices_Loaded" SizeChanged="Choices_SizeChanged">
                                 <Grid.ColumnDefinitions>
@@ -494,8 +725,8 @@
                                 </Grid.ColumnDefinitions>
                                 <Canvas x:Name="ThemeIndicatorTrack" Grid.ColumnSpan="3" IsHitTestVisible="False">
                                     <Border x:Name="ThemeIndicator" Width="0" Height="{Binding ActualHeight, ElementName=ThemeIndicatorTrack}"
-                                            CornerRadius="9" Background="{DynamicResource AfSettingsSelectionBrush}"
-                                            BorderBrush="{DynamicResource AfSettingsPopupAccentBrush}" BorderThickness="0.8" />
+                                            CornerRadius="9.5" Background="{DynamicResource AfPanelThemeCardSelectedBrush}"
+                                            BorderBrush="{DynamicResource AfPanelThemeCardRimBrush}" BorderThickness="1" />
                                 </Canvas>
                                 <RadioButton
                                     x:Name="DefaultThemeButton"
@@ -526,280 +757,309 @@
                                     Checked="Theme_Checked" />
                             </Grid>
                         </Border>
-                        <UniformGrid Columns="2" Margin="0,0,0,2">
-                            <CheckBox x:Name="FocusPaletteCheckBox" Style="{StaticResource PanelToggle}" MinHeight="34" Padding="8,6"
-                                      Content="{DynamicResource Loc.Panel.Preferences.SoftColors}" ContentTemplate="{StaticResource WrapLabel}"
-                                      AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SoftColors}"
-                                      ToolTip="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
-                                      AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
-                                      Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
-                            <CheckBox
-                                x:Name="StayOpenCheckBox"
-                                Margin="2,0,0,0"
-                                Padding="8,6"
-                                MinHeight="34"
-                                Content="{DynamicResource Loc.Panel.Preferences.Pin}"
-                                ContentTemplate="{StaticResource WrapLabel}"
-                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Pin}"
-                                ToolTip="{DynamicResource Loc.Panel.Preferences.StayOpenHint}"
-                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.StayOpenHint}"
-                                Style="{StaticResource PanelToggle}"
-                                Checked="Preference_Toggled"
-                                Unchecked="Preference_Toggled" />
-                        </UniformGrid>
-                        <Expander x:Name="MoreSettingsExpander" Margin="0,2,0,0" IsExpanded="False"
+
+                        <Border Margin="0,0,0,8"
+                                Background="{DynamicResource AfSettingsWellBrush}"
+                                BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="3"
+                                SnapsToDevicePixels="False">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox x:Name="FocusPaletteCheckBox" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                          Content="{DynamicResource Loc.Panel.Preferences.SoftColors}" ContentTemplate="{StaticResource WrapLabel}"
+                                          AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SoftColors}"
+                                          ToolTip="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
+                                          AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
+                                          Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
+                                <Border Grid.Column="1" Width="1" Margin="0,6" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
+                                <CheckBox
+                                    x:Name="StayOpenCheckBox"
+                                    Grid.Column="2"
+                                    Padding="8,5"
+                                    MinHeight="33"
+                                    Content="{DynamicResource Loc.Panel.Preferences.Pin}"
+                                    ContentTemplate="{StaticResource WrapLabel}"
+                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Pin}"
+                                    ToolTip="{DynamicResource Loc.Panel.Preferences.StayOpenHint}"
+                                    AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.StayOpenHint}"
+                                    Style="{StaticResource PanelToggle}"
+                                    Checked="Preference_Toggled"
+                                    Unchecked="Preference_Toggled" />
+                            </Grid>
+                        </Border>
+
+                        <Expander x:Name="MoreSettingsExpander" Margin="0" IsExpanded="False"
                                   Loaded="Disclosure_StateChanged" Expanded="Disclosure_StateChanged" Collapsed="Disclosure_StateChanged"
                                   AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MoreSettings}" Style="{StaticResource MaterialDisclosure}">
                             <Expander.Header>
                                 <TextBlock Style="{StaticResource SectionTitle}" Text="{DynamicResource Loc.Panel.Preferences.MoreSettings}" />
                             </Expander.Header>
-                            <StackPanel Margin="0,6,0,0">
-                                <components:FullPanelSectionPicker x:Name="SectionPicker" Margin="0,4" />
-                                <CheckBox
-                                    x:Name="CompactCheckBox"
-                                    Margin="0,1"
-                                    Padding="8,6"
-                                    MinHeight="34"
-                                    Content="{DynamicResource Loc.Panel.Preferences.Compact}"
-                                    ContentTemplate="{StaticResource WrapLabel}"
-                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Compact}"
-                                    ToolTip="{DynamicResource Loc.Panel.Preferences.CompactHint}"
-                                    AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.CompactHint}"
-                                    Style="{StaticResource PanelToggle}"
-                                    Checked="Preference_Toggled"
-                                    Unchecked="Preference_Toggled" />
-                                <Grid Margin="8,3">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" MinHeight="37" />
-                                        <RowDefinition Height="Auto" MinHeight="34" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
-                                    <ComboBox
-                                        x:Name="MelodyStyleCombo"
-                                        Grid.Row="0"
-                                        Grid.Column="1"
-                                        MinHeight="31"
-                                        Margin="0,2"
-                                        Padding="9,4,26,4"
-                                        HorizontalContentAlignment="Stretch"
-                                        VerticalAlignment="Center"
-                                        SelectedValuePath="Tag"
-                                        Style="{StaticResource SheetSelect}"
-                                        DropDownOpened="Select_DropDownChanged" DropDownClosed="Select_DropDownChanged"
-                                        AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MelodyStyle}"
-                                        AutomationProperties.HelpText="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
-                                        ToolTip="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
-                                        SelectionChanged="MelodyStyle_Changed">
-                                        <ComboBoxItem
-                                            Style="{StaticResource MelodyOption}"
-                                            Tag="{x:Static settings:PanelMelodyStyle.Auto}"
-                                            Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Auto}"
-                                            ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}"
-                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}" />
-                                        <ComboBoxItem
-                                            Style="{StaticResource MelodyOption}"
-                                            Tag="{x:Static settings:PanelMelodyStyle.VelvetFilaments}"
-                                            Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.VelvetFilaments}"
-                                            ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}"
-                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}" />
-                                        <ComboBoxItem
-                                            Style="{StaticResource MelodyOption}"
-                                            Tag="{x:Static settings:PanelMelodyStyle.FrostedCadence}"
-                                            Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.FrostedCadence}"
-                                            ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}"
-                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}" />
-                                    </ComboBox>
-
-                                    <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MotionIntensity}" />
-                                    <DockPanel Grid.Row="1" Grid.Column="1">
-                                        <TextBlock x:Name="MotionValue" MinWidth="35" VerticalAlignment="Center"
-                                                   TextAlignment="Right" Style="{StaticResource ValueText}" />
-                                        <Slider
-                                            x:Name="MotionSlider"
-                                            Minimum="0"
-                                            Maximum="100"
-                                            TickFrequency="10"
-                                            IsSnapToTickEnabled="True"
-                                            Style="{StaticResource PrefsSlider}"
-                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MotionIntensity}"
-                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MotionHint}"
-                                            ToolTip="{DynamicResource Loc.Panel.Preferences.MotionHint}"
-                                            ValueChanged="Preference_ValueChanged" />
-                                    </DockPanel>
-                                </Grid>
-                                <Grid x:Name="SessionSourceRow" Margin="8,2" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Source}" />
-                                    <ComboBox x:Name="SessionSourceCombo" Grid.Column="1" MinHeight="32"
-                                              Style="{StaticResource SheetSelect}" DisplayMemberPath="DisplayName" SelectedValuePath="Key"
-                                              AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Source}"
-                                              DropDownOpened="SessionSource_Opened" DropDownClosed="Select_DropDownChanged" SelectionChanged="SessionSource_Changed" />
-                                    <TextBlock Grid.Column="1" Margin="12,0,27,0" VerticalAlignment="Center" IsHitTestVisible="False"
-                                               Text="{DynamicResource Loc.Common.SwitchMediaSource}" TextTrimming="CharacterEllipsis">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=SessionSourceCombo}" Value="-1">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </Grid>
-                                <components:PanelLyricTimingControl x:Name="LyricTimingControl" />
-                                <StackPanel x:Name="MaterialSettingsSection" Visibility="Collapsed" Margin="0,4,0,0">
-                                    <Border Margin="0,1,0,7" Style="{StaticResource SheetDivider}" />
-                                    <TextBlock Margin="8,1,0,3" Style="{StaticResource SectionTitle}" Text="{DynamicResource Loc.Panel.Preferences.Material.Advanced}" />
+                            <StackPanel>
+                                <Border Margin="10,0" Style="{StaticResource SheetDivider}" />
+                                <StackPanel Margin="10,8,10,9">
+                                    <components:FullPanelSectionPicker x:Name="SectionPicker" Margin="0" />
+                                    <Border Margin="0,7,0,2" Style="{StaticResource SheetDivider}" />
                                     <CheckBox
-                                        x:Name="ArtworkColorsCheckBox"
-                                        Margin="0,1"
-                                        Padding="8,6"
-                                        Content="{DynamicResource Loc.Panel.Preferences.Material.Artwork}"
+                                        x:Name="CompactCheckBox"
+                                        Margin="-4,0"
+                                        Padding="4,4"
+                                        MinHeight="31"
+                                        Content="{DynamicResource Loc.Panel.Preferences.Compact}"
                                         ContentTemplate="{StaticResource WrapLabel}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Compact}"
+                                        ToolTip="{DynamicResource Loc.Panel.Preferences.CompactHint}"
+                                        AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.CompactHint}"
                                         Style="{StaticResource PanelToggle}"
-                                        Checked="Material_Toggled"
-                                        Unchecked="Material_Toggled" />
-                                    <Grid Margin="0,4,0,8">
+                                        Checked="Preference_Toggled"
+                                        Unchecked="Preference_Toggled" />
+                                    <Border Margin="0,2,0,5" Style="{StaticResource SheetDivider}" />
+                                    <Grid Margin="0,0,0,1">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" MinHeight="33" />
+                                            <RowDefinition Height="Auto" MinHeight="29" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MelodyStyle}" />
                                         <ComboBox
-                                            x:Name="MaterialPresetCombo"
-                                            MinHeight="32"
-                                            Padding="9,4,27,4"
-                                            MaxDropDownHeight="260"
+                                            x:Name="MelodyStyleCombo"
+                                            Grid.Row="0"
+                                            Grid.Column="1"
+                                            MinHeight="29"
+                                            Margin="0,1"
+                                            Padding="9,3,24,3"
+                                            HorizontalContentAlignment="Stretch"
+                                            VerticalAlignment="Center"
+                                            SelectedValuePath="Tag"
                                             Style="{StaticResource SheetSelect}"
                                             DropDownOpened="Select_DropDownChanged" DropDownClosed="Select_DropDownChanged"
-                                            ItemTemplate="{StaticResource WrapLabel}"
-                                            SelectionChanged="Material_PresetChanged"
-                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Presets}" />
-                                        <Button
-                                            Grid.Column="1"
-                                            Margin="6,0,0,0"
-                                            MinHeight="32"
-                                            Content="{DynamicResource Loc.Panel.Preferences.Material.Random}"
-                                            Style="{StaticResource ActionButton}"
-                                            Click="Material_RandomClick" />
+                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MelodyStyle}"
+                                            AutomationProperties.HelpText="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
+                                            ToolTip="{Binding SelectedItem.ToolTip, RelativeSource={RelativeSource Self}}"
+                                            SelectionChanged="MelodyStyle_Changed">
+                                            <ComboBoxItem
+                                                Style="{StaticResource MelodyOption}"
+                                                Tag="{x:Static settings:PanelMelodyStyle.Auto}"
+                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.Auto}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.Auto}" />
+                                            <ComboBoxItem
+                                                Style="{StaticResource MelodyOption}"
+                                                Tag="{x:Static settings:PanelMelodyStyle.VelvetFilaments}"
+                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.VelvetFilaments}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.VelvetFilaments}" />
+                                            <ComboBoxItem
+                                                Style="{StaticResource MelodyOption}"
+                                                Tag="{x:Static settings:PanelMelodyStyle.FrostedCadence}"
+                                                Content="{DynamicResource Loc.Panel.Preferences.MelodyStyle.FrostedCadence}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MelodyHint.FrostedCadence}" />
+                                        </ComboBox>
+
+                                        <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.MotionIntensity}" />
+                                        <DockPanel Grid.Row="1" Grid.Column="1">
+                                            <TextBlock x:Name="MotionValue" MinWidth="36" VerticalAlignment="Center"
+                                                       TextAlignment="Right" Style="{StaticResource ValueText}" />
+                                            <Slider
+                                                x:Name="MotionSlider"
+                                                Minimum="0"
+                                                Maximum="100"
+                                                TickFrequency="10"
+                                                IsSnapToTickEnabled="True"
+                                                Style="{StaticResource PrefsSlider}"
+                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.MotionIntensity}"
+                                                AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.MotionHint}"
+                                                ToolTip="{DynamicResource Loc.Panel.Preferences.MotionHint}"
+                                                ValueChanged="Preference_ValueChanged" />
+                                        </DockPanel>
                                     </Grid>
-
-                                    <UniformGrid x:Name="MaterialColorFields" Margin="0,0,-4,1" Columns="3">
-                                        <components:GradFlowColorPicker
-                                            x:Name="MaterialColor1"
-                                            Margin="0,0,5,5" Padding="4,5"
-                                            UseSettingsPalette="True"
-                                            ColorChanged="Material_ColorChanged"
-                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color1}" />
-                                        <components:GradFlowColorPicker
-                                            x:Name="MaterialColor2"
-                                            Margin="0,0,5,5" Padding="4,5"
-                                            UseSettingsPalette="True"
-                                            ColorChanged="Material_ColorChanged"
-                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color2}" />
-                                        <components:GradFlowColorPicker
-                                            x:Name="MaterialColor3"
-                                            Margin="0,0,5,5" Padding="4,5"
-                                            UseSettingsPalette="True"
-                                            ColorChanged="Material_ColorChanged"
-                                            AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color3}" />
-                                    </UniformGrid>
-
-                                    <Border Margin="0,4,0,3" Padding="8,4" Background="{DynamicResource AfSettingsWellBrush}" CornerRadius="10">
-                                        <Grid>
+                                    <Grid x:Name="SessionSourceRow" Margin="0,3,0,1" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Source}" />
+                                        <ComboBox x:Name="SessionSourceCombo" Grid.Column="1" MinHeight="29"
+                                                  Style="{StaticResource SheetSelect}" DisplayMemberPath="DisplayName" SelectedValuePath="Key"
+                                                  AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Source}"
+                                                  DropDownOpened="SessionSource_Opened" DropDownClosed="Select_DropDownChanged" SelectionChanged="SessionSource_Changed" />
+                                        <TextBlock Grid.Column="1" Margin="10,0,25,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                   Text="{DynamicResource Loc.Common.SwitchMediaSource}" TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=SessionSourceCombo}" Value="-1">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                    <Border Margin="0,5,0,5" Style="{StaticResource SheetDivider}" />
+                                    <components:PanelLyricTimingControl x:Name="LyricTimingControl" />
+                                    <StackPanel x:Name="MaterialSettingsSection" Visibility="Collapsed" Margin="0,6,0,0">
+                                        <Border Margin="0,2,0,6" Style="{StaticResource SheetDivider}" />
+                                        <TextBlock Margin="1,1,0,5" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.Material.Advanced}" />
+                                        <CheckBox
+                                            x:Name="ArtworkColorsCheckBox"
+                                            Margin="-4,0"
+                                            Padding="4,4"
+                                            MinHeight="31"
+                                            Content="{DynamicResource Loc.Panel.Preferences.Material.Artwork}"
+                                            ContentTemplate="{StaticResource WrapLabel}"
+                                            Style="{StaticResource PanelToggle}"
+                                            Checked="Material_Toggled"
+                                            Unchecked="Material_Toggled" />
+                                        <Grid Margin="0,5,0,6">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="0.95*" />
-                                                <ColumnDefinition Width="1.85*" />
-                                                <ColumnDefinition Width="35" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" MinHeight="32" />
-                                                <RowDefinition Height="Auto" MinHeight="32" />
-                                                <RowDefinition Height="Auto" MinHeight="32" />
-                                            </Grid.RowDefinitions>
-                                            <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Speed}" />
-                                            <Slider Grid.Row="0" Grid.Column="1"
-                                                x:Name="MaterialSpeedSlider"
-                                                Minimum="0"
-                                                Maximum="2"
-                                                TickFrequency="0.05"
-                                                IsSnapToTickEnabled="True"
-                                                Style="{StaticResource PrefsSlider}"
-                                                ValueChanged="Material_ValueChanged"
-                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Speed}" />
-                                            <TextBlock x:Name="MaterialSpeedValue" Grid.Row="0" Grid.Column="2" Style="{StaticResource ValueText}" />
-                                            <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Scale}" />
-                                            <Slider Grid.Row="1" Grid.Column="1"
-                                                x:Name="MaterialScaleSlider"
-                                                Minimum="0.5"
-                                                Maximum="3"
-                                                TickFrequency="0.05"
-                                                IsSnapToTickEnabled="True"
-                                                Style="{StaticResource PrefsSlider}"
-                                                ValueChanged="Material_ValueChanged"
-                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Scale}" />
-                                            <TextBlock x:Name="MaterialScaleValue" Grid.Row="1" Grid.Column="2" Style="{StaticResource ValueText}" />
-                                            <TextBlock Grid.Row="2" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Noise}" />
-                                            <Slider Grid.Row="2" Grid.Column="1"
-                                                x:Name="MaterialNoiseSlider"
-                                                Minimum="0"
-                                                Maximum="0.5"
-                                                TickFrequency="0.01"
-                                                IsSnapToTickEnabled="True"
-                                                Style="{StaticResource PrefsSlider}"
-                                                ValueChanged="Material_ValueChanged"
-                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Noise}" />
-                                            <TextBlock x:Name="MaterialNoiseValue" Grid.Row="2" Grid.Column="2" Style="{StaticResource ValueText}" />
+                                            <ComboBox
+                                                x:Name="MaterialPresetCombo"
+                                                MinHeight="29"
+                                                Padding="9,3,25,3"
+                                                MaxDropDownHeight="260"
+                                                Style="{StaticResource SheetSelect}"
+                                                DropDownOpened="Select_DropDownChanged" DropDownClosed="Select_DropDownChanged"
+                                                ItemTemplate="{StaticResource WrapLabel}"
+                                                SelectionChanged="Material_PresetChanged"
+                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Presets}" />
+                                            <Button
+                                                Grid.Column="1"
+                                                Margin="6,0,0,0"
+                                                MinHeight="29"
+                                                Content="{DynamicResource Loc.Panel.Preferences.Material.Random}"
+                                                Style="{StaticResource ActionButton}"
+                                                Click="Material_RandomClick" />
                                         </Grid>
-                                    </Border>
-                                    <Border Margin="0,5,0,4" Style="{StaticResource SheetDivider}" />
-                                    <CheckBox
-                                        x:Name="FollowPointerCheckBox"
-                                        Margin="0,1"
-                                        Padding="8,6"
-                                        Content="{DynamicResource Loc.Panel.Preferences.Material.Pointer}"
-                                        ContentTemplate="{StaticResource WrapLabel}"
-                                        ToolTip="{DynamicResource Loc.Panel.Preferences.Material.PointerHint}"
-                                        AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.Material.PointerHint}"
-                                        Style="{StaticResource PanelToggle}"
-                                        Checked="Material_Toggled"
-                                        Unchecked="Material_Toggled" />
-                                    <CheckBox
-                                        x:Name="PauseMaterialCheckBox"
-                                        Margin="0,1"
-                                        Padding="8,6"
-                                        Content="{DynamicResource Loc.Panel.Preferences.Material.Pause}"
-                                        ContentTemplate="{StaticResource WrapLabel}"
-                                        ToolTip="{DynamicResource Loc.Panel.Preferences.Material.PauseHint}"
-                                        AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.Material.PauseHint}"
-                                        Style="{StaticResource PanelToggle}"
-                                        Checked="Material_Toggled"
-                                        Unchecked="Material_Toggled" />
 
-                                    <WrapPanel Margin="0,7,0,0">
-                                        <Button Margin="0,0,6,4" Content="{DynamicResource Loc.Panel.Preferences.Material.Copy}" Style="{StaticResource ActionButton}" Click="Material_CopyClick" />
-                                        <Button Margin="0,0,6,4" Content="{DynamicResource Loc.Panel.Preferences.Material.Export}" Style="{StaticResource ActionButton}" Click="Material_ExportClick" />
-                                        <Button Margin="0,0,0,4" Content="{DynamicResource Loc.Panel.Preferences.Material.Reset}" Style="{StaticResource FooterAction}" Click="Material_ResetClick" />
-                                    </WrapPanel>
-                                    <TextBlock x:Name="MaterialStatus" Margin="0,4,0,0">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
-                                                <Style.Triggers>
-                                                    <Trigger Property="Text" Value="">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                        <UniformGrid x:Name="MaterialColorFields" Margin="0,0,-6,3" Columns="3">
+                                            <components:GradFlowColorPicker
+                                                x:Name="MaterialColor1"
+                                                Margin="0,0,6,3" Padding="6,5"
+                                                UseSettingsPalette="True"
+                                                ColorChanged="Material_ColorChanged"
+                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color1}" />
+                                            <components:GradFlowColorPicker
+                                                x:Name="MaterialColor2"
+                                                Margin="0,0,6,3" Padding="6,5"
+                                                UseSettingsPalette="True"
+                                                ColorChanged="Material_ColorChanged"
+                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color2}" />
+                                            <components:GradFlowColorPicker
+                                                x:Name="MaterialColor3"
+                                                Margin="0,0,6,3" Padding="6,5"
+                                                UseSettingsPalette="True"
+                                                ColorChanged="Material_ColorChanged"
+                                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Color3}" />
+                                        </UniformGrid>
+
+                                        <Border Margin="0,3,0,5" Padding="9,5"
+                                                Background="{DynamicResource AfPanelRecessedBrush}"
+                                                BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="9">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="0.95*" />
+                                                    <ColumnDefinition Width="1.85*" />
+                                                    <ColumnDefinition Width="36" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" MinHeight="28" />
+                                                    <RowDefinition Height="Auto" MinHeight="28" />
+                                                    <RowDefinition Height="Auto" MinHeight="28" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Grid.Row="0" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Speed}" />
+                                                <Slider Grid.Row="0" Grid.Column="1"
+                                                    x:Name="MaterialSpeedSlider"
+                                                    Minimum="0"
+                                                    Maximum="2"
+                                                    TickFrequency="0.05"
+                                                    IsSnapToTickEnabled="True"
+                                                    Style="{StaticResource PrefsSlider}"
+                                                    ValueChanged="Material_ValueChanged"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Speed}" />
+                                                <TextBlock x:Name="MaterialSpeedValue" Grid.Row="0" Grid.Column="2" Style="{StaticResource ValueText}" />
+                                                <TextBlock Grid.Row="1" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Scale}" />
+                                                <Slider Grid.Row="1" Grid.Column="1"
+                                                    x:Name="MaterialScaleSlider"
+                                                    Minimum="0.5"
+                                                    Maximum="3"
+                                                    TickFrequency="0.05"
+                                                    IsSnapToTickEnabled="True"
+                                                    Style="{StaticResource PrefsSlider}"
+                                                    ValueChanged="Material_ValueChanged"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Scale}" />
+                                                <TextBlock x:Name="MaterialScaleValue" Grid.Row="1" Grid.Column="2" Style="{StaticResource ValueText}" />
+                                                <TextBlock Grid.Row="2" Style="{StaticResource RowLabel}" Text="{DynamicResource Loc.Panel.Preferences.Material.Noise}" />
+                                                <Slider Grid.Row="2" Grid.Column="1"
+                                                    x:Name="MaterialNoiseSlider"
+                                                    Minimum="0"
+                                                    Maximum="0.5"
+                                                    TickFrequency="0.01"
+                                                    IsSnapToTickEnabled="True"
+                                                    Style="{StaticResource PrefsSlider}"
+                                                    ValueChanged="Material_ValueChanged"
+                                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.Material.Noise}" />
+                                                <TextBlock x:Name="MaterialNoiseValue" Grid.Row="2" Grid.Column="2" Style="{StaticResource ValueText}" />
+                                            </Grid>
+                                        </Border>
+                                        <Border Margin="0,3,0,4" Style="{StaticResource SheetDivider}" />
+                                        <CheckBox
+                                            x:Name="FollowPointerCheckBox"
+                                            Margin="-4,0"
+                                            Padding="4,4"
+                                            MinHeight="31"
+                                            Content="{DynamicResource Loc.Panel.Preferences.Material.Pointer}"
+                                            ContentTemplate="{StaticResource WrapLabel}"
+                                            ToolTip="{DynamicResource Loc.Panel.Preferences.Material.PointerHint}"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.Material.PointerHint}"
+                                            Style="{StaticResource PanelToggle}"
+                                            Checked="Material_Toggled"
+                                            Unchecked="Material_Toggled" />
+                                        <CheckBox
+                                            x:Name="PauseMaterialCheckBox"
+                                            Margin="-4,0"
+                                            Padding="4,4"
+                                            MinHeight="31"
+                                            Content="{DynamicResource Loc.Panel.Preferences.Material.Pause}"
+                                            ContentTemplate="{StaticResource WrapLabel}"
+                                            ToolTip="{DynamicResource Loc.Panel.Preferences.Material.PauseHint}"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.Material.PauseHint}"
+                                            Style="{StaticResource PanelToggle}"
+                                            Checked="Material_Toggled"
+                                            Unchecked="Material_Toggled" />
+
+                                        <WrapPanel Margin="0,6,0,0">
+                                            <Button Margin="0,0,6,2" Content="{DynamicResource Loc.Panel.Preferences.Material.Copy}" Style="{StaticResource ActionButton}" Click="Material_CopyClick" />
+                                            <Button Margin="0,0,6,2" Content="{DynamicResource Loc.Panel.Preferences.Material.Export}" Style="{StaticResource ActionButton}" Click="Material_ExportClick" />
+                                            <Button Margin="0,0,0,2" Content="{DynamicResource Loc.Panel.Preferences.Material.Reset}" Style="{StaticResource FooterAction}" Click="Material_ResetClick" />
+                                        </WrapPanel>
+                                        <TextBlock x:Name="MaterialStatus" Margin="0,4,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                    <Style.Triggers>
+                                                        <Trigger Property="Text" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Expander>
@@ -807,22 +1067,20 @@
                 </ScrollViewer>
 
                 <StackPanel Grid.Row="2">
-                    <Border Margin="15,0" Style="{StaticResource SheetDivider}" />
-                    <Grid Margin="15,2,8,4">
+                    <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
+                    <Grid Margin="16,6,10,7">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="60*" />
                             <ColumnDefinition Width="40*" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Style="{StaticResource Note}" VerticalAlignment="Center"
                                    Text="{DynamicResource Loc.Panel.Preferences.SavedAutomatically}" />
-                        <Button x:Name="ResetPreferencesButton" Grid.Column="1" Margin="5,0,0,0" Padding="8,3"
+                        <Button x:Name="ResetPreferencesButton" Grid.Column="1" Margin="5,0,0,0"
                                 HorizontalAlignment="Right" Content="{DynamicResource Loc.Panel.Preferences.Reset}"
                                 Style="{StaticResource FooterAction}" Click="Reset_Click" />
                     </Grid>
                 </StackPanel>
             </Grid>
         </Border>
-        <Border Margin="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AfSettingsPopupSheenBrush}"
-                CornerRadius="15" IsHitTestVisible="False" />
     </Grid>
 </Window>

@@ -20,7 +20,11 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     private readonly NativeMouseInputMonitor? _mouseInput;
     private long _dismissalPress;
     private TrayIconBounds _anchor;
+    private TaskbarEdge? _taskbarEdge;
     internal int PresentationVersion { get; private set; }
+
+    /// <summary>设置宿主任务栏当前停靠边缘，使紧凑弹窗在自动隐藏侧边任务栏上也始终向桌面内侧展开。/ Sets the host taskbar edge so compact flyouts open inward even on auto-hide vertical sidebars.</summary>
+    internal void SetTaskbarEdge(TaskbarEdge? edge) => _taskbarEdge = edge;
 
     public event Action<QuickLaunchEntry>? QuickLaunchSelected;
     public event Action<AudioDeviceOption>? OutputDeviceSelected;
@@ -123,7 +127,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         if (actual.HasValue) VolumeStatusText.Visibility = Visibility.Visible;
         else VolumePercentText.SetCurrentValue(TextBlock.TextProperty, Translations.Get("Panel.Feedback.VolumeFailed"));
         Width = 200;
-        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, alignRight: false);
+        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, alignRight: false, _taskbarEdge);
     }
 
     private void ApplyVolume(int? volume)
@@ -172,7 +176,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         }
         FlyoutContainer.IsHitTestVisible = true;
         if (entering) Activate();
-        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, anchor, MaxWidth, _preferredMaxHeight, alignRight: false);
+        TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, anchor, MaxWidth, _preferredMaxHeight, alignRight: false, _taskbarEdge);
         if (entering) FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, motion, true);
     }
 

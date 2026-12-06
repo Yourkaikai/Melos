@@ -305,6 +305,21 @@
                                     </components:SettingsRow>
 
                                     <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Description}"
+                                        Icon="{ui:SymbolIcon DesktopArrowRight24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Title}">
+                                        <ComboBox
+                                            MinWidth="174"
+                                            SelectedValue="{Binding ViewModel.TaskbarPosition, Mode=TwoWay}"
+                                            SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Auto}" Tag="{x:Static settings:TaskbarBarPosition.Auto}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Start}" Tag="{x:Static settings:TaskbarBarPosition.Start}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Center}" Tag="{x:Static settings:TaskbarBarPosition.Center}" />
+                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.End}" Tag="{x:Static settings:TaskbarBarPosition.End}" />
+                                        </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Placement.Row.AvoidIcons.Description}"
                                         Icon="{ui:SymbolIcon ArrowMinimize24}"
                                         Title="{DynamicResource Loc.DisplayModes.Placement.Row.AvoidIcons.Title}">

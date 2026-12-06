@@ -11,15 +11,15 @@ namespace AFMediaBar.Classes.Services;
 internal static class NetEasePlaybackMode
 {
     public static Task<MediaRepeatMode> ReadAsync() =>
-        Task.Run(() => FindButton()?.Mode ?? MediaRepeatMode.Unavailable);
+        Task.Run(() => FindButton(keepButton: false)?.Mode ?? MediaRepeatMode.Unavailable);
 
     public static Task<bool> CycleAsync() => Task.Run(async () =>
     {
-        if (FindButton() is not { } before)
+        if (FindButton(keepButton: true) is not { } before)
             return false;
         try
         {
-            before.Button.accDoDefaultAction(0);
+            before.Button?.accDoDefaultAction(0);
         }
         catch (COMException)
         {
@@ -31,16 +31,20 @@ internal static class NetEasePlaybackMode
         {
             return false;
         }
+        finally
+        {
+            ReleaseAccessible(before.Button);
+        }
         for (int attempt = 0; attempt < 3; attempt++)
         {
             await Task.Delay(130).ConfigureAwait(false);
-            if (FindButton() is { } after && after.Host == before.Host && after.Mode != before.Mode)
+            if (FindButton(keepButton: false) is { } after && after.Host == before.Host && after.Mode != before.Mode)
                 return true;
         }
         return await ConfirmMinimizedChangeAsync(before).ConfigureAwait(false);
     });
 
-    private sealed record ModeButton(nint Host, int ProcessId, IAccessible Button, MediaRepeatMode Mode);
+    private sealed record ModeButton(nint Host, int ProcessId, IAccessible? Button, MediaRepeatMode Mode);
 
     // A minimized CEF renderer can keep an old accessibility tree indefinitely.
     // Only an explicit mode click may request a fresh frame, after the single
@@ -81,7 +85,7 @@ internal static class NetEasePlaybackMode
             {
                 await Task.Delay(75).ConfigureAwait(false);
                 userActivatedPlayer |= IsPlayerForeground(before.ProcessId);
-                if (FindButton() is { } after && after.Host == before.Host && after.Mode != before.Mode)
+                if (FindButton(keepButton: false) is { } after && after.Host == before.Host && after.Mode != before.Mode)
                     return true;
             }
             return false;
@@ -136,7 +140,7 @@ internal static class NetEasePlaybackMode
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
 
-    private static ModeButton? FindButton()
+    private static ModeButton? FindButton(bool keepButton)
     {
         try
         {
@@ -150,24 +154,38 @@ internal static class NetEasePlaybackMode
             var iid = typeof(IAccessible).GUID;
             foreach (var hwnd in Renderers(host, pid))
             {
-                if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                    document is null)
-                    continue;
-
-                // The mode button is in the footer's transport strip next to 'pre'.
-                // Search from the end of the tree to avoid traversing the playlist.
-                var previous = Descendants(document, 18, CancellationToken.None).Take(420)
-                    .FirstOrDefault(node => Role(node) == 43 && Name(node) == "pre");
-                if (previous?.accParent is not IAccessible transport)
-                    continue;
-                foreach (var button in Descendants(transport, 2, CancellationToken.None).Where(node => Role(node) == 43))
+                var acquired = new List<IAccessible>();
+                IAccessible? preserved = null;
+                try
                 {
-                    var mode = ModeFromIcon(Name(button));
-                    if (mode == MediaRepeatMode.Unavailable)
+                    if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                        document is null)
                         continue;
-                    var image = Descendants(button, 3, CancellationToken.None).FirstOrDefault(node => Role(node) == 40);
-                    if (image is not null && ModeFromIcon(Name(image)) == mode)
-                        return new ModeButton(host, pid, button, mode);
+                    acquired.Add(document);
+
+                    // The mode button is in the footer's transport strip next to 'pre'.
+                    // Search from the end of the tree to avoid traversing the playlist.
+                    var previous = Descendants(document, 18, CancellationToken.None, acquired).Take(420)
+                        .FirstOrDefault(node => Role(node) == 43 && Name(node) == "pre");
+                    if (previous?.accParent is not IAccessible transport)
+                        continue;
+                    acquired.Add(transport);
+                    foreach (var button in Descendants(transport, 2, CancellationToken.None, acquired).Where(node => Role(node) == 43))
+                    {
+                        var mode = ModeFromIcon(Name(button));
+                        if (mode == MediaRepeatMode.Unavailable)
+                            continue;
+                        var image = Descendants(button, 3, CancellationToken.None, acquired).FirstOrDefault(node => Role(node) == 40);
+                        if (image is not null && ModeFromIcon(Name(image)) == mode)
+                        {
+                            preserved = keepButton ? button : null;
+                            return new ModeButton(host, pid, preserved, mode);
+                        }
+                    }
+                }
+                finally
+                {
+                    ReleaseAccessibles(acquired, preserved);
                 }
             }
         }

@@ -226,8 +226,8 @@ public sealed class TaskbarExperiencePolicyTests
     public void ShiftModifierSelectsChordAndPlainWheelOtherwise()
     {
         var settings = GlobalInteractionSettings.Default with { Modifier = InteractionModifier.Shift };
-        Assert.AreEqual(WheelAction.SwitchMediaSource, GlobalWheelGesturePolicy.Resolve(settings, true, false, false));
-        Assert.AreEqual(WheelAction.PreviousNext, GlobalWheelGesturePolicy.Resolve(settings, false, false, false));
+        Assert.AreEqual(WheelAction.PreviousNext, GlobalWheelGesturePolicy.Resolve(settings, true, false, false));
+        Assert.AreEqual(WheelAction.CurrentApplicationVolume, GlobalWheelGesturePolicy.Resolve(settings, false, false, false));
     }
 
     [TestMethod]

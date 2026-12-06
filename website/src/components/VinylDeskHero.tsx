@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PanelsTopLeft } from 'lucide-react';
 import { DEMO_TRACKS, type Locale, type TrackId } from '../data/content';
+import { RELEASE } from '../data/release';
 import { GradFlowCanvas, type GradFlowShaderKind } from '../motion/GradFlowCanvas';
 import { WindowsIcon } from './Icons';
 import { DisplayText } from './DisplayText';
@@ -271,17 +272,17 @@ export function VinylDeskHero({
           <p className="desk-hero__meta">
             {zh ? (
               <>
-                <span>V1.0</span>
+                <span>{RELEASE.version}</span>
                 <span aria-hidden="true">·</span>
                 <span>Windows 10 / 11 x64</span>
                 <span aria-hidden="true">·</span>
                 <span>开源免费无广告</span>
                 <span aria-hidden="true">·</span>
-                <span>支持网易云 / QQ 音乐 / Spotify</span>
+                <span>支持网易云 / QQ 音乐 / Spotify / YouTube 等</span>
               </>
             ) : (
               <>
-                <span>V1.0</span>
+                <span>{RELEASE.version}</span>
                 <span aria-hidden="true">·</span>
                 <span>Windows 10 / 11 x64</span>
                 <span aria-hidden="true">·</span>

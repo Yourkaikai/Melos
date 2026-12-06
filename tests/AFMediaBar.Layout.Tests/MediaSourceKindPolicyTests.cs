@@ -48,4 +48,38 @@ public sealed class MediaSourceKindPolicyTests
         Assert.IsFalse(MediaSourceKindPolicy.IsSameBrowserSource("comet", "chrome"));
         Assert.IsFalse(MediaSourceKindPolicy.IsSameBrowserSource("QQMusic.exe", "QQMusic.exe"));
     }
+
+    [TestMethod]
+    public void DedicatedMusicWebAppsAreNotTreatedAsGenericBrowsers()
+    {
+        const string ytMusicChromePwa = "Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod";
+        const string ytMusicEdgePwa = "MSEdge._crx_cinhimbnkkaeohfgghhklpknlkffjgod";
+
+        Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp(ytMusicChromePwa));
+        Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp(ytMusicEdgePwa));
+        Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp("youtube-music.exe"));
+        Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp("ytmdesktop.exe"));
+
+        Assert.IsFalse(MediaSourceKindPolicy.IsBrowser(ytMusicChromePwa));
+        Assert.IsFalse(MediaSourceKindPolicy.IsBrowser(ytMusicEdgePwa));
+        Assert.IsNull(MediaSourceKindPolicy.GetBrowserFamily(ytMusicChromePwa));
+        Assert.IsFalse(MediaSourceKindPolicy.IsDedicatedMusicWebApp("chrome.exe"));
+    }
+
+    [TestMethod]
+    public void CanonicalFamilyMatchesAumidVariantsForKnownPlayers()
+    {
+        Assert.AreEqual("netease", MediaSourceKindPolicy.TryResolveCanonicalFamily("cloudmusic"));
+        Assert.AreEqual("netease", MediaSourceKindPolicy.TryResolveCanonicalFamily("cloudmusic.exe"));
+        Assert.AreEqual("kugou", MediaSourceKindPolicy.TryResolveCanonicalFamily("kugou"));
+        Assert.AreEqual("kugou", MediaSourceKindPolicy.TryResolveCanonicalFamily("KuGou.exe"));
+        Assert.AreEqual("kugou", MediaSourceKindPolicy.TryResolveCanonicalFamily("kgmusic.exe"));
+        Assert.AreEqual("sodamusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("SodaMusic.exe"));
+        Assert.AreEqual("lxmusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("cn.toside.music.desktop"));
+        Assert.AreEqual("lxmusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("lx-music-desktop.exe"));
+        Assert.AreEqual("anylisten", MediaSourceKindPolicy.TryResolveCanonicalFamily("any-listen.exe"));
+        Assert.AreEqual("aimp", MediaSourceKindPolicy.TryResolveCanonicalFamily("AIMP.exe"));
+        Assert.AreEqual("youtubemusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod"));
+        Assert.IsNull(MediaSourceKindPolicy.TryResolveCanonicalFamily("chrome.exe"));
+    }
 }

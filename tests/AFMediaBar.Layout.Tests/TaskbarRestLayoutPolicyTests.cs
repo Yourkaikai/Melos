@@ -247,25 +247,37 @@ public sealed class TaskbarRestLayoutPolicyTests
     {
         var normalized = (TaskbarExperienceSettings.Default with
         {
-            RestComponentOrder = [TaskbarRestComponent.Volume, TaskbarRestComponent.Volume, (TaskbarRestComponent)99, TaskbarRestComponent.Spectrum],
+            PerformanceVisible = true,
+            RestComponentOrder = [TaskbarRestComponent.Volume, TaskbarRestComponent.Performance, TaskbarRestComponent.Volume, (TaskbarRestComponent)99, TaskbarRestComponent.Spectrum],
             IdleComponents = null,
             OutputDeviceVisible = true,
             VolumeVisible = true
         }).Normalize();
 
+        Assert.IsFalse(normalized.PerformanceVisible);
         CollectionAssert.AreEqual(
             new[] { TaskbarRestComponent.Volume, TaskbarRestComponent.Spectrum },
             normalized.RestComponentOrder!.ToArray());
         Assert.IsNull(normalized.IdleComponents);
+        CollectionAssert.AreEqual(
+            new[] { TaskbarRestComponent.Artwork },
+            (TaskbarExperienceSettings.Default with
+            {
+                IdleComponents = [TaskbarRestComponent.Performance, TaskbarRestComponent.Artwork]
+            }).Normalize().IdleComponents!.ToArray());
         Assert.IsTrue(normalized.OutputDeviceVisible);
         Assert.IsTrue(normalized.VolumeVisible);
         CollectionAssert.AreEqual(
             new[] { TaskbarRestComponent.Artwork },
             TaskbarRestLayoutPolicy.ResolveIdleComponents(null).ToArray());
 
-        // 默认值必须保持改动前的行为：新组件默认不显示，没有媒体时的默认保留是小音符。
-        // The defaults must keep the previous behaviour: the new components are off, and the default kept component without media is the note.
+        // 默认值必须保持精简与宣传一致：扩展组件与性能监控默认关闭，没有媒体时的默认保留是小音符。
+        // The defaults keep the clean promo-parity rest bar: extra components and performance stay off, and the default kept component without media is the note.
         var defaults = TaskbarExperienceSettings.Default;
+        Assert.IsFalse(defaults.HoverLayerEnabled);
+        Assert.IsFalse(defaults.FullPanelEntryVisible);
+        Assert.IsFalse(defaults.PerformanceVisible);
+        Assert.AreEqual(5, defaults.ComponentSpacingDip);
         Assert.IsFalse(defaults.OutputDeviceVisible);
         Assert.IsFalse(defaults.VolumeVisible);
         Assert.IsNull(defaults.RestComponentOrder);

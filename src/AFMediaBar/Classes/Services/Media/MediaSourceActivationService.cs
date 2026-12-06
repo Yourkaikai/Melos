@@ -38,9 +38,10 @@ public sealed class MediaSourceActivationService
         var executablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
-            foreach (var process in Process.GetProcessesByName(processName))
+            var processes = Process.GetProcessesByName(processName);
+            try
             {
-                using (process)
+                foreach (var process in processes)
                 {
                     try
                     {
@@ -66,6 +67,13 @@ public sealed class MediaSourceActivationService
                     {
                         Debug.WriteLine($"[MediaSourceActivationService] Process exited while activating: {ex.Message}");
                     }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
                 }
             }
         }
@@ -106,9 +114,10 @@ public sealed class MediaSourceActivationService
 
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
-            foreach (var process in Process.GetProcessesByName(processName))
+            var processes = Process.GetProcessesByName(processName);
+            try
             {
-                using (process)
+                foreach (var process in processes)
                 {
                     try
                     {
@@ -120,6 +129,13 @@ public sealed class MediaSourceActivationService
                     {
                         Debug.WriteLine($"[MediaSourceActivationService] Could not resolve launch path: {ex.Message}");
                     }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
                 }
             }
         }
@@ -167,9 +183,10 @@ public sealed class MediaSourceActivationService
     {
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
         {
-            foreach (var process in Process.GetProcessesByName(processName))
+            var processes = Process.GetProcessesByName(processName);
+            try
             {
-                using (process)
+                foreach (var process in processes)
                 {
                     try
                     {
@@ -183,6 +200,13 @@ public sealed class MediaSourceActivationService
                     {
                         Debug.WriteLine($"[MediaSourceActivationService] Process exited while activating: {ex.Message}");
                     }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
                 }
             }
         }

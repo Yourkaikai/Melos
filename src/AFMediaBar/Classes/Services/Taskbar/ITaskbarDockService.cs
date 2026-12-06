@@ -4,6 +4,25 @@ using static AFMediaBar.Classes.Interop.NativeMethods;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>
+/// 描述任务栏停靠的屏幕边缘方向（底部、顶部、左侧、右侧）。
+/// Describes which screen edge a taskbar is docked to (bottom, top, left, or right).
+/// </summary>
+public enum TaskbarEdge
+{
+    /// <summary>停靠在屏幕底部。/ Docked along the bottom screen edge.</summary>
+    Bottom = 0,
+
+    /// <summary>停靠在屏幕顶部。/ Docked along the top screen edge.</summary>
+    Top = 1,
+
+    /// <summary>停靠在屏幕左侧（竖向任务栏）。/ Docked along the left screen edge (vertical taskbar).</summary>
+    Left = 2,
+
+    /// <summary>停靠在屏幕右侧（竖向任务栏）。/ Docked along the right screen edge (vertical taskbar).</summary>
+    Right = 3
+}
+
+/// <summary>
 /// 任务栏停靠服务接口：定义将窗口嵌入 Explorer 任务栏的核心操作。
 /// Taskbar docking service interface: defines core operations for embedding windows into Explorer taskbar.
 ///
@@ -57,6 +76,12 @@ public interface ITaskbarDockService
     /// Gets the taskbar window bounds in screen coordinates.
     /// </summary>
     bool TryGetTaskbarRect(IntPtr taskbarHandle, out RECT rect);
+
+    /// <summary>
+    /// 获取任务栏当前停靠的屏幕边缘（底部、顶部、左侧或右侧）。
+    /// Gets the screen edge to which the taskbar is currently docked (bottom, top, left, or right).
+    /// </summary>
+    TaskbarEdge GetTaskbarEdge(IntPtr taskbarHandle);
 
     /// <summary>
     /// 判断任务栏是否沿屏幕垂直方向停靠。

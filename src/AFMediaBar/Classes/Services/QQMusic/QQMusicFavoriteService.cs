@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -41,7 +42,7 @@ namespace AFMediaBar.Classes.Services.QQMusic;
 /// <c>SongFavRead/IsSongFanByMid</c> (see <see cref="QQMusicFavoriteWriteVerifyPolicy"/>);
 /// heart state reads use IsSongFanByMid too, with the playlist cache only for login probes and read fallbacks.
 /// </summary>
-public sealed partial class QQMusicFavoriteService : IDisposable
+public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunable
 {
     private readonly MediaSessionService _mediaSessions;
     private readonly Dispatcher _dispatcher;
@@ -111,19 +112,49 @@ public sealed partial class QQMusicFavoriteService : IDisposable
         SettingsManager.SettingsChanged += OnSettingsChanged;
     }
 
+    /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
+    public string PruneParticipantName => "qqmusic-favorites";
+
+    /// <inheritdoc />
+    public void Prune(MemoryPruneLevel level)
+    {
+        if (level < MemoryPruneLevel.Idle)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _likedMids.Clear();
+            _likedIds.Clear();
+            _likedTracks.Clear();
+            _lastCacheRefreshUtc = DateTime.MinValue;
+            _lastKnownSongNum = -1;
+            _lastKnownMTime = -1;
+        }
+    }
+
     /// <summary>解除快照与设置的订阅并释放 HttpClient。/ Unsubscribes from snapshots and settings and disposes the HttpClient.</summary>
     public void Dispose()
     {
         _mediaSessions.SnapshotChanged -= OnSnapshotChanged;
         SpotifyTransport.Current.ConnectionChanged -= OnSpotifyAuthorizationChanged;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
+        CancellationTokenSource? lastCts;
         lock (_gate)
         {
             _disposed = true;
+            lastCts = _resolveCts;
             InvalidateResolutionUnlocked();
             _state = QQMusicFavoriteState.Disabled;
         }
 
+        lastCts?.Dispose();
         _http.Dispose();
     }
 
@@ -902,8 +933,9 @@ public sealed partial class QQMusicFavoriteService : IDisposable
         _generation++;
         var oldResolution = _resolveCts;
         _resolveCts = null;
+        // Cancel without synchronously disposing while in-flight async readers may still pass the token
+        // into CreateLinkedTokenSource or Task.Delay; plain un-timered CancellationTokenSource holds no kernel handles.
         oldResolution?.Cancel();
-        oldResolution?.Dispose();
     }
 
     private void SetInactiveUnlocked(QQMusicFavoritePhase phase)
@@ -965,7 +997,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable
         request.Headers.TryAddWithoutValidation("Cookie", credentials.RawCookie);
         request.Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
     }
 

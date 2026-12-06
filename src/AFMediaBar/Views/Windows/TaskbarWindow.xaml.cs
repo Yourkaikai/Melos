@@ -5,6 +5,7 @@ using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Settings;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -97,10 +98,13 @@ public partial class TaskbarWindow : Window
     private DateTime _skipOccupiedAreaProbeUntilUtc;
     private TaskbarSafeRangeSnapshot? _lastStableSafeRange;
     private IReadOnlyList<TaskbarPrimaryRange>? _expansionProbe;
+    private bool _isSystemTaskbarCentered = TaskbarAutoPositionPolicy.ReadSystemTaskbarCentered();
+    private TaskbarBarPosition _resolvedPosition = TaskbarBarPosition.Start;
     private bool _taskbarButtonsMoved;
     private bool _hasSafePlacement;
     private WindowMode? _appliedWindowMode;
     private LayoutOrientation? _appliedOrientation;
+    private TaskbarEdge? _appliedTaskbarEdge;
     private double _appliedLengthScalePercent = double.NaN;
     private double _appliedThicknessScalePercent = double.NaN;
     private int _appliedMediaFontSizePercent = -1;
@@ -133,6 +137,7 @@ public partial class TaskbarWindow : Window
     private TimeSpan? _subscribedMetricInterval;
 
     public event EventHandler<long>? OpenFullPanelRequested;
+    internal event EventHandler? SessionsMenuRefreshing;
     private long _mediaBarLeftPressId;
     private long _mediaBarLeftReleaseId;
 
@@ -355,15 +360,15 @@ public partial class TaskbarWindow : Window
             }
 
             var tray = _lastTaskbarHandle;
-            if (tray != IntPtr.Zero && hwnd != IntPtr.Zero && GetParent(hwnd) == tray &&
-                hwnd == FindWindowEx(tray, IntPtr.Zero, "Start", null))
+            if (tray != IntPtr.Zero && hwnd != IntPtr.Zero && hwnd != _windowHandle &&
+                IsTaskbarLayoutChild(hwnd, tray))
             {
-                // The recording indicator shifts centered taskbar buttons without moving the taskbar HWND.
+                // Left-aligned, Win10 classic, third-party, and vertical taskbars shift buttons or the tray band without moving Shell_TrayWnd itself.
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (RefreshTaskbarButtons(tray))
                     {
-                        // UIA may still report the old, narrower slot during Explorer's slide.
+                        // UIA may still report the old slot while Explorer finishes animating taskbar buttons.
                         _taskbarButtonsSettleTimer.Stop();
                         _taskbarButtonsSettleTimer.Start();
                     }
@@ -382,6 +387,36 @@ public partial class TaskbarWindow : Window
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         if (_taskbarLocationHook != IntPtr.Zero)
             _hookedTaskbarHandle = taskbarHandle;
+    }
+
+    private static bool IsTaskbarLayoutChild(IntPtr hwnd, IntPtr taskbarHandle)
+    {
+        var current = GetParent(hwnd);
+        var belongsToTaskbar = false;
+        for (var depth = 0; current != IntPtr.Zero && depth < 6; depth++)
+        {
+            if (current == taskbarHandle)
+            {
+                belongsToTaskbar = true;
+                break;
+            }
+            current = GetParent(current);
+        }
+
+        if (!belongsToTaskbar)
+            return false;
+
+        var buffer = new System.Text.StringBuilder(128);
+        if (GetClassName(hwnd, buffer, buffer.Capacity) <= 0)
+            return false;
+
+        return buffer.ToString() is
+            "Start" or
+            "TrayNotifyWnd" or
+            "ReBarWindow32" or
+            "MSTaskSwWClass" or
+            "MSTaskListWClass" or
+            "TrayButton";
     }
 
     private void UnregisterTaskbarLocationHook()
@@ -549,6 +584,32 @@ public partial class TaskbarWindow : Window
             _compactFlyout?.Dismiss();
             _foregroundSamplingSession.Invalidate(clearDecision: false);
             return IntPtr.Zero;
+        }
+
+        if (_setupComplete &&
+            TaskbarHostMessagePolicy.IsTaskbarSettingChange(
+                msg,
+                wParam,
+                msg == TaskbarHostMessagePolicy.WmSettingChange && lParam != IntPtr.Zero
+                    ? Marshal.PtrToStringAuto(lParam)
+                    : null))
+        {
+            _isSystemTaskbarCentered = TaskbarAutoPositionPolicy.ReadSystemTaskbarCentered();
+            _lastStableSafeRange = null;
+            _expansionProbe = null;
+            _occupiedAreaService.InvalidateCache();
+            if (!_environmentLayoutQueued)
+            {
+                _environmentLayoutQueued = true;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    _environmentLayoutQueued = false;
+                    if (_isClosing || _isEnvironmentSuspended)
+                        return;
+
+                    UpdatePosition();
+                }, DispatcherPriority.Input);
+            }
         }
 
         if (_setupComplete && TaskbarHostMessagePolicy.IsEnvironmentChange(msg))
@@ -849,7 +910,7 @@ public partial class TaskbarWindow : Window
             crossLength,
             crossSize,
             preferredRange,
-            SettingsManager.Current.Position,
+            _resolvedPosition,
             SettingsManager.Current.TaskbarBarManualPadding,
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip,
             dpiScale,
@@ -993,15 +1054,26 @@ public partial class TaskbarWindow : Window
         if (_isClosing)
             return;
 
+        // 解析当前任务栏边缘，驱动自动横竖方向、气泡方向以及完整面板展开方向。
+        // Resolve the active taskbar edge to drive automatic orientation, tooltip direction, and full-panel placement.
+        var taskbarEdge = _taskBarService.GetTaskbarEdge(taskbarHandle);
+        if (_appliedTaskbarEdge != taskbarEdge)
+        {
+            _appliedTaskbarEdge = taskbarEdge;
+            CurrentTaskbarEdge = taskbarEdge;
+            MediaControl.ApplyTaskbarEdge(taskbarEdge);
+            _compactFlyout?.SetTaskbarEdge(taskbarEdge);
+        }
+
         // 将 LayoutOrientationMode 转换为 LayoutOrientation
         // Convert LayoutOrientationMode to LayoutOrientation
         LayoutOrientation orientation;
 
         if (orientationMode == LayoutOrientationMode.Auto)
         {
-            // 自动模式直接根据当前任务栏矩形判定，任务栏在左右边缘时为竖向。
-            // Auto mode resolves the current taskbar rectangle; left/right docking is vertical.
-            orientation = _taskBarService.IsTaskbarVertical(taskbarHandle)
+            // 自动模式直接根据当前任务栏边缘判定，任务栏在左右边缘时为竖向。
+            // Auto mode resolves the current taskbar edge; left/right docking is vertical.
+            orientation = taskbarEdge is TaskbarEdge.Left or TaskbarEdge.Right
                 ? LayoutOrientation.Vertical
                 : LayoutOrientation.Horizontal;
         }
@@ -1072,6 +1144,8 @@ public partial class TaskbarWindow : Window
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
         var availableCrossSizeDip = physicalCrossSize / dpiScale;
+        if (orientation == LayoutOrientation.Vertical)
+            return TaskbarVerticalLayout.ResolveThicknessScalePercent(availableCrossSizeDip, requestedPercent);
 
         // 任务栏宿主会裁剪超出横轴的内容，因此仅限制实际渲染值，保留用户设置值。
         // The taskbar host clips cross-axis overflow, so cap only the rendered value and preserve the user's setting.
@@ -1080,10 +1154,12 @@ public partial class TaskbarWindow : Window
     }
 
     /// <summary>
-    /// 用最新会话列表重建右键菜单的"切换媒体源"子菜单；点击通过命令执行。
-    /// Rebuilds the "switch media source" submenu from the latest session list; clicks run through commands.
+    /// 用最新会话列表与未连接播放器诊断重建右键菜单的"切换媒体源"子菜单；点击通过命令执行。
+    /// Rebuilds the "switch media source" submenu from the latest session list and unconnected-player diagnostics; clicks run through commands.
     /// </summary>
-    public void ApplySessions(IReadOnlyList<MediaSessionOption> options)
+    public void ApplySessions(
+        IReadOnlyList<MediaSessionOption> options,
+        IReadOnlyList<UnconnectedPlayerDiagnostic>? diagnostics = null)
     {
         if (_isClosing || _isEnvironmentSuspended)
             return;
@@ -1102,6 +1178,37 @@ public partial class TaskbarWindow : Window
                     CommandParameter = option.Key
                 };
                 SessionsMenuItem.Items.Add(item);
+            }
+
+            if (diagnostics is { Count: > 0 })
+            {
+                if (SessionsMenuItem.Items.Count > 0)
+                    SessionsMenuItem.Items.Add(new Separator());
+
+                foreach (var diagnostic in diagnostics.Take(4))
+                {
+                    var key = diagnostic.IsFilteredByAllowList
+                        ? "Menu.MediaSource.FilteredItem"
+                        : "Menu.MediaSource.UnconnectedItem";
+                    SessionsMenuItem.Items.Add(new MenuItem
+                    {
+                        Header = Translations.Format(key, diagnostic.DisplayName),
+                        Command = _viewModel.OpenSettingsCommand
+                    });
+                }
+            }
+            else if (options.Count == 0)
+            {
+                SessionsMenuItem.Items.Add(new MenuItem
+                {
+                    Header = Translations.Get("Menu.MediaSource.EmptyHint"),
+                    IsEnabled = false
+                });
+                SessionsMenuItem.Items.Add(new MenuItem
+                {
+                    Header = Translations.Get("Common.ReconnectSmtc"),
+                    Command = _viewModel.ReconnectMediaSessionCommand
+                });
             }
         });
     }
@@ -1155,6 +1262,9 @@ public partial class TaskbarWindow : Window
 
     /// <summary>此宿主所绑定的显示器稳定标识。/ Stable monitor identifier bound to this host.</summary>
     internal string TargetMonitorDeviceId => _targetMonitorDeviceId;
+
+    /// <summary>当前任务栏停靠的屏幕边缘。/ Screen edge to which the active taskbar is currently docked.</summary>
+    internal TaskbarEdge CurrentTaskbarEdge { get; private set; } = TaskbarEdge.Bottom;
 
     /// <summary>返回当前媒体栏的屏幕 DIP 边界，供完整面板定位。 / Returns the current media-bar screen DIP bounds for full-panel placement.</summary>
     public Rect GetMediaBarScreenBounds()
@@ -1484,6 +1594,7 @@ public partial class TaskbarWindow : Window
     {
         if (_compactFlyout is not null) return _compactFlyout;
         var flyout = new TaskbarCompactFlyoutWindow(_appearanceService, _mouseInputMonitor);
+        flyout.SetTaskbarEdge(CurrentTaskbarEdge);
         flyout.IsVisibleChanged += CapsuleInteractionPropertyChanged;
         flyout.QuickLaunchSelected += MediaControl_QuickLaunchRequested;
         flyout.OutputDeviceSelected += MediaControl_OutputDeviceSelected;
@@ -1584,6 +1695,7 @@ public partial class TaskbarWindow : Window
             return;
 
         var flyout = GetCompactFlyout();
+        flyout.SetTaskbarEdge(anchor.HasValue ? null : CurrentTaskbarEdge);
         var press = anchor.HasValue || InputManager.Current.MostRecentInputDevice is MouseDevice
             ? _mouseInputMonitor.LastLeftButtonPressId : 0;
         if (flyout.ConsumeDismissalPress(mode, press)) return;
@@ -1957,17 +2069,17 @@ public partial class TaskbarWindow : Window
         if (e.ChangedButton == MouseButton.Left)
             _mediaBarLeftPressId = _mouseInputMonitor.LastLeftButtonPressId;
 
-        var mediaActionHit = e.OriginalSource is DependencyObject source && IsMediaAction(source);
+        var nonDraggableHit = e.OriginalSource is DependencyObject source && MediaControl.IsNonDraggableControl(source);
 
-        // 临时诊断线：预览阶段看到什么命中、MediaAction 判定结果、拖动是否开启。定位后撤掉。
-        // Temporary diagnostic: what the tunnel phase hit, the MediaAction verdict, and whether a drag starts.
+        // 临时诊断线：预览阶段看到什么命中、不可拖动控件判定结果、拖动是否开启。定位后撤掉。
+        // Temporary diagnostic: what the tunnel phase hit, the non-draggable verdict, and whether a drag starts.
         AppLogService.Current?.Info("Transport",
-            $"preview down src={e.OriginalSource?.GetType().Name} mediaAction={mediaActionHit} " +
+            $"preview down src={e.OriginalSource?.GetType().Name} nonDraggable={nonDraggableHit} " +
             $"suspended={IsTaskbarPresentationSuspended} hitVisible={MediaControl.IsHitTestVisible}");
 
         if (e.ChangedButton != MouseButton.Left ||
             SettingsManager.Current.TaskbarBarPositionLocked ||
-            mediaActionHit)
+            nonDraggableHit)
         {
             return;
         }
@@ -2010,8 +2122,11 @@ public partial class TaskbarWindow : Window
             ? Canvas.GetTop(GetActiveControl())
             : Canvas.GetLeft(GetActiveControl())) * dpiScale);
         _dragPrimaryLimit = Math.Max(0, primaryLength - primarySize);
+        // 延迟捕获鼠标直到超过拖动阈值：小于 4 DIP 的短按保持原生点击语义（打开完整层/切换播放/待机卡片），
+        // 按住拖动超过阈值后才接管鼠标并抑制松手后的点击。
+        // Defer mouse capture until the drag threshold is crossed so clicks under 4 DIP preserve normal click actions
+        // (open full panel / toggle playback / idle card) while sustained drags seamlessly reposition the capsule.
         _isDragPending = true;
-        Mouse.Capture(GetActiveControl(), CaptureMode.SubTree);
     }
 
     private void MediaControl_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -2039,18 +2154,14 @@ public partial class TaskbarWindow : Window
                 return;
             _isDragPending = false;
             _isDragging = true;
+            Mouse.Capture(GetActiveControl(), CaptureMode.SubTree);
+            MediaControl.SuppressNextSurfaceClick();
         }
         var targetPrimary = Math.Clamp(
             _dragStartBarPrimary + cursorPrimary - _dragStartCursorPrimary,
             0,
             _dragPrimaryLimit);
-        SettingsManager.Current.Position = TaskbarBarPosition.Start;
 
-        // 偏移的基准 MUST 与放置时的加法基准一致（空闲区间起点），否则媒体栏会整体偏离鼠标；
-        // 自动避让打开且区间起点不在最左边时，这个差值就是"拖不动"的来源。
-        // The offset's base MUST match the base the placement adds it to (the free range's start), otherwise the bar misses the mouse
-        // by that difference; with "avoid icons" on and a range that does not start at the left edge, that is exactly what makes
-        // dragging feel broken.
         var dragDpiScale = _taskBarService.GetTaskbarDpiScale(_lastTaskbarHandle);
         if (dragDpiScale <= 0 ||
             !_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var dragTaskbarRect))
@@ -2058,20 +2169,37 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var dragIsVertical = _appliedOrientation == LayoutOrientation.Vertical;
+        var dragOrientation = _appliedOrientation ?? LayoutOrientation.Horizontal;
+        var dragIsVertical = dragOrientation == LayoutOrientation.Vertical;
+        var dragPrimaryLength = dragIsVertical
+            ? dragTaskbarRect.Bottom - dragTaskbarRect.Top
+            : dragTaskbarRect.Right - dragTaskbarRect.Left;
         var dragCanvas = MediaControl.CurrentLayout?.Canvas;
         var dragPrimarySize = (int)Math.Round(
             (dragIsVertical ? dragCanvas?.Height ?? 168 : dragCanvas?.Width ?? 300) * dragDpiScale);
-        var dragRange = GetPreferredSafeRange(
-            dragTaskbarRect,
-            _appliedOrientation ?? LayoutOrientation.Horizontal,
-            dragDpiScale,
-            out _);
-        SettingsManager.Current.TaskbarBarManualPadding = TaskbarBarPlacementCalculator.ResolveManualPadding(
+        var safeRanges = GetAvailableSafeRangesForDrag(dragTaskbarRect, dragOrientation, dragDpiScale);
+        var dragPlacement = TaskbarBarPlacementCalculator.ResolveDragPlacement(
             targetPrimary,
-            dragRange.Start,
-            dragRange.End,
-            dragPrimarySize);
+            safeRanges,
+            dragPrimarySize,
+            dragPrimaryLength,
+            EdgePadding);
+
+        SettingsManager.Current.Position = dragPlacement.Position;
+        SettingsManager.Current.TaskbarBarManualPadding = dragPlacement.ManualPadding;
+        _expansionProbe = null;
+        if (SettingsManager.Current.TaskbarBarAvoidIcons && dragPlacement.SelectedRange.Length > 0)
+        {
+            _lastStableSafeRange = new TaskbarSafeRangeSnapshot(
+                _lastTaskbarHandle,
+                dragPrimaryLength,
+                dragOrientation,
+                dragDpiScale,
+                dragPlacement.Position,
+                dragPlacement.Position,
+                dragPlacement.SelectedRange);
+            _resolvedPosition = dragPlacement.Position;
+        }
 
         var windowHandle = new WindowInteropHelper(this).Handle;
         if (_lastTaskbarHandle != IntPtr.Zero && windowHandle != IntPtr.Zero)
@@ -2108,11 +2236,58 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        if (!_isDragging && !_isDragPending)
+        if (_isDragPending && !_isDragging)
+        {
+            _isDragPending = false;
+            return;
+        }
+
+        if (!_isDragging)
             return;
 
+        MediaControl.SuppressNextSurfaceClick();
         EndTaskbarDrag();
         e.Handled = true;
+    }
+
+    private void OpenFullPanelMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        PlayerMenu.IsOpen = false;
+        OpenFullPanelRequested?.Invoke(this, 0);
+    }
+
+    private IReadOnlyList<TaskbarPrimaryRange> GetAvailableSafeRangesForDrag(
+        RECT taskbarRect,
+        LayoutOrientation orientation,
+        double dpiScale)
+    {
+        var primaryLength = orientation == LayoutOrientation.Horizontal
+            ? taskbarRect.Right - taskbarRect.Left
+            : taskbarRect.Bottom - taskbarRect.Top;
+        var fallback = new TaskbarPrimaryRange(
+            Math.Min(EdgePadding, primaryLength),
+            Math.Max(Math.Min(EdgePadding, primaryLength), primaryLength - EdgePadding));
+        if (!SettingsManager.Current.TaskbarBarAvoidIcons || _lastTaskbarHandle == IntPtr.Zero)
+            return [fallback];
+
+        if (_occupiedAreaService.TryGetSafePrimaryRanges(
+                _lastTaskbarHandle, taskbarRect, orientation, dpiScale, EdgePadding, out var ranges) &&
+            ranges.Count > 0)
+        {
+            return ranges;
+        }
+
+        if (_lastStableSafeRange is { } snapshot &&
+            snapshot.TaskbarHandle == _lastTaskbarHandle &&
+            snapshot.PrimaryLength == primaryLength &&
+            snapshot.Orientation == orientation &&
+            snapshot.DpiScale.Equals(dpiScale) &&
+            snapshot.Range.Length > 0)
+        {
+            return [snapshot.Range];
+        }
+
+        return [fallback];
     }
 
     private void MediaControl_DesiredSizeChanged(object? sender, MediaBarSizeRequestEventArgs eventArgs)
@@ -2165,26 +2340,38 @@ public partial class TaskbarWindow : Window
         var fallback = new TaskbarPrimaryRange(
             Math.Min(EdgePadding, primaryLength),
             Math.Max(Math.Min(EdgePadding, primaryLength), primaryLength - EdgePadding));
-        var position = SettingsManager.Current.Position;
+        var configuredPosition = SettingsManager.Current.Position;
 
         if (!SettingsManager.Current.TaskbarBarAvoidIcons)
         {
             _lastStableSafeRange = null;
             _expansionProbe = null;
             _taskbarButtonsMoved = false;
+            _resolvedPosition = TaskbarAutoPositionPolicy.Resolve(
+                configuredPosition,
+                CurrentTaskbarEdge,
+                _isSystemTaskbarCentered,
+                [fallback]);
             isSafePlacement = true;
             return fallback;
         }
 
         if (_lastTaskbarHandle == IntPtr.Zero)
+        {
+            _resolvedPosition = TaskbarAutoPositionPolicy.Resolve(
+                configuredPosition,
+                CurrentTaskbarEdge,
+                _isSystemTaskbarCentered,
+                []);
             return fallback;
+        }
 
         // 自动隐藏后会短暂冻结占用区探测；这时不能把媒体栏退回整条任务栏的保守区间，否则 Start 定位会立即跳到左侧 20 px，
         // 然后只能等下一次 1.5 s 定位轮询才回到原位。同一任务栏、主轴长度、DPI、方向和位置偏好下，上一个已发布的安全区间比保守回退更安全。
         // Auto-hide briefly freezes occupied-area probing. Falling back to the whole taskbar here would immediately move Start placement to the left 20 px
         // and leave it there until the next 1.5 s position tick. For the same taskbar, primary length, DPI, orientation, and position preference, the last
         // published safe range is safer than that fallback.
-        bool hasPrevious = TryReuseStableSafeRange(primaryLength, orientation, dpiScale, position, out var previousRange);
+        bool hasPrevious = TryReuseStableSafeRange(primaryLength, orientation, dpiScale, configuredPosition, out var previousRange, out var previousResolvedPosition);
         // Animation frames use the last accepted geometry. Probe publications call PositionBar
         // independently and can still shrink or hide a capsule in mid-animation.
         if (_hostActions.IsEnvironmentRecovering || IsTaskbarPresentationSuspended || animationFrame ||
@@ -2192,6 +2379,9 @@ public partial class TaskbarWindow : Window
             !_occupiedAreaService.TryGetSafePrimaryRanges(_lastTaskbarHandle, taskbarRect, orientation,
                 dpiScale, EdgePadding, out var ranges))
         {
+            _resolvedPosition = hasPrevious
+                ? previousResolvedPosition
+                : TaskbarAutoPositionPolicy.Resolve(configuredPosition, CurrentTaskbarEdge, _isSystemTaskbarCentered, []);
             isSafePlacement = hasPrevious && previousRange.Length > 0;
             return hasPrevious ? previousRange : fallback;
         }
@@ -2200,17 +2390,26 @@ public partial class TaskbarWindow : Window
             ? RequestedCapsuleLength(request, orientation)
             : CurrentCapsuleLength;
         int requiredPixels = Math.Max(1, (int)Math.Round(requested * dpiScale));
+        var effectivePosition = TaskbarAutoPositionPolicy.Resolve(
+            configuredPosition,
+            CurrentTaskbarEdge,
+            _isSystemTaskbarCentered,
+            ranges,
+            requiredPixels);
         // A native button move corroborates the new probe. Other expansions must be
         // confirmed before exposing more of the bar where UIA may have missed icons.
-        var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, position, requiredPixels,
-            hasPrevious && !_taskbarButtonsMoved ? previousRange : null, ref _expansionProbe);
+        var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, effectivePosition, requiredPixels,
+            hasPrevious && !_taskbarButtonsMoved && previousResolvedPosition == effectivePosition ? previousRange : null,
+            ref _expansionProbe);
         _taskbarButtonsMoved = false;
+        _resolvedPosition = effectivePosition;
         _lastStableSafeRange = new TaskbarSafeRangeSnapshot(
             _lastTaskbarHandle,
             primaryLength,
             orientation,
             dpiScale,
-            position,
+            configuredPosition,
+            effectivePosition,
             selected);
         isSafePlacement = selected.Length > 0;
         return selected;
@@ -2220,16 +2419,18 @@ public partial class TaskbarWindow : Window
         int primaryLength,
         LayoutOrientation orientation,
         double dpiScale,
-        TaskbarBarPosition position,
-        out TaskbarPrimaryRange range)
+        TaskbarBarPosition configuredPosition,
+        out TaskbarPrimaryRange range,
+        out TaskbarBarPosition resolvedPosition)
     {
         range = default;
+        resolvedPosition = TaskbarBarPosition.Start;
         if (_lastStableSafeRange is not { } snapshot ||
             snapshot.TaskbarHandle != _lastTaskbarHandle ||
             snapshot.PrimaryLength != primaryLength ||
             snapshot.Orientation != orientation ||
             !snapshot.DpiScale.Equals(dpiScale) ||
-            snapshot.Position != position ||
+            snapshot.ConfiguredPosition != configuredPosition ||
             snapshot.Range.Start < 0 ||
             snapshot.Range.End > primaryLength)
         {
@@ -2237,12 +2438,13 @@ public partial class TaskbarWindow : Window
         }
 
         range = snapshot.Range;
+        resolvedPosition = snapshot.ResolvedPosition;
         return true;
     }
 
     private void MediaControl_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (_isDragging)
+        if (_isDragging || _isDragPending)
             EndTaskbarDrag(releaseCapture: false);
     }
 
@@ -2275,6 +2477,7 @@ public partial class TaskbarWindow : Window
             return;
         }
 
+        SessionsMenuRefreshing?.Invoke(this, EventArgs.Empty);
         RebuildQuickOpenMenuItems();
         CapsuleStageMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
     }
@@ -2324,19 +2527,6 @@ public partial class TaskbarWindow : Window
             : Visibility.Visible;
     }
 
-    private static bool IsMediaAction(DependencyObject? source)
-    {
-        while (source is not null)
-        {
-            if (source is FrameworkElement { Tag: "MediaAction" })
-                return true;
-            source = WindowHelper.GetInputParent(source);
-        }
-
-        return false;
-    }
-
-    /// <summary>释放任务栏宿主事件、计时器和消息钩子。/ Releases taskbar-host events, timers, and message hooks.</summary>
     /// <summary>
     /// 探测前台窗口是否为全屏游戏/无边框全屏，并把变化传达给控件。所有查询都是微秒级的
     /// user32/shell32 调用，2 秒一次的开销可以忽略；失败保持现状（误判挂起比误判恢复无害）。
@@ -2487,6 +2677,7 @@ public partial class TaskbarWindow : Window
         int PrimaryLength,
         LayoutOrientation Orientation,
         double DpiScale,
-        TaskbarBarPosition Position,
+        TaskbarBarPosition ConfiguredPosition,
+        TaskbarBarPosition ResolvedPosition,
         TaskbarPrimaryRange Range);
 }

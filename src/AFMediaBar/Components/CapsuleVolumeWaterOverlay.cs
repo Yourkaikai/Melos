@@ -223,7 +223,11 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double uiAlpha = EaseOutCubic(stage.UiPresence);
         double innerW = Math.Max(1.0, width - 2.0 * ShellInset);
         double innerH = Math.Max(1.0, height - 2.0 * ShellInset);
-        double radius = Math.Min(innerW, innerH) * 0.5;
+        // 与竖向任务栏胶囊几何同步：窄纯封面/正方形与横向胶囊保持半圆端帽，宽竖向长胶囊使用柔和圆角以消除水囊角部裁切差。
+        // Match vertical capsule geometry: compact square/circular totems and horizontal pills keep full end-cap radii, while tall vertical capsules use the same soft rounded radius so water corners never clip.
+        double radius = innerH > innerW * 1.15
+            ? Math.Clamp(Math.Min(innerW, innerH) * 0.32, 10.0, 16.0)
+            : Math.Min(innerW, innerH) * 0.5;
         var shellRect = new Rect(ShellInset, ShellInset, innerW, innerH);
         var shellClip = new RectangleGeometry(shellRect, radius, radius);
         shellClip.Freeze();
@@ -923,20 +927,49 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
     private void DrawVerticalReadout(DrawingContext dc, Rect rect, StreamGeometry? frontWaterGeometry, double dpi)
     {
-        string text = _physics.VolumePercent.ToString(CultureInfo.InvariantCulture);
-        double fontSize = Math.Clamp(rect.Width * 0.32, 11.5, 14.5);
-        var brush = CreateGlassEtchedInkBrush(_palette.ChamberInk, _palette.ChamberInkLower, 1.0);
-        var airText = CreateReadoutText(text, fontSize, FontWeights.Regular, brush, dpi);
-        var pos = new Point(rect.Left + (rect.Width - airText.Width) * 0.5, rect.Top + (rect.Height - airText.Height) * 0.5);
-        dc.DrawText(airText, pos);
+        string numText = _physics.VolumePercent.ToString(CultureInfo.InvariantCulture);
+        double fontSize = Math.Clamp(rect.Width * 0.28, 9.0, 13.5);
+        double pctSize = fontSize * 0.72;
+        bool showSpeaker = rect.Height >= 46.0;
+
+        void RenderCluster(Brush mainBrush, Color mutedColor, bool isSubmerged)
+        {
+            var numFormatted = CreateReadoutText(numText, fontSize, FontWeights.Regular, mainBrush, dpi);
+            var pctBrush = CreateGlassEtchedInkBrush(
+                ScaleAlpha(isSubmerged ? _palette.WaterInk : _palette.ChamberInk, 0.80),
+                ScaleAlpha(isSubmerged ? _palette.WaterInk : _palette.ChamberInkLower, 0.72),
+                1.0);
+            var pctFormatted = CreateReadoutText("%", pctSize, FontWeights.Light, pctBrush, dpi);
+            double totalWidth = numFormatted.Width + 0.5 + pctFormatted.Width;
+            double clusterTopOffset = showSpeaker ? 8.0 : 0.0;
+            double numLeft = rect.Left + (rect.Width - totalWidth) * 0.5;
+            double numTop = rect.Top + (rect.Height - numFormatted.Height) * 0.5 + clusterTopOffset;
+            double pctTop = numTop + (numFormatted.Baseline - pctFormatted.Baseline);
+
+            if (showSpeaker)
+            {
+                double speakerScale = Math.Clamp(rect.Width / 56.0, 0.72, 1.0);
+                var speakerCenter = new Point(rect.Left + rect.Width * 0.5, numTop - 9.0 * speakerScale);
+                if (speakerScale < 0.99)
+                    dc.PushTransform(new ScaleTransform(speakerScale, speakerScale, speakerCenter.X, speakerCenter.Y));
+                DrawHorologicalSpeakerGlyph(dc, speakerCenter, mainBrush, mutedColor, isSubmerged);
+                if (speakerScale < 0.99)
+                    dc.Pop();
+            }
+
+            dc.DrawText(numFormatted, new Point(numLeft, numTop));
+            dc.DrawText(pctFormatted, new Point(numLeft + numFormatted.Width + 0.5, pctTop));
+        }
+
+        var airBrush = CreateGlassEtchedInkBrush(_palette.ChamberInk, _palette.ChamberInkLower, 1.0);
+        RenderCluster(airBrush, ScaleAlpha(_palette.ChamberInk, 0.72), isSubmerged: false);
 
         if (frontWaterGeometry is null)
             return;
 
         dc.PushClip(frontWaterGeometry);
         var waterBrush = CreateGlassEtchedInkBrush(_palette.WaterInk, ScaleAlpha(_palette.WaterInk, 0.90), 1.0);
-        var waterText = CreateReadoutText(text, fontSize, FontWeights.Regular, waterBrush, dpi);
-        dc.DrawText(waterText, pos);
+        RenderCluster(waterBrush, ScaleAlpha(_palette.WaterInk, 0.78), isSubmerged: true);
         dc.Pop();
     }
 

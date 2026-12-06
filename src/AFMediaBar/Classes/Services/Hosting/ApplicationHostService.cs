@@ -1,4 +1,3 @@
-using AFMediaBar.Views.Pages;
 using AFMediaBar.Views.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

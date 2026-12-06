@@ -18,7 +18,7 @@ namespace AFMediaBar.Classes.Services;
 public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
 {
     private const int MinimumElementPrimaryPixels = 8;
-    private const double MaximumElementPrimaryDip = 260;
+    private const double MaximumElementPrimaryDip = 340;
 
     /// <summary>
     /// 每个任务栏上一次写进日志的外部窗口描述：探测会重复运行，内容不变时不重复写。
@@ -77,12 +77,21 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         IReadOnlyList<TaskbarPrimaryRange> ranges;
         try
         {
-            ranges = ProbeSafePrimaryRanges(
-                taskbarHandle,
-                taskbarRect,
-                orientation,
-                dpiScale,
-                edgePaddingPixels);
+            if (!TryProbeSafePrimaryRanges(
+                    taskbarHandle,
+                    taskbarRect,
+                    orientation,
+                    dpiScale,
+                    edgePaddingPixels,
+                    out ranges))
+            {
+                // UIA 未发现任何控件（经典/第三方任务栏未暴露树或 Explorer 正在切换）：
+                // 绝不把中间区域误判为“全空”去覆盖应用图标；交由上层保留上次安全位置或安全收起到托盘。
+                // UIA returned zero controls (incomplete probe or classic/third-party taskbar not exposing its tree):
+                // never treat the entire middle band as empty and cover user app icons; let the host keep its last confirmed slot or collapse safely to tray.
+                failed();
+                return;
+            }
         }
         catch (Exception)
         {
@@ -95,40 +104,65 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         succeeded(ranges);
     }
 
-    private static IReadOnlyList<TaskbarPrimaryRange> ProbeSafePrimaryRanges(
+    private static bool TryProbeSafePrimaryRanges(
         IntPtr taskbarHandle,
         RECT taskbarRect,
         LayoutOrientation orientation,
         double dpiScale,
-        int edgePaddingPixels)
+        int edgePaddingPixels,
+        out IReadOnlyList<TaskbarPrimaryRange> safeRanges)
     {
+        safeRanges = [];
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
         if (primaryLength <= 0)
-            return [];
+            return true;
 
-        var occupied = new List<TaskbarPrimaryRange>();
-        TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, occupied);
-        var hasAutomationRanges = occupied.Count > 0;
+        var automationOccupied = new List<TaskbarPrimaryRange>();
+        TryCollectAutomationRanges(taskbarHandle, taskbarRect, orientation, primaryLength, dpiScale, automationOccupied);
 
-        // TrayNotifyWnd and taskband remain useful on systems where the XAML taskbar tree is not exposed to UIA.
-        // Explorer moves the native Start proxy to its destination before its XAML button finishes sliding.
-        AddShellFallbackRange(taskbarHandle, "Start", taskbarRect, orientation, primaryLength, occupied);
-        AddShellFallbackRange(taskbarHandle, "TrayNotifyWnd", taskbarRect, orientation, primaryLength, occupied);
-        if (!hasAutomationRanges)
-        {
-            AddShellFallbackRange(taskbarHandle, "MSTaskSwWClass", taskbarRect, orientation, primaryLength, occupied);
-            AddShellFallbackRange(taskbarHandle, "MSTaskListWClass", taskbarRect, orientation, primaryLength, occupied);
-        }
+        var shellOccupied = new List<TaskbarPrimaryRange>();
+        // Native Start proxy, TrayButton items, and TrayNotifyWnd remain useful when XAML/classic taskbars omit individual buttons.
+        // Do NOT add whole-band task containers (MSTaskSwWClass / MSTaskListWClass): on Win10, ExplorerPatcher, and StartAllBack
+        // they span the entire empty region between Start and the system tray and would collapse free space to zero.
+        AddShellFallbackRanges(taskbarHandle, "Start", taskbarRect, orientation, shellOccupied, requireVisible: false);
+        AddShellFallbackRanges(taskbarHandle, "TrayButton", taskbarRect, orientation, shellOccupied, requireVisible: true);
+        AddShellFallbackRanges(taskbarHandle, "TrayNotifyWnd", taskbarRect, orientation, shellOccupied, requireVisible: true);
 
         // 别的进程叠在任务栏上的窗口（Windows 10 的搜索框与任务视图）既枚举不到也躲不开，只能按"盖在任务栏上"识别。
         // Windows over the taskbar from other processes (the Windows 10 search box and Task View) are neither descendants nor
         // avoidable any other way, so they are identified by covering the taskbar.
-        AddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, occupied);
+        AddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, shellOccupied);
 
         var gap = Math.Max(8, (int)Math.Round(8 * Math.Max(1, dpiScale)));
-        return TaskbarFreeRangeCalculator.Calculate(primaryLength, occupied, Math.Max(0, edgePaddingPixels), gap);
+        return TryCalculateSafeRanges(primaryLength, automationOccupied, shellOccupied, edgePaddingPixels, gap, out safeRanges);
+    }
+
+    /// <summary>
+    /// 校验 UIA 探测完整性并计算安全空闲区间；若 UIA 没有任何命中（0 控件），拒绝发布“全空”结果，防止覆盖任务栏应用图标。
+    /// Validates UIA probe completeness and computes safe free ranges; refuses to publish a false "all-empty" result when UIA yields zero controls so app icons are never covered.
+    /// </summary>
+    internal static bool TryCalculateSafeRanges(
+        int primaryLength,
+        IReadOnlyList<TaskbarPrimaryRange> automationOccupied,
+        IReadOnlyList<TaskbarPrimaryRange> shellAndOverlayOccupied,
+        int edgePaddingPixels,
+        int gapPixels,
+        out IReadOnlyList<TaskbarPrimaryRange> safeRanges)
+    {
+        safeRanges = [];
+        if (primaryLength <= 0)
+            return true;
+
+        if (automationOccupied.Count == 0)
+            return false;
+
+        var combined = new List<TaskbarPrimaryRange>(automationOccupied.Count + shellAndOverlayOccupied.Count);
+        combined.AddRange(automationOccupied);
+        combined.AddRange(shellAndOverlayOccupied);
+        safeRanges = TaskbarFreeRangeCalculator.Calculate(primaryLength, combined, Math.Max(0, edgePaddingPixels), gapPixels);
+        return true;
     }
 
     /// <summary>
@@ -367,7 +401,9 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem));
             // The capsule is an accessible child of Explorer. Reserving its own buttons would
             // make every subsequent placement probe follow the capsule to its new position.
             var otherProcessControls = new AndCondition(interactiveControlCondition,
@@ -459,31 +495,72 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                primary <= Math.Min(MaximumElementPrimaryDip * dpiScale, primaryLength * 0.45);
     }
 
-    private static void AddShellFallbackRange(
+    /// <summary>
+    /// 将 Shell 子窗口矩形转换为安全的主轴占用区间；忽略不可见窗口、未与任务栏重叠的窗口以及超过任务栏半长的大容器。
+    /// Converts a Shell child-window rectangle into a safe primary-axis occupied range, ignoring invisible windows, non-overlapping windows,
+    /// and oversized containers spanning more than half of the taskbar.
+    /// </summary>
+    internal static bool TryCreateShellFallbackRange(
+        RECT childRect,
+        RECT taskbarRect,
+        LayoutOrientation orientation,
+        bool isVisible,
+        out TaskbarPrimaryRange range)
+    {
+        range = default;
+        if (!isVisible)
+            return false;
+
+        var primaryLength = orientation == LayoutOrientation.Horizontal
+            ? taskbarRect.Right - taskbarRect.Left
+            : taskbarRect.Bottom - taskbarRect.Top;
+        if (primaryLength <= 0)
+            return false;
+
+        var crossOverlap = orientation == LayoutOrientation.Horizontal
+            ? Math.Min(childRect.Bottom, taskbarRect.Bottom) - Math.Max(childRect.Top, taskbarRect.Top)
+            : Math.Min(childRect.Right, taskbarRect.Right) - Math.Max(childRect.Left, taskbarRect.Left);
+        if (crossOverlap <= 0)
+            return false;
+
+        var start = orientation == LayoutOrientation.Horizontal
+            ? childRect.Left - taskbarRect.Left
+            : childRect.Top - taskbarRect.Top;
+        var end = orientation == LayoutOrientation.Horizontal
+            ? childRect.Right - taskbarRect.Left
+            : childRect.Bottom - taskbarRect.Top;
+        start = Math.Clamp(start, 0, primaryLength);
+        end = Math.Clamp(end, start, primaryLength);
+        var length = end - start;
+        if (length <= 0 || length > primaryLength * 0.5)
+            return false;
+
+        range = new TaskbarPrimaryRange(start, end);
+        return true;
+    }
+
+    private static void AddShellFallbackRanges(
         IntPtr taskbarHandle,
         string className,
         RECT taskbarRect,
         LayoutOrientation orientation,
-        int primaryLength,
-        List<TaskbarPrimaryRange> occupied)
+        List<TaskbarPrimaryRange> occupied,
+        bool requireVisible)
     {
-        var child = FindDescendantByClass(taskbarHandle, className);
-        if (child == IntPtr.Zero || !GetWindowRect(child, out var rect))
-            return;
+        var matches = new List<IntPtr>();
+        CollectDescendantsByClass(taskbarHandle, className, matches);
+        foreach (var child in matches)
+        {
+            if (!GetWindowRect(child, out var rect))
+                continue;
 
-        var start = orientation == LayoutOrientation.Horizontal
-            ? rect.Left - taskbarRect.Left
-            : rect.Top - taskbarRect.Top;
-        var end = orientation == LayoutOrientation.Horizontal
-            ? rect.Right - taskbarRect.Left
-            : rect.Bottom - taskbarRect.Top;
-        start = Math.Clamp(start, 0, primaryLength);
-        end = Math.Clamp(end, start, primaryLength);
-        if (end > start)
-            occupied.Add(new TaskbarPrimaryRange(start, end));
+            var isVisible = !requireVisible || IsWindowVisible(child);
+            if (TryCreateShellFallbackRange(rect, taskbarRect, orientation, isVisible, out var range))
+                occupied.Add(range);
+        }
     }
 
-    private static IntPtr FindDescendantByClass(IntPtr parent, string className)
+    private static void CollectDescendantsByClass(IntPtr parent, string className, List<IntPtr> matches)
     {
         for (var child = FindWindowEx(parent, IntPtr.Zero, null, null);
              child != IntPtr.Zero;
@@ -492,13 +569,9 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             var buffer = new System.Text.StringBuilder(256);
             GetClassName(child, buffer, buffer.Capacity);
             if (string.Equals(buffer.ToString(), className, StringComparison.Ordinal))
-                return child;
+                matches.Add(child);
 
-            var nested = FindDescendantByClass(child, className);
-            if (nested != IntPtr.Zero)
-                return nested;
+            CollectDescendantsByClass(child, className, matches);
         }
-
-        return IntPtr.Zero;
     }
 }

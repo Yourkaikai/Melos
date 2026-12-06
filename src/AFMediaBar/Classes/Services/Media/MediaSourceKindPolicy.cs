@@ -16,9 +16,62 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] NetEaseIdFragments = ["cloudmusic", "netease", "163music"];
     internal static readonly string[] QQMusicIdFragments = ["qqmusic"];
     internal static readonly string[] KugouIdFragments = ["kugou", "kgmusic"];
+    internal static readonly string[] SodaMusicIdFragments = ["sodamusic", "qishui"];
+    internal static readonly string[] LxMusicIdFragments = ["lx-music", "cn.toside.music"];
+    internal static readonly string[] AnyListenIdFragments = ["any-listen", "anylisten"];
+    internal static readonly string[] AimpIdFragments = ["aimp"];
+    internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
+    internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
+    internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic"];
+    internal static readonly string[] YesPlayMusicIdFragments = ["yesplaymusic"];
+    internal static readonly string[] YouTubeMusicIdFragments =
+    [
+        "cinhimbnkkaeohfgghhklpknlkffjgod",
+        "youtube-music",
+        "youtubemusic",
+        "ytmdesktop",
+        "pear-desktop"
+    ];
 
     internal static bool MatchesSourceId(string? sourceId, string[] fragments) =>
         sourceId is not null && fragments.Any(fragment => sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// 判断来源是否为专用音乐 Web 应用或 PWA（如 YouTube Music PWA / YouTube Music Desktop）。
+    /// 这类应用即使借用 Chrome/Edge 的代理 AUMId，也按独立音乐播放器对待，不归类为普通浏览器页面音频。
+    /// Determines whether a source is a dedicated music web app or PWA (such as YouTube Music PWA or desktop wrapper).
+    /// Even when hosted through a Chromium proxy AUMId, these count as music players rather than generic browser audio.
+    /// </summary>
+    public static bool IsDedicatedMusicWebApp(string? sourceId) =>
+        !string.IsNullOrWhiteSpace(sourceId) && MatchesSourceId(sourceId, YouTubeMusicIdFragments);
+
+    /// <summary>
+    /// 将已知播放器的多个 AUMId 变体归一化到同一家族名（例如 <c>cloudmusic</c> 与 <c>cloudmusic.exe</c>、
+    /// <c>kugou</c> 与 <c>KuGou.exe</c>），未知来源返回 <see langword="null"/>。
+    /// Normalizes known player AUMId variants to a canonical family identifier (for example <c>cloudmusic</c> and
+    /// <c>cloudmusic.exe</c>, or <c>kugou</c> and <c>KuGou.exe</c>); returns <see langword="null"/> for unknown sources.
+    /// </summary>
+    public static string? TryResolveCanonicalFamily(string? sourceId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId))
+        {
+            return null;
+        }
+
+        if (MatchesSourceId(sourceId, YouTubeMusicIdFragments)) return "youtubemusic";
+        if (MatchesSourceId(sourceId, NetEaseIdFragments)) return "netease";
+        if (MatchesSourceId(sourceId, QQMusicIdFragments)) return "qqmusic";
+        if (MatchesSourceId(sourceId, KugouIdFragments)) return "kugou";
+        if (MatchesSourceId(sourceId, SodaMusicIdFragments)) return "sodamusic";
+        if (MatchesSourceId(sourceId, LxMusicIdFragments)) return "lxmusic";
+        if (MatchesSourceId(sourceId, AnyListenIdFragments)) return "anylisten";
+        if (MatchesSourceId(sourceId, AimpIdFragments)) return "aimp";
+        if (MatchesSourceId(sourceId, MusicBeeIdFragments)) return "musicbee";
+        if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
+        if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
+        if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";
+        return null;
+    }
 
     /// <summary>浏览器 AUMId/来源 Id 的识别片段（大小写不敏感的包含匹配）。Chromium 派生浏览器
     /// （Comet、Arc、Brave、Vivaldi、Opera）使用自有 AUMId，单认 chrome/msedge 会漏。
@@ -26,13 +79,13 @@ public static class MediaSourceKindPolicy
     /// (Comet, Arc, Brave, Vivaldi, Opera) carry their own AUMIds — matching only chrome/msedge misses them.</summary>
     public static readonly string[] BrowserIdFragments =
     {
-        "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet"
+        "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet", "zen", "floorp"
     };
 
-    /// <summary>来源是否为浏览器。/ Whether the source is a browser.</summary>
+    /// <summary>来源是否为浏览器（专用音乐 PWA/客户端除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps).</summary>
     public static bool IsBrowser(string sourceId)
     {
-        if (string.IsNullOrEmpty(sourceId))
+        if (string.IsNullOrEmpty(sourceId) || IsDedicatedMusicWebApp(sourceId))
         {
             return false;
         }
@@ -52,7 +105,7 @@ public static class MediaSourceKindPolicy
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>
     public static string? GetBrowserFamily(string sourceId)
     {
-        if (string.IsNullOrEmpty(sourceId))
+        if (string.IsNullOrEmpty(sourceId) || IsDedicatedMusicWebApp(sourceId))
         {
             return null;
         }

@@ -128,13 +128,13 @@ public static class TaskbarFreeRangeCalculator
         var previous = previousSelection.GetValueOrDefault();
         bool previousSafe = previousSelection.HasValue &&
             (previous.Length == 0 || TryKeepSelection(ranges, previous, 0, out _));
-        if (previousSafe && previous.Length >= requiredPrimaryPixels)
+        var selected = Select(ranges, position, requiredPrimaryPixels);
+        if (previousSafe && previous.Length >= requiredPrimaryPixels && selected.Length <= previous.Length)
         {
             expansionProbe = null;
             return previous;
         }
 
-        var selected = Select(ranges, position, requiredPrimaryPixels);
         if (previousSafe && selected.Length > previous.Length)
         {
             // Only space independently seen clear twice qualifies. Explorer can report

@@ -186,7 +186,7 @@ public static class SettingsSearchIndex
             "Common.Group.ScreenAndPlacement",
             "Search.DisplayModes.ScreenAndPlacement.Description",
             language,
-            ["显示器", "屏幕", "monitor", "display", "朝向", "横向", "纵向", "orientation", "避让", "图标", "锁定", "位置", "偏移", "offset", "重置", "承载", "承载显示器", "承载与位置", "边缘偏移", "排列方向"]),
+            ["显示器", "屏幕", "monitor", "display", "朝向", "横向", "纵向", "orientation", "避让", "图标", "锁定", "位置", "停靠位置", "智能自动", "自动位置", "auto", "靠左", "居中", "靠右", "左侧任务栏", "侧边任务栏", "竖向任务栏", "position", "left", "center", "right", "vertical", "side", "dock", "偏移", "offset", "重置", "承载", "承载显示器", "承载与位置", "边缘偏移", "排列方向"]),
         Create(
             SettingsPageKey.DisplayModes,
             0,
@@ -246,14 +246,14 @@ public static class SettingsSearchIndex
             "Common.Group.QuickLaunch",
             "Search.MediaAndNotifications.QuickLaunch.Description",
             language,
-            ["快速启动", "quick", "launch", "启动", "音符", "播放器", "exe", "lnk", "浏览", "快捷方式"]),
+            ["打开音乐软件", "打开播放器", "open music", "快速启动", "quick", "launch", "启动", "音符", "播放器", "exe", "lnk", "浏览", "快捷方式"]),
         Create(
             SettingsPageKey.MediaAndNotifications,
             3,
             "Common.Group.RestLayerComponents",
             "Search.MediaAndNotifications.RestLayerComponents.Description",
             language,
-            ["频谱", "spectrum", "均衡", "柱", "柱数", "刷新率", "灵敏度", "性能", "performance", "内存", "cpu", "gpu", "指标", "任务管理器", "柱子数量", "刷新速度", "跳动幅度", "样式", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称", "采样间隔", "刷新间隔", "秒", "毫秒", "ms"]),
+            ["频谱", "spectrum", "均衡", "柱", "柱数", "刷新率", "灵敏度", "柱子数量", "刷新速度", "跳动幅度", "样式", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称"]),
         Create(
             SettingsPageKey.MediaAndNotifications,
             1,

@@ -31,7 +31,7 @@ public static class TaskbarBarPlacementCalculator
             : Math.Max(Math.Min(edgePadding, primaryLength), primaryLength - edgePadding);
         var primaryPosition = position switch
         {
-            TaskbarBarPosition.Start => rangeStart,
+            TaskbarBarPosition.Start or TaskbarBarPosition.Auto => rangeStart,
             TaskbarBarPosition.End => rangeEnd - primarySize,
             _ => rangeStart + (rangeEnd - rangeStart - primarySize) / 2
         } + manualPadding;
@@ -66,7 +66,105 @@ public static class TaskbarBarPlacementCalculator
         var maximum = Math.Max(rangeStart, rangeEnd - primarySize);
         return Math.Clamp(desiredPrimary, rangeStart, maximum) - rangeStart;
     }
+
+    /// <summary>
+    /// 根据拖放目标主轴坐标与全部可用空闲区间，解析目标停靠锚点、相对偏移与命中的空闲区间。
+    /// 支持跨空闲区间拖动（如从居中图标左侧拖到右侧）以及单空闲区间（Win11 靠左 / Win10 / 竖向任务栏）自动吸附近端锚点。
+    /// Resolves target anchor position, relative manual padding, and chosen free range from a drag target and all available safe ranges.
+    /// Supports dragging across multiple free ranges (e.g. left gap to right gap across centered icons) and automatic Start/End anchoring on single-range taskbars.
+    /// </summary>
+    /// <param name="desiredPrimary">鼠标希望媒体栏起点所在的物理主轴坐标。/ Desired physical primary-axis start position from dragging.</param>
+    /// <param name="safeRanges">按主轴排序的全部安全空闲区间。/ All safe free ranges ordered along the primary axis.</param>
+    /// <param name="primarySize">媒体栏主轴长度（物理像素）。/ Bar length along the primary axis in physical pixels.</param>
+    /// <param name="primaryLength">任务栏主轴总长度（物理像素）。/ Total taskbar primary-axis length in physical pixels.</param>
+    /// <param name="edgePadding">边缘留白（物理像素）。/ Edge padding in physical pixels.</param>
+    public static TaskbarDragPlacement ResolveDragPlacement(
+        int desiredPrimary,
+        IReadOnlyList<TaskbarPrimaryRange> safeRanges,
+        int primarySize,
+        int primaryLength,
+        int edgePadding)
+    {
+        var fallbackStart = Math.Min(Math.Max(0, edgePadding), Math.Max(0, primaryLength));
+        var fallbackEnd = Math.Max(fallbackStart, Math.Max(0, primaryLength) - Math.Max(0, edgePadding));
+        var fallbackRange = new TaskbarPrimaryRange(fallbackStart, fallbackEnd);
+
+        var candidates = safeRanges
+            .Where(range => range.Length > 0)
+            .OrderBy(range => range.Start)
+            .ToArray();
+        if (candidates.Length == 0)
+            candidates = [fallbackRange];
+
+        var fitting = candidates.Where(range => range.Length >= primarySize).ToArray();
+        var pool = fitting.Length > 0
+            ? fitting
+            : [candidates.OrderByDescending(range => range.Length).First()];
+
+        var chosen = pool[0];
+        var bestClamped = ClampToRange(desiredPrimary, chosen, primarySize);
+        var bestDistance = Math.Abs(desiredPrimary - bestClamped);
+        for (var i = 1; i < pool.Length; i++)
+        {
+            var range = pool[i];
+            var clamped = ClampToRange(desiredPrimary, range, primarySize);
+            var distance = Math.Abs(desiredPrimary - clamped);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                chosen = range;
+                bestClamped = clamped;
+            }
+        }
+
+        var maximumInChosen = Math.Max(chosen.Start, chosen.End - primarySize);
+        TaskbarBarPosition position;
+        if (pool.Length == 1)
+        {
+            var distanceToStart = Math.Abs(bestClamped - chosen.Start);
+            var distanceToEnd = Math.Abs(maximumInChosen - bestClamped);
+            position = distanceToEnd < distanceToStart
+                ? TaskbarBarPosition.End
+                : TaskbarBarPosition.Start;
+        }
+        else if (chosen == pool[0])
+        {
+            position = TaskbarBarPosition.Start;
+        }
+        else if (chosen == pool[^1])
+        {
+            position = TaskbarBarPosition.End;
+        }
+        else
+        {
+            position = TaskbarBarPosition.Center;
+        }
+
+        var anchorBase = position switch
+        {
+            TaskbarBarPosition.Start => chosen.Start,
+            TaskbarBarPosition.End => chosen.End - primarySize,
+            _ => chosen.Start + (chosen.End - chosen.Start - primarySize) / 2
+        };
+
+        return new TaskbarDragPlacement(position, bestClamped - anchorBase, chosen);
+    }
+
+    private static int ClampToRange(int desiredPrimary, TaskbarPrimaryRange range, int primarySize)
+    {
+        var maximum = Math.Max(range.Start, range.End - primarySize);
+        return Math.Clamp(desiredPrimary, range.Start, maximum);
+    }
 }
+
+/// <summary>
+/// 任务栏媒体栏拖动后解析出的停靠锚点、相对偏移与命中空闲区间。
+/// Resolved taskbar dock anchor, relative manual padding, and selected free range after dragging.
+/// </summary>
+public readonly record struct TaskbarDragPlacement(
+    TaskbarBarPosition Position,
+    int ManualPadding,
+    TaskbarPrimaryRange SelectedRange);
 
 /// <summary>
 /// 任务栏媒体栏的主轴和横轴物理像素位置。

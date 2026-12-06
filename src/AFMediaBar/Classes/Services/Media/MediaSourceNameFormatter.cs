@@ -20,13 +20,28 @@ public static class MediaSourceNameFormatter
     /// </summary>
     private static readonly (string? Key, string Name, string[] Tokens)[] SourceNames =
     [
+        // YouTube Music PWA uses Chrome/Edge proxy AUMIds containing the web-app hash, so match it before generic browsers.
+        (null, "YouTube Music", MediaSourceKindPolicy.YouTubeMusicIdFragments),
         ("Service.MediaSource.NetEaseCloudMusic", string.Empty, MediaSourceKindPolicy.NetEaseIdFragments),
         ("Service.MediaSource.QQMusic", string.Empty, MediaSourceKindPolicy.QQMusicIdFragments),
         ("Service.MediaSource.Kugou", string.Empty, MediaSourceKindPolicy.KugouIdFragments),
+        ("Service.MediaSource.SodaMusic", string.Empty, MediaSourceKindPolicy.SodaMusicIdFragments),
+        ("Service.MediaSource.LxMusic", string.Empty, MediaSourceKindPolicy.LxMusicIdFragments),
+        (null, "AnyListen", MediaSourceKindPolicy.AnyListenIdFragments),
+        (null, "AIMP", MediaSourceKindPolicy.AimpIdFragments),
+        (null, "MusicBee", MediaSourceKindPolicy.MusicBeeIdFragments),
+        ("Service.MediaSource.SaltPlayer", string.Empty, MediaSourceKindPolicy.SaltPlayerIdFragments),
+        (null, "Apple Music", MediaSourceKindPolicy.AppleMusicIdFragments),
+        (null, "YesPlayMusic", MediaSourceKindPolicy.YesPlayMusicIdFragments),
         (null, "Spotify", ["spotify"]),
         (null, "Google Chrome", ["chrome"]),
         (null, "Microsoft Edge", ["msedge", "microsoftedge"]),
         (null, "Firefox", ["firefox"]),
+        (null, "Brave", ["brave"]),
+        (null, "Arc", ["arc"]),
+        (null, "Opera", ["opera"]),
+        (null, "Vivaldi", ["vivaldi"]),
+        (null, "Comet", ["comet"]),
         (null, "VLC", ["vlc"]),
         (null, "PotPlayer", ["potplayer", "daum"]),
         (null, "Windows Media Player", ["zunemusic", "media.player", "wmplayer"]),

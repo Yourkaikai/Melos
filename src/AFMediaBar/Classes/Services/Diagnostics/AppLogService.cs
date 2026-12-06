@@ -87,8 +87,7 @@ public sealed class AppLogService : IDisposable
     public AppLogService(string? directoryPath = null)
     {
         DirectoryPath = directoryPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AFMediaBar",
+            SettingsPersistenceService.ResolveDefaultDataDirectory(),
             "logs");
         FilePath = Path.Combine(DirectoryPath, "app.log");
         Current = this;

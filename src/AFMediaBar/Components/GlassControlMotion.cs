@@ -69,7 +69,7 @@ public static class GlassControlMotion
             Animate(shade, UIElement.OpacityProperty, pressed ? 1 : 0, duration, transitions);
     }
 
-    internal static void Animate(DependencyObject target, DependencyProperty property, double value, TimeSpan duration, bool animate, TimeSpan? delay = null, Action? completed = null)
+    internal static void Animate(DependencyObject target, DependencyProperty property, double value, TimeSpan duration, bool animate, TimeSpan? delay = null, Action? completed = null, IEasingFunction? easing = null)
     {
         double current = (double)target.GetValue(property);
         var versions = AnimationVersions.GetOrCreateValue(target);
@@ -88,7 +88,7 @@ public static class GlassControlMotion
         var animation = new DoubleAnimation(current, value, duration)
         {
             BeginTime = delay ?? TimeSpan.Zero,
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = easing ?? new CubicEase { EasingMode = EasingMode.EaseOut },
             FillBehavior = FillBehavior.Stop
         };
         animation.Completed += (_, _) =>

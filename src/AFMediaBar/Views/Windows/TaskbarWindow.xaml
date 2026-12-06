@@ -19,6 +19,9 @@
                      Padding="5"
                      StaysOpen="False"
                      DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <ui:MenuItem Header="{DynamicResource Loc.Common.OpenFullPanel}"
+                         Icon="{ui:SymbolIcon ProjectionScreen24}"
+                         Click="OpenFullPanelMenuItem_Click" />
             <ui:MenuItem x:Name="SessionsMenuItem"
                          IsEnabled="{Binding HasItems, RelativeSource={RelativeSource Self}}"
                          Header="{DynamicResource Loc.Common.SwitchMediaSource}"

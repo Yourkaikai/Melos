@@ -77,16 +77,21 @@ public readonly record struct WorkingSetTrimResult(
 /// No data is lost: what is returned is the physical page, whose contents stay in the pagefile and are read back on the next access, at the price
 /// of a page-fault peak right after resuming.
 /// </summary>
-public sealed class ProcessMemoryTrimmer
+public sealed class ProcessMemoryTrimmer : IDisposable
 {
+    private const int ErrorInvalidFunction = 1;
+    private const int ErrorNotSupported = 50;
+
     private readonly AppLogService? _log;
 
     /// <summary>缓存的当前进程对象；`Process.GetCurrentProcess()` 每次都会新建一个对象，常驻路径上不该反复分配。
     /// Cached process object: `Process.GetCurrentProcess()` allocates a new one every call, which a resident path should not keep doing.</summary>
     private readonly Process _process = Process.GetCurrentProcess();
+    private readonly object _processGate = new();
 
     private uint _appliedMemoryPriority = NativeMethods.MemoryPriorityNormal;
     private bool _ecoQosEnabled;
+    private bool _ecoQosUnsupported;
     private bool _disposed;
 
     /// <summary>
@@ -100,20 +105,29 @@ public sealed class ProcessMemoryTrimmer
     }
 
     /// <summary>
-    /// 读取当前进程的内存与句柄读数。
-    /// Reads the current process's memory and handle counters.
+    /// 读取当前进程的内存与句柄读数。每次采样前先刷新缓存的进程信息，避免连续温和回收一直读到启动初期的旧值。
+    /// Reads the current process's memory and handle counters, refreshing the cached process snapshot first so repeated gentle trims never report stale figures.
     /// </summary>
     /// <returns>内存读数。/ The memory reading.</returns>
     public ProcessMemoryCounters Capture()
     {
         try
         {
-            return new ProcessMemoryCounters(
-                _process.WorkingSet64,
-                _process.PrivateMemorySize64,
-                GC.GetTotalMemory(forceFullCollection: false),
-                _process.HandleCount,
-                _process.Threads.Count);
+            lock (_processGate)
+            {
+                if (_disposed)
+                {
+                    return default;
+                }
+
+                _process.Refresh();
+                return new ProcessMemoryCounters(
+                    _process.WorkingSet64,
+                    _process.PrivateMemorySize64,
+                    GC.GetTotalMemory(forceFullCollection: false),
+                    _process.HandleCount,
+                    _process.Threads.Count);
+            }
         }
         catch (Exception ex)
         {
@@ -221,13 +235,16 @@ public sealed class ProcessMemoryTrimmer
     /// <summary>释放缓存的进程对象。/ Releases the cached process object.</summary>
     public void Dispose()
     {
-        if (_disposed)
+        lock (_processGate)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        _disposed = true;
-        _process.Dispose();
+            _disposed = true;
+            _process.Dispose();
+        }
     }
 
     private static void ForceCompactingCollection()
@@ -255,24 +272,44 @@ public sealed class ProcessMemoryTrimmer
 
     private bool TrySetWorkingSetSize()
     {
-        if (NativeMethods.SetProcessWorkingSetSize(_process.Handle, new IntPtr(-1), new IntPtr(-1)))
+        int error;
+        lock (_processGate)
         {
-            return true;
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (NativeMethods.SetProcessWorkingSetSize(_process.Handle, new IntPtr(-1), new IntPtr(-1)))
+            {
+                return true;
+            }
+
+            error = Marshal.GetLastWin32Error();
         }
 
-        var error = Marshal.GetLastWin32Error();
         _log?.Warn("Prune", $"设置工作集上限失败 / setting the working-set size failed (error {error})");
         return false;
     }
 
     private bool TryEmptyWorkingSet()
     {
-        if (NativeMethods.K32EmptyWorkingSet(_process.Handle))
+        int error;
+        lock (_processGate)
         {
-            return true;
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (NativeMethods.K32EmptyWorkingSet(_process.Handle))
+            {
+                return true;
+            }
+
+            error = Marshal.GetLastWin32Error();
         }
 
-        var error = Marshal.GetLastWin32Error();
         _log?.Warn("Prune", $"交还工作集失败 / returning the working set failed (error {error})");
         return false;
     }
@@ -280,42 +317,89 @@ public sealed class ProcessMemoryTrimmer
     private bool TrySetMemoryPriority(uint priority)
     {
         var information = new NativeMethods.MemoryPriorityInformation { MemoryPriority = priority };
-        if (NativeMethods.SetProcessInformation(
-                _process.Handle,
-                NativeMethods.ProcessMemoryPriority,
-                ref information,
-                (uint)Marshal.SizeOf<NativeMethods.MemoryPriorityInformation>()))
+        int error;
+        lock (_processGate)
         {
-            _appliedMemoryPriority = priority;
-            return true;
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (NativeMethods.SetProcessInformation(
+                    _process.Handle,
+                    NativeMethods.ProcessMemoryPriority,
+                    ref information,
+                    (uint)Marshal.SizeOf<NativeMethods.MemoryPriorityInformation>()))
+            {
+                _appliedMemoryPriority = priority;
+                return true;
+            }
+
+            error = Marshal.GetLastWin32Error();
         }
 
-        var error = Marshal.GetLastWin32Error();
         _log?.Warn("Prune", $"设置内存优先级失败 / setting the memory priority failed (error {error})");
         return false;
     }
 
+    internal static bool IsUnsupportedPowerThrottlingError(int win32Error) =>
+        win32Error is ErrorInvalidFunction or ErrorNotSupported;
+
     private bool SetEcoQos(bool enabled)
     {
-        var state = new NativeMethods.ProcessPowerThrottlingState
+        lock (_processGate)
         {
-            Version = NativeMethods.ProcessPowerThrottlingVersion,
-            ControlMask = NativeMethods.ProcessPowerThrottlingExecutionSpeed,
-            StateMask = enabled ? NativeMethods.ProcessPowerThrottlingExecutionSpeed : 0
-        };
+            if (_disposed)
+            {
+                return false;
+            }
 
-        if (NativeMethods.SetProcessInformation(
-                _process.Handle,
-                NativeMethods.ProcessPowerThrottling,
-                ref state,
-                (uint)Marshal.SizeOf<NativeMethods.ProcessPowerThrottlingState>()))
-        {
-            _ecoQosEnabled = enabled;
-            return true;
+            // 某些桌面处理器或电源计划不支持 EcoQoS（返回 ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED）；
+            // 记住结果，避免每次进出空闲档反复调用和刷告警。恢复路径下它本来就未开启，直接视为已清除。
+            // Some desktop CPUs or power plans do not support EcoQoS (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED);
+            // remember that verdict to avoid repeating calls and warning logs on every idle transition. On restore it
+            // was never enabled, so throttling is already clear.
+            if (_ecoQosUnsupported)
+            {
+                return !enabled;
+            }
+
+            if (!enabled && !_ecoQosEnabled)
+            {
+                return true;
+            }
+
+            var state = new NativeMethods.ProcessPowerThrottlingState
+            {
+                Version = NativeMethods.ProcessPowerThrottlingVersion,
+                ControlMask = enabled ? NativeMethods.ProcessPowerThrottlingExecutionSpeed : 0,
+                StateMask = enabled ? NativeMethods.ProcessPowerThrottlingExecutionSpeed : 0
+            };
+
+            if (NativeMethods.SetProcessInformation(
+                    _process.Handle,
+                    NativeMethods.ProcessPowerThrottling,
+                    ref state,
+                    (uint)Marshal.SizeOf<NativeMethods.ProcessPowerThrottlingState>()))
+            {
+                _ecoQosEnabled = enabled;
+                return true;
+            }
+
+            var error = Marshal.GetLastWin32Error();
+            if (IsUnsupportedPowerThrottlingError(error))
+            {
+                _ecoQosUnsupported = true;
+                _ecoQosEnabled = false;
+                _log?.Info(
+                    "Prune",
+                    $"当前处理器或电源计划不支持电源节流（EcoQoS，error {error}），后续剪枝将跳过此项 / " +
+                    $"process power throttling (EcoQoS) is unsupported on this CPU or power plan (error {error}); skipping further attempts");
+                return !enabled;
+            }
+
+            _log?.Warn("Prune", $"设置电源节流失败 / setting power throttling failed (error {error})");
+            return enabled ? _ecoQosEnabled : !_ecoQosEnabled;
         }
-
-        var error = Marshal.GetLastWin32Error();
-        _log?.Warn("Prune", $"设置电源节流失败 / setting power throttling failed (error {error})");
-        return _ecoQosEnabled;
     }
 }

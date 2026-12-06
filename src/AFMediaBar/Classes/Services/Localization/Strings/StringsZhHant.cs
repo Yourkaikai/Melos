@@ -296,7 +296,7 @@ internal static class StringsZhHant
         table.Add("Common.Group.LyricsSources", "歌詞來源");
         table.Add("Common.Group.MediaBarText", "媒體列文字");
         table.Add("Common.Group.MediaBarWidth", "寬度");
-        table.Add("Common.Group.QuickLaunch", "快速啟動");
+        table.Add("Common.Group.QuickLaunch", "開啟音樂軟體");
         table.Add("Common.Group.RestLayerComponents", "靜置層元件");
         table.Add("Common.Group.ScreenAndPlacement", "位置");
         table.Add("Common.Group.SettingsFile", "設定檔");
@@ -339,7 +339,7 @@ internal static class StringsZhHant
         table.Add("Common.Save", "儲存");
         table.Add("Common.Settings", "設定");
         table.Add("Common.SwitchMediaSource", "切換媒體來源");
-        table.Add("Common.QuickOpen", "快速開啟");
+        table.Add("Common.QuickOpen", "開啟音樂軟體");
         table.Add("Common.SwitchOutputDevice", "切換輸出裝置");
         table.Add("Common.SwitchPlayer", "切換播放器");
         table.Add("Common.TargetMonitor", "目標顯示器");
@@ -355,7 +355,7 @@ internal static class StringsZhHant
         table.Add("Diagram.LayerFull.Label.Performance", "效能");
         table.Add("Diagram.LayerFull.Label.Playback", "播放控制");
         table.Add("Diagram.LayerHover.Caption", "滑鼠移入時出現播放、切換、輸出裝置、音量與進度控制，可在下一頁逐項開關。");
-        table.Add("Diagram.LayerRest.Caption", "永遠顯示封面與標題；頻譜與效能元件重疊在右側，其開關位於「媒體與通知 → 靜置層元件」。");
+        table.Add("Diagram.LayerRest.Caption", "永遠顯示封面與標題；頻譜元件重疊在右側，其開關位於「媒體與通知 → 靜置層元件」。");
         table.Add("Diagram.LyricsAlignment.Caption", "僅決定歌詞靠哪一側；標題與歌手的對齊是「顯示模式」頁中的另一項設定。");
         table.Add("Diagram.LyricsTwoLine.Caption", "第一行為目前句；第二行為下一句或翻譯，靜置層空間不足時不顯示。");
         table.Add("Diagram.LyricsTwoLine.Label.FirstLine", "第一行");
@@ -424,6 +424,10 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Placement.Orientation.Auto", "自動（跟隨工作列）");
         table.Add("DisplayModes.Placement.Orientation.Horizontal", "強制橫向");
         table.Add("DisplayModes.Placement.Orientation.Vertical", "強制縱向");
+        table.Add("DisplayModes.Placement.Position.Auto", "智慧自動");
+        table.Add("DisplayModes.Placement.Position.Center", "置中");
+        table.Add("DisplayModes.Placement.Position.End", "靠右 / 靠下");
+        table.Add("DisplayModes.Placement.Position.Start", "靠左 / 靠上");
         table.Add("DisplayModes.Placement.ResetAction", "重設");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Description", "自動避開工作列圖示區域，避免遮擋");
         table.Add("DisplayModes.Placement.Row.AvoidIcons.Title", "避開工作列圖示");
@@ -434,6 +438,8 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Placement.Row.Offset.Title", "邊緣位移");
         table.Add("DisplayModes.Placement.Row.Orientation.Description", "自動跟隨工作列方向，也可強制橫向或縱向");
         table.Add("DisplayModes.Placement.Row.Orientation.Title", "排列方向");
+        table.Add("DisplayModes.Placement.Row.Position.Description", "「智慧自動」會自動識別工作列置中、靠左或側邊停靠並選擇最穩固的空位；解鎖位置後也可直接按住膠囊拖曳到任意空位。");
+        table.Add("DisplayModes.Placement.Row.Position.Title", "停靠位置");
         table.Add("DisplayModes.Placement.Row.Reset.Description", "恢復到自動避讓計算出的位置");
         table.Add("DisplayModes.Rest.Component.Artwork", "封面");
         table.Add("DisplayModes.Rest.Component.Artwork.Description", "目前曲目的封面；沒有媒體時是音符，點擊它或在它上面滾動可挑選播放器");
@@ -445,8 +451,8 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Component.OutputDevice.Description", "點擊開啟輸出裝置選單，在它上面滾動切換裝置");
         table.Add("DisplayModes.Rest.Component.Performance", "效能監控");
         table.Add("DisplayModes.Rest.Component.Performance.Description", "依取樣間隔輪換顯示記憶體、處理器等指標");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "快速啟動小音符");
-        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "沒有媒體時顯示的音符，點擊它或在它上面滾動可挑選播放器");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote", "待機音符");
+        table.Add("DisplayModes.Rest.Component.QuickLaunchNote.Description", "沒有媒體時顯示的小音符，點擊可開啟連線指引與播放器入口");
         table.Add("DisplayModes.Rest.Component.Spectrum", "頻譜");
         table.Add("DisplayModes.Rest.Component.Spectrum.Description", "目前輸出裝置的即時頻譜；有聲音就動，與前台播放器無關");
         table.Add("DisplayModes.Rest.Component.Volume", "音量按鈕");
@@ -461,7 +467,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "沒有媒體來源時媒體列上還留哪些元件；一個都不勾選時整條媒體列隱藏");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "沒有媒體時顯示");
         table.Add("DisplayModes.Rest.Idle.Notice", "封面與媒體文字不在這裡：沒有媒體時它們沒有任何內容可顯示，因此一定不顯示；只留小音符時仍可從它上面滾動挑選播放器。");
-        table.Add("DisplayModes.Rest.Notice", "頻譜與效能元件的開關和參數在「媒體與通知 → 靜置層元件」；媒體文字大小在「外觀 → 媒體列文字」。頻譜採集的是目前輸出裝置的全部聲音。");
+        table.Add("DisplayModes.Rest.Notice", "頻譜元件的開關和參數在「媒體與通知 → 靜置層元件」；媒體文字大小在「外觀 → 媒體列文字」。頻譜採集的是目前輸出裝置的全部聲音。");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "順序即媒體列裡由左至右的排列；封面與媒體文字固定在最前面，其餘四個可以上下移動");
         table.Add("DisplayModes.Rest.Order.Expander.Title", "靜置層元件順序");
         table.Add("DisplayModes.Rest.Order.Notice", "封面與媒體文字固定在媒體列最前面，不參與排序（前兩行沒有上下移按鈕）。");
@@ -623,9 +629,36 @@ internal static class StringsZhHant
 
         // ---- Media ----
         table.Add("Media.Badge.EnableFirst", "需先啟用");
+        table.Add("Media.Diagnostic.Description", "以下播放器正在執行，但未向 Melos 回報媒體資訊或已被過濾");
+        table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支援 AIMP 遠端介面，請先在 AIMP 中開始播放任意歌曲，無需額外外掛即可自動顯示歌名與進度。");
+        table.Add("Media.Diagnostic.Guide.AnyListen", "請先在 AnyListen 中播放歌曲，並確認版本已啟用系統媒體控制（SMTC），隨後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.AppleMusic", "請先在 Apple Music 中開始播放歌曲，然後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "請在上方「已偵測來源」中開啟該播放器的允許開關，或關閉「來源允許清單」。");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "新版 foobar2000 已內建 Windows 媒體控制支援，請先直接播放歌曲並確認偏好設定中已啟用系統媒體控制；僅舊版本需額外安裝 foo_mediacontrol 元件。");
+        table.Add("Media.Diagnostic.Guide.GenericSmtc", "請先在播放器中開始播放，並確認其設定中已開啟「系統媒體控制（SMTC）」，然後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.Kugou", "請先開始播放歌曲並確保酷狗音樂為較新桌面版（已開啟系統媒體控制），隨後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.LxMusic", "建議使用洛雪音樂安裝版以原生支援系統媒體控制；免安裝版可在洛雪「設定 → 開放 API」開啟本機服務（預設 23330 連接埠），Melos 將自動接入。");
+        table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 預設不向 Windows 回報媒體資訊，請安裝 mb_MediaControl 外掛開啟 SMTC 後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "請先播放一首歌曲；如仍未顯示，請在網易雲 3.x「設定 → 一般 / 快捷鍵」開啟系統媒體控制（SMTC），確認未以系統管理員身分執行，切歌後點擊「重新連線」。");
+        table.Add("Media.Diagnostic.Guide.PotPlayer", "請先在 PotPlayer 中開始播放音訊或視訊，並確認已啟用系統媒體鍵/SMTC 支援。");
+        table.Add("Media.Diagnostic.Guide.QQMusic", "請在 QQ 音樂「設定 → 一般設定 / 快捷鍵」中開啟「系統媒體控制（SMTC）」，切歌後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.SaltPlayer", "請確認椒鹽音樂為支援 Windows SMTC 的桌面版本並開始播放歌曲，隨後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.SodaMusic", "請先在汽水音樂中開始播放歌曲，再點擊「重新偵測」以同步系統媒體工作階段。");
+        table.Add("Media.Diagnostic.Guide.Spotify", "請在 Spotify「設定 → 顯示」中開啟「使用媒體鍵時顯示桌面疊加層」，然後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.Vlc", "請先在 VLC 中播放音訊或視訊；如仍未顯示，請確認系統媒體控制介面已啟用。");
+        table.Add("Media.Diagnostic.OpenGuide", "查看連線指引");
+        table.Add("Media.Diagnostic.Refresh", "重新偵測");
+        table.Add("Media.Diagnostic.RefreshRow.Description", "如果在「切換媒體源」中找不到正在播放的播放器，可點擊這裡重新掃描並查看開啟步驟");
+        table.Add("Media.Diagnostic.RefreshRow.Title", "偵測執行中的播放器");
+        table.Add("Media.Diagnostic.Status.ConnectedEmptyTitle", "已連線工作階段，但尚未返回曲名");
+        table.Add("Media.Diagnostic.Status.Filtered", "已被「來源允許清單」攔截");
+        table.Add("Media.Diagnostic.Status.PlayingWithoutSmtc", "偵測到音訊輸出，但未回報媒體工作階段");
+        table.Add("Media.Diagnostic.Status.Refreshed", "已重新掃描媒體工作階段與執行中的播放器。");
+        table.Add("Media.Diagnostic.Status.RunningWithoutSmtc", "正在執行，但未回報媒體工作階段");
+        table.Add("Media.Diagnostic.Title", "偵測到未連線的音樂播放器");
         table.Add("Media.Dialog.Browse.Filter", "應用程式和捷徑 (*.exe;*.lnk)|*.exe;*.lnk");
         table.Add("Media.Dialog.Browse.Title", "選擇媒體應用程式或捷徑");
-        table.Add("Media.Header.Subtitle", "媒體來源、快速啟動、靜置層元件與曲目通知");
+        table.Add("Media.Header.Subtitle", "媒體來源、開啟音樂軟體、即時頻譜與曲目通知");
         table.Add("Media.Metric.ProcessMemory.Title", "本程式記憶體");
         table.Add("Media.Metric.SystemMemory.Description", "至少保留一項，最後一項無法取消");
         table.Add("Media.Metric.SystemMemory.Title", "系統記憶體");
@@ -686,15 +719,17 @@ internal static class StringsZhHant
         table.Add("Media.QuickLaunch.Entries.Description", "調整順序只影響本清單的啟動優先順序");
         table.Add("Media.QuickLaunch.Entries.Title", "已新增的啟動項目");
         table.Add("Media.QuickLaunch.EntryCount", "{0} 項");
-        table.Add("Media.QuickLaunch.FromNote.Description", "點擊音符開啟快速啟動清單；滾輪預覽，停止約 1.2 秒後啟動最後一項");
-        table.Add("Media.QuickLaunch.FromNote.Title", "無媒體時從音符啟動");
+        table.Add("Media.QuickLaunch.FromNote.Description", "在連線面板、右鍵選單與工作列圖示選單中一鍵開啟常用播放器；在音符上滾輪預覽，停止約 1.2 秒後開啟最後一項");
+        table.Add("Media.QuickLaunch.FromNote.Title", "常用音樂軟體清單");
+        table.Add("Media.QuickLaunch.Hint", "「開啟音樂軟體」僅用於一鍵啟動播放器，不會自動綁定歌名顯示；顯示歌詞與歌名需要播放器回報系統媒體控制（SMTC）或位於上方已連線來源中。");
         table.Add("Media.QuickLaunch.MoveDown", "下移一位");
         table.Add("Media.QuickLaunch.MoveUp", "上移一位");
-        table.Add("Media.QuickLaunch.Remove", "從快速啟動中移除");
-        table.Add("Media.RestComponents.Description", "疊加在靜置層右側的兩個小元件");
+        table.Add("Media.QuickLaunch.Remove", "從清單中移除");
+        table.Add("Media.RestComponents.Description", "疊加在靜置層右側的即時頻譜元件");
         table.Add("Media.SourceFilter.Description", "僅接收清單內的應用程式；關閉後清單仍然保留");
+        table.Add("Media.SourceFilter.EmptyWarning", "來源允許清單已開啟但尚未允許任何應用程式，目前所有媒體來源都會被攔截；請在下方開啟需要顯示的播放器或關閉此開關。");
         table.Add("Media.SourceFilter.Title", "來源允許清單");
-        table.Add("Media.SourceList.AddToQuickLaunch", "加入快速啟動");
+        table.Add("Media.SourceList.AddToQuickLaunch", "加入開啟清單");
         table.Add("Media.SourceList.AddToQuickLaunch.ToolTip", "只有能自動找到啟動方式的播放器才能加入；找不到時請用「瀏覽程式或捷徑」。");
         table.Add("Media.SourceList.Allow", "允許");
         table.Add("Media.SourceList.Description", "先執行一次播放器，它才會出現在這裡");
@@ -719,18 +754,52 @@ internal static class StringsZhHant
         table.Add("Media.Spectrum.Style.Waveform", "波形圖");
         table.Add("Media.Spectrum.Visible.Description", "在靜置層右側顯示即時音訊頻譜");
         table.Add("Media.Spectrum.Visible.Title", "顯示頻譜");
-        table.Add("Media.Status.AddedToQuickLaunch", "已新增至快速啟動。");
+        table.Add("Media.Status.AddedToQuickLaunch", "已新增至「開啟音樂軟體」清單。");
         table.Add("Media.Status.AlreadyFirst", "已經在清單最前面。");
-        table.Add("Media.Status.AlreadyInQuickLaunch", "該應用程式已在快速啟動清單中。");
+        table.Add("Media.Status.AlreadyInQuickLaunch", "該應用程式已在「開啟音樂軟體」清單中。");
         table.Add("Media.Status.AlreadyLast", "已經在清單最後面。");
         table.Add("Media.Status.OnlyExistingFiles", "只能新增現有的 EXE 或 LNK 檔案。");
         table.Add("Media.Status.SourceLaunchUnresolved", "無法解析該來源的安全啟動方式，請瀏覽 EXE 或 LNK。");
+
+        // ---- Menu ----
+        table.Add("Menu.MediaSource.ConnectionGuide", "找不到歌名？查看連線指引");
+        table.Add("Menu.MediaSource.EmptyHint", "未偵測到正在播放的媒體來源");
+        table.Add("Menu.MediaSource.FilteredItem", "「{0}」已被來源允許清單攔截（點擊調整）");
+        table.Add("Menu.MediaSource.UnconnectedItem", "未偵測到「{0}」媒體工作階段（點擊查看排查）");
+
+        // ---- Onboarding ----
+        table.Add("Onboarding.FirstRun.Body", "播放任意音樂即可自動同步。點擊膠囊展開完整卡片，滾輪調節水波音量，Shift + 滾輪切歌；右鍵可隨時開啟設定。");
+        table.Add("Onboarding.FirstRun.CardGestures", "點膠囊展開卡片 · 懸停滾輪水波調音量（Shift+滾輪切歌）· 按住拖曳可換位置 · 右鍵開啟設定");
+        table.Add("Onboarding.FirstRun.CardTitle", "歡迎使用 Melos");
+        table.Add("Onboarding.FirstRun.GotIt", "知道了");
+        table.Add("Onboarding.FirstRun.Title", "Melos 已就緒");
 
         // ---- Panel ----
         table.Add("Panel.AudioFlyout.AppVolume", "應用程式音量");
         table.Add("Panel.AudioFlyout.Refresh", "重新整理音訊狀態");
         table.Add("Panel.AudioFlyout.SpatialAudio", "空間音效");
         table.Add("Panel.CompactMenu.WindowTitle", "工作列快捷選單");
+        table.Add("Panel.Connect.AllowSingleSource", "允許 {0}");
+        table.Add("Panel.Connect.BackToPlayer", "返回播放器");
+        table.Add("Panel.Connect.ChooseSourceHeadline", "你想跟隨哪一個？");
+        table.Add("Panel.Connect.CopiedFlagsUrl", "已複製，貼到位址列即可");
+        table.Add("Panel.Connect.CopyFlagsUrl", "複製 Chrome 標誌位址");
+        table.Add("Panel.Connect.FilteredHeadline", "{0} 被你的來源設定排除了");
+        table.Add("Panel.Connect.ManualFollowActive", "已手動跟隨");
+        table.Add("Panel.Connect.NoPlayerHeadline", "已經在放歌？選擇你用的軟體");
+        table.Add("Panel.Connect.NoPlayerHint", "點選你正在使用的音樂軟體或網頁，查看對應開啟步驟。");
+        table.Add("Panel.Connect.OpenMusicApp", "開啟音樂軟體");
+        table.Add("Panel.Connect.PlayingHeadline", "{0} 還沒傳來歌名");
+        table.Add("Panel.Connect.ReconnectNow", "我開好了，重新連線");
+        table.Add("Panel.Connect.RestoreAutoFollow", "恢復自動跟隨");
+        table.Add("Panel.Connect.RunningBody", "播放一首歌，歌名與封面會自動顯示在這裡。");
+        table.Add("Panel.Connect.RunningHeadline", "發現 {0}");
+        table.Add("Panel.Connect.ShowSteps", "已經在放歌？查看開啟步驟");
+        table.Add("Panel.Connect.Status.Reconnecting", "正在重新偵測播放器…");
+        table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
+        table.Add("Panel.Connect.Status.StillWaiting", "暫未收到歌名，請確認設定後切一首新歌再試");
+        table.Add("Panel.Connect.WebGuide", "在 Chrome 位址列開啟 chrome://flags/#hardware-media-key-handling（Edge 為 edge://flags/#hardware-media-key-handling），設為 Default 或 Enabled 並重啟瀏覽器，然後開始播放。");
+        table.Add("Panel.Connect.WebPlayback", "網頁播放");
         table.Add("Panel.FullPanel.NoMedia", "暫無媒體");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒體工作階段");
         table.Add("Panel.FullPanel.StandbyHeadline", "播放音樂以自動同步");
@@ -762,8 +831,8 @@ internal static class StringsZhHant
         table.Add("Panel.Performance.Memory", "記憶體");
         table.Add("Panel.Performance.ProcessMemory", "應用");
         table.Add("Panel.QuickLaunch.Empty", "尚未新增應用程式");
-        table.Add("Panel.QuickLaunch.Preview", "快速啟動：{0}");
-        table.Add("Panel.QuickLaunch.Title", "快速啟動");
+        table.Add("Panel.QuickLaunch.Preview", "開啟音樂軟體：{0}");
+        table.Add("Panel.QuickLaunch.Title", "開啟音樂軟體");
         table.Add("Panel.Repeat.All", "清單循環");
         table.Add("Panel.Repeat.Off", "循環關閉");
         table.Add("Panel.Repeat.Once", "單曲播放");
@@ -814,14 +883,17 @@ internal static class StringsZhHant
         table.Add("Search.Lyrics.Display.Description", "顯示歌詞和逐字高亮");
         table.Add("Search.Lyrics.Sources.Description", "來源優先順序與比對規則");
         table.Add("Search.MediaAndNotifications.MediaSource.Description", "來源允許清單與已偵測來源");
-        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "沒有媒體時從音符啟動播放器");
-        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "疊加在靜置層右側的頻譜與效能元件");
+        table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "從連線面板或系統匣選單一鍵開啟常用音樂軟體");
+        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "疊加在靜置層右側的即時頻譜元件");
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "曲目切換並開始播放時顯示目前曲目");
 
         // ---- Service ----
         table.Add("Service.MediaSource.Kugou", "酷狗音樂");
+        table.Add("Service.MediaSource.LxMusic", "洛雪音樂");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "網易雲音樂");
         table.Add("Service.MediaSource.QQMusic", "QQ 音樂");
+        table.Add("Service.MediaSource.SaltPlayer", "椒鹽音樂");
+        table.Add("Service.MediaSource.SodaMusic", "汽水音樂");
         table.Add("Service.MediaSource.Unknown", "未知來源");
         table.Add("Service.Startup.ExecutablePathUnavailable", "無法確定程式路徑，無法寫入啟動項目");
         table.Add("Service.Startup.RegistryKeyUnavailable", "無法開啟啟動項目登錄機碼");
@@ -861,6 +933,9 @@ internal static class StringsZhHant
         // ---- Shell ----
         table.Add("Shell.QuickLaunch.Status.Failed", "無法啟動此應用程式，請檢查應用程式是否仍可用。");
         table.Add("Shell.QuickLaunch.Status.InvalidTarget", "啟動目標已失效，請在媒體與通知中重新新增。");
+
+        // ---- Taskbar ----
+        table.Add("Taskbar.Idle.Tooltip", "點擊開啟待機卡片 · 右鍵開啟設定");
 
         // ---- Update ----
         table.Add("Update.Channel.Accelerated", "加速站台 {0}");

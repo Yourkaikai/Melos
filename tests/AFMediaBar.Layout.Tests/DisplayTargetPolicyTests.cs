@@ -137,6 +137,43 @@ public sealed class DisplayTargetPolicyTests
     }
 
     [TestMethod]
+    public void SideTaskbarPopupsOpenInwardWithMatchingTransformOrigin()
+    {
+        var popup = new Size(420, 320);
+
+        // 左侧竖向停靠任务栏：面板应向右打开，且缩放原点在左侧中点 (0, 0.5)。
+        var leftWork = new Rect(62, 0, 1858, 1080);
+        var leftAnchor = new Rect(4, 380, 54, 160);
+        var leftOrigin = TaskbarPopupPlacement.CalculateOrigin(leftWork, leftAnchor, popup, 8, alignRight: false, TaskbarEdge.Left);
+        Assert.AreEqual(new Point(70, 300), leftOrigin);
+        Assert.AreEqual(new Point(0, 0.5),
+            TaskbarPopupPlacement.ResolveTransformOrigin(leftWork, leftAnchor, leftOrigin, alignRight: false, TaskbarEdge.Left));
+        // 未显式传边时，按工作区边界也能自动识别左侧任务栏。
+        Assert.AreEqual(leftOrigin, TaskbarPopupPlacement.CalculateOrigin(leftWork, leftAnchor, popup, 8));
+
+        // 右侧竖向停靠任务栏（负坐标副屏）：面板应向左打开，且缩放原点在右侧中点 (1, 0.5)。
+        var rightWork = new Rect(-1920, 0, 1858, 1080);
+        var rightAnchor = new Rect(-58, 920, 54, 140);
+        var rightOrigin = TaskbarPopupPlacement.CalculateOrigin(rightWork, rightAnchor, popup, 8, alignRight: false, TaskbarEdge.Right);
+        Assert.AreEqual(new Point(-62 - 420 - 8, 1080 - 320), rightOrigin);
+        Assert.AreEqual(new Point(1, 0.5),
+            TaskbarPopupPlacement.ResolveTransformOrigin(rightWork, rightAnchor, rightOrigin, alignRight: false, TaskbarEdge.Right));
+        Assert.AreEqual(rightOrigin, TaskbarPopupPlacement.CalculateOrigin(rightWork, rightAnchor, popup, 8));
+
+        // 自动隐藏右侧竖向任务栏（workArea 覆盖全屏，anchor 贴右缘且高 > 宽）。
+        var autoHideWork = new Rect(0, 0, 1920, 1080);
+        var autoHideRightAnchor = new Rect(1862, 400, 54, 160);
+        var autoHideOrigin = TaskbarPopupPlacement.CalculateOrigin(autoHideWork, autoHideRightAnchor, popup, 8);
+        Assert.AreEqual(new Point(1862 - 420 - 8, 320), autoHideOrigin);
+
+        // 4 边缘显式缩放原点契约：Bottom(0.5,1), Top(0.5,0), Left(0,0.5), Right(1,0.5)。
+        Assert.AreEqual(new Point(0.5, 1), TaskbarPopupPlacement.ResolveTransformOrigin(TaskbarEdge.Bottom));
+        Assert.AreEqual(new Point(0.5, 0), TaskbarPopupPlacement.ResolveTransformOrigin(TaskbarEdge.Top));
+        Assert.AreEqual(new Point(0, 0.5), TaskbarPopupPlacement.ResolveTransformOrigin(TaskbarEdge.Left));
+        Assert.AreEqual(new Point(1, 0.5), TaskbarPopupPlacement.ResolveTransformOrigin(TaskbarEdge.Right));
+    }
+
+    [TestMethod]
     public void FullscreenCoverageAllowsSmallFrameToleranceOnly()
     {
         var monitor = new Rect(-1920, 0, 1920, 1080);

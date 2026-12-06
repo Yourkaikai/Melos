@@ -67,6 +67,13 @@ public static partial class NativeMethods
     internal const uint PdhStatusValidData = 0x00000000;
     internal const uint PdhStatusNewData = 0x00000001;
 
+    // Shell AppBar protocol
+    public const uint ABM_GETTASKBARPOS = 0x00000005;
+    public const uint ABE_LEFT = 0;
+    public const uint ABE_TOP = 1;
+    public const uint ABE_RIGHT = 2;
+    public const uint ABE_BOTTOM = 3;
+
     // Shell notification icon protocol
     public const uint NIM_ADD = 0;
     public const uint NIM_MODIFY = 1;
@@ -132,6 +139,18 @@ public static partial class NativeMethods
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    /// <summary>系统任务栏 AppBar 位置查询结构。/ System taskbar AppBar position query structure.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct APPBARDATA
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public IntPtr lParam;
     }
 
     /// <summary>包含设备名称的监视器信息。/ Monitor information including the device name.</summary>
@@ -422,6 +441,10 @@ public static partial class NativeMethods
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int RegisterWindowMessage(string lpString);
+
+    /// <summary>向 Windows Shell 发送 AppBar 查询消息（如查询任务栏停靠边缘）。/ Sends an AppBar message to Windows Shell (such as querying the taskbar edge).</summary>
+    [DllImport("shell32.dll")]
+    public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
 
     [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]

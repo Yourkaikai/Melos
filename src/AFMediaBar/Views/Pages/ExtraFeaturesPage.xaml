@@ -50,20 +50,6 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-
-        <Style
-            x:Key="PerformanceParameterRowStyle"
-            BasedOn="{StaticResource {x:Type components:SettingsRow}}"
-            TargetType="{x:Type components:SettingsRow}">
-            <Setter Property="Badge" Value="" />
-            <Setter Property="IsEnabled" Value="{Binding ViewModel.PerformanceVisible}" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding ViewModel.PerformanceVisible}" Value="False">
-                    <Setter Property="Badge" Value="{DynamicResource Loc.Media.Badge.EnableFirst}" />
-                    <Setter Property="BadgeTone" Value="Attention" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
     </Page.Resources>
 
     <Grid>
@@ -102,6 +88,69 @@
                             Title="{DynamicResource Loc.Media.SourceFilter.Title}">
                             <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SmtcFilterEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
+
+                        <TextBlock
+                            Margin="0,0,0,8"
+                            Style="{StaticResource AfSettingsHintTextStyle}"
+                            Text="{DynamicResource Loc.Media.SourceFilter.EmptyWarning}"
+                            Visibility="{Binding ViewModel.IsAllowListEmptyWarningVisible, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Description}"
+                            Icon="{ui:SymbolIcon ArrowSync24}"
+                            Title="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Title}">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:Button
+                                    Click="OpenConnectionGuide_Click"
+                                    Content="{DynamicResource Loc.Media.Diagnostic.OpenGuide}"
+                                    Icon="{ui:SymbolIcon Info24}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                                <ui:Button
+                                    Margin="8,0,0,0"
+                                    Command="{Binding ViewModel.RefreshMediaDiagnosticsCommand}"
+                                    Content="{DynamicResource Loc.Media.Diagnostic.Refresh}"
+                                    Icon="{ui:SymbolIcon ArrowSync24}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                            </StackPanel>
+                        </components:SettingsRow>
+
+                        <ui:CardExpander
+                            Style="{StaticResource AfSettingsExpanderStyle}"
+                            Icon="{ui:SymbolIcon Info24}"
+                            IsExpanded="True"
+                            Visibility="{Binding ViewModel.HasUnconnectedPlayers, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <ui:CardExpander.Header>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.Diagnostic.Title}" />
+                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.Diagnostic.Description}" />
+                                </StackPanel>
+                            </ui:CardExpander.Header>
+                            <ItemsControl ItemsSource="{Binding ViewModel.UnconnectedPlayers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <components:SettingsRow
+                                            Description="{Binding FullDescription}"
+                                            IsNested="True"
+                                            Title="{Binding DisplayName}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:Button
+                                                    Margin="0,0,8,0"
+                                                    Command="{Binding DataContext.ViewModel.AllowDiagnosticSourceCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding}"
+                                                    Content="{Binding AllowButtonText}"
+                                                    Style="{StaticResource AfSettingsButtonStyle}"
+                                                    Visibility="{Binding IsFilteredByAllowList, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                                <ui:Button
+                                                    Click="OpenConnectionGuide_Click"
+                                                    Content="{DynamicResource Loc.Media.Diagnostic.OpenGuide}"
+                                                    Style="{StaticResource AfSettingsButtonStyle}"
+                                                    Tag="{Binding PlayerId}" />
+                                            </StackPanel>
+                                        </components:SettingsRow>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ui:CardExpander>
 
                         <ui:CardExpander
                             Style="{StaticResource AfSettingsExpanderStyle}"
@@ -245,6 +294,11 @@
                                 Icon="{ui:SymbolIcon FolderOpen24}"
                                 Style="{StaticResource AfSettingsButtonStyle}" />
                         </components:SettingsRow>
+
+                        <TextBlock
+                            Margin="0,0,0,8"
+                            Style="{StaticResource AfSettingsHintTextStyle}"
+                            Text="{DynamicResource Loc.Media.QuickLaunch.Hint}" />
 
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Media.QuickLaunch.Entries.Description}"
@@ -417,89 +471,6 @@
                                             Value="{Binding ViewModel.SpectrumSensitivityPercent, Mode=TwoWay}" />
                                         <TextBlock Style="{StaticResource AfSettingsRowValueStyle}" Text="{Binding ViewModel.SpectrumSensitivityPercent, StringFormat={}{0}%}" />
                                     </StackPanel>
-                                </components:SettingsRow>
-                            </StackPanel>
-                        </ui:CardExpander>
-
-                        <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.Performance.Visible.Description}"
-                            Icon="{ui:SymbolIcon Gauge24}"
-                            Title="{DynamicResource Loc.Media.Performance.Visible.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.PerformanceVisible, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <ui:CardExpander
-                            Style="{StaticResource AfSettingsExpanderStyle}"
-                            Icon="{ui:SymbolIcon Gauge24}"
-                            IsExpanded="{Binding ViewModel.PerformanceVisible, Mode=OneWay}">
-                            <ui:CardExpander.Header>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.Performance.Metrics.Title}" />
-                                    <TextBlock Style="{StaticResource AfSettingsRowDescriptionStyle}" Text="{DynamicResource Loc.Media.Performance.Metrics.Description}" />
-                                </StackPanel>
-                            </ui:CardExpander.Header>
-                            <StackPanel>
-                                <components:SettingsRow
-                                    Description="{DynamicResource Loc.Media.Metric.SystemMemory.Description}"
-                                    Icon="{ui:SymbolIcon Storage24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="{DynamicResource Loc.Media.Metric.SystemMemory.Title}">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
-                                        IsChecked="{Binding ViewModel.ShowSystemMemory, Mode=TwoWay}"
-                                        IsEnabled="{Binding ViewModel.CanUncheckSystemMemory}" />
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Icon="{ui:SymbolIcon DeveloperBoard24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="CPU">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
-                                        IsChecked="{Binding ViewModel.ShowSystemCpu, Mode=TwoWay}"
-                                        IsEnabled="{Binding ViewModel.CanUncheckSystemCpu}" />
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Icon="{ui:SymbolIcon VideoClip24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="GPU">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
-                                        IsChecked="{Binding ViewModel.ShowSystemGpu, Mode=TwoWay}"
-                                        IsEnabled="{Binding ViewModel.CanUncheckSystemGpu}" />
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Icon="{ui:SymbolIcon Apps24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="{DynamicResource Loc.Media.Metric.ProcessMemory.Title}">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}"
-                                        IsChecked="{Binding ViewModel.ShowProcessMemory, Mode=TwoWay}"
-                                        IsEnabled="{Binding ViewModel.CanUncheckProcessMemory}" />
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Description="{DynamicResource Loc.Media.Performance.RefreshInterval.Description}"
-                                    Icon="{ui:SymbolIcon Timer24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="{DynamicResource Loc.Media.Performance.RefreshInterval.Title}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Slider
-                                            IsSnapToTickEnabled="True"
-                                            Maximum="{Binding ViewModel.MaximumPerformanceRefreshIntervalSeconds}"
-                                            Minimum="{Binding ViewModel.MinimumPerformanceRefreshIntervalSeconds}"
-                                            Style="{StaticResource AfSettingsRowSliderStyle}"
-                                            TickFrequency="{Binding ViewModel.PerformanceRefreshIntervalStepSeconds}"
-                                            Value="{Binding ViewModel.PerformanceRefreshIntervalSeconds, Mode=TwoWay}" />
-                                        <TextBlock Style="{StaticResource AfSettingsRowValueStyle}" Text="{Binding ViewModel.PerformanceRefreshIntervalText}" />
-                                    </StackPanel>
-                                </components:SettingsRow>
-                                <components:SettingsRow
-                                    Description="{DynamicResource Loc.Media.Performance.OpenTaskManager.Description}"
-                                    Icon="{ui:SymbolIcon CursorClick24}"
-                                    IsNested="True"
-                                    Style="{StaticResource PerformanceParameterRowStyle}"
-                                    Title="{DynamicResource Loc.Media.Performance.OpenTaskManager.Title}">
-                                    <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.OpenTaskManagerOnMetricsClick, Mode=TwoWay}" />
                                 </components:SettingsRow>
                             </StackPanel>
                         </ui:CardExpander>

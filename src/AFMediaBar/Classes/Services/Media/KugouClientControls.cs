@@ -23,8 +23,20 @@ internal static class KugouClientControls
 
     private sealed record PlayerView(nint Handle, int ProcessId, KugouClientState State, IAccessible? ModeButton);
 
-    internal static bool IsSource(string? sourceId) =>
-        string.Equals(sourceId, "kugou", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSource(string? sourceId)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId))
+            return false;
+        var trimmed = sourceId.Trim();
+        if (string.Equals(trimmed, "kugou", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "kgmusic", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var fileName = System.IO.Path.GetFileName(trimmed);
+        return string.Equals(fileName, "KuGou.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "KuGouMusic.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "kgmusic.exe", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static async Task<KugouClientState?> ReadAsync(MediaSnapshot snapshot, CancellationToken token)
     {
@@ -33,7 +45,7 @@ internal static class KugouClientControls
 
         try
         {
-            return await Task.Run(() => ReadPlayer(snapshot, token)?.State, token).ConfigureAwait(false);
+            return await Task.Run(() => ReadPlayer(snapshot, token, keepModeButton: false)?.State, token).ConfigureAwait(false);
         }
         finally
         {
@@ -50,56 +62,77 @@ internal static class KugouClientControls
         {
             return await Task.Run(async () =>
             {
-                var before = ReadPlayer(snapshot, token);
-                if (before?.ModeButton is null || FindModeMenu(before.ProcessId) != 0 ||
-                    !MatchesCaption(ReadCaption(before.Handle), snapshot.Title, snapshot.Artist))
-                    return (bool?)null;
-
-                var (requestedMode, menuLabel) = before.State.RepeatMode switch
-                {
-                    MediaRepeatMode.All => (MediaRepeatMode.Shuffle, "随机播放"),
-                    MediaRepeatMode.Shuffle => (MediaRepeatMode.One, "单曲循环"),
-                    MediaRepeatMode.One => (MediaRepeatMode.Once, "单曲播放"),
-                    MediaRepeatMode.Once => (MediaRepeatMode.Off, "顺序播放"),
-                    _ => (MediaRepeatMode.All, "列表循环")
-                };
+                var before = ReadPlayer(snapshot, token, keepModeButton: true);
                 try
                 {
-                    token.ThrowIfCancellationRequested();
-                    before.ModeButton.accDoDefaultAction(0);
-                    for (var attempt = 0; attempt < 4; attempt++)
-                    {
-                        await Task.Delay(100, token).ConfigureAwait(false);
-                        var menu = FindModeMenu(before.ProcessId);
-                        if (menu == 0 || OpenAccessibility(menu) is not { } popup)
-                            continue;
-                        var matches = Children(popup).SelectMany(Children).Where(item =>
-                            Role(item) == ButtonRole && Name(item) == menuLabel && (Convert.ToInt32(item.get_accState(0)) & 1) == 0)
-                            .Take(2).ToArray();
-                        if (matches.Length != 1 || !MatchesCaption(ReadCaption(before.Handle), snapshot.Title, snapshot.Artist))
-                            return false;
+                    if (before?.ModeButton is null || FindModeMenu(before.ProcessId) != 0 ||
+                        !MatchesCaption(ReadCaption(before.Handle), snapshot.Title, snapshot.Artist))
+                        return (bool?)null;
 
+                    var (requestedMode, menuLabel) = before.State.RepeatMode switch
+                    {
+                        MediaRepeatMode.All => (MediaRepeatMode.Shuffle, "随机播放"),
+                        MediaRepeatMode.Shuffle => (MediaRepeatMode.One, "单曲循环"),
+                        MediaRepeatMode.One => (MediaRepeatMode.Once, "单曲播放"),
+                        MediaRepeatMode.Once => (MediaRepeatMode.Off, "顺序播放"),
+                        _ => (MediaRepeatMode.All, "列表循环")
+                    };
+                    try
+                    {
                         token.ThrowIfCancellationRequested();
-                        try { matches[0].accDoDefaultAction(0); }
-                        catch (COMException)
+                        before.ModeButton.accDoDefaultAction(0);
+                        for (var attempt = 0; attempt < 4; attempt++)
                         {
-                            // An invoked menu item can close its own accessibility object before the call returns.
+                            await Task.Delay(100, token).ConfigureAwait(false);
+                            var menu = FindModeMenu(before.ProcessId);
+                            if (menu == 0)
+                                continue;
+
+                            var popupAcquired = new List<IAccessible>();
+                            try
+                            {
+                                if (OpenAccessibility(menu, popupAcquired) is not { } popup)
+                                    continue;
+                                var matches = Children(popup, popupAcquired)
+                                    .SelectMany(child => Children(child, popupAcquired))
+                                    .Where(item =>
+                                        Role(item) == ButtonRole && Name(item) == menuLabel && (Convert.ToInt32(item.get_accState(0)) & 1) == 0)
+                                    .Take(2).ToArray();
+                                if (matches.Length != 1 || !MatchesCaption(ReadCaption(before.Handle), snapshot.Title, snapshot.Artist))
+                                    return false;
+
+                                token.ThrowIfCancellationRequested();
+                                try { matches[0].accDoDefaultAction(0); }
+                                catch (COMException)
+                                {
+                                    // An invoked menu item can close its own accessibility object before the call returns.
+                                }
+                            }
+                            finally
+                            {
+                                ReleaseAll(popupAcquired);
+                            }
+
+                            for (var check = 0; check < 3; check++)
+                            {
+                                await Task.Delay(120, token).ConfigureAwait(false);
+                                if (ReadPlayer(snapshot, token, keepModeButton: false) is { } after && after.Handle == before.Handle &&
+                                    after.State.RepeatMode == requestedMode)
+                                    return true;
+                            }
+                            return false;
                         }
-                        for (var check = 0; check < 3; check++)
-                        {
-                            await Task.Delay(120, token).ConfigureAwait(false);
-                            if (ReadPlayer(snapshot, token) is { } after && after.Handle == before.Handle &&
-                                after.State.RepeatMode == requestedMode)
-                                return true;
-                        }
+                    }
+                    catch (Exception error) when (IsAccessibilityFailure(error))
+                    {
                         return false;
                     }
-                }
-                catch (Exception error) when (IsAccessibilityFailure(error))
-                {
                     return false;
                 }
-                return false;
+                finally
+                {
+                    ReleaseOne(before?.ModeButton);
+                }
             }, token).ConfigureAwait(false);
         }
         finally
@@ -111,36 +144,44 @@ internal static class KugouClientControls
     private static bool IsPlayable(MediaSnapshot snapshot) =>
         snapshot.IsConnected && IsSource(snapshot.SourceId) && !string.IsNullOrWhiteSpace(snapshot.Title);
 
-    private static PlayerView? ReadPlayer(MediaSnapshot snapshot, CancellationToken token)
+    private static PlayerView? ReadPlayer(MediaSnapshot snapshot, CancellationToken token, bool keepModeButton)
     {
+        var acquired = new List<IAccessible>();
+        IAccessible? preserved = null;
         try
         {
             var (hwnd, processId) = FindWindow(snapshot);
-            if (hwnd == 0 || OpenAccessibility(hwnd) is not { } root)
+            if (hwnd == 0 || OpenAccessibility(hwnd, acquired) is not { } root)
                 return null;
 
-            var footer = FindFooter(root, 3, token);
+            var footer = FindFooter(root, 3, token, acquired);
             if (footer is null)
                 return null;
 
-            var groups = Children(footer);
-            var modeButton = groups.SelectMany(Children).Select(Children)
+            var groups = Children(footer, acquired);
+            var modeButton = groups
+                .SelectMany(group => Children(group, acquired))
+                .Select(container => Children(container, acquired))
                 .Where(items => items.Any(item => Role(item) == SliderRole && Name(item) == "音量"))
-                .SelectMany(items => items).FirstOrDefault(item => Role(item) == ButtonRole && ReadMode(Name(item)) != MediaRepeatMode.Unavailable);
+                .SelectMany(items => items)
+                .FirstOrDefault(item => Role(item) == ButtonRole && ReadMode(Name(item)) != MediaRepeatMode.Unavailable);
             foreach (var group in groups)
             {
                 token.ThrowIfCancellationRequested();
                 // The title and clock share the same now-playing group. Other tracks in the open page are outside it.
-                var items = Children(group).SelectMany(Children).ToArray();
-                if (!HasTrack(items, snapshot))
+                var items = Children(group, acquired).SelectMany(child => Children(child, acquired)).ToArray();
+                if (!HasTrack(items, snapshot, acquired))
                     continue;
 
-                foreach (var candidate in items.SelectMany(Children))
+                foreach (var candidate in items.SelectMany(item => Children(item, acquired)))
                 {
                     if (Role(candidate) == TextRole && TryReadClock(Name(candidate), out var position, out var duration) &&
                         MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+                    {
+                        preserved = keepModeButton ? modeButton : null;
                         return new PlayerView(hwnd, processId, new KugouClientState(position, duration,
-                            DateTimeOffset.UtcNow, modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton))), modeButton);
+                            DateTimeOffset.UtcNow, modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton))), preserved);
+                    }
                 }
             }
         }
@@ -148,22 +189,30 @@ internal static class KugouClientControls
         {
             // Client shutdown and page replacement can invalidate accessibility objects between reads.
         }
+        finally
+        {
+            ReleaseAll(acquired, preserved);
+        }
         return null;
     }
 
     private static bool IsAccessibilityFailure(Exception error) => error is COMException or InvalidComObjectException or
         InvalidOperationException or ArgumentException or Win32Exception or NotImplementedException;
 
-    private static IAccessible? OpenAccessibility(nint hwnd)
+    private static IAccessible? OpenAccessibility(nint hwnd, ICollection<IAccessible> acquired)
     {
         var iid = typeof(IAccessible).GUID;
-        return NetEaseClientFavorite.AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var value) == 0
-            ? value : null;
+        if (NetEaseClientFavorite.AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var value) == 0 && value is not null)
+        {
+            acquired.Add(value);
+            return value;
+        }
+        return null;
     }
 
-    private static bool HasTrack(IAccessible[] group, MediaSnapshot snapshot)
+    private static bool HasTrack(IAccessible[] group, MediaSnapshot snapshot, ICollection<IAccessible> acquired)
     {
-        var title = group.SelectMany(Children).Any(item =>
+        var title = group.SelectMany(item => Children(item, acquired)).Any(item =>
             Role(item) == LinkRole && string.Equals(Name(item), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase));
         if (!title)
             return false;
@@ -172,10 +221,10 @@ internal static class KugouClientControls
             NetEaseClientFavorite.SameArtist(Name(item), snapshot.Artist));
     }
 
-    private static IAccessible? FindFooter(IAccessible node, int depth, CancellationToken token)
+    private static IAccessible? FindFooter(IAccessible node, int depth, CancellationToken token, ICollection<IAccessible> acquired)
     {
         token.ThrowIfCancellationRequested();
-        var children = Children(node);
+        var children = Children(node, acquired);
         if (children.Any(child => Role(child) == SliderRole && Name(child) == "进度"))
             return node;
         if (depth == 0)
@@ -185,20 +234,55 @@ internal static class KugouClientControls
         {
             if (Role(child) is ButtonRole or LinkRole or SliderRole or TextRole || Name(child) == "内嵌页")
                 continue;
-            if (FindFooter(child, depth - 1, token) is { } footer)
+            if (FindFooter(child, depth - 1, token, acquired) is { } footer)
                 return footer;
         }
         return null;
     }
 
-    private static IAccessible[] Children(IAccessible node)
+    private static IAccessible[] Children(IAccessible node, ICollection<IAccessible> acquired)
     {
         var count = Math.Min(node.accChildCount, 96);
         if (count <= 0)
             return [];
         var buffer = new object[count];
-        return AccessibleChildren(node, 0, count, buffer, out var received) < 0
-            ? [] : buffer.Take(received).OfType<IAccessible>().ToArray();
+        if (AccessibleChildren(node, 0, count, buffer, out var received) < 0)
+            return [];
+        var items = buffer.Take(received).OfType<IAccessible>().ToArray();
+        foreach (var item in items)
+        {
+            acquired.Add(item);
+        }
+        return items;
+    }
+
+    private static void ReleaseAll(List<IAccessible> acquired, IAccessible? preserve = null)
+    {
+        var skippedPreserved = false;
+        foreach (var item in acquired)
+        {
+            if (preserve is not null && !skippedPreserved && ReferenceEquals(item, preserve))
+            {
+                skippedPreserved = true;
+                continue;
+            }
+
+            ReleaseOne(item);
+        }
+    }
+
+    private static void ReleaseOne(IAccessible? item)
+    {
+        if (item is null)
+            return;
+        try
+        {
+            if (Marshal.IsComObject(item))
+                Marshal.ReleaseComObject(item);
+        }
+        catch (Exception error) when (IsAccessibilityFailure(error))
+        {
+        }
     }
 
     private static int Role(IAccessible node) => Convert.ToInt32(node.get_accRole(0), CultureInfo.InvariantCulture);
@@ -219,7 +303,9 @@ internal static class KugouClientControls
             try
             {
                 using var process = Process.GetProcessById(pid);
-                if (!process.ProcessName.Equals("KuGou", StringComparison.OrdinalIgnoreCase))
+                if (!process.ProcessName.Equals("KuGou", StringComparison.OrdinalIgnoreCase) &&
+                    !process.ProcessName.Equals("KuGouMusic", StringComparison.OrdinalIgnoreCase) &&
+                    !process.ProcessName.Equals("kgmusic", StringComparison.OrdinalIgnoreCase))
                     return true;
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
@@ -267,9 +353,16 @@ internal static class KugouClientControls
         if (string.IsNullOrWhiteSpace(title))
             return false;
 
-        return string.Equals(caption.Trim(), title.Trim() + WindowSuffix, StringComparison.OrdinalIgnoreCase) ||
-               (!string.IsNullOrWhiteSpace(artist) && string.Equals(caption.Trim(),
-                   title.Trim() + " - " + artist.Trim() + WindowSuffix, StringComparison.OrdinalIgnoreCase));
+        var trimmedCaption = caption.Trim();
+        var trimmedTitle = title.Trim();
+        if (string.Equals(trimmedCaption, trimmedTitle + WindowSuffix, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.IsNullOrWhiteSpace(artist))
+            return false;
+
+        var trimmedArtist = artist.Trim();
+        return string.Equals(trimmedCaption, trimmedTitle + " - " + trimmedArtist + WindowSuffix, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmedCaption, trimmedArtist + " - " + trimmedTitle + WindowSuffix, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool TryReadClock(string clock, out double position, out double duration)

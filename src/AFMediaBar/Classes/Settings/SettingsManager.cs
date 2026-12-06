@@ -8,8 +8,8 @@ using System.Runtime.CompilerServices;
 
 namespace AFMediaBar.Classes.Settings;
 
-/// <summary>任务栏位置。 / Taskbar placement.</summary>
-public enum TaskbarBarPosition { Start = 0, Center = 1, End = 2 }
+/// <summary>任务栏位置（枚举值 0..2 保持持久化兼容，Auto = 3 自动按任务栏对齐选择左右端）。 / Taskbar placement (0..2 keep persistence compatibility; Auto = 3 adapts to taskbar alignment).</summary>
+public enum TaskbarBarPosition { Start = 0, Center = 1, End = 2, Auto = 3 }
 /// <summary>布局方向模式。 / Layout orientation mode.</summary>
 public enum LayoutOrientationMode { Auto = 0, Horizontal = 1, Vertical = 2 }
 /// <summary>灵动岛背景模式。 / Dynamic-island background mode.</summary>
@@ -35,7 +35,7 @@ public enum LyricsSecondaryLineMode
 public sealed class AppSettings : INotifyPropertyChanged
 {
     private AppearanceSettings _appearance = AppearanceSettings.Default;
-    private TrayWheelBehavior _trayWheelBehavior = TrayWheelBehavior.SwitchOutputDevice;
+    private TrayWheelBehavior _trayWheelBehavior = TrayWheelBehavior.AdjustVolume;
     private bool _lyricsEnabled = true;
     private bool _twoLineLyricsEnabled;
     /// <summary>
@@ -47,8 +47,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _taskbarBarEnabled = true;
     private IReadOnlyList<string>? _taskbarTargetMonitorDeviceIds;
     private string? _taskbarTargetMonitorDeviceId;
-    private TaskbarBarPosition _position = TaskbarBarPosition.Start;
-    private bool _taskbarBarBackgroundBlur;
+    private TaskbarBarPosition _position = TaskbarBarPosition.Auto;
+    private bool _taskbarBarBackgroundBlur = true;
     private int _taskbarBarManualPadding;
     private WindowMode _windowMode = WindowMode.Taskbar;
     private LayoutOrientationMode _layoutOrientationMode = LayoutOrientationMode.Auto;
@@ -65,9 +65,9 @@ public sealed class AppSettings : INotifyPropertyChanged
     private TaskbarExperienceSettings _taskbarExperience = TaskbarExperienceSettings.Default;
     private FullPanelPresentationSettings _fullPanelPresentation = FullPanelPresentationSettings.Default;
     private GlobalInteractionSettings _interaction = GlobalInteractionSettings.Default;
-    private ModeSurfaceSettings _taskbarSurface = ModeSurfaceSettings.Default;
-    private ModeSurfaceSettings _dynamicIslandSurface = ModeSurfaceSettings.Default;
-    private LyricsTextAlignment _lyricsTextAlignment = LyricsTextAlignment.Center;
+    private ModeSurfaceSettings _taskbarSurface = ModeSurfaceSettings.TaskbarDefault;
+    private ModeSurfaceSettings _dynamicIslandSurface = ModeSurfaceSettings.DynamicIslandDefault;
+    private LyricsTextAlignment _lyricsTextAlignment = LyricsTextAlignment.Left;
     private bool _lyricsSyllableHighlightEnabled = true;
     private int _lyricsUnsungOpacityPercent = LyricsUnsungOpacity.DefaultPercent;
     private bool _lyricsInfoLineFilterEnabled = true;
@@ -468,7 +468,7 @@ public static class SettingsManager
         next.TaskbarBarEnabled = defaults.TaskbarBarEnabled;
         next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
         next.TaskbarTargetMonitorDeviceId = defaults.TaskbarTargetMonitorDeviceId;
-        next.Position = defaults.Position; next.TaskbarBarCrossAxisOffsetDip = defaults.TaskbarBarCrossAxisOffsetDip;
+        next.Position = defaults.Position; next.TaskbarBarManualPadding = defaults.TaskbarBarManualPadding; next.TaskbarBarCrossAxisOffsetDip = defaults.TaskbarBarCrossAxisOffsetDip;
         next.TaskbarBarAvoidIcons = defaults.TaskbarBarAvoidIcons; next.TaskbarBarPositionLocked = defaults.TaskbarBarPositionLocked;
         // 灵动岛外观的 UI 现在位于显示模式页的灵动岛分区，因此它的默认值也归这一页的重置作用域；
         // ResetAppearance 仍然重置同一份设置，两个入口重置同一组值不会互相矛盾。
@@ -560,6 +560,8 @@ public static class SettingsManager
             case nameof(AppSettings.SpectrumComponent):
             case nameof(AppSettings.PerformanceComponent): ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.Update): UpdateSettingsChanged?.Invoke(null, EventArgs.Empty); break;
+            case nameof(AppSettings.Position):
+            case nameof(AppSettings.TaskbarBarManualPadding): RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode); break;
             case nameof(AppSettings.TaskbarTargetMonitorDeviceIds):
             case nameof(AppSettings.TaskbarTargetMonitorDeviceId): TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.TaskbarSurface):

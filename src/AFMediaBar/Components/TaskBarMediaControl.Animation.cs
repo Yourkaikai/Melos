@@ -1157,10 +1157,11 @@ public partial class TaskBarMediaControl
     private bool CanShowDirectFullPanelHandle()
     {
         var experience = SettingsManager.Current.TaskbarExperience;
-        return CanUseTaskbarComponentHover() &&
+        return _isConnected &&
+               _currentMode == WindowMode.Taskbar &&
                experience.FullPanelEntryVisible &&
-               !experience.HoverLayerEnabled &&
-               experience.FullLayerEnabled;
+               experience.FullLayerEnabled &&
+               (!experience.HoverLayerEnabled || _isVertical);
     }
 
     /// <summary>直接模糊并淡化原文字区域，悬停按钮作为独立兄弟元素保持清晰。</summary>

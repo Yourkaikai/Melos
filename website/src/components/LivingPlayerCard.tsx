@@ -69,7 +69,7 @@ interface LivingPlayerCardProps {
  * 1:1 faithful web rendition of Melos's unified rectangular album color-field player (`DESIGN.md`):
  * - Razor-sharp full-height 1:1 left album jacket with 6-stop cosine velvet legibility scrim
  * - 0.75px architectural hairline seam + 16px 4-stop rightward contact shadow
- * - Living 4-Orb Lissajous color field (Default) OR real WebGL GradFlow shaders (Caustics / Aurora / Reeded Glass)
+ * - Living 4-Orb Lissajous color field (Default) OR real WebGL GradFlow shaders (Caustics / Aurora)
  * - Automatic dual-polarity flip to warm sunlit gallery alabaster (#E7E2D9 + #161413) for bright covers
  * - Depth-of-field kinetic lyric stage (Prev / Active sweeping wave / Translation / Next)
  * - Frameless integrated bottom transport + Swiss-chronograph tabular clock + 2.6px->4.2px optical progress slit
@@ -154,7 +154,7 @@ export function LivingPlayerCard({
             <GradFlowCanvas
               mode={material}
               colors={track.shaderColors}
-              scale={material === 'glass' ? 0.9 : 1.05}
+              scale={1.05}
               speed={player.playing ? 0.82 : 0.36}
               noise={0.14}
               readingEnvelope

@@ -23,7 +23,7 @@ public partial class TaskBarMediaControl
         var preferences = SettingsManager.Current.FullPanelPresentation;
         var theme = preferences.VisualTheme;
         bool follow = theme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork;
-        if (!UsesCapsuleGlyphs || !_isConnected || SystemParameters.HighContrast ||
+        if (_currentMode != WindowMode.Taskbar || !_isConnected || SystemParameters.HighContrast ||
             (follow && !BitmapHelper.UseAlbumArtAsAccentColor))
         {
             bool hadField = _capsuleField.HasValue;

@@ -59,50 +59,64 @@ public sealed class NetEase : IDisposable
         _fmQueuePath = Path.Combine(fileDirectory, "fmPlay");
 
         using var p = Process.GetProcessById(pid);
+        ProcessMemory? openedProcess = null;
 
-        foreach (ProcessModule module in p.Modules)
+        try
         {
-            if (!"cloudmusic.dll".Equals(module.ModuleName))
+            foreach (ProcessModule module in p.Modules)
             {
-                continue;
+                if (!"cloudmusic.dll".Equals(module.ModuleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                openedProcess = new ProcessMemory(pid);
+                if (!openedProcess.IsValid)
+                {
+                    throw new UnauthorizedAccessException("Failed to open NetEase process memory");
+                }
+
+                var address = module.BaseAddress;
+
+                if (Memory.FindPattern(AudioPlayerPattern, pid, address, out var app))
+                {
+                    var textAddress = nint.Add(app, 3);
+                    var displacement = openedProcess.ReadInt32(textAddress);
+
+                    _audioPlayerPointer = textAddress + displacement + sizeof(int);
+                }
+
+                if (Memory.FindPattern(AudioSchedulePattern, pid, address, out var asp))
+                {
+                    var textAddress = nint.Add(asp, 4);
+                    var displacement = openedProcess.ReadInt32(textAddress);
+                    _schedulePointer = textAddress + displacement + sizeof(int);
+                }
+
+                break;
             }
 
-            var process = new ProcessMemory(pid);
-            var address = module.BaseAddress;
-
-            if (Memory.FindPattern(AudioPlayerPattern, pid, address, out var app))
+            if (openedProcess is null)
             {
-                var textAddress = nint.Add(app, 3);
-                var displacement = process.ReadInt32(textAddress);
-
-                _audioPlayerPointer = textAddress + displacement + sizeof(int);
+                throw new EntryPointNotFoundException("Failed to find cloudmusic.dll");
             }
 
-            if (Memory.FindPattern(AudioSchedulePattern, pid, address, out var asp))
+            if (_audioPlayerPointer == nint.Zero)
             {
-                var textAddress = nint.Add(asp, 4);
-                var displacement = process.ReadInt32(textAddress);
-                _schedulePointer = textAddress + displacement + sizeof(int);
+                throw new EntryPointNotFoundException("Failed to find AudioPlayer");
             }
 
-            _process = process;
+            if (_schedulePointer == nint.Zero)
+            {
+                throw new EntryPointNotFoundException("Failed to find Scheduler");
+            }
 
-            break;
+            _process = openedProcess;
+            openedProcess = null;
         }
-
-        if (_audioPlayerPointer == nint.Zero)
+        finally
         {
-            throw new EntryPointNotFoundException("Failed to find AudioPlayer");
-        }
-
-        if (_schedulePointer == nint.Zero)
-        {
-            throw new EntryPointNotFoundException("Failed to find Scheduler");
-        }
-
-        if (_process is null)
-        {
-            throw new EntryPointNotFoundException("Failed to find process");
+            openedProcess?.Dispose();
         }
     }
 
@@ -305,6 +319,10 @@ public sealed class NetEase : IDisposable
         var strPtr = audioPlayInfo + 0x10;
 
         var strLength = _process.ReadInt64((nint)strPtr, 0x10);
+        if (strLength <= 0 || strLength > 512)
+        {
+            return string.Empty;
+        }
 
         // small string optimization
         byte[] strBuffer;

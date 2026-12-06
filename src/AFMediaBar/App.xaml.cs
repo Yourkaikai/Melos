@@ -92,25 +92,36 @@ namespace AFMediaBar
                 services.AddSingleton<MediaSessionCatalog>();
                 services.AddSingleton<MediaSessionSelectionService>();
                 services.AddSingleton<MediaSnapshotBuilder>();
-                services.AddSingleton<IMediaSourceProvider, NetEaseMediaProvider>();
+                services.AddSingleton<NetEaseMediaProvider>();
+                services.AddSingleton<AimpMediaProvider>();
+                services.AddSingleton<LxMusicMediaProvider>();
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<AimpMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
+                services.AddSingleton<RunningPlayerDiagnosticService>();
 
                 // 可剪枝的参与者：每个资源的所有者自己实现回收，协调器只按档位发通知。
                 // The prunable participants: each resource owner implements its own reclaim while the coordinator only publishes a level.
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<MediaSnapshotBuilder>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<MediaSessionSelectionService>());
-                services.AddSingleton<IMemoryPrunable>(sp => (IMemoryPrunable)sp.GetRequiredService<IMediaSourceProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AimpMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
                 services.AddSingleton<MediaSourceActivationService>();
                 services.AddSingleton<MediaSessionService>();
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<MediaSessionService>());
                 // 红心协调器构造时订阅 MediaSessionService 的快照流：它排在 MediaSessionService 之后注册，
                 // 依赖注入的构造顺序保证订阅时快照流已经开始。
                 // The heart coordinator subscribes to MediaSessionService's snapshot stream at construction: registering after
                 // MediaSessionService means DI's construction order guarantees the snapshot stream is already running.
                 services.AddSingleton<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>();
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AFMediaBar.Classes.Services.QQMusic.QQMusicFavoriteService>());
                 services.AddSingleton<AFMediaBar.Classes.Services.QQMusic.QQMusicQrLoginService>();
                 services.AddSingleton<TrackChangeNotificationCoordinator>();
                 services.AddSingleton<MediaSourceProcessResolver>();
                 services.AddSingleton<AudioProcessInfoService>();
                 services.AddSingleton<ApplicationIconService>();
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<ApplicationIconService>());
                 services.AddSingleton<ApplicationVolumeService>();
                 services.AddSingleton<AudioDeviceService>();
                 services.AddSingleton<AudioInteractionService>();
@@ -276,14 +287,16 @@ namespace AFMediaBar
             // （SystemEvents 的回调会从自己的线程进来，本类统一把它们搬回这里）。
             // Background pruning starts last: it can only judge "is anything playing" once the media session catalog is up, and its power message
             // window has to be created on the UI thread, which is also the thread every SystemEvents callback is marshalled back to.
-            Services.GetRequiredService<MemoryPruneCoordinator>().Start();
+            var mediaSessionService = Services.GetRequiredService<MediaSessionService>();
+            var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
+            pruneCoordinator.SetPlaybackActivityProvider(() => mediaSessionService.IsAnyPlaybackActive);
+            pruneCoordinator.Start();
 
 #if DEBUG
             _debugLyricsDiagnostics = new DebugLyricsDiagnostics();
-            Services.GetRequiredService<MediaSessionService>().SnapshotChanged += _debugLyricsDiagnostics.OnSnapshotChanged;
+            mediaSessionService.SnapshotChanged += _debugLyricsDiagnostics.OnSnapshotChanged;
 #endif
 
-            var mediaSessionService = Services.GetRequiredService<MediaSessionService>();
             mediaSessionService.SnapshotChanged += OnMediaSnapshotChanged;
             if (mediaSessionService.CurrentSnapshot is not null)
             {

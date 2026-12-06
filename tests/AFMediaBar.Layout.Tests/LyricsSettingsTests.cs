@@ -131,6 +131,10 @@ public sealed class LyricsSettingsTests
         // When NetEase is playing, NetEase should remain or be promoted to index 0
         var neActive = LyricsSourcePolicy.ResolveActive(Providers(), LyricsSourceSettings.Default, "cloudmusic.exe");
         Assert.AreEqual(LyricsSourceCatalog.NetEase, neActive[0].SourceName);
+
+        // When Soda Music is playing, SodaMusic should be dynamically promoted to index 0
+        var sodaActive = LyricsSourcePolicy.ResolveActive(Providers(), LyricsSourceSettings.Default, "SodaMusic.exe");
+        Assert.AreEqual(LyricsSourceCatalog.SodaMusic, sodaActive[0].SourceName);
     }
 
     [DataTestMethod]

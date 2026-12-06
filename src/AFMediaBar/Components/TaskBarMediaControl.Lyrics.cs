@@ -82,6 +82,16 @@ public partial class TaskBarMediaControl
     /// </summary>
     private void ConfigureTaskbarLyricRowGeometry(double contentHeight, bool dualRow)
     {
+        if (_currentMode == WindowMode.Taskbar && _isVertical)
+        {
+            SongLyricsPanel.VerticalAlignment = VerticalAlignment.Top;
+            SongLyricsPanel.Margin = new Thickness(0);
+            SongLyricsContainer.ClearValue(FrameworkElement.HeightProperty);
+            SongLyricsContainer.Padding = new Thickness(0);
+            SongLyricsContainer.VerticalAlignment = VerticalAlignment.Top;
+            return;
+        }
+
         if (dualRow)
         {
             SongLyricsPanel.VerticalAlignment = VerticalAlignment.Center;

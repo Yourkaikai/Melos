@@ -461,6 +461,121 @@ public sealed class TaskbarOccupiedAreaServiceTests
         Assert.AreEqual(clampedPlacement.Primary - rangeStart, clampedPadding);
     }
 
+    [TestMethod]
+    public void LeftAlignedExpandedFreeRangeRecoversAfterTwoIndependentProbes()
+    {
+        // Win11 靠左 / Win10 单空闲区间：打开应用后右移到 620..1600（足够放下 320px 媒体栏），
+        // 关闭应用后空闲区间左扩回 460..1600；一次探测仍防御瞬时漏检，两次独立探测后必须回收左扩空间。
+        IReadOnlyList<TaskbarPrimaryRange>? expansionProbe = null;
+        var shiftedRight = new TaskbarPrimaryRange(620, 1600);
+        var recovered = new TaskbarPrimaryRange(460, 1600);
+
+        // Single transient wider probe must not jump into icons immediately.
+        var transient = new[] { new TaskbarPrimaryRange(20, 1600) };
+        Assert.AreEqual(shiftedRight,
+            TaskbarFreeRangeCalculator.SelectStable(transient, TaskbarBarPosition.Start, 320, shiftedRight, ref expansionProbe));
+        Assert.AreEqual(shiftedRight,
+            TaskbarFreeRangeCalculator.SelectStable([shiftedRight], TaskbarBarPosition.Start, 320, shiftedRight, ref expansionProbe));
+
+        // Two independent probes showing the real expanded slot recover leftward cleanly.
+        var probe1 = new[] { recovered };
+        var probe2 = new[] { recovered };
+        Assert.AreEqual(shiftedRight,
+            TaskbarFreeRangeCalculator.SelectStable(probe1, TaskbarBarPosition.Start, 320, shiftedRight, ref expansionProbe));
+        Assert.AreEqual(recovered,
+            TaskbarFreeRangeCalculator.SelectStable(probe2, TaskbarBarPosition.Start, 320, shiftedRight, ref expansionProbe));
+    }
+
+    [TestMethod]
+    public void ShellFallbackRangeIgnoresInvisibleAndOversizedContainers()
+    {
+        var taskbar = CreateRect(0, 1032, 1920, 1080);
+
+        // Visible Start button and system tray are accepted.
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
+            CreateRect(0, 1032, 48, 1080), taskbar, LayoutOrientation.Horizontal, isVisible: true, out var startRange));
+        Assert.AreEqual(new TaskbarPrimaryRange(0, 48), startRange);
+
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
+            CreateRect(1660, 1032, 1920, 1080), taskbar, LayoutOrientation.Horizontal, isVisible: true, out var trayRange));
+        Assert.AreEqual(new TaskbarPrimaryRange(1660, 1920), trayRange);
+
+        // Hidden shell children (e.g., disabled TrayButton) and oversized taskband containers (MSTaskSwWClass) are rejected.
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
+            CreateRect(48, 1032, 96, 1080), taskbar, LayoutOrientation.Horizontal, isVisible: false, out _));
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
+            CreateRect(120, 1032, 1660, 1080), taskbar, LayoutOrientation.Horizontal, isVisible: true, out _));
+
+        // Vertical taskbar tray works along the Y axis.
+        var verticalTaskbar = CreateRect(0, 0, 62, 1080);
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCreateShellFallbackRange(
+            CreateRect(0, 900, 62, 1080), verticalTaskbar, LayoutOrientation.Vertical, isVisible: true, out var verticalTray));
+        Assert.AreEqual(new TaskbarPrimaryRange(900, 1080), verticalTray);
+    }
+
+    [TestMethod]
+    public void MultiRangeDragPlacementSwitchesBetweenFreeSlotsAndAnchorsSingleRange()
+    {
+        // Win11 居中任务栏：左侧空闲 20..620，右侧空闲 1300..1680，胶囊宽 260。
+        IReadOnlyList<TaskbarPrimaryRange> centeredRanges =
+        [
+            new TaskbarPrimaryRange(20, 620),
+            new TaskbarPrimaryRange(1300, 1680)
+        ];
+
+        // 拖入右侧空闲区间 -> 自动切换为 End 锚点并精确落位。
+        var rightDrag = TaskbarBarPlacementCalculator.ResolveDragPlacement(
+            desiredPrimary: 1360, centeredRanges, primarySize: 260, primaryLength: 1920, edgePadding: 20);
+        Assert.AreEqual(TaskbarBarPosition.End, rightDrag.Position);
+        Assert.AreEqual(centeredRanges[1], rightDrag.SelectedRange);
+        var rightPlaced = TaskbarBarPlacementCalculator.Calculate(
+            1920, 260, 48, 36, rightDrag.SelectedRange, rightDrag.Position, rightDrag.ManualPadding, 0, 1, 20);
+        Assert.AreEqual(1360, rightPlaced.Primary);
+
+        // 再拖回左侧空闲区间 -> 自动切换回 Start 锚点并精确落位。
+        var leftDrag = TaskbarBarPlacementCalculator.ResolveDragPlacement(
+            desiredPrimary: 180, centeredRanges, primarySize: 260, primaryLength: 1920, edgePadding: 20);
+        Assert.AreEqual(TaskbarBarPosition.Start, leftDrag.Position);
+        Assert.AreEqual(centeredRanges[0], leftDrag.SelectedRange);
+        var leftPlaced = TaskbarBarPlacementCalculator.Calculate(
+            1920, 260, 48, 36, leftDrag.SelectedRange, leftDrag.Position, leftDrag.ManualPadding, 0, 1, 20);
+        Assert.AreEqual(180, leftPlaced.Primary);
+
+        // Win11 靠左 / Win10 单空闲区间：拖到靠右侧托盘附近时自动以 End 为锚点，图标增减不推偏。
+        IReadOnlyList<TaskbarPrimaryRange> leftAlignedRanges = [new TaskbarPrimaryRange(520, 1660)];
+        var nearTrayDrag = TaskbarBarPlacementCalculator.ResolveDragPlacement(
+            desiredPrimary: 1340, leftAlignedRanges, primarySize: 260, primaryLength: 1920, edgePadding: 20);
+        Assert.AreEqual(TaskbarBarPosition.End, nearTrayDrag.Position);
+        Assert.AreEqual(-60, nearTrayDrag.ManualPadding);
+        var afterMoreAppsOpen = TaskbarBarPlacementCalculator.Calculate(
+            1920, 260, 48, 36, new TaskbarPrimaryRange(680, 1660), nearTrayDrag.Position, nearTrayDrag.ManualPadding, 0, 1, 20);
+        Assert.AreEqual(1340, afterMoreAppsOpen.Primary);
+    }
+
+    [TestMethod]
+    public void IncompleteUiaProbeWithZeroAutomationHitsRefusesToPublishAllEmptyRanges()
+    {
+        // UIA 返回 0 个控件时（如经典/第三方任务栏未暴露树）绝不能只凭 Start + TrayNotifyWnd 把中间整段判成安全空闲区。
+        Assert.IsFalse(TaskbarOccupiedAreaProbe.TryCalculateSafeRanges(
+            primaryLength: 1920,
+            automationOccupied: [],
+            shellAndOverlayOccupied: [new(0, 48), new(1660, 1920)],
+            edgePaddingPixels: 20,
+            gapPixels: 8,
+            out var unsafeResult));
+        Assert.AreEqual(0, unsafeResult.Count);
+
+        // 正常拿到 UIA 命中时计算真实空闲区间。
+        Assert.IsTrue(TaskbarOccupiedAreaProbe.TryCalculateSafeRanges(
+            primaryLength: 1920,
+            automationOccupied: [new(0, 48), new(48, 420)],
+            shellAndOverlayOccupied: [new(1660, 1920)],
+            edgePaddingPixels: 20,
+            gapPixels: 8,
+            out var safeResult));
+        Assert.AreEqual(new TaskbarPrimaryRange(428, 1652), safeResult.Single());
+    }
+
     private sealed class FakeTaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     {
         private readonly Queue<(Action<IReadOnlyList<TaskbarPrimaryRange>> Succeeded, Action Failed)> _callbacks = new();

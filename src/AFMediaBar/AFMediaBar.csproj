@@ -20,8 +20,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>1.0.0</Version>
-    <ReleaseDisplayVersion>V1.0</ReleaseDisplayVersion>
+    <Version>1.1.0</Version>
+    <ReleaseDisplayVersion>V1.1</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>AmorFate</Authors>
