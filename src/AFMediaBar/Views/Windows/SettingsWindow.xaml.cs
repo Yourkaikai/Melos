@@ -139,6 +139,24 @@ namespace AFMediaBar.Views.Windows
 
         #region Landing page
 
+        private Type? _pendingLandingPage;
+
+        /// <summary>
+        /// 请求设置窗口导航到指定页面；若窗口尚未显现则作为本次落地页，避免与默认落地页竞态。
+        /// Requests navigation to a specific settings page; if the window is not visible yet, sets it as the landing page to avoid racing with the default landing page.
+        /// </summary>
+        internal void OpenPage(Type pageType)
+        {
+            if (IsVisible)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Navigate(pageType)));
+            }
+            else
+            {
+                _pendingLandingPage = pageType;
+            }
+        }
+
         /// <summary>
         /// 窗口从隐藏变为可见时导航到落地页；排到 Loaded 优先级等待导航视图的内容宿主就绪。
         /// Navigates to the landing page when the window becomes visible, queued at Loaded priority so the navigation view's content
@@ -151,9 +169,11 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
+            var targetPage = _pendingLandingPage ?? typeof(DisplayModesPage);
+            _pendingLandingPage = null;
             Dispatcher.BeginInvoke(
                 DispatcherPriority.Loaded,
-                new Action(() => Navigate(typeof(DisplayModesPage))));
+                new Action(() => Navigate(targetPage)));
         }
 
         #endregion Landing page
@@ -441,7 +461,7 @@ namespace AFMediaBar.Views.Windows
         public INavigationView GetNavigation() => RootNavigation;
 
         /// <summary>导航到指定页面类型。/ Navigates to the specified page type.</summary>
-        public bool Navigate(Type pageType) => RootNavigation.Navigate(pageType);
+        public bool Navigate(Type pageType) => !_closed && RootNavigation.Navigate(pageType);
 
         /// <summary>设置导航页面提供器。/ Sets the navigation page provider.</summary>
         public void SetPageService(INavigationViewPageProvider navigationViewPageProvider) =>

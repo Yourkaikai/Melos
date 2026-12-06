@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
@@ -52,6 +53,10 @@ public static class TrackMetadataNormalizer
         @"\s+[-–—]\s+",
         RegexOptions.Compiled);
 
+    private static readonly Regex SpacedEmDashRegex = new(
+        @"\s+—\s+",
+        RegexOptions.Compiled);
+
     private static readonly Regex BracketedTitleRegex = new(
         @"^(?<artist>[^【】《》\(\)\[\]]+?)\s*[【《](?<title>[^【】《》]+)[】》]\s*$",
         RegexOptions.Compiled);
@@ -73,10 +78,19 @@ public static class TrackMetadataNormalizer
     /// 规范化曲名与歌手用于歌词和在线封面检索。
     /// Normalizes a track title and artist for lyric lookup and online artwork enrichment.
     /// </summary>
-    public static NormalizedTrackMetadata NormalizeForEnrichment(string? title, string? artist, string? sourceId = null)
+    public static NormalizedTrackMetadata NormalizeForEnrichment(
+        string? title,
+        string? artist,
+        string? sourceId = null,
+        string? album = null)
     {
         var cleanedTitle = StripVideoNoise(title);
         var cleanedArtist = CleanArtistChannelNoise(artist);
+        var strippedAlbumArtist = StripArtistAlbumSuffix(cleanedArtist, sourceId, album);
+        if (!string.Equals(strippedAlbumArtist, cleanedArtist, StringComparison.Ordinal))
+        {
+            cleanedArtist = CleanArtistChannelNoise(strippedAlbumArtist);
+        }
 
         if (IsPlaceholderArtist(cleanedArtist))
         {
@@ -93,6 +107,57 @@ public static class TrackMetadataNormalizer
         }
 
         return new NormalizedTrackMetadata(cleanedTitle, cleanedArtist);
+    }
+
+    /// <summary>
+    /// 剥离 Windows 版 Apple Music（以及任意带匹配专辑尾缀的来源）在歌手字段中拼接的 <c> — 专辑名</c> 后缀。
+    /// 仅匹配带空白的全角破折号（U+2014），保留含连字符的歌手名（如 A-Lin、Jay-Z）与多歌手分隔符。
+    /// Strips trailing spaced em-dash album suffixes (<c> — Album</c>) injected into the artist field by Apple Music
+    /// for Windows (or any source where the suffix matches the reported album), while preserving hyphenated artist names
+    /// (such as A-Lin, Jay-Z) and multi-artist separators.
+    /// </summary>
+    internal static string StripArtistAlbumSuffix(string? artist, string? sourceId, string? album)
+    {
+        if (string.IsNullOrWhiteSpace(artist))
+        {
+            return string.Empty;
+        }
+
+        var trimmedArtist = artist.Trim();
+        var trimmedAlbum = album?.Trim() ?? string.Empty;
+
+        if (trimmedAlbum.Length > 0)
+        {
+            var matches = SpacedEmDashRegex.Matches(trimmedArtist);
+            for (int i = matches.Count - 1; i >= 0; i--)
+            {
+                var match = matches[i];
+                var candidateAlbum = trimmedArtist[(match.Index + match.Length)..].Trim();
+                if (string.Equals(candidateAlbum, trimmedAlbum, StringComparison.OrdinalIgnoreCase))
+                {
+                    var candidateArtist = trimmedArtist[..match.Index].Trim();
+                    if (!string.IsNullOrWhiteSpace(candidateArtist))
+                    {
+                        return candidateArtist;
+                    }
+                }
+            }
+        }
+
+        if (MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.AppleMusicIdFragments))
+        {
+            var firstEmDash = SpacedEmDashRegex.Match(trimmedArtist);
+            if (firstEmDash.Success)
+            {
+                var candidateArtist = trimmedArtist[..firstEmDash.Index].Trim();
+                if (!string.IsNullOrWhiteSpace(candidateArtist))
+                {
+                    return candidateArtist;
+                }
+            }
+        }
+
+        return trimmedArtist;
     }
 
     /// <summary>

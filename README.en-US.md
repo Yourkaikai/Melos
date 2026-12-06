@@ -16,9 +16,9 @@
   <p>
     <a href="README.md">简体中文</a> · English
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.1 (Website)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe"><b>Direct Installer (Melos-Setup-V1.1.exe)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.1">GitHub Releases</a> ·
+    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.2 (Website)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe"><b>Direct Installer (Melos-Setup-V1.2.exe)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.2">GitHub Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -30,8 +30,8 @@
 
 > **Not a developer? Skip cloning and grab the installer directly:**
 >
-> - **Direct download**: [Download `Melos-Setup-V1.1.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe) or visit the [Melos download page](https://yourkaikai.github.io/Melos/#download).
-> - **China high-speed mirror**: [Quark Drive mirror (no passcode)](https://pan.quark.cn/s/927fe427485d) — download `Melos-Setup-V1.1.exe`.
+> - **Direct download**: [Download `Melos-Setup-V1.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe) or visit the [Melos download page](https://yourkaikai.github.io/Melos/#download).
+> - **China high-speed mirror**: [Quark Drive mirror (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) — download `Melos-Setup-V1.2.exe`.
 > - **Do not click the green `Code -> Download ZIP` button**: that downloads source code, not a runnable Windows installer.
 
 ---
@@ -64,7 +64,7 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.1.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Microsoft Edge warns *"isn't commonly downloaded"*, hover the item -> click **`...` -> Keep -> Show more -> Keep anyway**; if Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
+1. **Install**: Run **`Melos-Setup-V1.2.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Microsoft Edge warns *"isn't commonly downloaded"*, hover the item -> click **`...` -> Keep -> Show more -> Keep anyway**; if Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
 2. **Play a track**: While idle, Melos rests as a quiet note icon. Start playing in any music app and the capsule appears automatically.
 3. **Track not showing? Click the note icon**: Clicking the idle note (or tray **Can't find track?**) opens the built-in connection guide that detects your running player, shows only the exact setup steps for that app, and reconnects immediately when you click **Reconnect**.
 
@@ -73,18 +73,18 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 - **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime**, with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
 - **Focus mode**: Uses Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; [download here](https://developer.microsoft.com/microsoft-edge/webview2/#download) if missing on stripped Windows 10 builds).
 - **Release files** (identical across GitHub Releases and the Quark mirror):
-  1. **Installer (Recommended)**: `Melos-Setup-V1.1.exe` (122.1 MiB / 128.0 MB)
-  2. **Portable**: `Melos-V1.1-win-x64.zip` (143.6 MiB / 150.6 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
-  3. **Source**: `Melos-V1.1-source.zip`
+  1. **Installer (Recommended)**: `Melos-Setup-V1.2.exe` (122.1 MiB / 128.1 MB)
+  2. **Portable**: `Melos-V1.2-win-x64.zip` (143.6 MiB / 150.6 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
+  3. **Source**: `Melos-V1.2-source.zip`
 
 <details>
 <summary><b>SHA-256 verification &amp; Windows SmartScreen note</b></summary>
 
-Compare your download against `SHA256SUMS.txt` on the [V1.1 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.1):
+Compare your download against `SHA256SUMS.txt` on the [V1.2 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.2):
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
-# Expected: bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036
+Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
+# Expected: de190fcf4673b50e5b2efaf04a70393fe68f71d3fc318f48507e57805984d9f7
 ```
 
 > **Edge & Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, in Edge Downloads click **`...` -> Keep -> Show more -> Keep anyway**, and in Windows SmartScreen click **More info -> Run anyway** to install.
@@ -112,7 +112,7 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 | **MusicBee** | Plugin SMTC | Install `mb_MediaControl` into `Plugins`, enable it, and restart MusicBee. | ✅ | ✅ | ✅ | Online matched |
 | **Salt Player / PotPlayer / VLC / WMP** | Windows SMTC | Keep system media key / SMTC integration enabled; strips `.flac/.mp3` extensions automatically. | ✅ | ✅ | ✅ | Online matched |
 
-Uninstall the installer build via Windows Installed Apps, or exit and delete the folder for portable builds. Settings and cache live in `%LOCALAPPDATA%\AFMediaBar`. Check for updates in Settings (with dual GitHub Raw + GitHub Pages manifest fallback). Report issues on [GitHub Issues](https://github.com/Yourkaikai/Melos/issues).
+Uninstall the installer build via Windows Installed Apps, or exit and delete the folder for portable builds. Settings and cache live in `%LOCALAPPDATA%\AFMediaBar`. Starting with V1.1.1, open Settings → About & updates → Software updates to check, download and restart. A failed connection can be retried in the app. On V1.1 or earlier, run the V1.1.2 installer once. If several copies are running, let Setup close them when prompted. Your settings are retained. Report issues on [GitHub Issues](https://github.com/Yourkaikai/Melos/issues).
 
 ## How It Works
 

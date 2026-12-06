@@ -35,110 +35,19 @@ internal static class NetEasePlaybackMode
         {
             ReleaseAccessible(before.Button);
         }
-        for (int attempt = 0; attempt < 3; attempt++)
+        var attempts = NativeMethods.IsIconic(before.Host) ? 7 : 3;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
             await Task.Delay(130).ConfigureAwait(false);
             if (FindButton(keepButton: false) is { } after && after.Host == before.Host && after.Mode != before.Mode)
                 return true;
         }
-        return await ConfirmMinimizedChangeAsync(before).ConfigureAwait(false);
+        // A minimized renderer can report the old mode until its next repaint.
+        // Leave the client's window in place and let the next panel refresh read it.
+        return false;
     });
 
-    private sealed record ModeButton(nint Host, int ProcessId, IAccessible? Button, MediaRepeatMode Mode);
-
-    // A minimized CEF renderer can keep an old accessibility tree indefinitely.
-    // Only an explicit mode click may request a fresh frame, after the single
-    // native button press. Ordinary panel polling never changes the window.
-    private static async Task<bool> ConfirmMinimizedChangeAsync(ModeButton before)
-    {
-        const int extendedStyle = -20;
-        const int layered = 0x80000;
-        if (!NativeMethods.IsIconic(before.Host) || !OwnsHost(before))
-            return false;
-        var style = NativeMethods.GetWindowLong(before.Host, extendedStyle);
-        var wasLayered = (style & layered) != 0;
-        uint color = 0, flags = 0;
-        byte alpha = 0;
-        if (wasLayered && !GetLayeredWindowAttributes(before.Host, out color, out alpha, out flags))
-            return false;
-
-        var placement = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
-        if (!GetWindowPlacement(before.Host, ref placement))
-            return false;
-        if (!wasLayered)
-        {
-            NativeMethods.SetWindowLong(before.Host, extendedStyle, style | layered);
-            if ((NativeMethods.GetWindowLong(before.Host, extendedStyle) & layered) == 0)
-                return false;
-        }
-
-        var restored = false;
-        var userActivatedPlayer = false;
-        try
-        {
-            if (!SetLayeredWindowAttributes(before.Host, 0, 0, 2) || !NativeMethods.IsIconic(before.Host))
-                return false;
-            DwmFlush();
-            NativeMethods.ShowWindow(before.Host, 4); // SW_SHOWNOACTIVATE
-            restored = true;
-            for (int attempt = 0; attempt < 6; attempt++)
-            {
-                await Task.Delay(75).ConfigureAwait(false);
-                userActivatedPlayer |= IsPlayerForeground(before.ProcessId);
-                if (FindButton(keepButton: false) is { } after && after.Host == before.Host && after.Mode != before.Mode)
-                    return true;
-            }
-            return false;
-        }
-        finally
-        {
-            if (OwnsHost(before))
-            {
-                // Only a user bringing Cloud Music forward overrides its original
-                // minimized state. Switching to another app still leaves it minimized.
-                if (restored && !NativeMethods.IsIconic(before.Host) && !userActivatedPlayer &&
-                    !IsPlayerForeground(before.ProcessId))
-                {
-                    placement.ShowCommand = 7; // SW_SHOWMINNOACTIVE, retaining the original restore bounds/flags.
-                    if (!SetWindowPlacement(before.Host, ref placement))
-                        NativeMethods.ShowWindow(before.Host, 7);
-                    DwmFlush();
-                }
-                if (wasLayered)
-                    SetLayeredWindowAttributes(before.Host, color, alpha, flags);
-                else
-                    NativeMethods.SetWindowLong(before.Host, extendedStyle,
-                        NativeMethods.GetWindowLong(before.Host, extendedStyle) & ~layered);
-            }
-        }
-    }
-
-    private static bool OwnsHost(ModeButton before) =>
-        NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null) == before.Host &&
-        NativeMethods.GetWindowThreadProcessId(before.Host, out var pid) != 0 && pid == before.ProcessId;
-
-    private static bool IsPlayerForeground(int pid) =>
-        NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out var activePid) != 0 &&
-        activePid == pid;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowPlacement
-    {
-        public int Length, Flags, ShowCommand;
-        public int MinX, MinY, MaxX, MaxY;
-        public int Left, Top, Right, Bottom;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowPlacement(nint window, ref WindowPlacement placement);
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPlacement(nint window, ref WindowPlacement placement);
-    [DllImport("user32.dll")]
-    private static extern bool GetLayeredWindowAttributes(nint window, out uint key, out byte alpha, out uint flags);
-    [DllImport("user32.dll")]
-    private static extern bool SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmFlush();
+    private sealed record ModeButton(nint Host, IAccessible? Button, MediaRepeatMode Mode);
 
     private static ModeButton? FindButton(bool keepButton)
     {
@@ -179,7 +88,7 @@ internal static class NetEasePlaybackMode
                         if (image is not null && ModeFromIcon(Name(image)) == mode)
                         {
                             preserved = keepButton ? button : null;
-                            return new ModeButton(host, pid, preserved, mode);
+                            return new ModeButton(host, preserved, mode);
                         }
                     }
                 }

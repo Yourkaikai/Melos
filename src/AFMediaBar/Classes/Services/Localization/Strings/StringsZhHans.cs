@@ -31,7 +31,7 @@ internal static class StringsZhHans
         table.Add("Media.Spotify.Offline", "当前使用 Windows 本机媒体控制。");
         table.Add("Media.Spotify.NeedsBinding", "已授权。在 Spotify 桌面端选择「此电脑」并播放一首歌，确认声音来自 {0}，然后点击「绑定本机」。");
         table.Add("Media.Spotify.NeedsConsent", "重新授权 Spotify，以便 Melos 读取和更改「已点赞的歌曲」。");
-        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "在「额外功能 → Spotify」授权并绑定本机，即可同步已点赞的歌曲。");
+        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "点击前往「额外功能 → Spotify」授权并绑定本机，即可同步已点赞的歌曲。");
         table.Add("Panel.FullPanel.Favorite.ClientResolving", "正在读取 {0} 的收藏状态…");
         table.Add("Media.Spotify.Bound", "已绑定 {0}。在此电脑播放 Spotify 时可使用官方控制。");
         table.Add("Media.Spotify.InvalidId", "请填写开发者后台显示的 32 位 Client ID。");
@@ -316,7 +316,7 @@ internal static class StringsZhHans
         table.Add("Common.OpenFolder", "打开文件夹");
         table.Add("Common.OpenFullPanel", "打开完整层");
         table.Add("Common.OutputDevice", "输出设备");
-        table.Add("Common.Page.About", "关于");
+        table.Add("Common.Page.About", "关于与更新");
         table.Add("Common.Page.Application", "应用");
         table.Add("Common.Page.Appearance", "外观");
         table.Add("Common.Page.DisplayModes", "胶囊");
@@ -639,7 +639,7 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.Kugou", "请先开始播放歌曲并确保酷狗音乐为较新桌面版（已开启系统媒体控制），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建议使用洛雪音乐安装版以原生支持系统媒体控制；免安装版可在洛雪「设置 → 开放 API」开启本地服务（默认 23330 端口），Melos 将自动接入。");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 默认不向 Windows 报告媒体信息，请安装 mb_MediaControl 插件开启 SMTC 后点击“重新检测”。");
-        table.Add("Media.Diagnostic.Guide.NetEase", "请先播放一首歌曲；如仍未显示，请在网易云 3.x「设置 → 常规 / 快捷键」开启系统媒体控制（SMTC），确认未以管理员身份运行，切歌后点击「重新连接」。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "请先播放一首歌曲；如仍未显示，请在网易云 3.x「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新到最新 3.x），确认未以管理员身份运行，切歌后点击「重新连接」。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "请先在 PotPlayer 中开始播放音频或视频，并确认已启用系统媒体键/SMTC 支持。");
         table.Add("Media.Diagnostic.Guide.QQMusic", "请在 QQ 音乐「设置 → 常规设置 / 热键」中开启「系统媒体控制（SMTC）」，切歌后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "请确认椒盐音乐为支持 Windows SMTC 的桌面版本并开始播放歌曲，随后点击“重新检测”。");
@@ -675,10 +675,10 @@ internal static class StringsZhHans
         table.Add("Media.QQMusicFavorite.Enabled.Description", "红心跟随当前播放器，在该平台的账号中收藏或取消收藏。");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "显示红心按钮");
         table.Add("Media.QQMusicFavorite.QrLogin.Button", "扫码登录");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "使用手机 QQ 扫码，连接 QQ 音乐的「我喜欢」歌单。");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "仅用于同步 QQ 音乐「我喜欢」红心收藏；任务栏歌名与歌词会通过 Windows SMTC 自动显示，无需扫码。");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ 音乐账号");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ 音乐扫码登录");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "请使用手机 QQ 扫描下方二维码以登录 QQ 音乐");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "请使用手机 QQ 扫描下方二维码。扫码登录仅用于同步 QQ 音乐「我喜欢」红心收藏，任务栏显示歌名与歌词无需扫码。");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "正在获取二维码…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "等待手机 QQ 扫码…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "已扫码，请在手机 QQ 上确认登录");
@@ -819,12 +819,12 @@ internal static class StringsZhHans
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "请打开{0}，查看当前歌曲的红心状态");
         table.Add("Panel.FullPanel.Favorite.Error", "红心状态获取失败，换歌后自动重试");
         table.Add("Panel.FullPanel.Favorite.Like", "加入我喜欢");
-        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音乐登录已过期，请在设置中更新 Cookie");
+        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音乐登录已过期，点击前往「额外功能」重新扫码登录");
         table.Add("Panel.FullPanel.Favorite.Matched", "识别为：{0}");
         table.Add("Panel.FullPanel.Favorite.NoMatch", "未在 QQ 音乐曲库识别到此曲目");
         table.Add("Panel.FullPanel.Favorite.Resolving", "正在识别曲目…");
         table.Add("Panel.FullPanel.Favorite.Unlike", "取消喜欢");
-        table.Add("Panel.FullPanel.Favorite.Unconfigured", "未配置 QQ 音乐登录，请在设置中粘贴 Cookie");
+        table.Add("Panel.FullPanel.Favorite.Unconfigured", "未登录 QQ 音乐，点击前往「额外功能」扫码登录即可同步红心");
         table.Add("Panel.FullPanel.WindowTitle", "媒体完整面板");
         table.Add("Panel.Notification.NowPlaying", "正在播放");
         table.Add("Panel.Notification.WindowTitle", "曲目切换通知");
@@ -938,6 +938,22 @@ internal static class StringsZhHans
         table.Add("Taskbar.Idle.Tooltip", "点击打开待机卡片 · 右键打开设置");
 
         // ---- Update ----
+        table.Add("Update.Group", "软件更新");
+        table.Add("Update.Status.Title", "更新状态");
+        table.Add("Update.AutoCheck.Title", "自动检查更新");
+        table.Add("Update.AutoCheck.Description", "每天检查一次新版本。发现更新后，可在这里下载安装包。");
+        table.Add("Update.Portable.Title", "将便携版转为安装版");
+        table.Add("Update.Portable.Description", "下载页提供 Melos-Setup 安装程序。运行它并从开始菜单打开 Melos，以后即可在这里升级。");
+        table.Add("Update.Action.RetryCheck", "重新检查");
+        table.Add("Update.Action.Download", "下载更新");
+        table.Add("Update.Action.RetryDownload", "重新下载");
+        table.Add("Update.Action.InstallAndRestart", "立即重启并安装");
+        table.Add("Update.Action.RetryInstall", "重试安装");
+        table.Add("Update.Action.OpenInstallWizard", "打开安装向导");
+        table.Add("Update.Action.OpenDownloadPage", "打开下载页");
+        table.Add("Update.Reason.DownloadPageOpenFailed", "无法打开浏览器，请检查 Windows 的默认浏览器设置后重试。");
+        table.Add("Update.Reason.InstallerStartFailed", "安装程序未启动。安装包已保留，可以重试。");
+        table.Add("Update.Status.ReadyPortable", "安装包 {0} 已通过校验。打开安装向导后，当前便携版将退出。");
         table.Add("Update.Channel.Accelerated", "加速站点 {0}");
         table.Add("Update.Channel.Direct", "GitHub 直连");
         table.Add("Update.Install.Blocked.OtherInstances", "程序还有其它实例在运行");
@@ -979,9 +995,10 @@ internal static class StringsZhHans
         table.Add("Update.Status.Downloading", "正在下载并校验安装包 {0}%");
         table.Add("Update.Status.Failed", "更新失败：{0}");
         table.Add("Update.Status.Idle", "尚未检查更新");
+        table.Add("Update.Status.PreviousCheck", "上次检查更新 · {0}");
         table.Add("Update.Status.ManualOnly", "发现新版本 {0}，但清单未提供可自动安装的安装包");
         table.Add("Update.Status.Ready", "更新已就绪（{0}）· 下次启动程序时自动安装，或立即重启并安装");
-        table.Add("Update.Status.ReadyBlocked", "已下载 {0}，但{1}；可从下载页手动更新");
+        table.Add("Update.Status.ReadyBlocked", "安装包 {0} 已就绪。请先退出其他正在运行的 Melos，再点重试安装。");
         table.Add("Update.Status.Skipped", "已跳过 {0}（当前 {1}）· 手动检查仍会显示该版本");
         table.Add("Update.Status.UpToDate", "已是最新版本（{0}）");
         table.Add("Update.Status.Verifying", "正在校验安装包 {0}%");

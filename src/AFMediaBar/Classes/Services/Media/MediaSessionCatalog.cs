@@ -187,16 +187,26 @@ public sealed class MediaSessionCatalog : IDisposable
     /// </summary>
     public void ForceUpdate() => _mediaManager.ForceUpdate();
 
-    internal bool HasUniqueNativeSession(Func<string?, bool> belongsToPlayer)
+    internal bool HasUniqueNativeSession(Func<string?, bool> belongsToPlayer) =>
+        GetUniqueNativeSession(belongsToPlayer) is not null;
+
+    internal GlobalSystemMediaTransportControlsSession? GetUniqueNativeSession(Func<string?, bool> belongsToPlayer)
     {
         try
         {
-            return _mediaManager.WindowsSessionManager?.GetSessions()
-                .Count(s => belongsToPlayer(s.SourceAppUserModelId)) == 1;
+            if (_mediaManager.WindowsSessionManager?.GetSessions() is not { } sessions) return null;
+            GlobalSystemMediaTransportControlsSession? match = null;
+            foreach (var session in sessions)
+            {
+                if (!belongsToPlayer(session.SourceAppUserModelId)) continue;
+                if (match is not null) return null;
+                match = session;
+            }
+            return match;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            return false;
+            return null;
         }
     }
 

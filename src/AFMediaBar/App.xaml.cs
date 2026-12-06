@@ -148,9 +148,13 @@ namespace AFMediaBar
                 // resources XAML references.
                 services.AddSingleton<LocalizationService>();
 
-                // 安装协调互斥体：只让安装程序能识别"程序正在运行"，不改变单实例行为。
-                // Install-coordination mutex: lets the installer notice a running instance without changing single-instance behaviour.
+                // 供卸载程序与旧版安装包检查运行状态。/ Running-app marker for uninstall and legacy Setup.
                 services.AddSingleton<InstallCoordinatorMutex>();
+                services.AddSingleton<InstalledApplicationProbe>();
+                services.AddSingleton<UpdatePackageStore>();
+                services.AddSingleton<UpdateManifestClient>();
+                services.AddSingleton<UpdatePackageDownloader>();
+                services.AddSingleton<UpdateService>();
 
                 // 导航服务（页面导航，不依赖具体窗口）Navigation service (page navigation, window-independent)
 
@@ -200,10 +204,13 @@ namespace AFMediaBar
                 services.AddSingleton<ApplicationViewModel>();
 
                 services.AddScoped<AboutPage>();
-                services.AddSingleton<AboutViewModel>();
+                services.AddScoped<AboutViewModel>();
             }).Build();
 
         private ApplicationThemeCoordinator? _themeCoordinator;
+        private MediaSessionService? _mediaSession;
+        private UpdateService? _updates;
+        internal SingleInstanceActivation? InstanceActivation { get; init; }
         private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _publishedPopup;
         private ImageSource? _lastExtractedArtwork;
 #if DEBUG
@@ -251,6 +258,17 @@ namespace AFMediaBar
             // from the user's own file.
             Services.GetRequiredService<LocalizationService>().Start();
 
+            Services.GetRequiredService<InstallCoordinatorMutex>().Acquire();
+            _updates = Services.GetRequiredService<UpdateService>();
+            if (await _updates.TryLaunchPendingInstallOnStartupAsync())
+            {
+                Shutdown();
+                return;
+            }
+
+            _updates.RestartRequested += OnUpdateInstallerStarted;
+            _updates.Start();
+
             // 开机自动启动：设置是意图，注册表 Run 项是它的执行结果，因此启动时按设置核对一次。
             // 只写 HKCU，不提权；写失败只记录原因，不影响启动链。
             // Run-at-startup: the setting is the intent and the registry Run entry is its effect, so startup reconciles them once.
@@ -278,16 +296,18 @@ namespace AFMediaBar
             Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged +=
                 () => _themeCoordinator?.Apply(SettingsManager.Current.Appearance);
             await _host.StartAsync();
-
-            // 让交互式安装和卸载识别正在运行的程序。
-            // Let interactive installers and uninstallers detect the running application.
-            Services.GetRequiredService<InstallCoordinatorMutex>().Acquire();
+            if (InstanceActivation is { } activation)
+            {
+                var hostWindow = Services.GetRequiredService<MainWindowViewModel>();
+                activation.Listen(() => Dispatcher.BeginInvoke(new Action(
+                    () => hostWindow.OpenSettingsCommand.Execute(null))));
+            }
 
             // 后台剪枝最后启动：它要等媒体会话目录已经就绪才判得准"现在有没有在播"，而且电源消息窗口必须在 UI 线程上建立
             // （SystemEvents 的回调会从自己的线程进来，本类统一把它们搬回这里）。
             // Background pruning starts last: it can only judge "is anything playing" once the media session catalog is up, and its power message
             // window has to be created on the UI thread, which is also the thread every SystemEvents callback is marshalled back to.
-            var mediaSessionService = Services.GetRequiredService<MediaSessionService>();
+            var mediaSessionService = _mediaSession = Services.GetRequiredService<MediaSessionService>();
             var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
             pruneCoordinator.SetPlaybackActivityProvider(() => mediaSessionService.IsAnyPlaybackActive);
             pruneCoordinator.Start();
@@ -303,6 +323,8 @@ namespace AFMediaBar
                 OnMediaSnapshotChanged(this, mediaSessionService.CurrentSnapshot);
             }
         }
+
+        private void OnUpdateInstallerStarted(object? sender, EventArgs e) => Shutdown();
 
         private void OnMediaSnapshotChanged(object? sender, MediaSnapshot snapshot)
         {
@@ -351,19 +373,19 @@ namespace AFMediaBar
 
             var installCoordinatorMutex = Services.GetRequiredService<InstallCoordinatorMutex>();
 
+            if (_updates is not null)
+            {
+                _updates.RestartRequested -= OnUpdateInstallerStarted;
+                _updates.Dispose();
+            }
+
 #if DEBUG
-            if (_debugLyricsDiagnostics is not null)
-                Services.GetRequiredService<MediaSessionService>().SnapshotChanged -= _debugLyricsDiagnostics.OnSnapshotChanged;
+            if (_debugLyricsDiagnostics is not null && _mediaSession is not null)
+                _mediaSession.SnapshotChanged -= _debugLyricsDiagnostics.OnSnapshotChanged;
             _debugLyricsDiagnostics = null;
 #endif
-            try
-            {
-                var mediaSession = Services.GetRequiredService<MediaSessionService>();
-                mediaSession.SnapshotChanged -= OnMediaSnapshotChanged;
-            }
-            catch
-            {
-            }
+            if (_mediaSession is not null)
+                _mediaSession.SnapshotChanged -= OnMediaSnapshotChanged;
 
             SettingsManager.SettingsChanged -= OnPopupSettingsChanged;
             SystemParameters.StaticPropertyChanged -= OnPopupSystemChanged;
@@ -398,6 +420,7 @@ namespace AFMediaBar
             }
 
             installCoordinatorMutex.Dispose();
+            InstanceActivation?.Dispose();
 
             // A media-session/native component can occasionally block while disposing
             // after Explorer or a tray Popup has already been torn down. Keep a bounded

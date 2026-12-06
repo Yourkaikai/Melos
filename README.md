@@ -16,10 +16,10 @@
   <p>
     简体中文 · <a href="README.en-US.md">English</a>
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download"><b>立即下载 V1.1（官网）</b></a> ·
-    <a href="https://pan.quark.cn/s/927fe427485d"><b>国内高速下载（夸克网盘，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe"><b>直下安装版 Melos-Setup-V1.1.exe</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.1">GitHub Releases</a> ·
+    <a href="https://yourkaikai.github.io/Melos/#download"><b>立即下载 V1.2（官网）</b></a> ·
+    <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克网盘，免提取码）</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe"><b>直下安装版 Melos-Setup-V1.2.exe</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.2">GitHub Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -31,8 +31,8 @@
 
 > **不懂代码？不用克隆仓库，直接点这里装好就用：**
 >
-> - **中国大陆推荐**：[点这里去夸克网盘高速下载（免提取码）](https://pan.quark.cn/s/927fe427485d)，进入后下载 **`Melos-Setup-V1.1.exe`** 双击安装即可。
-> - **GitHub 直连**：[直接下载 `Melos-Setup-V1.1.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.1/Melos-Setup-V1.1.exe) 或前往 [官网互动下载页](https://yourkaikai.github.io/Melos/#download)。
+> - **中国大陆推荐**：[点这里去夸克网盘高速下载（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a)，进入后下载 **`Melos-Setup-V1.2.exe`** 双击安装即可。
+> - **GitHub 直连**：[直接下载 `Melos-Setup-V1.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe) 或前往 [官网互动下载页](https://yourkaikai.github.io/Melos/#download)。
 > - **请不要点页面右上角绿色的 `Code → Download ZIP`**：那是开发者源码压缩包，里面没有可直接双击运行的 `.exe` 安装程序。
 
 ---
@@ -65,7 +65,7 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 
 ## 3 步快速安装与上手
 
-1. **下载安装**：下载并运行 **`Melos-Setup-V1.1.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。若 Edge 提示「很少有人下载」，点该行右侧 **`...` →「保留」→「显示详细信息」→「仍然保留」**；首次运行如遇 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
+1. **下载安装**：下载并运行 **`Melos-Setup-V1.2.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。若 Edge 提示「很少有人下载」，点该行右侧 **`...` →「保留」→「显示详细信息」→「仍然保留」**；首次运行如遇 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
 2. **开始听歌**：打开任意音乐软件播放一首歌，任务栏胶囊会立刻出现。未播歌时任务栏只保留一枚低调小音符。
 3. **遇到没出歌名？点小音符即可**：点击任务栏待机音符或右键托盘选择 **「找不到歌名？」**，内置引导面板会自动识别你正在运行的播放器，只展示对应软件的开启步骤，改完设置点 **「我开好了，重新连接」** 立即生效。
 
@@ -74,18 +74,18 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。安装包与便携包均**自带自包含 .NET 10 运行时**，无需额外安装框架。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
 - **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 11 默认自带；精简版 Windows 10 如缺失可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
 - **版本文件**（夸克网盘与 GitHub Releases 逐字节一致）：
-  1. **安装版（推荐）**：`Melos-Setup-V1.1.exe`（122.1 MiB / 128.0 MB）
-  2. **便携版**：`Melos-V1.1-win-x64.zip`（143.6 MiB / 150.6 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
-  3. **对应源码**：`Melos-V1.1-source.zip`
+  1. **安装版（推荐）**：`Melos-Setup-V1.2.exe`（122.1 MiB / 128.1 MB）
+  2. **便携版**：`Melos-V1.2-win-x64.zip`（143.6 MiB / 150.6 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
+  3. **对应源码**：`Melos-V1.2-source.zip`
 
 <details>
 <summary><b>展开查看 SHA-256 校验方法与 SmartScreen 说明</b></summary>
 
-可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.1) 或夸克网盘获取同版本的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
+可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.2) 或夸克网盘获取同版本的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
-# 预期结果：bddae13aded2ba7a124503b8e5cc96bc3e814e17f5237a11d72d28e7acc20036
+Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
+# 预期结果：de190fcf4673b50e5b2efaf04a70393fe68f71d3fc318f48507e57805984d9f7
 ```
 
 > **为什么 Edge 提示「很少有人下载」或 Windows 提示「已保护你的电脑」？**
@@ -116,7 +116,7 @@ Get-FileHash .\Melos-Setup-V1.1.exe -Algorithm SHA256
 | **MusicBee** | 插件 SMTC | 安装 `mb_MediaControl` 插件至 `Plugins` 目录并在设置中启用后重启播放。 | ✅ | ✅ | ✅ | 在线匹配 |
 | **椒盐音乐 / PotPlayer / VLC / WMP** | Windows SMTC | 确保播放器未关闭系统媒体键 / SMTC 集成，自动清理 `.flac/.mp3` 后缀并拆分 `歌手 - 歌名` 搜歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 
-卸载安装版可打开 Windows「已安装的应用」选择 Melos；便携版退出后直接删除解压目录即可。设置与缓存位于 `%LOCALAPPDATA%\AFMediaBar`。可在设置中检查更新（内置 GitHub Raw 与 GitHub Pages 双线路更新清单）。遇到问题或有建议欢迎前往 [GitHub Issues](https://github.com/Yourkaikai/Melos/issues) 反馈。
+卸载安装版可打开 Windows「已安装的应用」选择 Melos；便携版退出后直接删除解压目录即可。设置与缓存位于 `%LOCALAPPDATA%\AFMediaBar`。从 V1.1.1 开始，打开「设置 → 关于与更新 → 软件更新」即可检查新版本、下载并重启安装。连接失败时软件会尝试其他线路，也可以在同一页重试。V1.1 及更早版本可以运行一次 V1.1.2 安装包覆盖安装。如果旧版开了多份，在向导里同意关闭正在使用文件的应用即可，原设置会保留。遇到问题或有建议欢迎前往 [GitHub Issues](https://github.com/Yourkaikai/Melos/issues) 反馈。
 
 ## 工作方式
 

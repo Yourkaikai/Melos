@@ -65,6 +65,7 @@ internal static class KugouClientControls
                 var before = ReadPlayer(snapshot, token, keepModeButton: true);
                 try
                 {
+                    var inputBeforeOpen = ReadInputTime();
                     if (before?.ModeButton is null || FindModeMenu(before.ProcessId) != 0 ||
                         !MatchesCaption(ReadCaption(before.Handle), snapshot.Title, snapshot.Artist))
                         return (bool?)null;
@@ -77,16 +78,22 @@ internal static class KugouClientControls
                         MediaRepeatMode.Once => (MediaRepeatMode.Off, "顺序播放"),
                         _ => (MediaRepeatMode.All, "列表循环")
                     };
+                    nint openedMenu = 0;
                     try
                     {
                         token.ThrowIfCancellationRequested();
                         before.ModeButton.accDoDefaultAction(0);
                         for (var attempt = 0; attempt < 4; attempt++)
                         {
-                            await Task.Delay(100, token).ConfigureAwait(false);
+                            // Capture the menu before honoring cancellation so the original popup
+                            // can still be dismissed if the user switched sources during this wait.
+                            await Task.Delay(100).ConfigureAwait(false);
                             var menu = FindModeMenu(before.ProcessId);
+                            if (openedMenu == 0) openedMenu = menu;
+                            token.ThrowIfCancellationRequested();
                             if (menu == 0)
                                 continue;
+                            if (menu != openedMenu) return false;
 
                             var popupAcquired = new List<IAccessible>();
                             try
@@ -118,7 +125,10 @@ internal static class KugouClientControls
                                 await Task.Delay(120, token).ConfigureAwait(false);
                                 if (ReadPlayer(snapshot, token, keepModeButton: false) is { } after && after.Handle == before.Handle &&
                                     after.State.RepeatMode == requestedMode)
+                                {
+                                    openedMenu = 0;
                                     return true;
+                                }
                             }
                             return false;
                         }
@@ -126,6 +136,10 @@ internal static class KugouClientControls
                     catch (Exception error) when (IsAccessibilityFailure(error))
                     {
                         return false;
+                    }
+                    finally
+                    {
+                        DismissOwnedModeMenu(openedMenu, before.Handle, before.ProcessId, inputBeforeOpen, ReadInputTime());
                     }
                     return false;
                 }
@@ -336,6 +350,26 @@ internal static class KugouClientControls
             return false;
         }, 0);
         return menu;
+    }
+
+    private static uint? ReadInputTime()
+    {
+        var info = new NativeMethods.LastInputInfo { Size = (uint)Marshal.SizeOf<NativeMethods.LastInputInfo>() };
+        return NativeMethods.GetLastInputInfo(ref info) ? info.Time : null;
+    }
+
+    internal static void DismissOwnedModeMenu(nint menu, nint player, int processId, uint? inputBeforeOpen, uint? lastInput)
+    {
+        // The menu is a separate top-level window. Never dismiss the player itself,
+        // a modal that has disabled the player, or a popup the user may now be using.
+        const int disabledStyle = 0x08000000;
+        if (menu == 0 || menu == player || !inputBeforeOpen.HasValue || inputBeforeOpen != lastInput ||
+            !NativeMethods.IsWindowVisible(menu) || (NativeMethods.GetWindowLong(player, NativeMethods.GWL_STYLE) & disabledStyle) != 0 ||
+            !BackgroundPlayerWindow.Owns(player, processId) || !BackgroundPlayerWindow.Owns(menu, processId) ||
+            NativeMethods.GetAncestor(menu, 3 /* GA_ROOTOWNER */) != player || ReadCaption(menu) != "播放模式")
+            return;
+        NativeMethods.SetWindowPos(menu, 0, 0, 0, 0, 0, NativeMethods.SWP_HIDEWINDOW | NativeMethods.SWP_NOACTIVATE |
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE);
     }
 
     private static MediaRepeatMode ReadMode(string name) => name switch

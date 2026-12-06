@@ -183,7 +183,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             duration = timeline?.Duration ?? 0;
             updatedAt = timeline?.UpdatedAt ?? default;
         }
-        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId);
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, songInfo.AlbumTitle);
         var enrichmentTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
         var enrichmentArtist = normalized.Artist;
         var smtcArtworkIdentity = $"{session.Id}\u001f{title}\u001f{artist}\u001f{songInfo.AlbumTitle ?? string.Empty}";

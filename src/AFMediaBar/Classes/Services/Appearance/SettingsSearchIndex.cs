@@ -396,6 +396,13 @@ public static class SettingsSearchIndex
         Create(
             SettingsPageKey.About,
             1,
+            "Update.Group",
+            "Update.AutoCheck.Description",
+            language,
+            ["更新", "升级", "升級", "检查更新", "檢查更新", "update", "upgrade", "installer", "便携版", "可攜版", "portable"]),
+        Create(
+            SettingsPageKey.About,
+            2,
             "Common.Group.Licenses",
             "Search.About.Licenses.Description",
             language,

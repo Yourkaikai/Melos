@@ -246,7 +246,24 @@ public sealed class UpdateManifestParserTests
 
         Assert.IsTrue(result.Succeeded, $"仓库的 Melos 清单必须能被程序解析：{result.FailureReason}");
         var appVersion = typeof(UpdateService).Assembly.GetName().Version;
-        Assert.AreEqual(UpdateVersionPolicy.Format(appVersion), result.Manifest!.Version);
+        Assert.IsTrue(UpdateVersionPolicy.TryCompare(result.Manifest!.Version, UpdateVersionPolicy.Format(appVersion), out var comparison));
+        Assert.IsTrue(comparison <= 0, "已发布清单允许落后于正在构建的版本。");
+    }
+
+    [TestMethod]
+    public void StagedManifestMatchesTheBuildAndHasNoInstallTarget()
+    {
+        var path = FindRepositoryFile(Path.Combine("installer", "update-release.json"));
+        Assert.IsNotNull(path, "installer/update-release.json 必须存在于仓库中。");
+
+        var result = UpdateManifestParser.Parse(File.ReadAllText(path!), UpdateManifestClient.ProductId);
+
+        Assert.IsTrue(result.Succeeded, $"待发布的 Melos 元数据必须能被程序解析：{result.FailureReason}");
+        var stage = result.Manifest!;
+        var appVersion = typeof(UpdateService).Assembly.GetName().Version;
+        Assert.AreEqual(UpdateVersionPolicy.Format(appVersion), stage.Version);
+        Assert.AreEqual(0, stage.Packages.Count);
+        Assert.IsNull(stage.ReleasePageUrl);
     }
 
     [TestMethod]
@@ -264,6 +281,7 @@ public sealed class UpdateManifestParserTests
         Assert.IsNotNull(path);
 
         var manifest = UpdateManifestParser.Parse(File.ReadAllText(path!)).Manifest!;
+        Assert.IsTrue(manifest.Packages.Count > 0, "已发布清单必须包含可下载的安装包。");
         foreach (var package in manifest.Packages)
         {
             Assert.AreEqual(manifest.Packages[0].Size, package.Size, "packages[] 的每个条目都必须描述同一个安装包。");

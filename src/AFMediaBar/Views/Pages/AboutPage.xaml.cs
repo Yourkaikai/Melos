@@ -19,6 +19,12 @@ namespace AFMediaBar.Views.Pages
             InitializeComponent();
         }
 
-        private void OnPageLoaded(object sender, RoutedEventArgs e) => SettingsRevealAnimator.Play(sender as Panel);
+        private void OnPageLoaded(object sender, RoutedEventArgs e)
+        {
+            ViewModel.Activate();
+            SettingsRevealAnimator.Play(sender as Panel);
+        }
+
+        private void OnPageUnloaded(object sender, RoutedEventArgs e) => ViewModel.Deactivate();
     }
 }

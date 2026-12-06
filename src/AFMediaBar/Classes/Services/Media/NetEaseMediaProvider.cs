@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Windows.Media.Control;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
@@ -80,6 +81,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private int _memoryFailureCount;
     private DateTimeOffset _nextMemoryRetryAtUtc;
     private bool _canSendTransport;
+    private sealed record SystemControls(bool Play, bool Pause, bool Previous, bool Next);
+    private volatile SystemControls? _systemControls;
     private PlayerInfo? _currentInfo;
     private MediaSnapshot? _currentSnapshot;
     private bool _hasReportedAvailability;
@@ -156,6 +159,24 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _sessionSnapshot = snapshot;
     }
 
+    // Session topology and playback events refresh these flags even when the card
+    // is displaying the standalone provider. Avoid enumerating SMTC on timeline ticks.
+    internal void UpdateSystemControls(GlobalSystemMediaTransportControlsSession? session)
+    {
+        try
+        {
+            var controls = session?.GetPlaybackInfo()?.Controls;
+            _systemControls = controls is null ? null : new(
+                controls.IsPlayEnabled || controls.IsPlayPauseToggleEnabled,
+                controls.IsPauseEnabled || controls.IsPlayPauseToggleEnabled,
+                controls.IsPreviousEnabled, controls.IsNextEnabled);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            _systemControls = null;
+        }
+    }
+
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
@@ -173,7 +194,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             return false;
         }
 
-        return await NetEaseTransport.TrySendAsync(verb).ConfigureAwait(false) == true;
+        cancellationToken.ThrowIfCancellationRequested();
+        return await NetEaseTransport.TrySendAsync(verb, _memoryPlayerId).ConfigureAwait(false) == true;
     }
 
     async Task<bool> IControllableMediaSourceProvider.TrySeekAsync(
@@ -622,13 +644,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
-    private MediaSnapshot CreateSnapshot(PlayerInfo info, DateTimeOffset sampledAt, ImageSource? artwork, LyricsResult? lyrics) =>
-        new(
+    private MediaSnapshot CreateSnapshot(PlayerInfo info, DateTimeOffset sampledAt, ImageSource? artwork, LyricsResult? lyrics)
+    {
+        var controls = _systemControls;
+        var foregroundProtocol = controls is null && _canSendTransport && NetEaseProgress.IsMainWindowForeground(_memoryPlayerId);
+        return new(
             true,
             !info.Pause,
-            _canSendTransport,
-            _canSendTransport,
-            _canSendTransport,
+            controls is null ? foregroundProtocol : info.Pause ? controls.Play : controls.Pause,
+            controls?.Previous ?? foregroundProtocol,
+            controls?.Next ?? foregroundProtocol,
             info.Title,
             info.Artists,
             MemoryPlayerSourceId,
@@ -642,6 +667,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             MediaRepeatMode.Unavailable,
             1,
             sampledAt);
+    }
 
     private void PublishSnapshot(MediaSnapshot? snapshot)
     {

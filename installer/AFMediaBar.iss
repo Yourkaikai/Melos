@@ -89,11 +89,8 @@ UsePreviousAppDir=yes
 ; A running instance is closed through the Restart Manager; Setup never restarts it itself, because the
 ; relaunch contract belongs to the AUTORELAUNCH parameter and the application.
 CloseApplications=yes
+CloseApplicationsFilter={#MyAppExeName}
 RestartApplications=no
-; 命名互斥体用于交互式安装/卸载时识别正在运行的程序；自动更新在启动 Setup 前会先释放它（见 installer\README.md）。
-; The named mutex lets interactive installs and uninstalls notice a running instance; the automatic update
-; path releases it before starting Setup (see installer\README.md).
-AppMutex=AFMediaBar.InstallCoordinator
 SetupLogging=yes
 
 [Languages]
@@ -118,6 +115,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; An interactive install always asks for the language first, which is what turns "offering Chinese and English" into
 ; a real choice; silent installs are unaffected.
 ShowLanguageDialog=yes
+
+[Messages]
+chinesesimplified.ErrorCloseApplications=仍有应用正在使用要更新的文件。请在通知区域右键单击仍在运行的 Melos 图标，选择“退出”，再点击“重试”。也可以取消安装，稍后再试。
+english.ErrorCloseApplications=Files to be updated are still in use. Right-click each remaining Melos icon in the notification area, choose Exit, then try again. You can also cancel Setup and try later.
+
+[CustomMessages]
+chinesesimplified.UpdateWaitFailed=安装程序无法确认发起更新的 Melos 已退出。请在通知区域右键单击它的图标，选择“退出”，然后重新运行安装包。
+english.UpdateWaitFailed=Setup could not confirm that the Melos instance that started the update has exited. Right-click its icon in the notification area, choose Exit, then run Setup again.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -145,16 +150,57 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; 自动更新路径：只有调用方明确要求重启时才重新启动程序。
 ; Automatic update path: the app is only restarted when the caller explicitly asked for it.
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldRelaunchAfterUpdate
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunchAfterUpdate
 
 [Code]
-/// <summary>
-/// 判断本次安装是否由程序的"立即重启并安装"发起：只有显式传入 AUTORELAUNCH=1 才在安装完成后启动程序。
-/// 程序正常退出触发的静默安装不带该参数，因此装完不会把用户刚关掉的窗口再拉起来。
-/// Decides whether this run was started by the app's "restart and install now" action: the app is only
-/// started afterwards when AUTORELAUNCH=1 was passed explicitly. The silent install that runs when the user
-/// simply quits carries no such parameter, so a window the user just closed does not come back.
-/// </summary>
+function OpenProcess(Access: DWORD; Inherit: Boolean; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function InitializeSetup: Boolean;
+var
+  ProcessId: Integer;
+  Parent: THandle;
+begin
+  Result := True;
+  ProcessId := StrToIntDef(ExpandConstant('{param:WAITFORPID|0}'), 0);
+  if ProcessId <= 0 then Exit;
+
+  { Windows holds the initiating process's image until it exits. }
+  Parent := OpenProcess($100000, False, ProcessId); { SYNCHRONIZE }
+  if Parent = 0 then
+    Result := DLLGetLastError = 87 { ERROR_INVALID_PARAMETER: process has already exited }
+  else begin
+    try
+      Result := WaitForSingleObject(Parent, 60000) = 0;
+    finally
+      CloseHandle(Parent);
+    end;
+  end;
+  if not Result then begin
+    Log('Update aborted: could not confirm that the previous Melos process exited.');
+    SuppressibleMsgBox(CustomMessage('UpdateWaitFailed'), mbError, MB_OK, IDOK);
+  end;
+end;
+
+{ Keep the uninstall guard. A setup-wide AppMutex would block the upgrade wizard
+  before Restart Manager can offer to close the copies using the destination EXE. }
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while CheckForMutexes('AFMediaBar.InstallCoordinator') do
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['{#MyAppName}']),
+       mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+// 原位更新在用户点重启或下次启动时交接，传入 AUTORELAUNCH=1 以启动新版本。
+// In-place updates request AUTORELAUNCH=1 after Restart and Install or when applying an update on the next launch.
 function ShouldRelaunchAfterUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:AUTORELAUNCH|0}') = '1';

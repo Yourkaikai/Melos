@@ -122,48 +122,33 @@ public sealed class UpdateScheduleAndInstallPolicyTests
     }
 
     [TestMethod]
-    public void BuildArguments_MatchesTheInstallerContract()
+    public void BuildArguments_TargetsTheMatchedInstallAndPreservesPortableWizardChoices()
     {
-        var arguments = UpdateInstallPlanPolicy.BuildArguments(relaunchAfterInstall: true, @"C:\Users\u\AppData\Local\AFMediaBar\updates\install-1.2.0.log");
-
-        StringAssert.Contains(arguments, "/SILENT");
-        StringAssert.Contains(arguments, "/SUPPRESSMSGBOXES");
-        StringAssert.Contains(arguments, "/NORESTART");
-        StringAssert.Contains(arguments, "/CLOSEAPPLICATIONS");
-        StringAssert.Contains(arguments, "/AUTORELAUNCH=1");
-        StringAssert.Contains(arguments, "/LOG=\"C:\\Users\\u\\AppData\\Local\\AFMediaBar\\updates\\install-1.2.0.log\"");
-        Assert.IsFalse(
-            arguments.Contains("/VERYSILENT", StringComparison.OrdinalIgnoreCase),
-            "必须保留安装进度窗口，因此不能用 /VERYSILENT。");
-
-        StringAssert.Contains(UpdateInstallPlanPolicy.BuildArguments(relaunchAfterInstall: false, "x.log"), "/AUTORELAUNCH=0");
+        var perUser = new InstalledApplicationInfo(true, false, @"D:\My Apps\Melos\", "1.1", null);
+        var arguments = UpdateInstallPlanPolicy.BuildArguments(perUser, @"D:\update logs\setup.log", 321, automatic: false);
+        StringAssert.Contains(arguments, "/SILENT /NORESTART /CLOSEAPPLICATIONS");
+        Assert.IsFalse(arguments.Contains("/SUPPRESSMSGBOXES"), "Explicit upgrades must offer Retry/Cancel if Setup cannot close a copy.");
+        StringAssert.Contains(arguments, "/AUTORELAUNCH=1 /CURRENTUSER /DIR=\"D:\\My Apps\\Melos\"");
+        StringAssert.Contains(arguments, "/WAITFORPID=321 /LOG=\"D:\\update logs\\setup.log\"");
+        var startup = UpdateInstallPlanPolicy.BuildArguments(perUser with { IsMachineWide = true }, "x", 5, automatic: true);
+        StringAssert.Contains(startup, "/ALLUSERS");
+        StringAssert.Contains(startup, "/SILENT /NORESTART /SUPPRESSMSGBOXES /NOCLOSEAPPLICATIONS");
+        Assert.IsFalse(startup.Contains(" /CLOSEAPPLICATIONS"), "A startup upgrade must not close any other copies.");
+        var wizard = UpdateInstallPlanPolicy.BuildArguments(InstalledApplicationInfo.NotInstalled, "x", 5, automatic: false);
+        Assert.AreEqual("/WAITFORPID=5 /LOG=\"x\"", wizard);
     }
 
     [TestMethod]
-    public void Decide_BlocksPortableCopiesAndOtherInstances()
+    public void InstallProbe_MatchesTheRunningDirectoryWithBothRecordsPresent()
     {
-        var portable = UpdateInstallPlanPolicy.Decide(isInstalledCopy: false, isMachineWide: false, isElevated: false, otherInstanceCount: 0);
-        Assert.IsFalse(portable.CanInstall);
-        Assert.AreEqual(UpdateInstallPlanPolicy.PortableBlockedReason, portable.BlockedReason);
-
-        var secondInstance = UpdateInstallPlanPolicy.Decide(true, false, false, otherInstanceCount: 1);
-        Assert.IsFalse(secondInstance.CanInstall);
-        Assert.AreEqual(UpdateInstallPlanPolicy.OtherInstancesBlockedReason, secondInstance.BlockedReason);
-    }
-
-    [TestMethod]
-    public void Decide_ElevatesOnlyForMachineWideInstallsThatNeedIt()
-    {
-        var perUser = UpdateInstallPlanPolicy.Decide(true, isMachineWide: false, isElevated: false, otherInstanceCount: 0);
-        Assert.IsTrue(perUser.CanInstall);
-        Assert.IsFalse(perUser.UseRunAs);
-
-        var machineWide = UpdateInstallPlanPolicy.Decide(true, isMachineWide: true, isElevated: false, otherInstanceCount: 0);
-        Assert.IsTrue(machineWide.CanInstall);
-        Assert.IsTrue(machineWide.UseRunAs, "Program Files 需要一次 UAC。");
-
-        var alreadyElevated = UpdateInstallPlanPolicy.Decide(true, true, isElevated: true, otherInstanceCount: 0);
-        Assert.IsFalse(alreadyElevated.UseRunAs);
+        var user = new InstalledApplicationInfo(true, false, @"C:\user\apps\Melos\", "1.1", null);
+        var machine = new InstalledApplicationInfo(true, true, @"D:\programs\Melos", "1.2", null);
+        Assert.AreEqual(user, InstalledApplicationProbe.SelectRunningInstallation(@"c:\user\apps\melos\AFMediaBar.exe", machine, user));
+        Assert.AreEqual(machine, InstalledApplicationProbe.SelectRunningInstallation(@"d:\programs\melos\AFMediaBar.exe", user, machine));
+        Assert.AreEqual(InstalledApplicationInfo.NotInstalled, InstalledApplicationProbe.SelectRunningInstallation(@"D:\portable\AFMediaBar.exe", user, machine));
+        Assert.IsNull(UpdateInstallPlanPolicy.GetBlockedReason(machine));
+        Assert.AreEqual(UpdateInstallPlanPolicy.PortableBlockedReason,
+            UpdateInstallPlanPolicy.GetBlockedReason(InstalledApplicationInfo.NotInstalled));
     }
 
     [TestMethod]

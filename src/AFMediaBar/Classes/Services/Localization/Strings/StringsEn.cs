@@ -31,7 +31,7 @@ internal static class StringsEn
         table.Add("Media.Spotify.Offline", "Using Windows media controls.");
         table.Add("Media.Spotify.NeedsBinding", "Authorized. In Spotify on this PC, select This computer and play a track. Once you hear it on {0}, choose Bind this PC.");
         table.Add("Media.Spotify.NeedsConsent", "Authorize Spotify again to let Melos read and update Liked Songs.");
-        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "Authorize Spotify and bind this computer in Extra features → Spotify to sync Liked Songs.");
+        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "Click to open Extra features → Spotify and authorize this computer to sync Liked Songs.");
         table.Add("Panel.FullPanel.Favorite.ClientResolving", "Reading the saved status from {0}…");
         table.Add("Media.Spotify.Bound", "Bound to {0}. Spotify playback on this PC can now use the Web API.");
         table.Add("Media.Spotify.InvalidId", "Enter the 32-character client ID from the developer dashboard.");
@@ -316,7 +316,7 @@ internal static class StringsEn
         table.Add("Common.OpenFolder", "Open folder");
         table.Add("Common.OpenFullPanel", "Open the full panel");
         table.Add("Common.OutputDevice", "Output device");
-        table.Add("Common.Page.About", "About");
+        table.Add("Common.Page.About", "About & updates");
         table.Add("Common.Page.Application", "Application");
         table.Add("Common.Page.Appearance", "Appearance");
         table.Add("Common.Page.DisplayModes", "Capsule");
@@ -639,7 +639,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.Kugou", "Start playback in a recent KuGou desktop build with system media controls enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.LxMusic", "Use the installed build of LX Music for native SMTC, or enable Open API (default port 23330) in LX Music Settings so Melos connects automatically.");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee does not emit Windows SMTC by default — install the mb_MediaControl plugin, then click Re-scan.");
-        table.Add("Media.Diagnostic.Guide.NetEase", "Play a track first; if the title still does not appear, enable SMTC in NetEase 3.x Settings, avoid running it as Administrator, skip to a new track, and click Reconnect.");
+        table.Add("Media.Diagnostic.Guide.NetEase", "Play a track first; if the title still does not appear, open NetEase 3.x Settings → System and enable SMTC (update to the latest 3.x if an older 3.0.x build lacks this toggle), avoid running it as Administrator, skip to a new track, and click Reconnect.");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "Start playing audio or video in PotPlayer and ensure system media-key / SMTC integration is enabled.");
         table.Add("Media.Diagnostic.Guide.QQMusic", "Enable System Media Transport Controls (SMTC) in QQ Music Settings → General / Hotkeys, skip a track, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
@@ -675,10 +675,10 @@ internal static class StringsEn
         table.Add("Media.QQMusicFavorite.Enabled.Description", "The heart saves or removes the current track in the selected music service.");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "Show the heart button");
         table.Add("Media.QQMusicFavorite.QrLogin.Button", "Scan QR Code");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "Sign in with mobile QQ to use the QQ Music library.");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "Only needed to sync QQ Music \"My Favorites\" hearts. Taskbar track titles and lyrics work automatically via Windows SMTC without scanning.");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ Music account");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ Music QR Code Login");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "Scan the QR code below with mobile QQ to log in to QQ Music");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "Scan the QR code below with mobile QQ. QR login is only for syncing QQ Music \"My Favorites\" hearts; taskbar track titles and lyrics work automatically via Windows SMTC without scanning.");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "Fetching QR code…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "Waiting for scan in mobile QQ…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "Scanned! Please confirm authorization on mobile QQ");
@@ -819,12 +819,12 @@ internal static class StringsEn
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "Open {0} and check the heart for the current song.");
         table.Add("Panel.FullPanel.Favorite.Error", "Heart state unavailable, retries on the next track");
         table.Add("Panel.FullPanel.Favorite.Like", "Add to “I like”");
-        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ Music login expired, update the cookie in Settings");
+        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ Music sign-in expired — click to open Extra features and scan QR code again");
         table.Add("Panel.FullPanel.Favorite.Matched", "Matched: {0}");
         table.Add("Panel.FullPanel.Favorite.NoMatch", "No trusted QQ Music match for this track");
         table.Add("Panel.FullPanel.Favorite.Resolving", "Identifying the track…");
         table.Add("Panel.FullPanel.Favorite.Unlike", "Remove from “I like”");
-        table.Add("Panel.FullPanel.Favorite.Unconfigured", "QQ Music sign-in not configured, paste a cookie in Settings");
+        table.Add("Panel.FullPanel.Favorite.Unconfigured", "QQ Music not signed in — click to open Extra features and scan QR code to sync favorites");
         table.Add("Panel.FullPanel.WindowTitle", "Media full panel");
         table.Add("Panel.Notification.NowPlaying", "Now playing");
         table.Add("Panel.Notification.WindowTitle", "Track-change notification");
@@ -938,6 +938,23 @@ internal static class StringsEn
         table.Add("Taskbar.Idle.Tooltip", "Click to open Standby card · Right-click for settings");
 
         // ---- Update ----
+        table.Add("Update.Group", "Software updates");
+        table.Add("Update.Status.Title", "Update status");
+        table.Add("Update.Status.PreviousCheck", "Last checked {0}");
+        table.Add("Update.AutoCheck.Title", "Check for updates automatically");
+        table.Add("Update.AutoCheck.Description", "Check once a day. When an update is available, download the installer here.");
+        table.Add("Update.Portable.Title", "Switch from portable to installed Melos");
+        table.Add("Update.Portable.Description", "Run Melos-Setup from the download page, then open Melos from the Start menu. Future updates can be installed here.");
+        table.Add("Update.Action.RetryCheck", "Check again");
+        table.Add("Update.Action.Download", "Download update");
+        table.Add("Update.Action.RetryDownload", "Retry download");
+        table.Add("Update.Action.InstallAndRestart", "Restart and install");
+        table.Add("Update.Action.RetryInstall", "Retry installation");
+        table.Add("Update.Action.OpenInstallWizard", "Open setup wizard");
+        table.Add("Update.Action.OpenDownloadPage", "Open download page");
+        table.Add("Update.Reason.DownloadPageOpenFailed", "Couldn’t open the browser. Check the default browser in Windows settings, then try again.");
+        table.Add("Update.Reason.InstallerStartFailed", "The installer didn’t start. The downloaded installer is ready to retry.");
+        table.Add("Update.Status.ReadyPortable", "Installer {0} is verified. This portable copy will exit when the setup wizard opens.");
         table.Add("Update.Channel.Accelerated", "Accelerated mirror {0}");
         table.Add("Update.Channel.Direct", "GitHub direct");
         table.Add("Update.Install.Blocked.OtherInstances", "Other instances of the application are running");
@@ -981,7 +998,7 @@ internal static class StringsEn
         table.Add("Update.Status.Idle", "Not checked for updates yet");
         table.Add("Update.Status.ManualOnly", "Version {0} is available, but the manifest offers no installer that can be installed automatically");
         table.Add("Update.Status.Ready", "Update ready ({0}) · installed automatically at the next start, or restart and install now");
-        table.Add("Update.Status.ReadyBlocked", "{0} is downloaded, but {1}; update it manually from the download page");
+        table.Add("Update.Status.ReadyBlocked", "Installer {0} is ready. Close the other running copies of Melos, then retry installation.");
         table.Add("Update.Status.Skipped", "{0} skipped (current {1}) · a manual check still reports it");
         table.Add("Update.Status.UpToDate", "The newest version is installed ({0})");
         table.Add("Update.Status.Verifying", "Verifying the installer {0}%");

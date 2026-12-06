@@ -1072,7 +1072,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         _lastFavoriteState = state;
         FavoriteButton.Visibility = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        FavoriteButton.IsEnabled = state.CanToggle;
+        FavoriteButton.IsEnabled = state.CanToggle || OpensFavoriteSetup(state.Phase);
         FavoriteButton.Opacity = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1;
 
         if ((state.PendingLiked ?? state.Liked) == true)
@@ -1128,12 +1128,25 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _ => Translations.Get("Panel.FullPanel.Favorite.Unconfigured")
     };
 
+    private static bool OpensFavoriteSetup(QQMusicFavoritePhase phase) =>
+        phase is QQMusicFavoritePhase.Unconfigured
+            or QQMusicFavoritePhase.LoginExpired
+            or QQMusicFavoritePhase.SpotifySetup;
+
     private async void FavoriteButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
             if (_lastFavoriteState is { } displayed)
+            {
+                if (OpensFavoriteSetup(displayed.Phase))
+                {
+                    Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenFavoriteSetupSettings();
+                    return;
+                }
+
                 await _qqMusicFavorite.ToggleLikeAsync(displayed);
+            }
         }
         catch (Exception ex)
         {

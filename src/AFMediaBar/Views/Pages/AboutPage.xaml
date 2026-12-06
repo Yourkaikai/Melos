@@ -33,7 +33,8 @@
             <StackPanel
                 Margin="0,0,0,28"
                 MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
-                Loaded="OnPageLoaded">
+                Loaded="OnPageLoaded"
+                Unloaded="OnPageUnloaded">
 
                 <components:SettingsGroup Header="{DynamicResource Loc.About.Product.Group}">
                     <StackPanel>
@@ -93,6 +94,49 @@
                             Description="{DynamicResource Loc.About.Features.Audio.Description}"
                             Icon="{ui:SymbolIcon Speaker224}"
                             Title="{DynamicResource Loc.About.Features.Audio.Title}" />
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup
+                    Header="{DynamicResource Loc.Update.Group}"
+                    Icon="{ui:SymbolIcon ArrowSync24}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.UpdateStatus}"
+                            Title="{DynamicResource Loc.Update.Status.Title}">
+                            <ui:Button
+                                Command="{Binding ViewModel.RunUpdateActionCommand}"
+                                Content="{Binding ViewModel.UpdateActionText}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
+                        <ProgressBar
+                            Margin="0,4,0,8"
+                            Height="4"
+                            AutomationProperties.Name="{DynamicResource Loc.Update.Status.Title}"
+                            Minimum="0" Maximum="100"
+                            Value="{Binding ViewModel.ProgressPercent, Mode=OneWay}"
+                            Visibility="{Binding ViewModel.ShowUpdateProgress, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Update.AutoCheck.Description}"
+                            Title="{DynamicResource Loc.Update.AutoCheck.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Update.AutoCheck.Title}"
+                                IsChecked="{Binding ViewModel.AutoCheckEnabled, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
+                        </components:SettingsRow>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Update.Portable.Description}"
+                            Title="{DynamicResource Loc.Update.Portable.Title}"
+                            Visibility="{Binding ViewModel.IsPortable, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <ui:Button
+                                Command="{Binding ViewModel.OpenDownloadPageCommand}"
+                                Content="{DynamicResource Loc.Update.Action.OpenDownloadPage}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
+                        <TextBlock
+                            Style="{StaticResource AfSettingsHintTextStyle}"
+                            Text="{DynamicResource Loc.Update.Reason.DownloadPageOpenFailed}"
+                            Visibility="{Binding ViewModel.DownloadPageOpenFailed, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
                     </StackPanel>
                 </components:SettingsGroup>
 

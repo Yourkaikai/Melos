@@ -4,13 +4,12 @@ namespace AFMediaBar.Classes.Services.Updates;
 /// GitHub 直链的加速候选展开策略。
 ///
 /// 加速站点只解决"国内能否连上 GitHub"，不承担完整性：安装包的 SHA-256 来自版本清单，而清单只从
-/// raw.githubusercontent.com 与 jsDelivr 这类不改写内容的端点读取，因此换包一定会在校验阶段被拒绝。
+/// 项目自己的 GitHub 仓库与官网读取，因此换包一定会在校验阶段被拒绝。
 /// 站点会过期，所以清单里的 <c>accelerators</c> 可以整体覆盖内置默认列表；代码里不写死任何"唯一可信站点"。
 /// Expansion policy for GitHub direct-link accelerator candidates.
 ///
 /// Accelerator sites only answer "can this machine reach GitHub", never integrity: the installer's SHA-256 comes
-/// from the version manifest, and that manifest is read only from endpoints that do not rewrite content
-/// (raw.githubusercontent.com and jsDelivr), so a substituted file is always rejected during verification. Sites
+/// from the version manifest, and that manifest is read only from the project's GitHub repository and Pages site, so a substituted file is always rejected during verification. Sites
 /// come and go, so the manifest's <c>accelerators</c> field may replace the built-in defaults entirely; the code
 /// never hard-codes a single trusted site.
 /// </summary>

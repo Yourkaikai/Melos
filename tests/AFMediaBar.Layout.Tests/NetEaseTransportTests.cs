@@ -26,7 +26,32 @@ public sealed class NetEaseTransportTests
     [TestMethod]
     public async Task UnspecifiedPlaybackTargetDoesNotStartAClient()
     {
-        Assert.IsNull(await NetEaseTransport.TrySendAsync("toggle"));
+        Assert.IsNull(await NetEaseTransport.TrySendAsync("toggle", 0));
+    }
+
+    [DataRow("next")]
+    [DataRow("previous")]
+    [DataRow("play")]
+    [DataRow("pause")]
+    [TestMethod]
+    public async Task BackgroundPlaybackNeverLaunchesTheProtocol(string action)
+    {
+        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetProtocolUrl(action),
+            () => false, () => throw new AssertFailedException("A background command reached the protocol launcher.")));
+    }
+
+    [TestMethod]
+    public async Task ReturningToAnotherAppDuringLookupCancelsTheProtocol()
+    {
+        var foreground = true;
+        Assert.IsNull(await NetEaseTransport.TrySendForegroundProtocolAsync(NetEaseTransport.GetProtocolUrl("next"),
+            () => foreground, () =>
+            {
+                foreground = false;
+                // A real, harmless executable makes accidental dispatch distinguishable from cancellation.
+                return Path.Combine(Environment.SystemDirectory, "where.exe");
+            }));
+        Assert.IsFalse(foreground);
     }
 
     [DataRow(0d)]

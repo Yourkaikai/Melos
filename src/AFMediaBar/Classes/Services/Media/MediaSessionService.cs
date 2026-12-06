@@ -444,7 +444,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             dispatchAt = Stopwatch.GetTimestamp();
             try
             {
-                if (standaloneProvider is not null)
+                // NetEase's memory provider may own the displayed metadata even when Windows
+                // exposes cloudmusic.exe alongside another player's selected session.
+                var netEaseSession = standaloneProvider is NetEaseMediaProvider
+                    ? GetNetEaseControlSession(controlSession)
+                    : null;
+                if (netEaseSession is not null)
+                    controlSession = netEaseSession;
+                else if (standaloneProvider is not null)
                 {
                     var command = name switch
                     {
@@ -466,16 +473,6 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                 {
                     route = "qq-client";
                     return forwarded;
-                }
-                if (NetEaseTransport.IsSource(sourceId) &&
-                    _catalog.HasUniqueNativeSession(NetEaseTransport.IsSource))
-                {
-                    var verb = name == "toggle" ? (displayed.IsPlaying ? "pause" : "play") : name;
-                    if (await NetEaseTransport.TrySendAsync(verb) is { } local)
-                    {
-                        route = "netease-client";
-                        return local;
-                    }
                 }
                 if (SpotifyTransport.IsDesktopSource(sourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
                 {
@@ -752,6 +749,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         return false;
     }
 
+    private GlobalSystemMediaTransportControlsSession? GetNetEaseControlSession(GlobalSystemMediaTransportControlsSession? selected) =>
+        _selectedProviderKey is null && selected is not null && NetEaseTransport.IsSource(selected.SourceAppUserModelId)
+            ? selected
+            : _catalog.GetUniqueNativeSession(NetEaseTransport.IsSource);
+
     private Task ExecuteOnSelectedAsync(Func<GlobalSystemMediaTransportControlsSession, Task> action) =>
         TryGetSelectedControlSession(out var session) ? ExecuteOnSessionAsync(session, action) : Task.CompletedTask;
 
@@ -906,6 +908,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
 
         try
         {
+            _sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault()?.UpdateSystemControls(
+                _catalog.GetUniqueNativeSession(NetEaseTransport.IsSource));
             if (_qqPlayback.IsSelected || _qqOwner.Waiting) CheckQQProcess();
             PublishDiscoveredSources(sessions);
             var eligible = FilterSessions(sessions);

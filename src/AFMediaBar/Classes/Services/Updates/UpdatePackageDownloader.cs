@@ -65,18 +65,21 @@ public sealed class UpdatePackageDownloader
     /// </summary>
     public const long MaximumDownloadBytes = 400L * 1024 * 1024;
 
-    // 上限按整个请求计：70 MB 的安装包在 100 KB/s 的链路上也能完成，而挂死的连接不会拖住整个更新流程。
-    // The limit covers the whole request: a 70 MB installer still finishes on a 100 KB/s link, while a hung
-    // connection cannot hold the update path forever.
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromMinutes(15) };
-
+    private static readonly HttpClient SharedClient = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly UpdatePackageStore _store;
+    private readonly HttpClient _client;
+    private readonly TimeSpan _idleTimeout;
 
     /// <summary>创建下载器。/ Creates the downloader.</summary>
     /// <param name="store">更新目录的所有者。/ Owner of the update directory.</param>
     public UpdatePackageDownloader(UpdatePackageStore store)
+        : this(store, SharedClient, TimeSpan.FromSeconds(15)) { }
+
+    internal UpdatePackageDownloader(UpdatePackageStore store, HttpClient client, TimeSpan idleTimeout)
     {
         _store = store;
+        _client = client;
+        _idleTimeout = idleTimeout;
     }
 
     /// <summary>
@@ -96,15 +99,15 @@ public sealed class UpdatePackageDownloader
         CancellationToken cancellationToken)
     {
         var target = _store.ResolveInstallerPath(source.Url, version);
-        var temporary = target + ".part";
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
             Directory.CreateDirectory(_store.DirectoryPath);
-            _store.RemoveInstaller(temporary);
-
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            idle.CancelAfter(_idleTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, source.Url);
-            using var response = await HttpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            using var response = await _client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -121,7 +124,7 @@ public sealed class UpdatePackageDownloader
             progress?.Report(0d);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long received = 0;
-            await using (var sourceStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+            await using (var sourceStream = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
             await using (var destination = new FileStream(
                              temporary,
                              FileMode.Create,
@@ -133,7 +136,9 @@ public sealed class UpdatePackageDownloader
                 var buffer = new byte[CopyBufferSize];
                 while (true)
                 {
-                    var read = await sourceStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    idle.CancelAfter(_idleTimeout);
+                    var read = await sourceStream.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (read == 0)
                     {
                         break;
@@ -164,7 +169,6 @@ public sealed class UpdatePackageDownloader
                     source.HostName);
             }
 
-            _store.RemoveInstaller(target);
             File.Move(temporary, target, true);
             progress?.Report(100d);
             var record = UpdatePendingFilePolicy.CreateRecord(
@@ -181,12 +185,12 @@ public sealed class UpdatePackageDownloader
             _store.RemoveInstaller(temporary);
             return UpdateDownloadOutcome.CanceledOutcome;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException or InvalidDataException)
+        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException)
         {
             Debug.WriteLine($"[Update] Download from {source.Url} failed: {exception.Message}");
             _store.RemoveInstaller(temporary);
             return UpdateDownloadOutcome.Failure(
-                exception is TaskCanceledException
+                exception is OperationCanceledException
                     ? Translations.Get("Update.Reason.DownloadTimeout")
                     : Translations.Get("Update.Reason.DownloadFailed"),
                 source.HostName);

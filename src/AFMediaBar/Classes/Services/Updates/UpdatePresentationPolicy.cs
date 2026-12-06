@@ -25,7 +25,10 @@ public enum UpdatePrimaryAction
     InstallAndRestart = 4,
 
     /// <summary>只能打开下载页手动下载。/ Only manual download is available.</summary>
-    OpenDownloadPage = 5
+    OpenDownloadPage = 5,
+
+    /// <summary>打开交互式安装向导，将便携版转为安装版。/ Open the installer wizard for a portable copy.</summary>
+    OpenInstallWizard = 6
 }
 
 /// <summary>
@@ -85,7 +88,9 @@ public static class UpdatePresentationPolicy
         var current = UpdateVersionPolicy.FormatDisplay(state.CurrentVersion);
         return state.Phase switch
         {
-            UpdatePhase.Idle => Translations.Get("Update.Status.Idle") + suffix,
+            UpdatePhase.Idle when lastCheckUtc is { } previous =>
+                Translations.Format("Update.Status.PreviousCheck", RelativeTime(now - previous)),
+            UpdatePhase.Idle => Translations.Get("Update.Status.Idle"),
             UpdatePhase.Checking => Translations.Get("Update.Status.Checking"),
             UpdatePhase.UpToDate => Translations.Format("Update.Status.UpToDate", current) + suffix,
             UpdatePhase.Available =>
@@ -127,6 +132,7 @@ public static class UpdatePresentationPolicy
             UpdatePhase.Downloading => Translations.Format("Update.Tray.Downloading", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Verifying => Translations.Format("Update.Tray.Verifying", FormatPercent(state.ProgressPercent)),
             UpdatePhase.Available => Translations.Format("Update.Tray.Available", version),
+            UpdatePhase.Ready when state.IsInstallBlocked => Translations.Format("Update.Navigation.Ready", version),
             UpdatePhase.Ready => Translations.Format("Update.Tray.Ready", version),
             UpdatePhase.Skipped or UpdatePhase.ManualOnly => Translations.Format("Update.Tray.Available", version),
             UpdatePhase.Failed => Translations.Get("Update.Tray.Failed"),
@@ -160,13 +166,31 @@ public static class UpdatePresentationPolicy
         UpdatePhase.Checking => UpdatePrimaryAction.None,
         UpdatePhase.Available => UpdatePrimaryAction.Download,
         UpdatePhase.Downloading or UpdatePhase.Verifying => UpdatePrimaryAction.Cancel,
-        UpdatePhase.Ready => state.IsInstallBlocked ? UpdatePrimaryAction.OpenDownloadPage : UpdatePrimaryAction.InstallAndRestart,
+        UpdatePhase.Ready when UpdateInstallPlanPolicy.IsPortableBlockedReason(state.InstallBlockedReason) =>
+            UpdatePrimaryAction.OpenInstallWizard,
+        UpdatePhase.Ready => UpdatePrimaryAction.InstallAndRestart,
         UpdatePhase.ManualOnly => UpdatePrimaryAction.OpenDownloadPage,
         UpdatePhase.Failed => state.Manifest?.HasInstallablePackage == true
             ? UpdatePrimaryAction.Download
             : UpdatePrimaryAction.Check,
         _ => UpdatePrimaryAction.None
     };
+
+    public static string ResolvePrimaryActionText(UpdateState state) =>
+        Translations.Get(ResolvePrimaryAction(state) switch
+        {
+            UpdatePrimaryAction.Check when state.Phase == UpdatePhase.Failed => "Update.Action.RetryCheck",
+            UpdatePrimaryAction.Check => "Update.Tray.Check",
+            UpdatePrimaryAction.Download when state.Phase == UpdatePhase.Failed => "Update.Action.RetryDownload",
+            UpdatePrimaryAction.Download => "Update.Action.Download",
+            UpdatePrimaryAction.Cancel => "Common.Cancel",
+            UpdatePrimaryAction.InstallAndRestart when state.IsInstallBlocked || state.FailureReason is not null =>
+                "Update.Action.RetryInstall",
+            UpdatePrimaryAction.InstallAndRestart => "Update.Action.InstallAndRestart",
+            UpdatePrimaryAction.OpenInstallWizard => "Update.Action.OpenInstallWizard",
+            UpdatePrimaryAction.OpenDownloadPage => "Update.Action.OpenDownloadPage",
+            _ => "Update.Status.Checking"
+        });
 
     /// <summary>
     /// 设置窗口导航里的更新提示文案；没有可提示的内容时返回空字符串（调用方据此隐藏该行）。
@@ -239,9 +263,19 @@ public static class UpdatePresentationPolicy
     private static string ResolveReadyText(UpdateState state)
     {
         var version = UpdateVersionPolicy.FormatDisplay(state.AvailableVersion);
+        if (state.FailureReason is not null)
+        {
+            return state.FailureReason;
+        }
+
+        if (UpdateInstallPlanPolicy.IsPortableBlockedReason(state.InstallBlockedReason))
+        {
+            return Translations.Format("Update.Status.ReadyPortable", version);
+        }
+
         if (state.IsInstallBlocked)
         {
-            return Translations.Format("Update.Status.ReadyBlocked", version, state.InstallBlockedReason);
+            return Translations.Format("Update.Status.ReadyBlocked", version);
         }
 
         return Translations.Format("Update.Status.Ready", version);

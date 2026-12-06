@@ -31,7 +31,7 @@ internal static class StringsZhHant
         table.Add("Media.Spotify.Offline", "目前使用 Windows 本機媒體控制。");
         table.Add("Media.Spotify.NeedsBinding", "已授權。在 Spotify 桌面版選取「這部電腦」並播放一首歌，確認聲音來自 {0}，然後按「綁定本機」。");
         table.Add("Media.Spotify.NeedsConsent", "重新授權 Spotify，讓 Melos 讀取及更改「已按讚的歌曲」。");
-        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "在「額外功能 → Spotify」授權並綁定本機，即可同步已按讚的歌曲。");
+        table.Add("Panel.FullPanel.Favorite.SpotifySetup", "點擊前往「額外功能 → Spotify」授權並綁定本機，即可同步已按讚的歌曲。");
         table.Add("Panel.FullPanel.Favorite.ClientResolving", "正在讀取 {0} 的收藏狀態…");
         table.Add("Media.Spotify.Bound", "已綁定 {0}。在這部電腦播放 Spotify 時可使用官方控制。");
         table.Add("Media.Spotify.InvalidId", "請填入開發者後台顯示的 32 位 Client ID。");
@@ -316,7 +316,7 @@ internal static class StringsZhHant
         table.Add("Common.OpenFolder", "開啟資料夾");
         table.Add("Common.OpenFullPanel", "開啟完整層");
         table.Add("Common.OutputDevice", "輸出裝置");
-        table.Add("Common.Page.About", "關於");
+        table.Add("Common.Page.About", "關於與更新");
         table.Add("Common.Page.Application", "應用程式");
         table.Add("Common.Page.Appearance", "外觀");
         table.Add("Common.Page.DisplayModes", "膠囊");
@@ -639,7 +639,7 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Guide.Kugou", "請先開始播放歌曲並確保酷狗音樂為較新桌面版（已開啟系統媒體控制），隨後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建議使用洛雪音樂安裝版以原生支援系統媒體控制；免安裝版可在洛雪「設定 → 開放 API」開啟本機服務（預設 23330 連接埠），Melos 將自動接入。");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 預設不向 Windows 回報媒體資訊，請安裝 mb_MediaControl 外掛開啟 SMTC 後點擊「重新偵測」。");
-        table.Add("Media.Diagnostic.Guide.NetEase", "請先播放一首歌曲；如仍未顯示，請在網易雲 3.x「設定 → 一般 / 快捷鍵」開啟系統媒體控制（SMTC），確認未以系統管理員身分執行，切歌後點擊「重新連線」。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "請先播放一首歌曲；如仍未顯示，請在網易雲 3.x「設定 → 系統」勾選「開啟SMTC」（若舊版 3.0.x 無此項請先更新至最新 3.x），確認未以系統管理員身分執行，切歌後點擊「重新連線」。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "請先在 PotPlayer 中開始播放音訊或視訊，並確認已啟用系統媒體鍵/SMTC 支援。");
         table.Add("Media.Diagnostic.Guide.QQMusic", "請在 QQ 音樂「設定 → 一般設定 / 快捷鍵」中開啟「系統媒體控制（SMTC）」，切歌後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "請確認椒鹽音樂為支援 Windows SMTC 的桌面版本並開始播放歌曲，隨後點擊「重新偵測」。");
@@ -675,10 +675,10 @@ internal static class StringsZhHant
         table.Add("Media.QQMusicFavorite.Enabled.Description", "愛心跟隨目前的播放器，在該平台的帳號中收藏或取消收藏。");
         table.Add("Media.QQMusicFavorite.Enabled.Title", "顯示愛心按鈕");
         table.Add("Media.QQMusicFavorite.QrLogin.Button", "掃碼登入");
-        table.Add("Media.QQMusicFavorite.QrLogin.Description", "使用手機 QQ 掃碼，連接 QQ 音樂的「我喜歡」歌單。");
+        table.Add("Media.QQMusicFavorite.QrLogin.Description", "僅用於同步 QQ 音樂「我喜歡」愛心收藏；工作列歌名與歌詞會透過 Windows SMTC 自動顯示，無需掃碼。");
         table.Add("Media.QQMusicFavorite.QrLogin.Title", "QQ 音樂帳號");
         table.Add("Media.QQMusicFavorite.QrDialog.Title", "QQ 音樂掃碼登入");
-        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "請使用手機 QQ 掃描下方二維碼以登入 QQ 音樂");
+        table.Add("Media.QQMusicFavorite.QrDialog.Instruction", "請使用手機 QQ 掃描下方二維碼。掃碼登入僅用於同步 QQ 音樂「我喜歡」愛心收藏，工作列顯示歌名與歌詞無需掃碼。");
         table.Add("Media.QQMusicFavorite.QrDialog.Loading", "正在獲取二維碼…");
         table.Add("Media.QQMusicFavorite.QrDialog.Waiting", "等待手機 QQ 掃碼…");
         table.Add("Media.QQMusicFavorite.QrDialog.Scanned", "已掃碼，請在手機 QQ 上確認登入");
@@ -819,12 +819,12 @@ internal static class StringsZhHant
         table.Add("Panel.FullPanel.Favorite.ClientUnavailable", "請開啟{0}，查看目前歌曲的愛心狀態");
         table.Add("Panel.FullPanel.Favorite.Error", "紅心狀態取得失敗，換歌後自動重試");
         table.Add("Panel.FullPanel.Favorite.Like", "加入我喜歡");
-        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音樂登入已過期，請在設定中更新 Cookie");
+        table.Add("Panel.FullPanel.Favorite.LoginExpired", "QQ 音樂登入已過期，點擊前往「額外功能」重新掃碼登入");
         table.Add("Panel.FullPanel.Favorite.Matched", "辨識為：{0}");
         table.Add("Panel.FullPanel.Favorite.NoMatch", "未在 QQ 音樂曲庫辨識到此曲目");
         table.Add("Panel.FullPanel.Favorite.Resolving", "正在辨識曲目…");
         table.Add("Panel.FullPanel.Favorite.Unlike", "取消喜歡");
-        table.Add("Panel.FullPanel.Favorite.Unconfigured", "未設定 QQ 音樂登入，請在設定中貼上 Cookie");
+        table.Add("Panel.FullPanel.Favorite.Unconfigured", "未登入 QQ 音樂，點擊前往「額外功能」掃碼登入即可同步紅心");
         table.Add("Panel.FullPanel.WindowTitle", "媒體完整面板");
         table.Add("Panel.Notification.NowPlaying", "正在播放");
         table.Add("Panel.Notification.WindowTitle", "曲目切換通知");
@@ -938,6 +938,22 @@ internal static class StringsZhHant
         table.Add("Taskbar.Idle.Tooltip", "點擊開啟待機卡片 · 右鍵開啟設定");
 
         // ---- Update ----
+        table.Add("Update.Group", "軟體更新");
+        table.Add("Update.Status.Title", "更新狀態");
+        table.Add("Update.AutoCheck.Title", "自動檢查更新");
+        table.Add("Update.AutoCheck.Description", "每天檢查一次新版本。發現更新後，可在這裡下載安裝程式。");
+        table.Add("Update.Portable.Title", "將可攜版轉為安裝版");
+        table.Add("Update.Portable.Description", "下載頁提供 Melos-Setup 安裝程式。執行後，從開始功能表開啟 Melos，之後即可在這裡升級。");
+        table.Add("Update.Action.RetryCheck", "重新檢查");
+        table.Add("Update.Action.Download", "下載更新");
+        table.Add("Update.Action.RetryDownload", "重新下載");
+        table.Add("Update.Action.InstallAndRestart", "立即重新啟動並安裝");
+        table.Add("Update.Action.RetryInstall", "重試安裝");
+        table.Add("Update.Action.OpenInstallWizard", "開啟安裝精靈");
+        table.Add("Update.Action.OpenDownloadPage", "開啟下載頁");
+        table.Add("Update.Reason.DownloadPageOpenFailed", "無法開啟瀏覽器，請檢查 Windows 的預設瀏覽器設定後重試。");
+        table.Add("Update.Reason.InstallerStartFailed", "安裝程式未啟動。安裝檔已保留，可以重試。");
+        table.Add("Update.Status.ReadyPortable", "安裝檔 {0} 已通過驗證。開啟安裝精靈後，目前的可攜版將結束。");
         table.Add("Update.Channel.Accelerated", "加速站台 {0}");
         table.Add("Update.Channel.Direct", "GitHub 直連");
         table.Add("Update.Install.Blocked.OtherInstances", "程式還有其他執行個體正在執行");
@@ -979,9 +995,10 @@ internal static class StringsZhHant
         table.Add("Update.Status.Downloading", "正在下載並校驗安裝程式 {0}%");
         table.Add("Update.Status.Failed", "更新失敗：{0}");
         table.Add("Update.Status.Idle", "尚未檢查更新");
+        table.Add("Update.Status.PreviousCheck", "上次檢查更新 · {0}");
         table.Add("Update.Status.ManualOnly", "發現新版本 {0}，但清單未提供可自動安裝的安裝程式");
         table.Add("Update.Status.Ready", "更新已就緒（{0}）· 下次啟動程式時自動安裝，或立即重新啟動並安裝");
-        table.Add("Update.Status.ReadyBlocked", "已下載 {0}，但{1}；可從下載頁手動更新");
+        table.Add("Update.Status.ReadyBlocked", "安裝檔 {0} 已就緒。請先結束其他執行中的 Melos，再點重試安裝。");
         table.Add("Update.Status.Skipped", "已略過 {0}（目前 {1}）· 手動檢查仍會顯示該版本");
         table.Add("Update.Status.UpToDate", "已是最新版本（{0}）");
         table.Add("Update.Status.Verifying", "正在校驗安裝程式 {0}%");

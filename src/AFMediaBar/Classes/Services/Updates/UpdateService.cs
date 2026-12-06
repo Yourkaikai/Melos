@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.IO;
-using System.Security.Principal;
+using System.Security.Cryptography;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Settings;
@@ -9,30 +9,8 @@ using AFMediaBar.Resources;
 namespace AFMediaBar.Classes.Services.Updates;
 
 /// <summary>
-/// 更新下载器的协调器：唯一的状态机所有者。
-///
-/// 它把"什么时候检查、从哪里下载、什么时候可以安装"集中在一个地方，并只对外发布不可变的
-/// <see cref="UpdateState"/>：设置页与托盘菜单因此永远说同一件事，也不需要各自实现一遍重试与回退。
-///
-/// 三条硬边界：
-/// 1) 检查与下载全部在后台线程，状态只在 Dispatcher 上发布，UI 线程不等待任何 <see cref="Task"/>；
-/// 2) 只有通过 SHA-256 校验的文件才会成为"待安装"，校验失败一律删除并且绝不安装；
-/// 3) 安装由安装程序在程序退出之后完成——运行中的单文件可执行文件无法被覆盖——因此本类只负责决定
-///    "退出时是否启动安装包、要不要在装完后重新启动程序"。
-/// Coordinator of the update downloader and the single owner of its state machine.
-///
-/// It concentrates when to check, where to download from, and when installing is allowed, and publishes nothing
-/// but an immutable <see cref="UpdateState"/>: that is why the settings page and the tray menu always agree and
-/// neither has to reimplement retries or fallbacks.
-///
-/// Three hard boundaries:
-/// 1) checking and downloading happen on background threads, state is published on the dispatcher only, and the UI
-///    thread never waits for a <see cref="Task"/>;
-/// 2) only a file that passed its SHA-256 check becomes pending, and a failed check deletes the file and never
-///    installs it;
-/// 3) installing is performed by the installer after the application exits — a running single-file executable
-///    cannot be overwritten — so this class only decides whether to start the installer on exit and whether the
-///    application should come back afterwards.
+/// 协调版本检查、下载、校验和安装交接，并向设置页发布更新状态。
+/// Coordinates checking, downloading, verification and installer hand-off, and publishes the state to Settings.
 /// </summary>
 public sealed class UpdateService : IDisposable
 {
@@ -45,17 +23,15 @@ public sealed class UpdateService : IDisposable
     private readonly InstallCoordinatorMutex _installMutex;
     private readonly Dispatcher _dispatcher;
     private readonly object _gate = new();
-    private readonly HashSet<string> _failedSources = new(StringComparer.OrdinalIgnoreCase);
 
     private UpdateState _state;
-    private IReadOnlyList<UpdateDownloadSource> _plan = [];
     private CancellationTokenSource? _operation;
     private DispatcherTimer? _scheduleTimer;
+    private DispatcherTimer? _firstCheck;
     private InstalledApplicationInfo _installInfo = InstalledApplicationInfo.NotInstalled;
     private bool _started;
     private bool _disposed;
     private bool _installHandoffStarted;
-    private bool _installOnExit;
     private int _lastReportedPercent = -1;
 
     /// <summary>
@@ -91,6 +67,8 @@ public sealed class UpdateService : IDisposable
     /// <summary>当前运行的版本，已按显示格式去掉尾部零。/ Running version, formatted without trailing zeros.</summary>
     public string CurrentVersion { get; }
 
+    public bool IsPortable => !_installInfo.IsInstalled;
+
     /// <summary>当前状态。/ Current state.</summary>
     public UpdateState CurrentState
     {
@@ -106,7 +84,7 @@ public sealed class UpdateService : IDisposable
     /// <summary>状态变化（始终在 UI 线程上发布）。/ State changes, always published on the UI thread.</summary>
     public event Action<UpdateState>? UpdateStateChanged;
 
-    /// <summary>用户要求立即重启并安装；宿主据此开始退出流程。/ The user asked to restart and install now; the host starts its shutdown sequence.</summary>
+    /// <summary>用户请求的安装程序已启动，宿主可以退出。/ Setup has started at the user’s request and the host can shut down.</summary>
     public event EventHandler? RestartRequested;
 
     /// <summary>
@@ -133,7 +111,7 @@ public sealed class UpdateService : IDisposable
         RefreshInstallInfo();
         SettingsManager.SettingsChanged += OnSettingsChanged;
 
-        if (pending is not null &&
+        if (CurrentState.Phase == UpdatePhase.Idle && pending is not null &&
             File.Exists(pending.Path) &&
             UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, pending.Version) &&
             !UpdateCheckSchedulePolicy.IsSkipped(SettingsManager.Current.Update, pending.Version))
@@ -156,16 +134,16 @@ public sealed class UpdateService : IDisposable
         // 首检延迟让媒体会话、任务栏停靠与主题先完成初始化；这段时间里的任何失败都只会写进调试输出。
         // The delay lets media sessions, taskbar docking and the theme finish initializing; any failure in the
         // meantime only reaches the debug output.
-        var firstCheck = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        _firstCheck = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
             Interval = UpdateCheckSchedulePolicy.InitialDelay
         };
-        firstCheck.Tick += (_, _) =>
+        _firstCheck.Tick += (_, _) =>
         {
-            firstCheck.Stop();
+            _firstCheck?.Stop();
             _ = TryAutoCheckAsync();
         };
-        firstCheck.Start();
+        _firstCheck.Start();
     }
 
     /// <summary>
@@ -177,25 +155,9 @@ public sealed class UpdateService : IDisposable
     /// <returns>检查完成时结束的任务。/ A task that completes when the check finishes.</returns>
     public async Task CheckAsync(bool manual)
     {
-        CancellationToken token;
-        lock (_gate)
-        {
-            if (_disposed || _state.IsBusy)
-            {
-                return;
-            }
-
-            _operation?.Dispose();
-            _operation = new CancellationTokenSource();
-            token = _operation.Token;
-        }
-
-        PublishState(CurrentState with
-        {
-            Phase = UpdatePhase.Checking,
-            ProgressPercent = 0d,
-            FailureReason = null
-        });
+        var previous = CurrentState;
+        if (!TryBeginOperation(previous, UpdatePhase.Checking, out var token))
+            return;
 
         var userAgent = $"Melos/{CurrentVersion}";
         UpdateManifestFetchResult fetch;
@@ -220,9 +182,11 @@ public sealed class UpdateService : IDisposable
                 LastCheckUtc = DateTimeOffset.UtcNow,
                 LastCheckSucceeded = false
             });
-            PublishState(CurrentState with
+            PublishState(previous.IsReady ? previous : previous with
             {
                 Phase = UpdatePhase.Failed,
+                Manifest = null,
+                ActiveSource = null,
                 FailureReason = fetch.FailureReason,
                 ProgressPercent = 0d
             });
@@ -292,23 +256,13 @@ public sealed class UpdateService : IDisposable
     /// </summary>
     public void StartDownload()
     {
-        UpdateManifest? manifest;
-        lock (_gate)
-        {
-            if (_disposed || _state.IsBusy || _state.Phase == UpdatePhase.Ready)
-            {
-                return;
-            }
-
-            manifest = _state.Manifest;
-        }
-
-        if (manifest is null || _plan.Count == 0)
-        {
+        var state = CurrentState;
+        if (state.Phase is not (UpdatePhase.Available or UpdatePhase.Failed) ||
+            state.Manifest is not { HasInstallablePackage: true } manifest ||
+            !TryBeginOperation(state, UpdatePhase.Downloading, out var token))
             return;
-        }
 
-        _ = Task.Run(() => DownloadLoopAsync(manifest));
+        _ = Task.Run(() => DownloadLoopAsync(manifest, token));
     }
 
     /// <summary>取消正在进行的下载或校验；已完成的下载不受影响。/ Cancels an in-flight download or verification; a finished download is unaffected.</summary>
@@ -316,7 +270,8 @@ public sealed class UpdateService : IDisposable
     {
         lock (_gate)
         {
-            _operation?.Cancel();
+            if (_state.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying)
+                _operation?.Cancel();
         }
     }
 
@@ -333,20 +288,18 @@ public sealed class UpdateService : IDisposable
         PublishState(state with { Phase = UpdatePhase.Skipped, IsSkipped = true });
     }
 
-    /// <summary>
-    /// 用户要求立即重启并安装：置位后请求宿主退出，安装将在退出之后由安装程序完成。
-    /// The user asked to restart and install now: the flag is set and the host is asked to exit, after which the
-    /// installer performs the installation.
-    /// </summary>
+    /// <summary>Start verified Setup before asking the host to close. On failure the running app can retry.</summary>
     public void RequestInstallAndExit()
     {
-        if (!UpdatePresentationPolicy.CanInstallNow(CurrentState))
-        {
-            return;
-        }
+        var ready = CurrentState;
+        if (ready.IsReady && TryBeginOperation(ready, UpdatePhase.Verifying, out var token))
+            _ = InstallAndExitAsync(ready, token);
+    }
 
-        _installOnExit = true;
-        RaiseOnDispatcher(() => RestartRequested?.Invoke(this, EventArgs.Empty));
+    private async Task InstallAndExitAsync(UpdateState ready, CancellationToken token)
+    {
+        if (await Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: false, token)).ConfigureAwait(false))
+            RaiseOnDispatcher(() => RestartRequested?.Invoke(this, EventArgs.Empty));
     }
 
     /// <summary>
@@ -357,193 +310,133 @@ public sealed class UpdateService : IDisposable
     /// <returns>是否成功启动了浏览器。/ Whether a browser was started.</returns>
     public bool OpenManualDownloadPage(bool useAccelerator)
     {
+        // The official download page offers both the domestic share and GitHub.
+        if (!useAccelerator)
+            return TryOpenUrl("https://yourkaikai.github.io/Melos/#download");
+
         var manifest = CurrentState.Manifest;
-        var page = manifest?.ReleasePageUrl ?? manifest?.PortableDownloadUrl;
-        if (page is null)
+        var page = manifest?.ReleasePageUrl ?? "https://github.com/Yourkaikai/Melos/releases/latest";
+        var accelerated = GitHubAcceleratorPolicy.Expand(page, manifest?.Accelerators);
+        return TryOpenUrl(accelerated.Count > 0 ? accelerated[0] : page);
+    }
+
+    /// <summary>Before starting the host, try Setup once. If the user cancels Setup it remains manually retryable.</summary>
+    public Task<bool> TryLaunchPendingInstallOnStartupAsync()
+    {
+        var record = _store.ReadPendingRecord();
+        if (record is null)
+            return Task.FromResult(false);
+
+        if (!UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, record.Version))
         {
+            _store.RemoveInstaller(record.Path);
+            _store.ClearPendingRecord();
+            return Task.FromResult(false);
+        }
+
+        RefreshInstallInfo();
+        if (record.InstallAttempted || IsPortable ||
+            UpdateCheckSchedulePolicy.IsSkipped(SettingsManager.Current.Update, record.Version) ||
+            _probe.HasOtherInstanceInCurrentInstallation())
+            return Task.FromResult(false);
+
+        var previous = CurrentState;
+        var ready = CreateReadyState(record);
+        return TryBeginOperation(previous, UpdatePhase.Verifying, out var token)
+            ? Task.Run(() => LaunchVerifiedInstallerAsync(ready, automatic: true, token))
+            : Task.FromResult(false);
+    }
+
+    private async Task<bool> LaunchVerifiedInstallerAsync(UpdateState ready, bool automatic, CancellationToken token)
+    {
+        RefreshInstallInfo();
+        var installation = _installInfo;
+        var blocked = UpdateInstallPlanPolicy.GetBlockedReason(installation);
+        if (automatic && !installation.IsInstalled)
+        {
+            PublishState(ready with { InstallBlockedReason = blocked, FailureReason = null });
             return false;
         }
-        if (useAccelerator)
+
+        var record = _store.ReadPendingRecord();
+        var asset = ready.Manifest!.Packages[0];
+        if (record is null || record.Version != ready.Manifest.Version ||
+            !string.Equals(record.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase))
         {
-            var accelerated = GitHubAcceleratorPolicy.Expand(page, manifest?.Accelerators);
-            if (accelerated.Count > 0)
-            {
-                page = accelerated[0];
-            }
+            PublishPackageFailure(ready, "Update.Reason.PendingRecordMissing");
+            return false;
         }
 
-        return TryOpenUrl(page);
-    }
-
-    /// <summary>
-    /// 在这次启动"之前"安装待安装的更新：启动安装程序并让调用方立刻结束本次启动。
-    ///
-    /// 这是自动更新的正常路径。退出时安装会把一个安装程序窗口留在用户刚关掉程序之后，看起来像程序自己又启动了
-    /// 一次；放到下次启动之前，用户看到的顺序是"打开程序 → 安装进度 → 新版本启动"，与他的意图一致。
-    ///
-    /// 只有"已安装的副本、没有其它实例在跑、待安装文件与记录完全一致、且版本确实比当前新"时才启动。
-    /// 版本不新时（例如用户已经手动升级过）待安装文件与记录会被清理掉，绝不安装旧版本。
-    /// Installs the pending update *before* this start: the installer is started and the caller ends the current start
-    /// immediately.
-    ///
-    /// This is the normal path for automatic updates. Installing on exit leaves an installer window right after the
-    /// user closed the application, which looks like the application restarting itself; running it before the next
-    /// start makes the order "open the app → install progress → the new version starts", which matches the user's
-    /// intent.
-    ///
-    /// It only starts when the copy is an installed one, no other instance is running, the pending file still matches
-    /// its record, and the version really is newer than the running one. When it is not newer (the user upgraded by
-    /// hand, for example) the pending file and record are cleaned up rather than installing an older version.
-    /// </summary>
-    /// <returns>是否已启动安装程序；为 true 时调用方必须结束本次启动。/ Whether an installer was started, in which case the caller must end this start.</returns>
-    public bool TryLaunchPendingInstallOnStartup()
-    {
-        PendingInstallPlan? plan;
-        lock (_gate)
+        try
         {
-            if (_disposed || _installHandoffStarted)
+            // Deny writes and replacement until CreateProcess has opened this verified executable.
+            using var package = new FileStream(record.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var hash = await SHA256.HashDataAsync(package, token).ConfigureAwait(false);
+            if (string.Equals(Convert.ToHexString(hash), asset.Sha256, StringComparison.OrdinalIgnoreCase))
             {
+                token.ThrowIfCancellationRequested();
+                if (StartInstaller(record, installation, automatic))
+                    return true;
+
+                PublishState(ready with { InstallBlockedReason = blocked, FailureReason = Translations.Get("Update.Reason.InstallerStartFailed") });
                 return false;
             }
-
-            var record = _store.ReadPendingRecord();
-            if (record is null || !File.Exists(record.Path))
-            {
-                return false;
-            }
-
-            if (!UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, record.Version))
-            {
-                // 待安装的版本不高于正在运行的版本：它已经过期了（用户可能刚手动升级过），清理掉而不是降级安装。
-                // The pending version is not newer than the running one, so it is stale (the user may have upgraded by
-                // hand); it is cleaned up instead of downgrading anything.
-                Debug.WriteLine($"[Update] Discarding stale pending installer for {record.Version}.");
-                _store.RemoveInstaller(record.Path);
-                _store.ClearPendingRecord();
-                return false;
-            }
-
-            RefreshInstallInfo();
-            plan = ResolvePendingInstallPlan(record, new UpdatePackageAsset(string.Empty, record.Size, record.Sha256));
+        }
+        catch (OperationCanceledException)
+        {
+            PublishState(ready);
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"[Update] Pending installer could not be read: {ex.Message}");
+            _store.RemoveInstaller(record.Path);
+            _store.ClearPendingRecord();
+            PublishPackageFailure(ready, "Update.Reason.VerifyUnreadable");
+            return false;
         }
 
-        return TryStartPendingInstall(plan);
-    }
-
-    /// <summary>
-    /// 在退出边界上安装待安装的更新，且只在用户明确点击"立即重启并安装"之后。
-    ///
-    /// 自动更新已经不在退出时发生（见 <see cref="TryLaunchPendingInstallOnStartup"/>）；这里只服务于那一次显式请求，
-    /// 因此没有该请求时直接返回 false，不会把一个安装程序窗口留在用户退出之后。
-    /// Installs the pending update on the exit boundary, and only after the user explicitly clicked "restart and install
-    /// now".
-    ///
-    /// Automatic updates no longer happen on exit (see <see cref="TryLaunchPendingInstallOnStartup"/>); this serves
-    /// that one explicit request, so without it the call returns false and never leaves an installer window behind a
-    /// user's exit.
-    /// </summary>
-    /// <returns>是否已启动安装程序。/ Whether an installer was started.</returns>
-    public bool TryLaunchPendingInstallOnExit()
-    {
-        PendingInstallPlan? plan;
-        lock (_gate)
-        {
-            if (_disposed || _installHandoffStarted || !_installOnExit)
-            {
-                return false;
-            }
-
-            var record = _store.ReadPendingRecord();
-            if (record is null ||
-                !File.Exists(record.Path) ||
-                _state.Manifest is not { } manifest ||
-                manifest.Packages.Count == 0)
-            {
-                return false;
-            }
-
-            RefreshInstallInfo();
-            plan = ResolvePendingInstallPlan(record, manifest.Packages[0]);
-        }
-
-        return TryStartPendingInstall(plan);
-    }
-
-    /// <summary>
-    /// 判断现在能否安装，并在可以时给出启动参数。所有外部状态（注册表、进程枚举、文件时间戳）都在锁内读取，
-    /// 进程启动留在锁外：持有锁调用外部组件会把一次 UAC 提示变成整个更新状态的阻塞点。
-    /// Decides whether installing is possible now and, when it is, produces the launch arguments. Every external piece
-    /// of state (registry, process enumeration, file timestamps) is read inside the lock while the process itself is
-    /// started outside it: calling an external component under the lock would turn one UAC prompt into a stall of the
-    /// whole update state.
-    /// </summary>
-    private PendingInstallPlan? ResolvePendingInstallPlan(UpdatePendingFileRecord record, UpdatePackageAsset asset)
-    {
-        switch (_store.Evaluate(asset))
-        {
-            case UpdatePendingFileAction.Reuse:
-                break;
-
-            // 文件被改动过：不做同步重算 70 MB 哈希的阻塞操作，本次不安装，留给下一次启动或用户的显式请求。
-            // The file changed: no synchronous 70 MB re-hash, so this attempt is skipped and left to the next start or
-            // an explicit user request.
-            case UpdatePendingFileAction.VerifyAgain:
-                Debug.WriteLine("[Update] Pending installer changed on disk; skipping this install attempt.");
-                return null;
-
-            default:
-                return null;
-        }
-
-        var decision = ResolveInstallDecision();
-        if (!decision.CanInstall)
-        {
-            Debug.WriteLine($"[Update] Install deferred: {decision.BlockedReason}");
-            return null;
-        }
-
-        // 一次性标记先置位：即使安装程序随后通过 Restart Manager 关闭了本进程，也不会启动第二个安装包。
-        // The one-shot flag is set first, so a second installer is never started even if the installer closes this
-        // process through the Restart Manager.
-        _installHandoffStarted = true;
-
-        // 待安装记录必须在启动安装程序之前清掉，否则安装完成后重新启动的新版本可能再次读到它并再装一遍：
-        // 只要"清单声明的版本"高于"程序集里的版本"（发布侧写错版本号就会这样），每次启动都会启动一次安装程序，
-        // 程序于是永远打不开。代价是安装失败后需要重新下载，这比一个无限安装循环好得多。
-        // The pending record has to be cleared before the installer starts, otherwise the new version started after the
-        // install can read it again and install once more: whenever the version declared by the manifest is higher than
-        // the assembly version (which a wrong version number on the release side produces), every start would launch an
-        // installer and the application could never open. The cost is re-downloading after a failed install, which is
-        // far better than an endless install loop.
+        _store.RemoveInstaller(record.Path);
         _store.ClearPendingRecord();
-        return new PendingInstallPlan(
-            record.Path,
-            UpdateInstallPlanPolicy.BuildArguments(relaunchAfterInstall: true, _store.ResolveLogPath(record.Version)),
-            decision.UseRunAs);
+        PublishPackageFailure(ready, "Update.Reason.VerifyHashMismatch");
+        return false;
     }
 
-    private bool TryStartPendingInstall(PendingInstallPlan? plan)
-    {
-        if (plan is not { } pending)
+    private void PublishPackageFailure(UpdateState ready, string key) =>
+        PublishState(ready with
         {
-            return false;
+            Phase = UpdatePhase.Failed,
+            Manifest = string.IsNullOrWhiteSpace(ready.Manifest!.Packages[0].Url) ? null : ready.Manifest,
+            ProgressPercent = 0,
+            FailureReason = Translations.Get(key)
+        });
+
+    private bool StartInstaller(UpdatePendingFileRecord record, InstalledApplicationInfo installation, bool automatic)
+    {
+        var wasHeld = _installMutex.IsHeld;
+        try
+        {
+            // Setup can still be cancelled after its bootstrapper starts (including at UAC).
+            _store.WritePendingRecord(record with { InstallAttempted = true });
+            var arguments = UpdateInstallPlanPolicy.BuildArguments(installation, _store.ResolveLogPath(record.Version), Environment.ProcessId, automatic);
+            _installMutex.Release();
+            using var process = Process.Start(new ProcessStartInfo(record.Path, arguments)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = _store.DirectoryPath
+            });
+            _installHandoffStarted = process is not null;
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[Update] Installer could not be started: {exception.Message}");
         }
 
-        // 释放协调互斥体：Inno 在启动阶段检查它，静默模式下若它仍然存在会直接退出。
-        // Release the coordination mutex: Inno checks it while starting up and exits immediately in silent mode when it
-        // still exists.
-        _installMutex.Release();
-        return TryStartInstaller(pending.Path, pending.Arguments, pending.UseRunAs);
+        if (!_installHandoffStarted && wasHeld)
+            _installMutex.Acquire();
+        return _installHandoffStarted;
     }
 
-    /// <summary>一次待安装更新的启动参数。/ Launch arguments for one pending update.</summary>
-    /// <param name="Path">安装程序路径。/ Installer path.</param>
-    /// <param name="Arguments">静默安装参数。/ Silent install arguments.</param>
-    /// <param name="UseRunAs">是否需要提权。/ Whether elevation is required.</param>
-    private readonly record struct PendingInstallPlan(string Path, string Arguments, bool UseRunAs);
-
-
-    /// <summary>停止排期并取消进行中的操作。/ Stops scheduling and cancels any in-flight operation.</summary>
     public void Dispose()
     {
         lock (_gate)
@@ -558,6 +451,8 @@ public sealed class UpdateService : IDisposable
         }
 
         SettingsManager.SettingsChanged -= OnSettingsChanged;
+        _firstCheck?.Stop();
+        _firstCheck = null;
         _scheduleTimer?.Stop();
         _scheduleTimer = null;
     }
@@ -612,9 +507,6 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        _plan = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest);
-        _failedSources.Clear();
-
         var skipped = UpdateCheckSchedulePolicy.IsSkipped(settings, manifest.Version);
         var state = CurrentState with
         {
@@ -624,12 +516,9 @@ public sealed class UpdateService : IDisposable
             ActiveSource = null,
             IsMandatory = UpdateVersionPolicy.IsMandatory(CurrentVersion, manifest),
             IsSkipped = skipped,
-            // 安装是否被阻止必须在"发现新版本"时就确定，而不是等到下载完成：便携版用户要在按下"下载并安装"
-            // 之前就知道这次更新不会被自动安装，否则他会白等一次 70 MB 下载。
-            // Whether installing is blocked has to be decided as soon as a newer version is found rather than when
-            // the download finishes: a portable user must learn that this update will not install itself before
-            // pressing "download and install", instead of waiting through 70 MB first.
-            InstallBlockedReason = ResolveInstallDecision().BlockedReason
+            // 提前显示安装方式。便携版下载完成后，用户可以打开安装向导。
+            // Show the installation options before downloading. Portable users can then open the setup wizard.
+            InstallBlockedReason = ResolveBlockedReason()
         };
 
         if (!manifest.HasInstallablePackage)
@@ -647,118 +536,77 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        // 发现新版本只发布状态：宿主据此弹一次系统通知，下载必须由用户在"应用与关于"页显式开始。
-        // 默认自动下载会把 70 MB 流量变成用户没要求过的行为，因此这里刻意不做任何下载。
-        // Discovering a newer version only publishes state: the host raises one system notification from it, and the
-        // download has to be started explicitly on the "application and about" page. Downloading by default would
-        // turn 70 MB of traffic into behaviour the user never asked for, so nothing is started here.
+        // 复用已下载的安装包；需要下载时，由用户在关于页发起。
+        // Restore a cached package when available. The user starts a new download from About.
+        var pending = _store.ReadPendingRecord();
+        if (pending?.Version == manifest.Version && _store.Evaluate(manifest.Packages[0]) == UpdatePendingFileAction.Reuse)
+        {
+            PublishState(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d });
+            return;
+        }
         PublishState(state with { Phase = UpdatePhase.Available });
     }
 
-    private async Task DownloadLoopAsync(UpdateManifest manifest)
+    private bool TryBeginOperation(UpdateState previous, UpdatePhase phase, out CancellationToken token)
     {
-        CancellationToken token;
         lock (_gate)
         {
-            if (_disposed)
-            {
-                return;
-            }
+            token = default;
+            if (_disposed || _installHandoffStarted || _state.IsBusy || !ReferenceEquals(previous, _state))
+                return false;
 
             _operation?.Dispose();
             _operation = new CancellationTokenSource();
             token = _operation.Token;
+            _lastReportedPercent = -1;
+            PublishState(previous with { Phase = phase, ProgressPercent = 0, FailureReason = null, ActiveSource = null });
+            return true;
         }
+    }
 
-        // 所有 package 条目描述同一个文件，因此第一条就是这段下载的期望长度与哈希。
-        // Every package entry describes the same file, so the first one carries the expected size and hash.
+    private async Task DownloadLoopAsync(UpdateManifest manifest, CancellationToken token)
+    {
         var asset = manifest.Packages[0];
-        var progress = new Progress<double>(ReportProgress);
-        SetPhase(UpdatePhase.Downloading, 0d, null);
-
-        string? lastFailure = null;
-        UpdatePendingFileRecord? record = null;
-        UpdateDownloadSource? usedSource = null;
-
-        while (!token.IsCancellationRequested)
+        var progress = new DownloadProgress(this);
+        var pending = _store.ReadPendingRecord();
+        UpdateDownloadOutcome? outcome = null;
+        if (pending?.Version == manifest.Version)
         {
-            var source = UpdateSourcePlanPolicy.SelectNext(_plan, _failedSources);
-            if (source is null)
-            {
-                break;
-            }
-
-            UpdateDownloadOutcome outcome;
             switch (_store.Evaluate(asset))
             {
                 case UpdatePendingFileAction.Reuse:
-                    record = _store.ReadPendingRecord();
-                    outcome = record is null
-                        ? UpdateDownloadOutcome.Failure(
-                            Translations.Get("Update.Reason.PendingRecordMissing"),
-                            source.HostName)
-                        : UpdateDownloadOutcome.Success(record, null);
+                    outcome = UpdateDownloadOutcome.Success(pending, null);
                     break;
-
                 case UpdatePendingFileAction.VerifyAgain:
                     SetPhase(UpdatePhase.Verifying, 0d, null);
-                    var existing = _store.ReadPendingRecord();
-                    outcome = existing is null
-                        ? UpdateDownloadOutcome.Failure(
-                            Translations.Get("Update.Reason.PendingRecordMissing"),
-                            source.HostName)
-                        : await _downloader
-                            .VerifyAsync(existing.Path, asset, manifest.Version, progress, token)
-                            .ConfigureAwait(false);
-                    break;
-
-                default:
-                    outcome = await _downloader
-                        .DownloadAsync(source, asset, manifest.Version, progress, token)
-                        .ConfigureAwait(false);
+                    outcome = await _downloader.VerifyAsync(pending.Path, asset, manifest.Version, progress, token).ConfigureAwait(false);
                     break;
             }
-
-            if (outcome.Succeeded)
-            {
-                record = outcome.Record;
-                usedSource = outcome.SourceHost is null
-                    ? null
-                    : new UpdateDownloadSource(source.Url, source.HostName, source.IsAccelerated);
-                break;
-            }
-
-            if (outcome.Canceled)
-            {
-                PublishState(CurrentState with
-                {
-                    Phase = UpdatePhase.Available,
-                    ProgressPercent = 0d,
-                    ActiveSource = null,
-                    FailureReason = null
-                });
-                return;
-            }
-
-            lastFailure = outcome.FailureReason;
-            _failedSources.Add(source.Url);
         }
 
-        if (_disposed)
+        // Every user attempt starts with a fresh list. Local cache failures never consume a network source.
+        UpdateDownloadSource? active = null;
+        foreach (var source in UpdateSourcePlanPolicy.BuildDownloadPlan(manifest))
         {
+            if (token.IsCancellationRequested || outcome?.Succeeded == true)
+                break;
+            active = source;
+            _lastReportedPercent = -1;
+            PublishState(CurrentState with { Phase = UpdatePhase.Downloading, ActiveSource = source, ProgressPercent = 0 });
+            outcome = await _downloader.DownloadAsync(source, asset, manifest.Version, progress, token).ConfigureAwait(false);
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            PublishState(CurrentState with { Phase = UpdatePhase.Available, ProgressPercent = 0, ActiveSource = null });
             return;
         }
-
-        if (record is null)
+        if (outcome?.Succeeded != true)
         {
             PublishState(CurrentState with
             {
-                Phase = UpdatePhase.Failed,
-                ProgressPercent = 0d,
-                ActiveSource = null,
-                FailureReason = token.IsCancellationRequested
-                    ? null
-                    : lastFailure ?? Translations.Get("Update.Reason.NoUsableSource")
+                Phase = UpdatePhase.Failed, ProgressPercent = 0, ActiveSource = null,
+                FailureReason = outcome?.FailureReason ?? Translations.Get("Update.Reason.NoUsableSource")
             });
             return;
         }
@@ -766,12 +614,14 @@ public sealed class UpdateService : IDisposable
         RefreshInstallInfo();
         PublishState(CurrentState with
         {
-            Phase = UpdatePhase.Ready,
-            ProgressPercent = 100d,
-            ActiveSource = usedSource,
-            FailureReason = null,
-            InstallBlockedReason = ResolveInstallDecision().BlockedReason
+            Phase = UpdatePhase.Ready, ProgressPercent = 100, ActiveSource = active,
+            FailureReason = null, InstallBlockedReason = ResolveBlockedReason()
         });
+    }
+
+    private sealed class DownloadProgress(UpdateService service) : IProgress<double>
+    {
+        public void Report(double value) => service.ReportProgress(value);
     }
 
     private UpdateState CreateReadyState(UpdatePendingFileRecord record)
@@ -796,7 +646,7 @@ public sealed class UpdateService : IDisposable
             FailureReason = null,
             IsMandatory = UpdateVersionPolicy.IsMandatory(CurrentVersion, manifest),
             IsSkipped = false,
-            InstallBlockedReason = ResolveInstallDecision().BlockedReason
+            InstallBlockedReason = ResolveBlockedReason()
         };
     }
 
@@ -824,54 +674,8 @@ public sealed class UpdateService : IDisposable
         _installInfo = _probe.Probe();
     }
 
-    private (bool CanInstall, bool UseRunAs, string? BlockedReason) ResolveInstallDecision()
-    {
-        var isInstalledCopy = InstalledApplicationProbe.MatchesRunningProcess(_installInfo, Environment.ProcessPath);
-        var others = InstalledApplicationProbe.CountOtherRunningInstances(Environment.ProcessId);
-        var decision = UpdateInstallPlanPolicy.Decide(isInstalledCopy, _installInfo.IsMachineWide, IsElevated(), others);
-        return (decision.CanInstall, decision.UseRunAs, decision.BlockedReason);
-    }
-
-    private static bool IsElevated()
-    {
-        try
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        }
-        catch (Exception exception)
-        {
-            Debug.WriteLine($"[Update] Elevation could not be determined: {exception.Message}");
-            return false;
-        }
-    }
-
-    private bool TryStartInstaller(string path, string arguments, bool useRunAs)
-    {
-        try
-        {
-            var startInfo = new ProcessStartInfo(path, arguments)
-            {
-                UseShellExecute = useRunAs,
-                CreateNoWindow = !useRunAs,
-                WorkingDirectory = _store.DirectoryPath
-            };
-
-            if (useRunAs)
-            {
-                startInfo.Verb = "runas";
-            }
-
-            using var process = Process.Start(startInfo);
-            Debug.WriteLine($"[Update] Installer started ({useRunAs}): {path} {arguments}");
-            return process is not null;
-        }
-        catch (Exception exception)
-        {
-            Debug.WriteLine($"[Update] Installer could not be started: {exception.Message}");
-            return false;
-        }
-    }
+    private string? ResolveBlockedReason() =>
+        UpdateInstallPlanPolicy.GetBlockedReason(_installInfo);
 
     private static bool TryOpenUrl(string url)
     {

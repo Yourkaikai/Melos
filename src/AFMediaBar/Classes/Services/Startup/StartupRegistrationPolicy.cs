@@ -6,6 +6,8 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class StartupRegistrationPolicy
 {
+    public const string BackgroundArgument = "--startup";
+
     /// <summary>
     /// 拼装启动项命令行。路径一律加引号：程序目录可能含空格，不加引号时 Windows 会把第一个空格当作参数分隔符，
     /// 于是启动的是另一个路径，用户看到的只是"开机后没启动"。
@@ -13,7 +15,7 @@ public static class StartupRegistrationPolicy
     /// without quotes Windows splits at the first space, launching a different path while the user only sees that nothing started.
     /// </summary>
     /// <param name="executablePath">可执行文件的完整路径。/ Full path of the executable.</param>
-    public static string BuildCommandLine(string executablePath) => $"\"{executablePath.Trim().Trim('"')}\"";
+    public static string BuildCommandLine(string executablePath) => $"\"{executablePath.Trim().Trim('"')}\" {BackgroundArgument}";
 
     /// <summary>
     /// 判断启动项记录是否指向当前程序。比较时忽略外层引号与大小写，并允许记录里带参数。

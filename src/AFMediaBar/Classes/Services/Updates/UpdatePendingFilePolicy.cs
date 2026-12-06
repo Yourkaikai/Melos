@@ -24,13 +24,8 @@ public enum UpdatePendingFileAction
 /// <summary>
 /// 更新目录里 <c>pending.json</c> 的内容：已下载安装包的身份。
 ///
-/// 记录时间戳是为了让"退出时安装"这条路径不必每次重算 70 MB 的哈希：只要大小、哈希与时间戳三样都没变，
-/// 就认定文件仍是当初通过校验的那一个；任何一样变了都退回重新校验，而不是相信它。
-/// Contents of <c>pending.json</c> in the update directory: the identity of a downloaded installer.
-///
-/// The timestamp is recorded so the "install on exit" path does not re-hash 70 MB every time: when size, hash and
-/// timestamp all still match, the file is the one that passed verification; when any of them differs the file is
-/// verified again instead of trusted.
+/// 大小和时间戳用于复用下载。启动安装包之前会重新校验 SHA-256。
+/// Size and timestamp permit download reuse. Launching an installer always verifies its SHA-256 again.
 /// </summary>
 /// <param name="Path">安装包在本机的位置。/ Local installer path.</param>
 /// <param name="Version">该安装包的版本。/ Version of the installer.</param>
@@ -42,7 +37,11 @@ public sealed record UpdatePendingFileRecord(
     string Version,
     string Sha256,
     long Size,
-    DateTimeOffset ModifiedUtc);
+    DateTimeOffset ModifiedUtc)
+{
+    // If Setup was cancelled after it started, offer a manual retry on next launch.
+    public bool InstallAttempted { get; init; }
+}
 
 /// <summary>
 /// 已下载安装包的复用策略。

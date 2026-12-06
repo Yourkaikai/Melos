@@ -1082,7 +1082,13 @@ namespace AFMediaBar.Views.Windows
                 window.Close();
         }
 
-        private void ViewModel_OpenSettingsRequested(object? sender, EventArgs e)
+        internal void OpenFavoriteSetupSettings() =>
+            OpenSettingsWindow(typeof(Pages.ExtraFeaturesPage));
+
+        private void ViewModel_OpenSettingsRequested(object? sender, EventArgs e) =>
+            OpenSettingsWindow();
+
+        private void OpenSettingsWindow(Type? targetPage = null)
         {
             if (_isClosing)
                 return;
@@ -1090,6 +1096,10 @@ namespace AFMediaBar.Views.Windows
             _settingsWindow ??= _settingsWindowFactory();
             _settingsWindow.Closed -= SettingsWindow_Closed;
             _settingsWindow.Closed += SettingsWindow_Closed;
+            if (targetPage is not null)
+                _settingsWindow.OpenPage(targetPage);
+            if (_settingsWindow.WindowState == WindowState.Minimized)
+                _settingsWindow.WindowState = WindowState.Normal;
             _settingsWindow.Show();
             _settingsWindow.Activate();
         }

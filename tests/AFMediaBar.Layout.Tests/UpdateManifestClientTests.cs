@@ -1,4 +1,6 @@
 using System;
+using System.Net;
+using System.Net.Http;
 using AFMediaBar.Classes.Services.Updates;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -11,7 +13,7 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class UpdateManifestClientTests
 {
-    /// <summary>默认端点列表按顺序包含 GitHub Raw 主地址与一方 GitHub Pages HTTPS 回退地址。/ Default endpoints include the GitHub Raw primary followed by the first-party GitHub Pages HTTPS fallback.</summary>
+    /// <summary>Only first-party endpoints may provide the expected installer digest.</summary>
     [TestMethod]
     public void ResolveEndpoints_IncludesFirstPartyGitHubPagesFallback()
     {
@@ -21,8 +23,9 @@ public sealed class UpdateManifestClientTests
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, null);
             var endpoints = UpdateManifestClient.ResolveEndpoints();
 
-            Assert.AreEqual(2, endpoints.Count);
-            Assert.AreEqual("https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json", endpoints[0]);
+            Assert.AreEqual(3, endpoints.Count);
+            Assert.AreEqual("https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main", endpoints[0]);
+            Assert.AreEqual("https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json", endpoints[2]);
             Assert.AreEqual("https://yourkaikai.github.io/Melos/latest.json", endpoints[1]);
             foreach (var endpoint in endpoints)
             {
@@ -33,6 +36,33 @@ public sealed class UpdateManifestClientTests
         finally
         {
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, previous);
+        }
+    }
+
+    [TestMethod]
+    public async Task RateLimitedRepositoryApiUsesTheNewerValidFallback()
+    {
+        using var client = new HttpClient(new FallbackResponses());
+        var result = await new UpdateManifestClient(client).FetchAsync("Melos/1.1.1", default);
+
+        Assert.AreEqual("1.1.3", result.Manifest?.Version);
+        Assert.AreEqual("raw.githubusercontent.com", new Uri(result.Endpoint!).Host);
+    }
+
+    private sealed class FallbackResponses : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var host = request.RequestUri!.Host;
+            if (host == "api.github.com")
+            {
+                Assert.AreEqual("application/vnd.github.raw+json", request.Headers.Accept.Single().MediaType);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            }
+
+            var version = host == "yourkaikai.github.io" ? "1.1.2" : "1.1.3";
+            var manifest = System.Text.Json.JsonSerializer.Serialize(new { product = "melos", version });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) });
         }
     }
 

@@ -47,17 +47,25 @@ internal static class NetEaseTransport
 
     // Null means the direct path did not dispatch anything. Once the helper starts,
     // an uncertain result must not repeat the command through SMTC.
-    internal static Task<bool?> TrySendAsync(string command) => TrySendProtocolAsync(GetProtocolUrl(command));
+    internal static Task<bool?> TrySendAsync(string command, int playerId) =>
+        TrySendProtocolAsync(GetProtocolUrl(command), playerId);
 
-    private static async Task<bool?> TrySendProtocolAsync(string? url, int? playerId = null, Func<bool>? canDispatch = null)
+    private static Task<bool?> TrySendProtocolAsync(string? url, int playerId, Func<bool>? canDispatch = null) =>
+        TrySendForegroundProtocolAsync(url,
+            () => (canDispatch?.Invoke() ?? true) && NetEaseProgress.IsMainWindowForeground(playerId),
+            () => FindRunningClient(playerId));
+
+    internal static async Task<bool?> TrySendForegroundProtocolAsync(string? url, Func<bool> canDispatch, Func<string?> findClient)
     {
-        if (url is null || FindRunningClient(playerId) is not { } path)
+        if (url is null || !canDispatch() || findClient() is not { } path)
             return null;
 
         Process? launcher = null;
         try
         {
-            if (canDispatch is not null && !canDispatch())
+            // --webcmd forwards to the single running GUI and can restore it, even with
+            // CreateNoWindow. Check again immediately before launch for every command.
+            if (!canDispatch())
                 return null;
             launcher = Process.Start(new ProcessStartInfo(path)
             {
@@ -84,7 +92,7 @@ internal static class NetEaseTransport
         }
     }
 
-    private static string? FindRunningClient(int? expectedPlayerId = null)
+    private static string? FindRunningClient(int expectedPlayerId)
     {
         try
         {
@@ -99,7 +107,7 @@ internal static class NetEaseTransport
                     return null;
                 playerId = processId;
             }
-            if (playerId == 0 || (expectedPlayerId.HasValue && playerId != expectedPlayerId.Value))
+            if (playerId == 0 || playerId != expectedPlayerId)
                 return null;
 
             using var player = Process.GetProcessById(playerId);

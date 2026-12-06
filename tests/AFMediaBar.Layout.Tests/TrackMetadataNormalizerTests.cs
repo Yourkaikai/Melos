@@ -69,4 +69,136 @@ public sealed class TrackMetadataNormalizerTests
         Assert.AreEqual("春雪（伴奏）", instrumental.Title);
         Assert.AreEqual("歌手", instrumental.Artist);
     }
+
+    [TestMethod]
+    public void StripsAppleMusicWindowsEmDashAlbumSuffixWithMatchingAlbum()
+    {
+        const string appleSourceId = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+        var cjk = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "晴天",
+            "周杰伦 — 叶惠美",
+            appleSourceId,
+            "叶惠美");
+        Assert.AreEqual("晴天", cjk.Title);
+        Assert.AreEqual("周杰伦", cjk.Artist);
+
+        var english = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Blank Space",
+            "Taylor Swift — 1989 (Taylor's Version)",
+            appleSourceId,
+            "1989 (Taylor's Version)");
+        Assert.AreEqual("Blank Space", english.Title);
+        Assert.AreEqual("Taylor Swift", english.Artist);
+
+        var track = new TrackMetadata { Title = cjk.Title, Artist = cjk.Artist, DurationMs = 269000 };
+        var catalog = new QQMusicSearchResult("晴天", ["周杰伦"], "叶惠美", null, 269000, "1", "mid");
+        Assert.AreEqual(CompareHelper.MatchType.Perfect, LyricsMatchPolicy.Evaluate(track, catalog));
+    }
+
+    [TestMethod]
+    public void StripsAppleMusicWindowsEmDashAlbumSingleAndEpWhenAlbumIsEmptyOrShorter()
+    {
+        const string appleSourceId = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+        var emptyAlbum = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "晴天",
+            "周杰伦 — 叶惠美",
+            appleSourceId,
+            "");
+        Assert.AreEqual("周杰伦", emptyAlbum.Artist);
+
+        var singleSuffix = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "OMG",
+            "NewJeans — OMG - Single",
+            appleSourceId,
+            "OMG");
+        Assert.AreEqual("NewJeans", singleSuffix.Artist);
+
+        var epSuffix = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "bellyache",
+            "Billie Eilish — dont smile at me - EP",
+            appleSourceId,
+            null);
+        Assert.AreEqual("Billie Eilish", epSuffix.Artist);
+
+        var nestedEmDash = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Comfortably Numb",
+            "Pink Floyd — The Wall — 2011 Remaster",
+            appleSourceId,
+            "");
+        Assert.AreEqual("Pink Floyd", nestedEmDash.Artist);
+    }
+
+    [TestMethod]
+    public void StripsEmDashAlbumSuffixForAnySourceWhenAlbumMatchesCaseInsensitively()
+    {
+        var matched = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Style",
+            "Taylor Swift — 1989 (Taylor's Version)",
+            "Spotify.exe",
+            "1989 (taylor's version)");
+        Assert.AreEqual("Taylor Swift", matched.Artist);
+
+        var matchedNested = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Comfortably Numb",
+            "Pink Floyd — The Wall — 2011 Remaster",
+            null,
+            "The Wall — 2011 Remaster");
+        Assert.AreEqual("Pink Floyd", matchedNested.Artist);
+
+        var unmatchedNonApple = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Song",
+            "Artist — Unrelated Subtitle",
+            "Spotify.exe",
+            "Different Album");
+        Assert.AreEqual("Artist — Unrelated Subtitle", unmatchedNonApple.Artist);
+
+        var unmatchedNoAlbum = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "Song",
+            "Artist — Unrelated Subtitle",
+            "Spotify.exe",
+            null);
+        Assert.AreEqual("Artist — Unrelated Subtitle", unmatchedNoAlbum.Artist);
+    }
+
+    [TestMethod]
+    public void PreservesHyphenatedArtistsAndMultiArtistSeparators()
+    {
+        const string appleSourceId = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+        foreach (var hyphenArtist in new[] { "A-Lin", "Jay-Z", "NE-YO", "G-Eazy" })
+        {
+            var plain = TrackMetadataNormalizer.NormalizeForEnrichment("Track", hyphenArtist, appleSourceId, "Some Album");
+            Assert.AreEqual(hyphenArtist, plain.Artist);
+
+            var withAppleAlbum = TrackMetadataNormalizer.NormalizeForEnrichment(
+                "Track",
+                $"{hyphenArtist} — Some Album - Single",
+                appleSourceId,
+                "Some Album");
+            Assert.AreEqual(hyphenArtist, withAppleAlbum.Artist);
+        }
+
+        var collabAmp = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "千里之外",
+            "周杰伦 & 费玉清 — 依然范特西",
+            appleSourceId,
+            "依然范特西");
+        Assert.AreEqual("周杰伦 & 费玉清", collabAmp.Artist);
+
+        var collabComma = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "说好不哭",
+            "Jay Chou, Ashin — 说好不哭 - Single",
+            appleSourceId,
+            "");
+        Assert.AreEqual("Jay Chou, Ashin", collabComma.Artist);
+
+        var collabPlain = TrackMetadataNormalizer.NormalizeForEnrichment(
+            "千里之外",
+            "周杰伦 & 费玉清",
+            "QQMusic.exe",
+            "依然范特西");
+        Assert.AreEqual("周杰伦 & 费玉清", collabPlain.Artist);
+    }
 }

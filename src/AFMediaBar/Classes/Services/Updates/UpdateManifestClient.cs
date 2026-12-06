@@ -50,54 +50,55 @@ public sealed class UpdateManifestClient
     /// </summary>
     public const string ManifestUrlOverrideVariable = "AFMEDIABAR_UPDATE_MANIFEST_URL";
 
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private const string RepositoryApi = "https://api.github.com/repos/Yourkaikai/Melos/contents/docs/latest.json?ref=main";
+    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private readonly HttpClient _http;
 
-    /// <summary>
-    /// 读取版本清单，按顺序尝试端点，返回第一个可用结果。
-    /// Reads the version manifest, trying endpoints in order and returning the first usable result.
-    /// </summary>
-    /// <param name="userAgent">请求标识，包含程序版本，便于清单侧统计。/ Request identifier including the version, which lets the manifest side count requests.</param>
-    /// <param name="cancellationToken">取消标记；用户取消或程序退出时中止。/ Cancellation token, cancelled by the user or on shutdown.</param>
+    public UpdateManifestClient() : this(SharedClient) { }
+
+    internal UpdateManifestClient(HttpClient http) => _http = http;
+
+    /// <summary>Prefer the repository's current manifest. If the API is unavailable or rate-limited,
+    /// read both public copies and use the newer valid release while their caches converge.</summary>
     public async Task<UpdateManifestFetchResult> FetchAsync(string userAgent, CancellationToken cancellationToken)
     {
-        string? firstFailure = null;
         var endpoints = ResolveEndpoints();
-        if (endpoints.Count == 0)
+        var primary = await FetchEndpointAsync(endpoints[0], userAgent, cancellationToken).ConfigureAwait(false);
+        if (primary.Succeeded || endpoints.Count == 1)
         {
-            return new UpdateManifestFetchResult(null, Translations.Get("Update.Reason.ManifestNotConfigured"), null);
+            return primary;
         }
 
-        foreach (var endpoint in endpoints)
+        var alternatives = await Task.WhenAll(endpoints.Skip(1).Select(endpoint =>
+            FetchEndpointAsync(endpoint, userAgent, cancellationToken))).ConfigureAwait(false);
+        var best = primary;
+        foreach (var candidate in alternatives)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var content = await ReadEndpointAsync(endpoint, userAgent, cancellationToken).ConfigureAwait(false);
-            if (content.Content is null)
+            if (candidate.Manifest is { } manifest &&
+                (best.Manifest is null || UpdateVersionPolicy.IsUpdateAvailable(best.Manifest.Version, manifest.Version)))
             {
-                firstFailure ??= content.FailureReason;
-                continue;
+                best = candidate;
             }
-
-            var parsed = UpdateManifestParser.Parse(content.Content, ProductId);
-            if (parsed.Manifest is not null)
-            {
-                return new UpdateManifestFetchResult(parsed.Manifest, null, endpoint);
-            }
-
-            // 解析失败也继续尝试下一个端点：端点内容可能不一致，而换一个地址往往就能拿到完整清单。
-            // A parse failure also moves on: endpoints can disagree, and a different address often serves a
-            // complete manifest.
-            firstFailure ??= parsed.FailureReason;
         }
 
-        return new UpdateManifestFetchResult(
-            null,
-            firstFailure ?? Translations.Get("Update.Reason.ManifestUnreachable"),
-            null);
+        return best;
     }
 
-    /// <summary>当前会尝试的端点列表，已包含测试覆盖变量；主端点失败时回退到同一仓库发布的一方 GitHub Pages 清单。
-    /// Endpoints that will be attempted, including the test override; falls back to the first-party GitHub Pages manifest published from the same repository.</summary>
+    private async Task<UpdateManifestFetchResult> FetchEndpointAsync(
+        string endpoint, string userAgent, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (content, failure) = await ReadEndpointAsync(endpoint, userAgent, cancellationToken).ConfigureAwait(false);
+        if (content is null)
+        {
+            return new(null, failure, null);
+        }
+
+        var parsed = UpdateManifestParser.Parse(content, ProductId);
+        return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint);
+    }
+
+    /// <summary>All production manifest sources belong to the project's GitHub repository.</summary>
     public static IReadOnlyList<string> ResolveEndpoints()
     {
         var overridden = Environment.GetEnvironmentVariable(ManifestUrlOverrideVariable);
@@ -108,12 +109,13 @@ public sealed class UpdateManifestClient
 
         return
         [
-            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json",
-            "https://yourkaikai.github.io/Melos/latest.json"
+            RepositoryApi,
+            "https://yourkaikai.github.io/Melos/latest.json",
+            "https://raw.githubusercontent.com/Yourkaikai/Melos/main/docs/latest.json"
         ];
     }
 
-    private static async Task<(string? Content, string? FailureReason)> ReadEndpointAsync(
+    private async Task<(string? Content, string? FailureReason)> ReadEndpointAsync(
         string endpoint,
         string userAgent,
         CancellationToken cancellationToken)
@@ -134,7 +136,12 @@ public sealed class UpdateManifestClient
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd(userAgent);
             request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
-            using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (endpoint == RepositoryApi)
+            {
+                request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
+            }
+
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return (null, Translations.Format("Update.Reason.ManifestHttp", (int)response.StatusCode));

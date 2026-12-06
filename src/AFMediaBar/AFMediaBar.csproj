@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <StartupObject>AFMediaBar.Program</StartupObject>
     <!--
       GSMTC 自 Windows 10 1809 起可用。使用相同版本的 SDK 投影、媒体会话依赖和安装器下限。
       Target the first Windows release with GSMTC, matching the media controller dependency and the installer's MinVersion.
@@ -20,8 +21,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Media control and minor beautification software for Windows 10/11 desktops.</Description>
-    <Version>1.1.0</Version>
-    <ReleaseDisplayVersion>V1.1</ReleaseDisplayVersion>
+    <Version>1.2.0</Version>
+    <ReleaseDisplayVersion>V1.2</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>AmorFate</Authors>

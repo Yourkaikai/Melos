@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security;
@@ -37,7 +38,7 @@ public sealed record InstalledApplicationInfo(
 /// reliable difference: without it there is no "original directory", so the update must fall back to manual
 /// download instead of replacing a file the installer never managed.
 /// </summary>
-public sealed class InstalledApplicationProbe
+public class InstalledApplicationProbe
 {
     /// <summary>
     /// 安装程序的应用标识，必须与 <c>installer/AFMediaBar.iss</c> 的 <c>AppId</c> 完全一致。
@@ -51,7 +52,7 @@ public sealed class InstalledApplicationProbe
     /// <summary>Inno Setup 为卸载项添加的后缀。/ Suffix Inno Setup appends to uninstall entries.</summary>
     public const string UninstallKeySuffix = "_is1";
 
-    /// <summary>本程序的进程名（不含扩展名），只用于统计其它正在运行的实例。/ Process name without extension, used only to count other running instances.</summary>
+    /// <summary>本程序的进程名（不含扩展名），用于查找候选进程。/ Process name without extension, used to find candidate processes.</summary>
     public const string ProcessName = "AFMediaBar";
 
     private const string UninstallKeyPrefix = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\";
@@ -61,16 +62,14 @@ public sealed class InstalledApplicationProbe
     /// Reads the installation record. A read failure (permissions, damaged registry) is treated as "not installed":
     /// asking the user to update manually is preferable to throwing here.
     /// </summary>
-    public InstalledApplicationInfo Probe()
-    {
-        var machineWide = ReadRecord(Registry.LocalMachine, isMachineWide: true);
-        if (machineWide.IsInstalled)
-        {
-            return machineWide;
-        }
+    public virtual InstalledApplicationInfo Probe() =>
+        SelectRunningInstallation(Environment.ProcessPath,
+            ReadRecord(Registry.CurrentUser, isMachineWide: false),
+            ReadRecord(Registry.LocalMachine, isMachineWide: true));
 
-        return ReadRecord(Registry.CurrentUser, isMachineWide: false);
-    }
+    internal static InstalledApplicationInfo SelectRunningInstallation(
+        string? processPath, params InstalledApplicationInfo[] records) =>
+        records.FirstOrDefault(record => MatchesRunningProcess(record, processPath)) ?? InstalledApplicationInfo.NotInstalled;
 
     /// <summary>
     /// 当前进程是否来自安装记录里的目录。
@@ -91,37 +90,43 @@ public sealed class InstalledApplicationProbe
     }
 
     /// <summary>
-    /// 统计其它正在运行的本程序实例数量（不含当前进程）。
-    ///
-    /// 只在准备安装之前调用：有其它实例时推迟安装，避免安装程序关闭它们时把用户正在用的实例一起带走。
-    /// Counts the other running instances of this application, excluding the current process.
-    ///
-    /// Only called right before installing: another instance defers the install, so the installer closing them does
-    /// not take away an instance the user is still using.
+    /// 启动时只为当前安装文件的其它进程推迟自动安装。
+    /// At startup, defer automatic installation only for other processes running this executable.
     /// </summary>
-    /// <param name="currentProcessId">当前进程编号。/ Current process id.</param>
-    public static int CountOtherRunningInstances(int currentProcessId)
+    internal virtual bool HasOtherInstanceInCurrentInstallation()
     {
+        var currentPath = Environment.ProcessPath;
+        if (currentPath is null)
+            return false;
+
         try
         {
-            var count = 0;
+            var found = false;
             foreach (var process in Process.GetProcessesByName(ProcessName))
             {
                 using (process)
                 {
-                    if (process.Id != currentProcessId)
+                    if (found || process.Id == Environment.ProcessId)
+                        continue;
+
+                    try
                     {
-                        count++;
+                        found = string.Equals(currentPath, process.MainModule?.FileName, StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+                    {
+                        // An exited or inaccessible process does not establish that it uses this executable.
+                        Debug.WriteLine($"[Update] Could not read process image path: {exception.Message}");
                     }
                 }
             }
 
-            return count;
+            return found;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
             Debug.WriteLine($"[Update] Could not enumerate running instances: {exception.Message}");
-            return 0;
+            return false;
         }
     }
 

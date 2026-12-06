@@ -315,4 +315,4 @@ Write-Host "Size:      $sizeMb MB"
 Write-Host "SHA-256:   $hash"
 Write-Host "Checksum:  $checksumPath"
 Write-Host ''
-Write-Host 'Write the size and SHA-256 above into docs\latest.json packages[] when publishing this version.'
+Write-Host 'After publishing the installer, verify the release and sync its manifest with installer/publish-update-manifest.ps1.'

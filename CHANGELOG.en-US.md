@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.2
+
+Fixes NetEase foreground popups on skip, duplicate multi-launches, QQ Music QR sign-in, and restores full in-app auto-upgrades.
+
+- **Silent NetEase Cloud Music controls**: Background transport prefers native Windows SMTC and only dispatches `orpheus://` protocol commands when NetEase is already foreground; updated setup guides to **NetEase 3.x → Settings → System → Enable SMTC**.
+- **Single-instance activation & in-app updater**: Added pre-WPF single-instance activation (re-launch brings Settings forward, `--startup` exits quietly), restored **Settings → About & updates** downloads with alternate mirror retries, SHA-256 verification, and restart-to-install, and updated Setup to cleanly close legacy copies during upgrades.
+- **QQ Music QR login & heart flow**: Replaced the revoked QQ Connect AppID with full `y.qq.com` OAuth ticket exchange and strict `qm_keyst` verification; replaced legacy "paste cookie" heart tooltips and wired unconfigured/expired heart clicks straight to **Extra features**.
+- **Apple Music lyrics & Kugou polish**: Strips Windows Apple Music `Artist — Album` em-dash suffixes (`- Single` / `- EP`), safely dismisses Kugou's repeat-mode popup, and skips queued Settings navigation after window close.
+
 ## V1.1
 
 A major experience, compatibility, and memory-stability update addressing Day-1 user feedback.

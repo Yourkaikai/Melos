@@ -120,11 +120,11 @@ public sealed class WheelTooltipAndStartupPolicyTests
     [TestMethod]
     public void StartupCommandLineQuotesThePathAndMatchingIgnoresDecorations()
     {
-        Assert.AreEqual("\"C:\\Apps\\AF Media Bar\\AFMediaBar.exe\"",
+        Assert.AreEqual("\"C:\\Apps\\AF Media Bar\\AFMediaBar.exe\" --startup",
             StartupRegistrationPolicy.BuildCommandLine("C:\\Apps\\AF Media Bar\\AFMediaBar.exe"));
         // 已经带引号的路径不会变成双重引号。
         // An already quoted path does not become double quoted.
-        Assert.AreEqual("\"C:\\Apps\\AFMediaBar.exe\"",
+        Assert.AreEqual("\"C:\\Apps\\AFMediaBar.exe\" --startup",
             StartupRegistrationPolicy.BuildCommandLine("\"C:\\Apps\\AFMediaBar.exe\""));
 
         Assert.IsTrue(StartupRegistrationPolicy.Matches(

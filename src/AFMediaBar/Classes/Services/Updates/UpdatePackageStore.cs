@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using AFMediaBar.Classes.Models.Updates;
 
 namespace AFMediaBar.Classes.Services.Updates;
@@ -46,8 +45,7 @@ public sealed class UpdatePackageStore
     public UpdatePackageStore(string? directoryPath = null)
     {
         _directoryPath = directoryPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AFMediaBar",
+            SettingsPersistenceService.ResolveDefaultDataDirectory(),
             "updates",
             UpdateManifestClient.ProductId);
     }
@@ -97,9 +95,19 @@ public sealed class UpdatePackageStore
                 return null;
             }
 
-            return JsonSerializer.Deserialize<UpdatePendingFileRecord>(File.ReadAllText(PendingRecordPath), JsonOptions);
+            var record = JsonSerializer.Deserialize<UpdatePendingFileRecord>(File.ReadAllText(PendingRecordPath), JsonOptions);
+            if (record is null || !UpdateVersionPolicy.TryParse(record.Version, out _) ||
+                record.Sha256 is not { Length: 64 } || !record.Sha256.All(Uri.IsHexDigit) ||
+                string.IsNullOrWhiteSpace(record.Path) || !Path.IsPathFullyQualified(record.Path))
+                return null;
+
+            var path = Path.GetFullPath(record.Path);
+            return string.Equals(Path.GetDirectoryName(path), Path.TrimEndingDirectorySeparator(Path.GetFullPath(_directoryPath)),
+                       StringComparison.OrdinalIgnoreCase) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? record with { Path = path }
+                : null;
         }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             Debug.WriteLine($"[Update] Pending record could not be read: {exception.Message}");
             return null;
@@ -110,17 +118,16 @@ public sealed class UpdatePackageStore
     /// <param name="record">已通过校验的安装包记录。/ Record of an installer that passed verification.</param>
     public void WritePendingRecord(UpdatePendingFileRecord record)
     {
+        Directory.CreateDirectory(_directoryPath);
+        var temporary = PendingRecordPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(_directoryPath);
-            File.WriteAllText(PendingRecordPath, JsonSerializer.Serialize(record, JsonOptions));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(record, JsonOptions));
+            File.Move(temporary, PendingRecordPath, overwrite: true);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        finally
         {
-            // 记录写不进去不影响本次更新：文件本身已经通过校验，只是下次启动会重新校验一遍。
-            // A failed write does not break this update: the file itself passed verification and will simply be
-            // verified again on the next start.
-            Debug.WriteLine($"[Update] Pending record could not be written: {exception.Message}");
+            RemoveInstaller(temporary);
         }
     }
 

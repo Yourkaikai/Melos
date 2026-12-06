@@ -1,3 +1,5 @@
+using System.Windows.Interop;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -47,5 +49,35 @@ public sealed class KugouClientControlsTests
         Assert.IsFalse(KugouClientControls.MatchesCaption("Melo QA sample B - 酷狗音乐 ", "Melo QA sample A", ""));
         Assert.IsFalse(KugouClientControls.MatchesCaption("桌面歌词 - 酷狗音乐", "Melo QA sample A", ""));
         Assert.IsFalse(KugouClientControls.MatchesCaption("Melo QA sample A - Chrome", "Melo QA sample A", ""));
+    }
+
+    [STATestMethod]
+    public void FailedModeChangeDismissesOnlyItsOwnedMenuWithoutInterveningInput()
+    {
+        static HwndSource Popup(string title, nint owner = 0) => new(new HwndSourceParameters(title, 0, 0)
+        {
+            WindowStyle = NativeMethods.WS_POPUP | 0x10000000, // WS_VISIBLE
+            ExtendedWindowStyle = NativeMethods.WS_EX_NOACTIVATE | 0x80, // WS_EX_TOOLWINDOW
+            ParentWindow = owner
+        });
+
+        using var player = Popup("Test player");
+        using var menu = Popup("播放模式", player.Handle);
+        using var unrelated = Popup("播放模式");
+        using var otherPopup = Popup("播放列表", player.Handle);
+        var pid = Environment.ProcessId;
+
+        KugouClientControls.DismissOwnedModeMenu(menu.Handle, player.Handle, pid, 100, 101);
+        KugouClientControls.DismissOwnedModeMenu(menu.Handle, player.Handle, pid, null, null);
+        KugouClientControls.DismissOwnedModeMenu(menu.Handle, player.Handle, pid + 1, 100, 100);
+        KugouClientControls.DismissOwnedModeMenu(unrelated.Handle, player.Handle, pid, 100, 100);
+        KugouClientControls.DismissOwnedModeMenu(otherPopup.Handle, player.Handle, pid, 100, 100);
+        Assert.IsTrue(NativeMethods.IsWindowVisible(menu.Handle));
+        Assert.IsTrue(NativeMethods.IsWindowVisible(unrelated.Handle));
+        Assert.IsTrue(NativeMethods.IsWindowVisible(otherPopup.Handle));
+
+        KugouClientControls.DismissOwnedModeMenu(menu.Handle, player.Handle, pid, 100, 100);
+        Assert.IsFalse(NativeMethods.IsWindowVisible(menu.Handle));
+        Assert.IsTrue(NativeMethods.IsWindowVisible(player.Handle));
     }
 }
