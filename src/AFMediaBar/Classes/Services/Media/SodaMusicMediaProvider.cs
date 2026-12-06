@@ -64,7 +64,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
 
     private async void OnTick(object? sender, EventArgs e)
     {
-        if (!_access.Wait(0)) return;
+        if (_disposed || !_access.Wait(0)) return;
         try
         {
             var token = _lifetime.Token;
@@ -85,6 +85,12 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             _timer.Interval = TimeSpan.FromMilliseconds(_current is null ? 3500 : _pruneLevel == MemoryPruneLevel.Idle ? 1700 : 500);
         }
         catch (OperationCanceledException) when (_disposed) { }
+        catch (ObjectDisposedException) when (_disposed) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("SodaSource", $"Poll failed: {ex.GetType().Name}");
+            if (!_disposed) _timer.Interval = TimeSpan.FromMilliseconds(3500);
+        }
         finally { _access.Release(); }
     }
 
@@ -133,6 +139,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
 
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
+        if (_disposed) return false;
         if (!_timer.Dispatcher.CheckAccess())
             return await _timer.Dispatcher.InvokeAsync(() => TryExecuteCommandAsync(command, cancellationToken)).Task.Unwrap();
         var target = _current;
@@ -154,9 +161,14 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
                 if (known is null) return false;
                 if (known == wanted) return true;
             }
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
-            var sent = await Task.Run(() => SodaClientControls.Invoke(command, target.Title, linked.Token), linked.Token);
-            if (!sent || _disposed || _native) return false;
+            CancellationTokenSource linked;
+            try { linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token); }
+            catch (ObjectDisposedException) when (_disposed) { return false; }
+            using (linked)
+            {
+                var sent = await Task.Run(() => SodaClientControls.Invoke(command, target.Title, linked.Token), linked.Token);
+                if (!sent || _disposed || _native) return false;
+            }
             if (wanted.HasValue)
             {
                 _intent = wanted;

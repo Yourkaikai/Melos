@@ -41,30 +41,37 @@ internal static class SodaFavorite
         y -= bounds.Top;
         if (x < 0 || y < 0 || x + width > bounds.Right - bounds.Left || y + height > bounds.Bottom - bounds.Top ||
             (long)(x + width) * (y + height) > 12_000_000) return null;
-        using var bitmap = new Bitmap(x + width, y + height);
-        using (var graphics = Graphics.FromImage(bitmap))
+        try
         {
-            var dc = graphics.GetHdc();
-            try
+            using var bitmap = new Bitmap(x + width, y + height);
+            using (var graphics = Graphics.FromImage(bitmap))
             {
-                if (!PrintWindow(host, dc, 2)) return null;
+                var dc = graphics.GetHdc();
+                try
+                {
+                    if (!PrintWindow(host, dc, 2)) return null;
+                }
+                finally { graphics.ReleaseHdc(dc); }
             }
-            finally { graphics.ReleaseHdc(dc); }
-        }
 
-        bool? Pixel(int horizontal, int vertical)
+            bool? Pixel(int horizontal, int vertical)
+            {
+                var color = bitmap.GetPixel(x + width * horizontal / 100, y + height * vertical / 100);
+                if (color.R > 245 && color.G > 245 && color.B > 245) return false;
+                if (color.R > 245 && color.G < 12 && color.B is >= 88 and <= 112) return true;
+                return null;
+            }
+
+            // Both lobes and the center must agree, with the surrounding corners outside
+            // that color. Dialogs, missing renders and intermediate animation frames do not match.
+            var center = Pixel(50, 50);
+            return center.HasValue && Pixel(31, 37) == center && Pixel(69, 37) == center &&
+                Pixel(10, 88) != center && Pixel(90, 88) != center ? center : null;
+        }
+        catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidOperationException or OutOfMemoryException)
         {
-            var color = bitmap.GetPixel(x + width * horizontal / 100, y + height * vertical / 100);
-            if (color.R > 245 && color.G > 245 && color.B > 245) return false;
-            if (color.R > 245 && color.G < 12 && color.B is >= 88 and <= 112) return true;
             return null;
         }
-
-        // Both lobes and the center must agree, with the surrounding corners outside
-        // that color. Dialogs, missing renders and intermediate animation frames do not match.
-        var center = Pixel(50, 50);
-        return center.HasValue && Pixel(31, 37) == center && Pixel(69, 37) == center &&
-            Pixel(10, 88) != center && Pixel(90, 88) != center ? center : null;
     }
 
     [DllImport("user32.dll")]

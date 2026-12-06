@@ -70,6 +70,12 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
             _timer.Interval = TimeSpan.FromMilliseconds(next is null ? 3500 : _pruneLevel == MemoryPruneLevel.Idle ? 1800 : 600);
         }
         catch (OperationCanceledException) when (_disposed) { }
+        catch (ObjectDisposedException) when (_disposed) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("KuwoSource", $"Poll failed: {ex.GetType().Name}");
+            if (!_disposed) _timer.Interval = TimeSpan.FromMilliseconds(3500);
+        }
         finally { _access.Release(); }
     }
 
@@ -83,20 +89,26 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
 
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
+        if (_disposed) return false;
         if (!_timer.Dispatcher.CheckAccess())
             return await _timer.Dispatcher.InvokeAsync(() => TryExecuteCommandAsync(command, cancellationToken)).Task.Unwrap();
         var expected = _current;
         if (_disposed || _native || expected is null) return false;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
-        await _access.WaitAsync(linked.Token);
-        try
+        CancellationTokenSource linked;
+        try { linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token); }
+        catch (ObjectDisposedException) when (_disposed) { return false; }
+        using (linked)
         {
-            if (_disposed || _native || _current?.Title != expected.Title || _current?.Artist != expected.Artist) return false;
-            var sent = await Task.Run(() => KuwoClientControls.Invoke(command, expected, linked.Token), linked.Token);
-            if (sent) ForceRefreshNow();
-            return sent;
+            await _access.WaitAsync(linked.Token);
+            try
+            {
+                if (_disposed || _native || _current?.Title != expected.Title || _current?.Artist != expected.Artist) return false;
+                var sent = await Task.Run(() => KuwoClientControls.Invoke(command, expected, linked.Token), linked.Token);
+                if (sent) ForceRefreshNow();
+                return sent;
+            }
+            finally { _access.Release(); }
         }
-        finally { _access.Release(); }
     }
 
     public Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null,

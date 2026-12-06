@@ -20,23 +20,30 @@ internal sealed record KuwoFooter(bool Playing, Point Play, Point Previous, Poin
         if (width < 550 || height < 160 || (long)width * height > 12_000_000) return null;
         double scale = Math.Clamp(NativeMethods.GetDpiForWindow(window) / 96.0, 1, 3);
         int rows = Math.Min(height, (int)Math.Ceiling(95 * scale));
-        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppRgb);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            var dc = graphics.GetHdc();
-            try { if (!PrintWindow(window, dc, 2)) return null; }
-            finally { graphics.ReleaseHdc(dc); }
-        }
-        var pixels = ArrayPool<int>.Shared.Rent(width * rows);
         try
         {
-            var data = bitmap.LockBits(new Rectangle(0, height - rows, width, rows),
-                ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-            try { Marshal.Copy(data.Scan0, pixels, 0, width * rows); }
-            finally { bitmap.UnlockBits(data); }
-            return Locate(pixels, width, rows, scale, bounds.Left, bounds.Bottom - rows);
+            using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                var dc = graphics.GetHdc();
+                try { if (!PrintWindow(window, dc, 2)) return null; }
+                finally { graphics.ReleaseHdc(dc); }
+            }
+            var pixels = ArrayPool<int>.Shared.Rent(width * rows);
+            try
+            {
+                var data = bitmap.LockBits(new Rectangle(0, height - rows, width, rows),
+                    ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                try { Marshal.Copy(data.Scan0, pixels, 0, width * rows); }
+                finally { bitmap.UnlockBits(data); }
+                return Locate(pixels, width, rows, scale, bounds.Left, bounds.Bottom - rows);
+            }
+            finally { ArrayPool<int>.Shared.Return(pixels); }
         }
-        finally { ArrayPool<int>.Shared.Return(pixels); }
+        catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidOperationException or OutOfMemoryException)
+        {
+            return null;
+        }
     }
 
     private static KuwoFooter? Locate(int[] pixels, int width, int rows, double scale, int left, int top)
