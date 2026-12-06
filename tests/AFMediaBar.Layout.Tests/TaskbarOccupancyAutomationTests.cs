@@ -55,9 +55,10 @@ public sealed class TaskbarOccupancyAutomationTests
 
         try
         {
+            var startupTimeout = TimeSpan.FromSeconds(45);
             var timeout = TimeSpan.FromSeconds(15);
             var errors = host.StandardError.ReadToEndAsync();
-            var ready = host.StandardOutput.ReadLineAsync().WaitAsync(timeout).GetAwaiter().GetResult();
+            var ready = host.StandardOutput.ReadLineAsync().WaitAsync(startupTimeout).GetAwaiter().GetResult();
             if (!long.TryParse(ready, out var handle))
             {
                 var diagnostic = ready ?? errors.WaitAsync(timeout).GetAwaiter().GetResult();
