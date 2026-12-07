@@ -129,4 +129,16 @@
     <Resource Include="Resources\Fonts\*.ttf" />
   </ItemGroup>
 
+  <!--
+    Microsoft.Web.WebView2 在 IncludeNativeLibrariesForSelfExtract=false 时除在发布根目录输出 WebView2Loader.dll 外，
+    还会额外复制一份完全相同的副本到 runtimes\win-x64\native\；发布完成后自动清理该冗余子目录，保证安装包与便携包目录干净。
+    When IncludeNativeLibrariesForSelfExtract=false, Microsoft.Web.WebView2 emits an identical duplicate under
+    runtimes\win-x64\native\ alongside the root WebView2Loader.dll. Prune that redundant folder after publish.
+  -->
+  <Target Name="PruneDuplicateWebView2RuntimesDir"
+          AfterTargets="Publish"
+          Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and Exists('$(PublishDir)WebView2Loader.dll') and Exists('$(PublishDir)runtimes')">
+    <RemoveDir Directories="$(PublishDir)runtimes" />
+  </Target>
+
 </Project>
