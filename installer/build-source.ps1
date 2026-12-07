@@ -12,7 +12,7 @@ $temporary = Join-Path $directory ([IO.Path]::GetRandomFileName())
 $inputs = @(
     'src', 'tests', 'installer', 'global.json', 'COPYING', 'LICENSE',
     'README.md', 'README.en-US.md', 'RELEASE_NOTES.md', 'CHANGELOG.md', 'CHANGELOG.en-US.md',
-    'CONTRIBUTING.md', 'SECURITY.md', '.gitignore', '.gitattributes', 'docs/latest.json', 'docs/contributors.json',
+    'CONTRIBUTING.md', 'SECURITY.md', '.gitignore', '.gitattributes', 'docs/latest.json', 'docs/contributors.json', 'docs/assets',
     'tools/verify-architecture.ps1', 'tools/relaunch-app.ps1'
 )
 $paths = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard -- $inputs)

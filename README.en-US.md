@@ -3,8 +3,8 @@
 <div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="src/AFMediaBar/Assets/icon_white.png">
-    <img src="src/AFMediaBar/Assets/icon_dark.png" alt="Melos record and sleeve mark" width="140" height="140">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
+    <img src="docs/assets/icon_dark.png" alt="Melos record and sleeve mark" width="140" height="140">
   </picture>
 
   <h3>Leave desktop space for the songs that stay.</h3>
@@ -16,9 +16,9 @@
   <p>
     <a href="README.md">简体中文</a> · English
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.2 (Website)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe"><b>Direct Installer (Melos-Setup-V1.2.exe)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.2">GitHub Releases</a> ·
+    <a href="https://yourkaikai.github.io/Melos/#download"><b>Download V1.3 (Website)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe"><b>Direct Installer (Melos-Setup-V1.3.exe)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.3">GitHub Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -30,8 +30,8 @@
 
 > **Not a developer? Skip cloning and grab the installer directly:**
 >
-> - **Direct download**: [Download `Melos-Setup-V1.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe) or visit the [Melos download page](https://yourkaikai.github.io/Melos/#download).
-> - **China high-speed mirror**: [Quark Drive mirror (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) — download `Melos-Setup-V1.2.exe`.
+> - **Direct download**: [Download `Melos-Setup-V1.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe) or visit the [Melos download page](https://yourkaikai.github.io/Melos/#download).
+> - **China high-speed mirror**: [Quark Drive mirror (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) — download `Melos-Setup-V1.3.exe`.
 > - **Do not click the green `Code -> Download ZIP` button**: that downloads source code, not a runnable Windows installer.
 
 ---
@@ -56,15 +56,15 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 | Media | Always-inline previous, play/pause, next, seeking, source switching, and return-to-auto-follow |
 | Live lyrics | Word-by-word lyrics in the taskbar and expanded player, with source preferences, per-track timing offsets, and bilingual translations |
 | 4-edge & left-align layout | **Smart Auto placement**: docks Start on centered Win11, End beside the tray on left-aligned Win11/Win10 and vertical side taskbars, supports drag placement and 48px cover-only vertical sidebars |
-| Expanded player | Rotating vinyl, cover-derived color field, **Color Field / Caustics / Aurora** materials, and live audio waveform |
-| Focus mode | Separate window for synced lyrics and controls, with **28 live shader stages** (including Reeded Glass) and one-click second-display placement |
+| Expanded player | 3D optical cylinder lyric drum, rotating vinyl, blue-noise anti-banding **Color Field / Caustics / Aurora** materials, plus a floating **Desktop Music Card** |
+| Focus mode | Frameless fusion window or fullscreen synced lyrics & controls, **28 instant-switching shader stages** (including Reeded Glass), and multi-display picker |
 | Audio output | Scroll-over-capsule water-ripple app volume, per-app mixer, output device switching, and spatial audio settings |
 | Quick access | Open music app shortcut, mirrored live spectrum, and track-change notifications |
-| Player favorites | Heart button enabled by default: NetEase Cloud Music (zero-config local desktop state), QQ Music (QR / cookie sign-in), and Spotify (with authorization) |
+| Player favorites | Heart button enabled by default: NetEase Cloud Music (local state / QR login), QQ Music (QR / cookie sign-in), Kugou, Soda Music, Spotify, and Apple Music |
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.2.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Microsoft Edge warns *"isn't commonly downloaded"*, hover the item -> click **`...` -> Keep -> Show more -> Keep anyway**; if Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
+1. **Install**: Run **`Melos-Setup-V1.3.exe`** (per-user install by default, no UAC elevation; bundles the self-contained .NET 10 runtime). If Microsoft Edge warns *"isn't commonly downloaded"*, hover the item -> click **`...` -> Keep -> Show more -> Keep anyway**; if Windows SmartScreen prompts on first run, click **More info -> Run anyway**.
 2. **Play a track**: While idle, Melos rests as a quiet note icon. Start playing in any music app and the capsule appears automatically.
 3. **Track not showing? Click the note icon**: Clicking the idle note (or tray **Can't find track?**) opens the built-in connection guide that detects your running player, shows only the exact setup steps for that app, and reconnects immediately when you click **Reconnect**.
 
@@ -73,18 +73,18 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 - **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime**, with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
 - **Focus mode**: Uses Microsoft Edge WebView2 Runtime (some clean Windows 10 installations lack this component. [Download the Evergreen Runtime from Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/#download) if prompted).
 - **Release files** (verified via `SHA256SUMS.txt`):
-  1. **Installer (Recommended)**: `Melos-Setup-V1.2.exe` (122.1 MiB / 128.1 MB)
-  2. **Portable**: `Melos-V1.2-win-x64.zip` (146.0 MiB / 153.1 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
-  3. **Source**: `Melos-V1.2-source.zip`
+  1. **Installer (Recommended)**: `Melos-Setup-V1.3.exe`
+  2. **Portable**: `Melos-V1.3-win-x64.zip` (extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
+  3. **Source**: `Melos-V1.3-source.zip`
 
 <details>
 <summary><b>SHA-256 verification &amp; Windows SmartScreen note</b></summary>
 
-Compare your download against `SHA256SUMS.txt` on the [V1.2 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.2):
+Compare your download against `SHA256SUMS.txt` on the [V1.3 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.3):
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
-# Expected (GitHub Releases): 1f9af2ae4bf565534f6305e74cc35b7bf94edf99da5e80ee8a086457f3787181
+Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
+# See SHA256SUMS.txt on the GitHub Release page
 ```
 
 > **Edge & Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, in Edge Downloads click **`...` -> Keep -> Show more -> Keep anyway**, and in Windows SmartScreen click **More info -> Run anyway** to install.

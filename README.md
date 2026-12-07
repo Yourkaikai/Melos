@@ -3,8 +3,8 @@
 <div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="src/AFMediaBar/Assets/icon_white.png">
-    <img src="src/AFMediaBar/Assets/icon_dark.png" alt="Melos 唱片与唱片套标识" width="140" height="140">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon_white.png">
+    <img src="docs/assets/icon_dark.png" alt="Melos 唱片与唱片套标识" width="140" height="140">
   </picture>
 
   <h3>把桌面的空白，留给一直陪着你的歌。</h3>
@@ -16,10 +16,10 @@
   <p>
     简体中文 · <a href="README.en-US.md">English</a>
     <br>
-    <a href="https://yourkaikai.github.io/Melos/#download"><b>立即下载 V1.2（官网）</b></a> ·
+    <a href="https://yourkaikai.github.io/Melos/#download"><b>立即下载 V1.3（官网）</b></a> ·
     <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克网盘，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe"><b>直下安装版 Melos-Setup-V1.2.exe</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.2">GitHub Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe"><b>直下安装版 Melos-Setup-V1.3.exe</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.3">GitHub Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -31,8 +31,8 @@
 
 > **不懂代码？不用克隆仓库，直接点这里装好就用：**
 >
-> - **中国大陆推荐**：[点这里去夸克网盘高速下载（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a)，进入后下载 **`Melos-Setup-V1.2.exe`** 双击安装即可。
-> - **GitHub 直连**：[直接下载 `Melos-Setup-V1.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe) 或前往 [官网互动下载页](https://yourkaikai.github.io/Melos/#download)。
+> - **中国大陆推荐**：[点这里去夸克网盘高速下载（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a)，进入后下载 **`Melos-Setup-V1.3.exe`** 双击安装即可。
+> - **GitHub 直连**：[直接下载 `Melos-Setup-V1.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe) 或前往 [官网互动下载页](https://yourkaikai.github.io/Melos/#download)。
 > - **请不要点页面右上角绿色的 `Code → Download ZIP`**：那是开发者源码压缩包，里面没有可直接双击运行的 `.exe` 安装程序。
 
 ---
@@ -57,15 +57,15 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 | 媒体控制 | 常驻上一首 / 播放暂停 / 下一首、进度跳转、来源切换与「恢复自动跟随」 |
 | 实时歌词 | 任务栏与完整播放器支持逐字歌词，可设置词源、单曲时间偏移与双语译文 |
 | 四边与左对齐适配 | **智能自动定位**：居中 Win11 停靠左侧，左对齐 Win11 / Win10 与左右竖向任务栏稳定停靠托盘侧，自动避让图标、支持自由拖动与 48px 极简纯封面竖栏 |
-| 完整播放器 | 唱片动效、专辑封面取色光场，提供 **原色光场、水纹、极光** 材质与实时声波 |
-| 专注模式 | 独立窗口查看同步歌词与播控，提供 **28 款动态光影舞台**（含长虹玻璃等），一键投向副屏 |
+| 完整播放器 | 3D 光学圆柱歌词滚筒、唱片动效、蓝噪防色带专辑光场，提供 **原色光场、水纹、极光** 材质与实时声波；另支持 **独立桌面音乐卡片** 自由悬浮 |
+| 专注模式 | 无边框融合窗口或全屏展示同步歌词与播控，提供 **28 款动态光影舞台**（秒开画廊，含长虹玻璃等），多屏支持主屏展开或一键滑向副屏 |
 | 音频输出 | 胶囊悬停滚轮玻璃水调当前应用音量、应用音量合成器、输出设备切换与空间音效直达 |
 | 快捷与视觉 | 打开音乐软件、实时镜像频谱与切歌通知 |
-| 播放器「我喜欢」 | 默认开启红心按钮：支持网易云音乐（沿用桌面登录态，零配置）、QQ 音乐（扫码或 Cookie 登录）与 Spotify（授权后可用） |
+| 播放器「我喜欢」 | 默认开启红心按钮：支持网易云音乐（桌面态 / 扫码登录）、QQ 音乐（扫码或 Cookie 登录）、酷狗音乐、汽水音乐、Spotify 与 Apple Music |
 
 ## 3 步快速安装与上手
 
-1. **下载安装**：下载并运行 **`Melos-Setup-V1.2.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。若 Edge 提示「很少有人下载」，点该行右侧 **`...` →「保留」→「显示详细信息」→「仍然保留」**；首次运行如遇 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
+1. **下载安装**：下载并运行 **`Melos-Setup-V1.3.exe`**（默认安装到当前用户目录，**无需管理员权限**；自带自包含 .NET 10 运行时，无需另装运行库）。若 Edge 提示「很少有人下载」，点该行右侧 **`...` →「保留」→「显示详细信息」→「仍然保留」**；首次运行如遇 Windows SmartScreen 蓝色提醒，点 **「更多信息 → 仍要运行」** 即可。
 2. **开始听歌**：打开任意音乐软件播放一首歌，任务栏胶囊会立刻出现。未播歌时任务栏只保留一枚低调小音符。
 3. **遇到没出歌名？点小音符即可**：点击任务栏待机音符或右键托盘选择 **「找不到歌名？」**，内置引导面板会自动识别你正在运行的播放器，只展示对应软件的开启步骤，改完设置点 **「我开好了，重新连接」** 立即生效。
 
@@ -74,18 +74,18 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。安装包与便携包均**自带自包含 .NET 10 运行时**，无需额外安装框架。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
 - **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 10 全新安装也可能缺少此组件，可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
 - **版本文件**（含对应 `SHA256SUMS.txt` 校验）：
-  1. **安装版（推荐）**：`Melos-Setup-V1.2.exe`（122.1 MiB / 128.1 MB）
-  2. **便携版**：`Melos-V1.2-win-x64.zip`（146.0 MiB / 153.1 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
-  3. **对应源码**：`Melos-V1.2-source.zip`
+  1. **安装版（推荐）**：`Melos-Setup-V1.3.exe`
+  2. **便携版**：`Melos-V1.3-win-x64.zip`（解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
+  3. **对应源码**：`Melos-V1.3-source.zip`
 
 <details>
 <summary><b>展开查看 SHA-256 校验方法与 SmartScreen 说明</b></summary>
 
-可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.2) 或夸克网盘获取同渠道对应的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
+可在 [GitHub Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.3) 或夸克网盘获取同渠道对应的 `SHA256SUMS.txt`，然后在下载目录运行 PowerShell 核对：
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
-# GitHub Releases 预期结果：1f9af2ae4bf565534f6305e74cc35b7bf94edf99da5e80ee8a086457f3787181
+Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
+# 校验值见对应 Release 页面的 SHA256SUMS.txt
 ```
 
 > **为什么 Edge 提示「很少有人下载」或 Windows 提示「已保护你的电脑」？**

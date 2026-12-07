@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.3
+
+A comprehensive visual, Focus Mode, Windows 10 compatibility, and multi-player favorites upgrade.
+
+- **3D optical lyric drum & anti-banding optics**: Upgraded the expanded player to a 3D curved lyric drum; added blue-noise dithering and smoother multi-stop gradients to eliminate dark color-field banding; feathered the taskbar capsule halo; replaced the idle logo with a refined vinyl disc state.
+- **Standalone Desktop Music Card & Obsidian-Titanium Update Card**: Added a floating, draggable, position-lockable Desktop Music Card and redesigned the in-app update prompt into a smoked-obsidian & liquid-silver ceremony card.
+- **Focus Mode overhaul**: Removed the white top bar in windowed mode for seamless frameless fusion with hover-reveal controls; added a multi-monitor display picker (stay on primary or glide to secondary); rebuilt the live shader gallery for near-instant switching.
+- **Full Windows 10 compatibility & resilience**: Hardened Windows 10 1809+ taskbar docking, DPI handling, automatic Explorer-restart reattachment, and clear guidance when WebView2 Runtime is missing.
+- **Bodian Music, foobar2000 & 6-platform favorites**: Added native tray-safe Bodian Music support and plugin-free + `foo_beefweb` foobar2000 support; added NetEase QR sign-in and 6-platform favorites polish; removed ~6 MB of unused legacy assets and added an optional Sponsor page in Settings.
+
 ## V1.2
 
 Fixes NetEase foreground popups on skip, duplicate multi-launches, QQ Music QR sign-in, and restores full in-app auto-upgrades.
