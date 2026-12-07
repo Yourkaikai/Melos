@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "mandatory": false,
-  "title": "Melos V1.2",
+  "title": "Melos V1.3",
   "changelog": [
-    "修复网易云音乐切歌时窗口弹出到前台的问题：后台切歌优先走静默系统媒体控制（SMTC），同步更正网易云 3.x 指引为「设置 → 系统 → 开启SMTC」。",
-    "单实例启动保护与防重复开启：再次双击 Melos 自动唤醒已有设置窗口，开机自启与手动启动并发时只保留一个实例，安装升级可自动关闭旧版残留副本。",
-    "恢复软件内完整自动更新体验：在「设置 → 关于与更新」中支持多线路检测、国内加速重试、SHA-256 校验与一键重启安装。",
-    "修复 QQ 音乐扫码登录「请求的应用不存在」并补全换票链路；移除未登录红心的旧版 Cookie 提示，点击红心可一键直达设置页扫码登录。",
-    "优化 Apple Music（Windows）歌词匹配（自动清洗「歌手 — 专辑」尾缀）与酷狗音乐切换循环模式后自动收起残留弹窗。"
+    "全新 3D 光学圆柱歌词滚筒与细腻光场：卡片渐变加入微粒防色带抖动，胶囊边缘改为柔和羽化光环，待机无音乐时换用精致黑胶唱盘图标。",
+    "新增独立桌面音乐卡片与全新黑曜钛金更新提示卡片：支持桌面自由悬浮与位置锁定，软件内升级仪式更克制高级。",
+    "专注模式全面进化：窗口态彻底去除顶部白边实现无边框融合，支持多屏选择滑入副屏或留在主屏，动态光影画廊切换秒开不卡顿。",
+    "Windows 10 深度兼容与稳定性提升：补齐 Explorer 重启自恢复、高 DPI 适配与 WebView2 缺失时的清晰引导。",
+    "新增波点音乐与 foobar2000 完整适配，补齐 6 平台红心收藏与网易云扫码登录，并彻底清理 6 MB 历史冗余素材。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.2",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.3",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.2/Melos-Setup-V1.2.exe",
-      "size": 128066078,
-      "sha256": "1f9af2ae4bf565534f6305e74cc35b7bf94edf99da5e80ee8a086457f3787181"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe",
+      "size": 124701543,
+      "sha256": "1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31"
     }
   ]
 }
