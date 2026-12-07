@@ -21,18 +21,18 @@
   "downloads": {
     "installer": {
       "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe",
-      "size": 125006705,
-      "sha256": "0d23ac31336fcba9dfc27af6650c20f4080890ede2afdf915007db3edb7a689b"
+      "size": 125011463,
+      "sha256": "eafde722792a07e37522f96f4124de43c52e572a3b0d5f2780a4050e4b964868"
     },
     "portable": {
       "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-win-x64.zip",
-      "size": 147457367,
-      "sha256": "23de4324b08221d779689151e3b1b843aaf3ffb924eb39135773f59e0491e119"
+      "size": 149921311,
+      "sha256": "026c4a03babba4cd82a937ed6ee53303800c8353f7cc9fbc0ce5bc2c2b85a946"
     },
     "source": {
       "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-source.zip",
-      "size": 77248965,
-      "sha256": "34a60ef9fa22b80437419b306d0dce9b4adc4e26a82b0b4c10ab914c9588d66f"
+      "size": 77323459,
+      "sha256": "9e9a5f884ed7f0cc59bf0e2d206d1e26e7a1fa8d5f312dccb4d98bbef96858c6"
     },
     "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/SHA256SUMS.txt"
   }
