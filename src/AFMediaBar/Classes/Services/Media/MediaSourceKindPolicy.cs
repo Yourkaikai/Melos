@@ -17,6 +17,7 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] QQMusicIdFragments = ["qqmusic", "y.qq.com", "music.qq.com"];
     internal static readonly string[] KugouIdFragments = ["kugou", "kgmusic"];
     internal static readonly string[] KuwoIdFragments = ["kwmusic", "kuwo"];
+    internal static readonly string[] BodianIdFragments = ["bodian_pc", "bodian"];
     internal static readonly string[] SodaMusicIdFragments = ["sodamusic", "qishui"];
     internal static readonly string[] LxMusicIdFragments = ["lx-music", "cn.toside.music"];
     internal static readonly string[] AnyListenIdFragments = ["any-listen", "anylisten"];
@@ -88,6 +89,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, QQMusicIdFragments)) return "qqmusic";
         if (MatchesSourceId(sourceId, KugouIdFragments)) return "kugou";
         if (MatchesSourceId(sourceId, KuwoIdFragments)) return "kuwo";
+        if (MatchesSourceId(sourceId, BodianIdFragments)) return "bodian";
         if (MatchesSourceId(sourceId, SodaMusicIdFragments)) return "sodamusic";
         if (MatchesSourceId(sourceId, LxMusicIdFragments)) return "lxmusic";
         if (MatchesSourceId(sourceId, AnyListenIdFragments)) return "anylisten";
