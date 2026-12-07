@@ -74,8 +74,8 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。安装包与便携包均**自带自包含 .NET 10 运行时**，无需额外安装框架。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
 - **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 10 全新安装也可能缺少此组件，可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
 - **版本文件**（含对应 `SHA256SUMS.txt` 校验）：
-  1. **安装版（推荐）**：`Melos-Setup-V1.3.exe`
-  2. **便携版**：`Melos-V1.3-win-x64.zip`（解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
+  1. **安装版（推荐）**：`Melos-Setup-V1.3.exe`（118.9 MiB / 124.7 MB）
+  2. **便携版**：`Melos-V1.3-win-x64.zip`（142.6 MiB / 149.6 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
   3. **对应源码**：`Melos-V1.3-source.zip`
 
 <details>
@@ -85,7 +85,7 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 
 ```powershell
 Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
-# 校验值见对应 Release 页面的 SHA256SUMS.txt
+# GitHub Releases 预期结果：1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31
 ```
 
 > **为什么 Edge 提示「很少有人下载」或 Windows 提示「已保护你的电脑」？**

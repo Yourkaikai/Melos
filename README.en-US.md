@@ -73,8 +73,8 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 - **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime**, with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
 - **Focus mode**: Uses Microsoft Edge WebView2 Runtime (some clean Windows 10 installations lack this component. [Download the Evergreen Runtime from Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/#download) if prompted).
 - **Release files** (verified via `SHA256SUMS.txt`):
-  1. **Installer (Recommended)**: `Melos-Setup-V1.3.exe`
-  2. **Portable**: `Melos-V1.3-win-x64.zip` (extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
+  1. **Installer (Recommended)**: `Melos-Setup-V1.3.exe` (118.9 MiB / 124.7 MB)
+  2. **Portable**: `Melos-V1.3-win-x64.zip` (142.6 MiB / 149.6 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
   3. **Source**: `Melos-V1.3-source.zip`
 
 <details>
@@ -84,7 +84,7 @@ Compare your download against `SHA256SUMS.txt` on the [V1.3 Release page](https:
 
 ```powershell
 Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
-# See SHA256SUMS.txt on the GitHub Release page
+# Expected (GitHub Releases): 1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31
 ```
 
 > **Edge & Windows SmartScreen note**: Melos is an independent open-source app without a paid code-signing certificate yet. After verifying the SHA-256 checksum, in Edge Downloads click **`...` -> Keep -> Show more -> Keep anyway**, and in Windows SmartScreen click **More info -> Run anyway** to install.
