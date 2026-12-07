@@ -79,6 +79,9 @@ public sealed class MediaSourceKindPolicyTests
         Assert.AreEqual("lxmusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("lx-music-desktop.exe"));
         Assert.AreEqual("anylisten", MediaSourceKindPolicy.TryResolveCanonicalFamily("any-listen.exe"));
         Assert.AreEqual("aimp", MediaSourceKindPolicy.TryResolveCanonicalFamily("AIMP.exe"));
+        Assert.AreEqual("foobar2000", MediaSourceKindPolicy.TryResolveCanonicalFamily("foobar2000.exe"));
+        Assert.AreEqual("foobar2000", MediaSourceKindPolicy.TryResolveCanonicalFamily("foobar2000"));
+        Assert.AreEqual("foobar2000", MediaSourceKindPolicy.TryResolveCanonicalFamily("Resolute.foobar2000modern_12345!App"));
         Assert.AreEqual("youtubemusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod"));
         Assert.IsNull(MediaSourceKindPolicy.TryResolveCanonicalFamily("chrome.exe"));
     }

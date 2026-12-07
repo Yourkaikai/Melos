@@ -427,9 +427,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SetButtonAvailability(NextButton, snapshot.CanSkipNext);
         SetButtonAvailability(PlayButton, snapshot.IsConnected && snapshot.CanPlayPause);
         bool canClickRepeat = snapshot.CanChangeRepeat && MediaRepeatAvailability.IsClickable(snapshot.RepeatMode, snapshot.SourceId);
-        // 浏览器标签页会话不支持循环模式切换时直接隐藏按钮，避免展示点了无反应的死按钮。
-        // Hide the repeat button on browser sessions when repeat control is unsupported instead of leaving a dead button.
-        RepeatButton.Visibility = snapshot.IsConnected && MediaSourceKindPolicy.IsBrowser(snapshot.SourceId) && !canClickRepeat
+        // 浏览器标签页会话或零插件 foobar2000 不支持循环模式切换时直接隐藏按钮，避免展示点了无反应的死按钮。
+        // Hide the repeat button when repeat control is unavailable on browsers or plugin-free foobar2000 instead of leaving a dead button.
+        RepeatButton.Visibility = snapshot.IsConnected && !canClickRepeat &&
+            MediaRepeatAvailability.ShouldHideWhenUnavailable(snapshot.SourceId)
             ? Visibility.Collapsed
             : Visibility.Visible;
         SetButtonAvailability(RepeatButton, canClickRepeat);

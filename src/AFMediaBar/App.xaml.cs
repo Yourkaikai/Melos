@@ -95,6 +95,7 @@ namespace AFMediaBar
                 services.AddSingleton<NetEaseMediaProvider>();
                 services.AddSingleton<AimpMediaProvider>();
                 services.AddSingleton<LxMusicMediaProvider>();
+                services.AddSingleton<FoobarBeefwebProvider>();
                 services.AddSingleton<SodaMusicMediaProvider>();
                 services.AddSingleton<KuwoMusicMediaProvider>();
                 services.AddSingleton<BodianMusicMediaProvider>();
@@ -102,6 +103,7 @@ namespace AFMediaBar
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<AimpMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<FoobarBeefwebProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<BodianMusicMediaProvider>());
@@ -114,6 +116,7 @@ namespace AFMediaBar
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AimpMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<FoobarBeefwebProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<BodianMusicMediaProvider>());

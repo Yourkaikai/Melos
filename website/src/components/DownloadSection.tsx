@@ -140,7 +140,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '支持哪些音乐播放器？',
-        a: '支持 QQ 音乐、网易云音乐（SMTC 首选，窗口标题自动降级为仅识别歌名模式）、Spotify、Apple Music、酷狗音乐（20.1+ 切歌与 5 模式，进度仅供查看）、汽水音乐、YouTube Music、Chrome / Edge / Firefox 等网页播歌（支持桌面暂停时一键跟随）、洛雪音乐（SMTC / OpenAPI 23330）、AIMP（官方 5.40 SDK 免插件直连）、AnyListen、foobar2000（新版内置 SMTC / 老版 foo_mediacontrol）、MusicBee（mb_MediaControl）、椒盐音乐与 PotPlayer / VLC。',
+        a: '支持 QQ 音乐、网易云音乐（SMTC 首选，窗口标题自动降级为仅识别歌名模式）、Spotify、Apple Music、酷狗音乐（20.1+ 切歌与 5 模式，进度仅供查看）、汽水音乐、YouTube Music、Chrome / Edge / Firefox 等网页播歌（支持桌面暂停时一键跟随）、洛雪音乐（SMTC / OpenAPI 23330）、AIMP（官方 5.40 SDK 免插件直连）、AnyListen、foobar2000（免插件内置 SMTC + DUI 只读进度；安装 foo_beefweb 解锁拖动进度与循环/随机控制，无通用红心收藏）、MusicBee（mb_MediaControl）、椒盐音乐与 PotPlayer / VLC。',
       },
       {
         q: '遇到 Bug 或想提新功能建议去哪里反馈？',
@@ -225,7 +225,7 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: 'Which music players work with Melos?',
-        a: 'QQ Music, NetEase Cloud Music (SMTC preferred; safe title-only caption fallback), Spotify, Apple Music, Kugou Music (20.1+ skip & 5 modes, view-only progress), Soda Music, YouTube Music, Chrome/Edge/Firefox web players (with one-click follow when desktop players pause), LX Music (SMTC / OpenAPI 23330), AIMP (plugin-free 5.40 Remote SDK), AnyListen, foobar2000 (built-in SMTC or foo_mediacontrol), MusicBee (mb_MediaControl), Salt Player, and PotPlayer/VLC.',
+        a: 'QQ Music, NetEase Cloud Music (SMTC preferred; safe title-only caption fallback), Spotify, Apple Music, Kugou Music (20.1+ skip & 5 modes, view-only progress), Soda Music, YouTube Music, Chrome/Edge/Firefox web players (with one-click follow when desktop players pause), LX Music (SMTC / OpenAPI 23330), AIMP (plugin-free 5.40 Remote SDK), AnyListen, foobar2000 (plugin-free built-in SMTC + DUI view-only progress; install foo_beefweb for seek, repeat/shuffle, and tray-minimized support; no universal Favorites), MusicBee (mb_MediaControl), Salt Player, and PotPlayer/VLC.',
       },
       {
         q: 'Where can I report bugs or request features?',
