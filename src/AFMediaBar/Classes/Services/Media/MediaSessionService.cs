@@ -20,7 +20,7 @@ namespace AFMediaBar.Classes.Services;
 /// Coordinates the session catalog, source selection, snapshot building, and source enrichers,
 /// publishing a unified state to ViewModels.
 /// </summary>
-public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
+public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     private readonly MediaSessionCatalog _catalog;
     private readonly MediaSessionSelectionService _selection;
@@ -68,6 +68,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     private int _pendingRefresh;
     private int _artworkRefreshNeeded = 1;
     private MemoryPruneLevel _pruneLevel = MemoryPruneLevel.None;
+    private string? _lastTrimmedActiveSourceId;
     private string? _lastRefreshErrorSignature;
     private volatile bool _isDisposed;
 
@@ -152,6 +153,21 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                                   _lastResolvedSnapshot.Duration <= 0;
         UpdateFoobarTimelineTimer(foobarNeedsTimeline, _lastResolvedSnapshot.IsPlaying);
         UpdateAppleSnapshotTimer(current);
+        if (level >= MemoryPruneLevel.Idle)
+        {
+            PruneInactiveSessionMetadata();
+        }
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PruneInactiveSessionMetadata();
     }
 
     /// <summary>
@@ -2137,7 +2153,30 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
 
         if (result.ShouldInvoke && result.Snapshot is { } toPublish && !_isDisposed)
         {
+            var nextSourceId = toPublish.IsConnected ? toPublish.SourceId : string.Empty;
+            if (!string.Equals(_lastTrimmedActiveSourceId, nextSourceId, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastTrimmedActiveSourceId = nextSourceId;
+                TrimNonDisplayedProviderCaches(nextSourceId);
+            }
+
             SnapshotChanged?.Invoke(this, toPublish);
+        }
+    }
+
+    private void TrimNonDisplayedProviderCaches(string? activeSourceId)
+    {
+        foreach (var provider in _sourceProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(activeSourceId) && provider.CanHandle(activeSourceId))
+            {
+                continue;
+            }
+
+            if (provider is IPanelIdleMemoryPrunable prunable)
+            {
+                prunable.PruneAfterPanelIdle();
+            }
         }
     }
 

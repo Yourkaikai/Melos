@@ -32,6 +32,8 @@ public sealed class GradFlowEffect : ShaderEffect
         foreach (var property in new[] { Color1Property, Color2Property, Color3Property, TimeProperty, LayoutProperty, StrengthProperty, PointerProperty, NoiseProperty })
             UpdateShaderValue(property);
     }
+
+    internal void DetachShader() => PixelShader = null;
     public static readonly DependencyProperty Color1Property = DependencyProperty.Register(nameof(Color1), typeof(Point3D), typeof(GradFlowEffect),
         new UIPropertyMetadata(new Point3D(.08,.59,.75), PixelShaderConstantCallback(0)));
     public static readonly DependencyProperty Color2Property = DependencyProperty.Register(nameof(Color2), typeof(Point3D), typeof(GradFlowEffect),

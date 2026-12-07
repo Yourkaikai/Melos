@@ -32,10 +32,16 @@ namespace AFMediaBar.Views.Windows
     {
         public MainWindowViewModel ViewModel { get; }
 
+        /// <summary>
+        /// 辅助面板与浮窗全部收起后的空闲等待时长（60 秒）；到期后销毁隐藏缓存的浮窗 HWND 并触发深度内存与大对象堆回收。
+        /// Idle timeout (60 seconds) after all auxiliary panels and flyouts close or hide before tearing down cached hidden flyout HWNDs and running a deep memory reclaim.
+        /// </summary>
+        internal static readonly TimeSpan AuxiliarySurfaceIdleTimeout = TimeSpan.FromSeconds(60);
+
         private readonly ITaskbarDockService _taskBarService;
         private readonly MediaSessionService _mediaSessionService;
         private readonly AudioControlViewModel _audioControlViewModel;
-        private readonly Lazy<AudioControlFlyoutWindow> _audioControlFlyout;
+        private readonly Func<AudioControlFlyoutWindow> _audioControlFlyoutFactory;
         private readonly NativeMouseInputMonitor _mouseInputMonitor;
         private readonly WindowAppearanceService _appearanceService;
         private readonly ScreenBackgroundSampler _screenBackgroundSampler;
@@ -54,6 +60,7 @@ namespace AFMediaBar.Views.Windows
         private readonly ShellTrayIconService _trayIconService;
         private readonly UpdateService _updateService;
         private readonly DispatcherTimer _taskbarTopologyTimer;
+        private readonly DispatcherTimer _auxiliarySurfaceIdleTimer;
 
         /// <summary>后台剪枝协调器：任务栏宿主订阅它的档位变化，因此这里只做转交，不在宿主里查询电源状态。
         /// The background prune coordinator: the taskbar host subscribes to its level changes, so this field only hands it over and the host never
@@ -62,10 +69,12 @@ namespace AFMediaBar.Views.Windows
         private readonly List<TaskbarWindow> _taskbarWindows = [];
         private DynamicIslandWindow? _dynamicIslandWindow;
         private SettingsWindow? _settingsWindow;
+        private AudioControlFlyoutWindow? _audioControlFlyoutWindow;
         private readonly Dictionary<string, TaskbarFullPanelWindow> _fullPanelWindows = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, long> _fullPanelDismissalPresses = new(StringComparer.OrdinalIgnoreCase);
         private DesktopMusicCardWindow? _desktopMusicCardWindow;
         private TrackChangeNotificationWindow? _trackChangeNotificationWindow;
+        private bool _isReclaimingIdleAuxiliarySurfaces;
         private string? _effectiveTaskbarTargetSignature;
         private int _taskbarCreatedMessage;
         private bool _isSystemThemeWatcherActive;
@@ -100,7 +109,7 @@ namespace AFMediaBar.Views.Windows
             ITaskbarDockService taskBarService,
             MediaSessionService mediaSessionService,
             AudioControlViewModel audioControlViewModel,
-            Lazy<AudioControlFlyoutWindow> audioControlFlyout,
+            Func<AudioControlFlyoutWindow> audioControlFlyoutFactory,
             NativeMouseInputMonitor mouseInputMonitor,
             WindowAppearanceService appearanceService,
             ScreenBackgroundSampler screenBackgroundSampler,
@@ -126,7 +135,7 @@ namespace AFMediaBar.Views.Windows
             _taskBarService = taskBarService;
             _mediaSessionService = mediaSessionService;
             _audioControlViewModel = audioControlViewModel;
-            _audioControlFlyout = audioControlFlyout;
+            _audioControlFlyoutFactory = audioControlFlyoutFactory;
             _mouseInputMonitor = mouseInputMonitor;
             _appearanceService = appearanceService;
             _screenBackgroundSampler = screenBackgroundSampler;
@@ -157,6 +166,8 @@ namespace AFMediaBar.Views.Windows
                 if (!_isClosing && !TaskbarEnvironmentRecovering && SettingsManager.Current.WindowMode == WindowMode.Taskbar)
                     ApplyEffectiveTaskbarMonitorChange();
             };
+            _auxiliarySurfaceIdleTimer = new DispatcherTimer { Interval = AuxiliarySurfaceIdleTimeout };
+            _auxiliarySurfaceIdleTimer.Tick += AuxiliarySurfaceIdleTimer_Tick;
 
             InitializeComponent();
             UpdateSystemThemeWatcher(SettingsManager.Current.Appearance);
@@ -237,6 +248,7 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             _isClosing = true;
+            _auxiliarySurfaceIdleTimer.Stop();
             _taskbarTopologyTimer.Stop();
             _fullscreenSecondaryCardTimer?.Stop();
             _fullscreenSecondaryCardTimer = null;
@@ -272,14 +284,15 @@ namespace AFMediaBar.Views.Windows
             CloseTaskbarWindows();
             var dynamicIslandWindow = _dynamicIslandWindow;
             _dynamicIslandWindow = null;
-            dynamicIslandWindow?.Close();
-            if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Close();
+            if (dynamicIslandWindow is not null)
+            {
+                dynamicIslandWindow.TrayAudioMenuVisibilityChanged -= DynamicIslandWindow_TrayAudioMenuVisibilityChanged;
+                dynamicIslandWindow.Close();
+            }
+            CloseAudioControlFlyoutWindow();
             CloseFullPanelWindows();
             CloseDesktopMusicCardWindow();
-            var notificationWindow = _trackChangeNotificationWindow;
-            _trackChangeNotificationWindow = null;
-            notificationWindow?.HideImmediately();
-            notificationWindow?.Close();
+            CloseTrackChangeNotificationWindow();
         }
 
         /// <summary>
@@ -515,6 +528,7 @@ namespace AFMediaBar.Views.Windows
             {
                 taskbarWindow.OpenFullPanelRequested -= TaskbarWindow_OpenFullPanelRequested;
                 taskbarWindow.SessionsMenuRefreshing -= TaskbarWindow_SessionsMenuRefreshing;
+                taskbarWindow.CompactFlyoutVisibilityChanged -= TaskbarWindow_CompactFlyoutVisibilityChanged;
                 taskbarWindow.SuspendForEnvironmentRecovery();
                 taskbarWindow.DetachFromTaskbar();
                 try
@@ -728,7 +742,11 @@ namespace AFMediaBar.Views.Windows
                 _taskbarRecoveryCancellation?.Cancel();
                 TaskbarEnvironmentRecovering = false;
                 CloseTaskbarWindows();
-                _dynamicIslandWindow ??= App.Services.GetRequiredService<DynamicIslandWindow>();
+                if (_dynamicIslandWindow is null)
+                {
+                    _dynamicIslandWindow = App.Services.GetRequiredService<DynamicIslandWindow>();
+                    _dynamicIslandWindow.TrayAudioMenuVisibilityChanged += DynamicIslandWindow_TrayAudioMenuVisibilityChanged;
+                }
                 _dynamicIslandWindow.ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
                 _dynamicIslandWindow.ApplyAppearanceSettings();
                 _dynamicIslandWindow.ApplySessions(
@@ -740,8 +758,12 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
-            _dynamicIslandWindow?.Close();
-            _dynamicIslandWindow = null;
+            if (_dynamicIslandWindow is { } closingIsland)
+            {
+                _dynamicIslandWindow = null;
+                closingIsland.TrayAudioMenuVisibilityChanged -= DynamicIslandWindow_TrayAudioMenuVisibilityChanged;
+                closingIsland.Close();
+            }
             if (_taskbarWindows.Count == 0)
             {
                 CreateTaskbarWindows();
@@ -818,10 +840,9 @@ namespace AFMediaBar.Views.Windows
                 if (_isClosing)
                     return;
 
-                _trackChangeNotificationWindow ??= _trackChangeNotificationFactory();
-                _trackChangeNotificationWindow.Closed -= TrackChangeNotificationWindow_Closed;
-                _trackChangeNotificationWindow.Closed += TrackChangeNotificationWindow_Closed;
+                _trackChangeNotificationWindow ??= CreateTrackChangeNotificationWindow();
                 _trackChangeNotificationWindow.ShowNotification(request);
+                RefreshAuxiliarySurfaceIdleTimer();
             });
         }
 
@@ -850,9 +871,13 @@ namespace AFMediaBar.Views.Windows
             if (sender is not TrackChangeNotificationWindow window)
                 return;
 
+            window.IsVisibleChanged -= AuxiliaryFlyout_IsVisibleChanged;
             window.Closed -= TrackChangeNotificationWindow_Closed;
             if (ReferenceEquals(window, _trackChangeNotificationWindow))
                 _trackChangeNotificationWindow = null;
+
+            if (_isReclaimingIdleAuxiliarySurfaces || _isClosing)
+                return;
 
             // 通知窗口每一首歌都会关闭一次，而它刚显示过一张封面位图：关掉之后做一遍温和回收（后台 GC，不碰工作集），
             // 由剪枝协调器自己的 5 秒节流保证不会变成"每首歌一次 GC 风暴"。
@@ -860,6 +885,7 @@ namespace AFMediaBar.Views.Windows
             // collection that leaves the working set alone — with the coordinator's own five-second throttle keeping it from becoming a collection per
             // track.
             _memoryPruneCoordinator.RequestTrim(MemoryTrimTrigger.PanelClosed);
+            RefreshAuxiliarySurfaceIdleTimer();
         }
 
         private void SettingsManager_OnTaskbarTargetMonitorChanged(object? sender, EventArgs e) =>
@@ -914,7 +940,9 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing)
                 return;
 
-            await _audioControlFlyout.Value.ToggleAsync(bounds, press);
+            var flyout = GetOrCreateAudioControlFlyout();
+            await flyout.ToggleAsync(bounds, press);
+            RefreshAuxiliarySurfaceIdleTimer();
         }
 
         /// <summary>
@@ -981,6 +1009,7 @@ namespace AFMediaBar.Views.Windows
                 _memoryPruneCoordinator);
             window.OpenFullPanelRequested += TaskbarWindow_OpenFullPanelRequested;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
+            window.CompactFlyoutVisibilityChanged += TaskbarWindow_CompactFlyoutVisibilityChanged;
             return window;
         }
 
@@ -1121,6 +1150,7 @@ namespace AFMediaBar.Views.Windows
 
         private TaskbarFullPanelWindow GetOrCreateFullPanel(string targetDeviceId)
         {
+            _auxiliarySurfaceIdleTimer.Stop();
             if (!_fullPanelWindows.TryGetValue(targetDeviceId, out var panel))
             {
                 panel = _fullPanelFactory();
@@ -1173,9 +1203,13 @@ namespace AFMediaBar.Views.Windows
                 if (!string.IsNullOrWhiteSpace(target))
                     _fullPanelWindows.Remove(target);
 
-                // 完整层是歌词与封面的另一个消费者，关闭后做一遍温和回收。
-                // The full panel is another consumer of lyrics and artwork, so a gentle reclaim follows its close.
-                _memoryPruneCoordinator.RequestTrim(MemoryTrimTrigger.PanelClosed);
+                // 完整层是歌词与封面的另一个消费者，关闭后做一遍温和回收，并在全部辅助浮层静止 60 秒后执行深度回收。
+                // The full panel is another consumer of lyrics and artwork: run a gentle reclaim now and arm the 60-second deep idle reclaim.
+                if (!_isClosing)
+                {
+                    _memoryPruneCoordinator.RequestTrim(MemoryTrimTrigger.PanelClosed);
+                    RefreshAuxiliarySurfaceIdleTimer();
+                }
             }
         }
 
@@ -1203,6 +1237,7 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing)
                 return;
 
+            _auxiliarySurfaceIdleTimer.Stop();
             _settingsWindow ??= _settingsWindowFactory();
             _settingsWindow.Closed -= SettingsWindow_Closed;
             _settingsWindow.Closed += SettingsWindow_Closed;
@@ -1230,6 +1265,8 @@ namespace AFMediaBar.Views.Windows
                 // the **deep** reclaim: after closing the settings the user usually goes off to do something else and will not reopen it right away, which
                 // keeps the page faults caused by returning the working set off the interaction path.
                 _memoryPruneCoordinator.RequestTrim(MemoryTrimTrigger.SettingsWindowClosed);
+                if (!_isClosing && HasCachedHiddenAuxiliaryFlyouts())
+                    RefreshAuxiliarySurfaceIdleTimer();
             }
         }
 
@@ -1238,7 +1275,8 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing)
                 return;
 
-            if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Hide();
+            if (_audioControlFlyoutWindow is { IsVisible: true })
+                _audioControlFlyoutWindow.Hide();
             RefreshTraySessionDiagnostics();
             RebuildTrayQuickOpenMenuItems();
             ApplyTrayUpdateMenuItem(_updateService.CurrentState);
@@ -1346,6 +1384,8 @@ namespace AFMediaBar.Views.Windows
 
             if (e.Level >= MemoryPruneLevel.DisplayOff)
             {
+                _auxiliarySurfaceIdleTimer.Stop();
+                ReleaseHiddenAuxiliaryFlyouts();
                 _taskbarTopologyTimer.Stop();
                 _fullscreenSecondaryCardTimer?.Stop();
                 return;
@@ -1638,6 +1678,203 @@ namespace AFMediaBar.Views.Windows
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 判定当前是否满足辅助面板与浮窗 60 秒空闲深度回收条件：宿主未处于关闭态，且无任何展开面板、设置窗口、专注歌词窗口或三类浮窗处于打开/可见态。
+        /// Determines whether all auxiliary panels and flyouts are closed or hidden so cached flyout HWNDs can be torn down and deep memory reclaim executed safely.
+        /// </summary>
+        internal static bool CanReclaimIdleAuxiliarySurfaces(
+            bool isHostClosing,
+            int activeFullPanelCount,
+            bool isSettingsWindowOpen,
+            bool isFocusWindowOpen,
+            bool isAudioFlyoutVisible,
+            bool isCompactFlyoutVisible,
+            bool isNotificationVisible) =>
+            !isHostClosing &&
+            activeFullPanelCount <= 0 &&
+            !isSettingsWindowOpen &&
+            !isFocusWindowOpen &&
+            !isAudioFlyoutVisible &&
+            !isCompactFlyoutVisible &&
+            !isNotificationVisible;
+
+        private TrackChangeNotificationWindow CreateTrackChangeNotificationWindow()
+        {
+            var window = _trackChangeNotificationFactory();
+            window.IsVisibleChanged += AuxiliaryFlyout_IsVisibleChanged;
+            window.Closed += TrackChangeNotificationWindow_Closed;
+            return window;
+        }
+
+        private AudioControlFlyoutWindow GetOrCreateAudioControlFlyout()
+        {
+            if (_audioControlFlyoutWindow is not null)
+                return _audioControlFlyoutWindow;
+
+            var flyout = _audioControlFlyoutFactory();
+            flyout.IsVisibleChanged += AuxiliaryFlyout_IsVisibleChanged;
+            flyout.Closed += AudioControlFlyoutWindow_Closed;
+            _audioControlFlyoutWindow = flyout;
+            return flyout;
+        }
+
+        private void AudioControlFlyoutWindow_Closed(object? sender, EventArgs e)
+        {
+            if (sender is not AudioControlFlyoutWindow flyout)
+                return;
+
+            flyout.IsVisibleChanged -= AuxiliaryFlyout_IsVisibleChanged;
+            flyout.Closed -= AudioControlFlyoutWindow_Closed;
+            if (ReferenceEquals(_audioControlFlyoutWindow, flyout))
+                _audioControlFlyoutWindow = null;
+        }
+
+        private void CloseAudioControlFlyoutWindow()
+        {
+            if (_audioControlFlyoutWindow is not { } flyout)
+                return;
+
+            _audioControlFlyoutWindow = null;
+            flyout.IsVisibleChanged -= AuxiliaryFlyout_IsVisibleChanged;
+            flyout.Closed -= AudioControlFlyoutWindow_Closed;
+            flyout.CloseForIdleReclaim();
+        }
+
+        private void CloseTrackChangeNotificationWindow()
+        {
+            if (_trackChangeNotificationWindow is not { } notificationWindow)
+                return;
+
+            _trackChangeNotificationWindow = null;
+            notificationWindow.IsVisibleChanged -= AuxiliaryFlyout_IsVisibleChanged;
+            notificationWindow.Closed -= TrackChangeNotificationWindow_Closed;
+            notificationWindow.CloseForIdleReclaim();
+        }
+
+        private void AuxiliaryFlyout_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (_isClosing || _isReclaimingIdleAuxiliarySurfaces)
+                return;
+
+            RefreshAuxiliarySurfaceIdleTimer();
+        }
+
+        private void TaskbarWindow_CompactFlyoutVisibilityChanged(object? sender, EventArgs e)
+        {
+            if (_isClosing || _isReclaimingIdleAuxiliarySurfaces)
+                return;
+
+            RefreshAuxiliarySurfaceIdleTimer();
+        }
+
+        private void DynamicIslandWindow_TrayAudioMenuVisibilityChanged(object? sender, EventArgs e)
+        {
+            if (_isClosing || _isReclaimingIdleAuxiliarySurfaces)
+                return;
+
+            RefreshAuxiliarySurfaceIdleTimer();
+        }
+
+        private bool HasCachedHiddenAuxiliaryFlyouts() =>
+            _audioControlFlyoutWindow is { IsVisible: false } ||
+            _trackChangeNotificationWindow is { IsVisible: false } ||
+            _taskbarWindows.Any(w => w.HasHiddenCompactFlyout) ||
+            _dynamicIslandWindow is { HasHiddenTrayAudioMenu: true };
+
+        private bool IsAnyTrackedAuxiliarySurfaceOpen(out bool externalFocusOrCeremonyOpen)
+        {
+            bool settingsOpen = _settingsWindow is not null ||
+                                Application.Current?.Windows.OfType<SettingsWindow>().Any(w => w.IsVisible) == true;
+            bool focusOpen = FocusLyricsWindow.IsOpen || FocusFlightTransitionWindow.IsFlightActive;
+            bool ceremonyOpen = Application.Current?.Windows.OfType<UpdateCeremonyCardWindow>().Any(w => w.IsVisible) == true;
+            bool audioFlyoutVisible = _audioControlFlyoutWindow is { IsVisible: true };
+            bool compactFlyoutVisible = _taskbarWindows.Any(w => w.IsCompactFlyoutVisible) ||
+                                        _dynamicIslandWindow is { IsTrayAudioMenuVisible: true };
+            bool notificationVisible = _trackChangeNotificationWindow is { IsVisible: true };
+
+            externalFocusOrCeremonyOpen = focusOpen || ceremonyOpen;
+            return !CanReclaimIdleAuxiliarySurfaces(
+                       _isClosing,
+                       _fullPanelWindows.Count,
+                       settingsOpen,
+                       focusOpen,
+                       audioFlyoutVisible,
+                       compactFlyoutVisible,
+                       notificationVisible) ||
+                   ceremonyOpen;
+        }
+
+        private void RefreshAuxiliarySurfaceIdleTimer()
+        {
+            if (_isClosing || _memoryPruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff)
+            {
+                _auxiliarySurfaceIdleTimer.Stop();
+                return;
+            }
+
+            if (IsAnyTrackedAuxiliarySurfaceOpen(out bool externalFocusOrCeremonyOpen))
+            {
+                _auxiliarySurfaceIdleTimer.Stop();
+                // 专注歌词窗口或更新仪式卡片仍在前台时不打断渲染，但保持 60 秒延后复查以便其关闭后仍能回收早期浮层内存。
+                // Do not reclaim while Focus Mode or the update ceremony card is open; re-probe 60s later if only those untracked windows are active.
+                if (externalFocusOrCeremonyOpen &&
+                    _fullPanelWindows.Count == 0 &&
+                    _settingsWindow is null &&
+                    _audioControlFlyoutWindow is not { IsVisible: true } &&
+                    !_taskbarWindows.Any(w => w.IsCompactFlyoutVisible) &&
+                    _dynamicIslandWindow is not { IsTrayAudioMenuVisible: true } &&
+                    _trackChangeNotificationWindow is not { IsVisible: true })
+                {
+                    _auxiliarySurfaceIdleTimer.Interval = AuxiliarySurfaceIdleTimeout;
+                    _auxiliarySurfaceIdleTimer.Start();
+                }
+                return;
+            }
+
+            _auxiliarySurfaceIdleTimer.Stop();
+            _auxiliarySurfaceIdleTimer.Interval = AuxiliarySurfaceIdleTimeout;
+            _auxiliarySurfaceIdleTimer.Start();
+        }
+
+        private void ReleaseHiddenAuxiliaryFlyouts()
+        {
+            _isReclaimingIdleAuxiliarySurfaces = true;
+            try
+            {
+                if (_audioControlFlyoutWindow is { IsVisible: false })
+                    CloseAudioControlFlyoutWindow();
+
+                if (_trackChangeNotificationWindow is { IsVisible: false })
+                    CloseTrackChangeNotificationWindow();
+
+                foreach (var taskbarWindow in _taskbarWindows)
+                    taskbarWindow.ReleaseHiddenCompactFlyout();
+
+                _dynamicIslandWindow?.ReleaseHiddenTrayAudioMenu();
+            }
+            finally
+            {
+                _isReclaimingIdleAuxiliarySurfaces = false;
+            }
+        }
+
+        private void AuxiliarySurfaceIdleTimer_Tick(object? sender, EventArgs e)
+        {
+            _auxiliarySurfaceIdleTimer.Stop();
+            if (_isClosing)
+                return;
+
+            if (IsAnyTrackedAuxiliarySurfaceOpen(out bool externalFocusOrCeremonyOpen))
+            {
+                if (externalFocusOrCeremonyOpen)
+                    RefreshAuxiliarySurfaceIdleTimer();
+                return;
+            }
+
+            ReleaseHiddenAuxiliaryFlyouts();
+            _memoryPruneCoordinator.PruneAfterPanelIdle();
         }
 
         /// <summary>

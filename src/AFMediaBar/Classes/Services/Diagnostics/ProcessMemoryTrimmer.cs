@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
@@ -249,7 +250,8 @@ public sealed class ProcessMemoryTrimmer : IDisposable
 
     private static void ForceCompactingCollection()
     {
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
     }
 

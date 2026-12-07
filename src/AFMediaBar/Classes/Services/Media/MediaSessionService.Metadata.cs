@@ -95,6 +95,28 @@ public sealed partial class MediaSessionService
         state.WaitForTitle(titlesReady);
         return null;
     }
+
+    /// <summary>
+    /// 释放所有非当前选中 SMTC 会话缓存的 WinRT <c>MediaProperties</c>（及其内部跨进程封面流引用），
+    /// 防止后台浏览器标签页与非活跃播放器的 COM 对象在面板关闭后长期滞留于 Gen2 堆。
+    /// Drops cached WinRT <c>MediaProperties</c> (and their cross-process thumbnail stream references) for non-selected SMTC sessions
+    /// so background browser tabs and inactive players do not retain COM RCWs in Gen2 after panels close.
+    /// </summary>
+    private void PruneInactiveSessionMetadata()
+    {
+        var active = _snapshotSession;
+        SessionMetadataRead<MediaProperties>? activeState = null;
+        if (active is not null)
+        {
+            _sessionMetadata.TryGetValue(active, out activeState);
+        }
+
+        _sessionMetadata.Clear();
+        if (active is not null && activeState is not null)
+        {
+            _sessionMetadata.AddOrUpdate(active, activeState);
+        }
+    }
 }
 
 // Dispatcher-owned. Timeline ticks and menu readers share the initial WinRT operation.

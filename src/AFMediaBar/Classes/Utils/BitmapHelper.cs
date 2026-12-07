@@ -19,12 +19,26 @@ internal static class BitmapHelper
     /// Maximum sampling edge length in pixels: 64 px is enough for a dominant-colour distribution and keeps the buffer at 16 KB.</summary>
     private const int MaximumSampleSize = 64;
 
-    // 按 (图像内容哈希, 请求颜色数) 复合键缓存主色，避免 GetDominantColors(1) 污染 GetDominantColors(2/3/4) 的多色提取结果。
-    // Keyed by (thumbnail content hash, requested colorCount) so single-color warmups never poison multi-color palette requests.
-    private static readonly LruCache<(int Hash, int ColorCount), List<SolidColorBrush>> _dominantColorsCache = new(16);
+    private const int DominantColorsCacheCapacity = 6;
+    private static readonly object CacheGate = new();
+
+    // 按 (图像内容哈希, 请求颜色数) 复合键惰性缓存主色，避免 GetDominantColors(1) 污染 GetDominantColors(2/3/4) 的多色提取结果。
+    // Lazily keyed by (thumbnail content hash, requested colorCount) so single-color warmups never poison multi-color palette requests.
+    private static LruCache<(int Hash, int ColorCount), List<SolidColorBrush>>? _dominantColorsCache;
 
     // current or latest dominant colors
     private static List<SolidColorBrush>? _currentDominantColors;
+
+    internal static int CachedPaletteCount
+    {
+        get
+        {
+            lock (CacheGate)
+            {
+                return _dominantColorsCache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 是否使用专辑封面提取强调色（后续可接入设置，默认开启）。
@@ -51,7 +65,55 @@ internal static class BitmapHelper
     /// colors on the spot. What the cache holds is only "what some earlier cover computed to", which can always be recomputed and is read only when
     /// the track changes.
     /// </summary>
-    internal static void ClearCache() => _dominantColorsCache.Clear();
+    internal static void ClearCache()
+    {
+        lock (CacheGate)
+        {
+            _dominantColorsCache?.Clear();
+            _dominantColorsCache = null;
+        }
+    }
+
+    /// <summary>
+    /// 淘汰历史曲目的主色缓存条目，仅保留指定当前曲目哈希已提取的主色列表（同时保留 <see cref="SavedDominantColors"/>）。
+    /// Evicts historical tracks' dominant-color entries, retaining only entries matching the active thumbnail hash while preserving <see cref="SavedDominantColors"/>.
+    /// </summary>
+    internal static void TrimCacheToActive(int activeHash)
+    {
+        lock (CacheGate)
+        {
+            if (_dominantColorsCache is null)
+            {
+                return;
+            }
+
+            if (activeHash == 0)
+            {
+                _dominantColorsCache.Clear();
+                _dominantColorsCache = null;
+                return;
+            }
+
+            int kept = 0;
+            for (int count = 1; count <= 4; count++)
+            {
+                if (_dominantColorsCache.TryGetValue((activeHash, count), out _))
+                {
+                    kept++;
+                }
+            }
+
+            if (kept > 0)
+            {
+                _dominantColorsCache.TrimToCount(kept);
+            }
+            else
+            {
+                _dominantColorsCache.Clear();
+                _dominantColorsCache = null;
+            }
+        }
+    }
 
     /// <summary>
     /// 从当前曲目已选中的缩略图提取主色；单色使用直方图峰值，多色使用 K-means。
@@ -93,7 +155,16 @@ internal static class BitmapHelper
         try
         {
             var cacheKey = (hashCode, normalizedColorCount);
-            if (_dominantColorsCache.TryGetValue(cacheKey, out var cachedColors) && cachedColors != null)
+            List<SolidColorBrush>? cachedColors = null;
+            lock (CacheGate)
+            {
+                if (_dominantColorsCache is not null)
+                {
+                    _dominantColorsCache.TryGetValue(cacheKey, out cachedColors);
+                }
+            }
+
+            if (cachedColors != null)
             {
                 _currentDominantColors = cachedColors;
                 return _currentDominantColors;
@@ -146,7 +217,11 @@ internal static class BitmapHelper
             _currentDominantColors = brushes;
 
             // save brushes to cache with (hash, colorCount) composite key
-            _dominantColorsCache.Set(cacheKey, _currentDominantColors);
+            lock (CacheGate)
+            {
+                (_dominantColorsCache ??= new LruCache<(int Hash, int ColorCount), List<SolidColorBrush>>(DominantColorsCacheCapacity))
+                    .Set(cacheKey, _currentDominantColors);
+            }
 
 #if DEBUG
             stopwatch.Stop();

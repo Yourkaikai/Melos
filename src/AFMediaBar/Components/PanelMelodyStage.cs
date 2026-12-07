@@ -107,6 +107,34 @@ public sealed class PanelMelodyStage : FrameworkElement
         RebuildPaletteBrushes();
     }
 
+    /// <summary>宿主面板关闭时清空交叉引用与缓存的画刷/画笔，确保整棵视觉树可被立即回收。 / Clears cross-element references and cached brushes/pens when the host panel closes.</summary>
+    internal void ReleaseResources()
+    {
+        PreviousLyricRow = null;
+        _c1LowSheathBrush = null;
+        _c1MidSheathBrush = null;
+        _c1HighSheathBrush = null;
+        _c1CoreThreadBrush = null;
+        _c1PeakThreadBrush = null;
+        _c1VeilBrush = null;
+        _c1PoolBrush = null;
+        _c1BassPoolBrush = null;
+        _c1NodeBrush = null;
+        _c1NodePeakBrush = null;
+        _c1NodeGlintBrush = null;
+        _horizonCenteredPen = null;
+        _horizonInterludePen = null;
+        _frostedRearFillBrush = null;
+        _frostedFrontFillBrush = null;
+        _frostedReflectionFillBrush = null;
+        _frostedFrontRimPen = null;
+        _frostedFrontInnerGlintPen = null;
+        _frostedRearRimPen = null;
+        _frostedHorizonPen = null;
+        _cachedHorizonWidth = -1;
+        _cachedFrostedRimWidth = -1;
+    }
+
     public PanelMelodyStyle ActiveStyle => _activeStyle;
     private double OpticalResponse => _hasReducedPose || _highContrast ? 0.0 : _responseStrength;
 

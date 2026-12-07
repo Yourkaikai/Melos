@@ -460,7 +460,15 @@ public partial class TaskbarFullPanelWindow
     private void DisposePanelPreferences()
     {
         _preferencesDisposed = true;
-        MelodyHoverHintButton.ContextMenu.IsOpen = false;
+        if (MelodyHoverHintButton?.ContextMenu is { } melodyMenu)
+        {
+            melodyMenu.IsOpen = false;
+            foreach (var entry in melodyMenu.Items.OfType<MenuItem>())
+                entry.Click -= MelodyStyleItem_Click;
+            melodyMenu.Items.Clear();
+            melodyMenu.Resources.MergedDictionaries.Clear();
+            melodyMenu.PlacementTarget = null;
+        }
         SettingsManager.SettingsChanged -= PanelPreferences_Changed;
         ApplicationThemeManager.Changed -= PanelTheme_Changed;
         SystemParameters.StaticPropertyChanged -= PanelSystemParameters_Changed;

@@ -14,6 +14,7 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     private readonly double _preferredMaxHeight;
     private bool _isOutputDeviceDropDownOpen;
     private bool _isHiding;
+    private bool _allowClose;
     private TrayIconBounds? _anchor;
     private readonly NativeMouseInputMonitor _mouseInput;
     private long _dismissalPress;
@@ -164,15 +165,34 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
         }, DispatcherPriority.ContextIdle);
     }
 
-    /// <summary>处理面板关闭请求并保留托盘复用实例。/ Handles closing while retaining the tray flyout instance.</summary>
+    /// <summary>处理面板关闭请求并保留托盘复用实例；空闲深度回收时允许彻底销毁句柄。/ Handles closing while retaining the tray flyout instance unless idle reclamation allows teardown.</summary>
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (Application.Current?.Dispatcher.HasShutdownStarted != true)
+        if (!_allowClose && Application.Current?.Dispatcher.HasShutdownStarted != true)
         {
             e.Cancel = true;
             BeginHideAnimation();
         }
         base.OnClosing(e);
+    }
+
+    /// <summary>
+    /// 在浮窗隐藏且空闲超期后彻底关闭分层 HWND 并解绑数据上下文，供下次托盘点击时按需重建。
+    /// Permanently closes the hidden layered flyout HWND and detaches its DataContext during idle memory reclamation.
+    /// </summary>
+    public void CloseForIdleReclaim()
+    {
+        if (_allowClose)
+            return;
+        _allowClose = true;
+        _isHiding = false;
+        _isOutputDeviceDropDownOpen = false;
+        OutputDeviceComboBox.IsDropDownOpen = false;
+        FlyoutShadow.Effect = null;
+        DataContext = null;
+        Resources.Clear();
+        Content = null;
+        Close();
     }
 
     private void BeginHideAnimation()

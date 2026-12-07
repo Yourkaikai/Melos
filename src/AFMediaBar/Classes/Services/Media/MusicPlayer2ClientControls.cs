@@ -55,7 +55,7 @@ public static class MusicPlayer2ClientControls
     // ON_COMMAND(ID_ADD_REMOVE_FROM_FAVOURITE, &CMusicPlayerDlg::OnAddRemoveFromFavourite)
     internal const int CommandIdAddRemoveFromFavourite = 33103;
 
-    private const int MaxKnownTrackCacheEntries = 256;
+    private const int MaxKnownTrackCacheEntries = 32;
     private static readonly SemaphoreSlim Access = new(1, 1);
     private static readonly object KnownCacheGate = new();
     private static readonly Dictionary<string, string> KnownTrackEntries = new(StringComparer.Ordinal);
@@ -932,6 +932,33 @@ public static class MusicPlayer2ClientControls
         lock (KnownCacheGate)
         {
             return KnownTrackEntries.TryGetValue(key, out var entry) ? entry : null;
+        }
+    }
+
+    internal static void ClearKnownTrackCache()
+    {
+        lock (KnownCacheGate)
+        {
+            KnownTrackEntries.Clear();
+            KnownTrackOrder.Clear();
+        }
+    }
+
+    internal static void TrimKnownTrackCache(int maxEntries)
+    {
+        lock (KnownCacheGate)
+        {
+            if (maxEntries <= 0)
+            {
+                KnownTrackEntries.Clear();
+                KnownTrackOrder.Clear();
+                return;
+            }
+
+            while (KnownTrackEntries.Count > maxEntries && KnownTrackOrder.TryDequeue(out var oldest))
+            {
+                KnownTrackEntries.Remove(oldest);
+            }
         }
     }
 

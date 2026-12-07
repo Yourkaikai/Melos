@@ -44,3 +44,16 @@ public interface IMemoryPrunable
     /// <param name="level">目标档位；<see cref="MemoryPruneLevel.None"/> 表示恢复正常运行。/ Target level; <see cref="MemoryPruneLevel.None"/> means back to normal.</param>
     void Prune(MemoryPruneLevel level);
 }
+
+/// <summary>
+/// 支持在所有浮层与弹出窗口关闭满空闲超时后，裁剪历史与非活跃缓存条目的参与者扩展契约。
+/// Optional participant contract for trimming historical and inactive caches once all panels and flyouts stay closed past the idle timeout.
+/// </summary>
+internal interface IPanelIdleMemoryPrunable
+{
+    /// <summary>
+    /// 裁剪历史封面、歌词、图标等非必需缓存，仅在安全前提下保留当前活跃曲目的最小状态。
+    /// Trims non-essential cached artwork, lyrics, and icons while keeping only the currently active track's minimal state when safe.
+    /// </summary>
+    void PruneAfterPanelIdle();
+}

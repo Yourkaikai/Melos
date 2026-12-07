@@ -16,6 +16,19 @@ public sealed class SmoothGlow : Border
 
     internal ReusableTexture? SharedTexture { get; set; }
 
+    /// <summary>创建平滑光晕图层，并在元素离开可视化树时释放当前强引用的离屏位图以允许后台压缩回收。 / Initializes the smooth glow layer and drops its strong bitmap reference on unload so idle compaction can reclaim it.</summary>
+    public SmoothGlow()
+    {
+        Unloaded += (_, _) => ReleaseTexture();
+    }
+
+    /// <summary>主动释放当前持有的量化光晕纹理强引用。 / Releases the strong reference to the quantized glow bitmap.</summary>
+    public void ReleaseTexture()
+    {
+        _texture = null;
+        _sampledGradient = null;
+    }
+
     internal readonly record struct TextureGeometry(Size Size, double DpiX, double DpiY,
         double Overscan, bool Dither, bool SoftFalloff);
 

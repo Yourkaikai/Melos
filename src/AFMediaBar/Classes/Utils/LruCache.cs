@@ -54,7 +54,7 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
         _capacity = capacity;
         _costSelector = costSelector;
         _maximumCost = costSelector is null ? 0 : maximumCost;
-        _map = new Dictionary<TKey, LinkedListNode<CacheEntry>>(capacity);
+        _map = new Dictionary<TKey, LinkedListNode<CacheEntry>>(Math.Min(capacity, 8));
     }
 
     /// <summary>当前条数。/ The current number of entries.</summary>
@@ -145,6 +145,43 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
             _map.Clear();
             _lruList.Clear();
             _currentCost = 0;
+        }
+    }
+
+    /// <summary>
+    /// 按最近最少使用顺序淘汰历史条目，使缓存最多只保留最近使用过的 <paramref name="maxEntries"/> 条；传入 0 或负数时清空全部条目。
+    /// Evicts least-recently-used entries until at most <paramref name="maxEntries"/> newest entries remain; zero or negative clears all entries.
+    /// </summary>
+    /// <param name="maxEntries">保留的最新条目数上限。/ Maximum number of most-recently-used entries to keep.</param>
+    public void TrimToCount(int maxEntries)
+    {
+        lock (_sync)
+        {
+            if (maxEntries <= 0)
+            {
+                _map.Clear();
+                _lruList.Clear();
+                _currentCost = 0;
+                return;
+            }
+
+            while (_map.Count > maxEntries)
+            {
+                var leastRecent = _lruList.Last;
+                if (leastRecent is null)
+                {
+                    break;
+                }
+
+                _lruList.RemoveLast();
+                _map.Remove(leastRecent.Value.Key);
+                _currentCost -= leastRecent.Value.Cost;
+            }
+
+            if (_map.Count == 0)
+            {
+                _currentCost = 0;
+            }
         }
     }
 

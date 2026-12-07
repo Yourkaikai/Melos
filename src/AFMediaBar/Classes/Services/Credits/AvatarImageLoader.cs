@@ -23,10 +23,10 @@ namespace AFMediaBar.Classes.Services.Credits;
 /// Every decoded bitmap is <c>Freeze()</c>d: a frozen object may be used across threads, so a background thread decodes and the UI thread binds it directly
 /// without another copy.
 /// </summary>
-public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
+public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
-    /// <summary>内存里保留的头像张数；名单上限 40，留一倍余量。/ How many avatars are kept in memory: the list is capped at 40, so this leaves room to spare.</summary>
-    private const int MemoryCacheCapacity = 80;
+    /// <summary>内存里按需保留的头像张数上限（与关于页展示上限对齐）。/ Upper bound on in-memory cached avatars, aligned with the About page cap.</summary>
+    private const int MemoryCacheCapacity = 40;
 
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
     public string PruneParticipantName => "credits-avatars";
@@ -36,9 +36,21 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
 
     private readonly string _directoryPath;
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly LruCache<string, BitmapImage?> _memory = new(MemoryCacheCapacity);
+    private readonly object _memoryGate = new();
+    private LruCache<string, BitmapImage?>? _memory;
     private readonly SemaphoreSlim _concurrency = new(MaximumConcurrentDownloads, MaximumConcurrentDownloads);
     private volatile bool _disposed;
+
+    internal int CachedAvatarCount
+    {
+        get
+        {
+            lock (_memoryGate)
+            {
+                return _memory?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 创建头像加载器。
@@ -68,7 +80,7 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
             return null;
         }
 
-        if (_memory.TryGetValue(requestUrl, out var cached))
+        if (TryGetMemoryCached(requestUrl, out var cached))
         {
             return cached;
         }
@@ -78,7 +90,7 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
         var fromDisk = await Task.Run(() => TryReadFromDisk(cacheFile), cancellationToken).ConfigureAwait(false);
         if (fromDisk is not null)
         {
-            _memory.Set(requestUrl, fromDisk);
+            SetMemoryCached(requestUrl, fromDisk);
             return fromDisk;
         }
 
@@ -97,12 +109,12 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
             {
                 // 失败也记进内存缓存（值为 null）：同一次会话里不会为同一张图反复重试。
                 // A failure is cached in memory as null as well, so the same image is not retried repeatedly within one session.
-                _memory.Set(requestUrl, null);
+                SetMemoryCached(requestUrl, null);
                 return null;
             }
 
             var image = Decode(bytes);
-            _memory.Set(requestUrl, image);
+            SetMemoryCached(requestUrl, image);
             if (image is not null && !_disposed)
             {
                 TryWriteToDisk(cacheFile, bytes);
@@ -141,7 +153,52 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
             return;
         }
 
-        _memory.Clear();
+        ClearMemoryCache();
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle()
+    {
+        if (!_disposed)
+        {
+            ClearMemoryCache();
+        }
+    }
+
+    internal void ClearMemoryCache()
+    {
+        lock (_memoryGate)
+        {
+            _memory?.Clear();
+            _memory = null;
+        }
+    }
+
+    private bool TryGetMemoryCached(string key, out BitmapImage? image)
+    {
+        lock (_memoryGate)
+        {
+            if (_memory is not null && _memory.TryGetValue(key, out image))
+            {
+                return true;
+            }
+        }
+
+        image = null;
+        return false;
+    }
+
+    private void SetMemoryCached(string key, BitmapImage? image)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_memoryGate)
+        {
+            (_memory ??= new LruCache<string, BitmapImage?>(MemoryCacheCapacity)).Set(key, image);
+        }
     }
 
     /// <inheritdoc />
@@ -153,6 +210,7 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
         }
 
         _disposed = true;
+        ClearMemoryCache();
         _concurrency.Dispose();
         _httpClient.Dispose();
     }

@@ -19,15 +19,31 @@ namespace AFMediaBar.Classes.Utils;
 /// </summary>
 internal static class ArtworkLoader
 {
-    private const int MaxThumbnailSize = 256;
-    private const int CacheEntryLimit = 12;
-    private static readonly LruCache<int, BitmapImage?> ThumbnailCache = new(CacheEntryLimit);
+    private const int DefaultMaxThumbnailSize = 256;
+    private const int MaxExplicitDecodePixelWidth = 512;
+    private const int CacheEntryLimit = 4;
+
+    private static readonly object CacheGate = new();
+    private static LruCache<int, CachedThumbnail>? _thumbnailCache;
     private static readonly ConditionalWeakTable<BitmapSource, BoxedHash> ImageHashes = new();
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(8) };
     private static readonly AsyncLocal<int> CurrentHashCodeContext = new();
     private static int _currentHashCode;
 
+    private readonly record struct CachedThumbnail(BitmapImage? Image, int DecodeCap);
     private sealed record BoxedHash(int HashCode);
+
+    /// <summary>当前内存中缓存的缩略图条目数（仅供诊断与测试校验）。/ Number of currently cached thumbnail entries (for diagnostics and tests).</summary>
+    internal static int CachedThumbnailCount
+    {
+        get
+        {
+            lock (CacheGate)
+            {
+                return _thumbnailCache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 获取当前异步上下文最近加载的缩略图哈希；上下文没有值时使用进程内最近值。
@@ -38,7 +54,7 @@ internal static class ArtworkLoader
 
     /// <summary>按当前硬件性能档位解析封面解码目标像素宽度。/ Resolves the target decode pixel width for the active performance tier.</summary>
     internal static int ResolveDecodePixelWidth() =>
-        Math.Clamp(HardwarePerformanceTierPolicy.CurrentBudget.ArtworkDecodePixelWidth, 64, MaxThumbnailSize);
+        Math.Clamp(HardwarePerformanceTierPolicy.CurrentBudget.ArtworkDecodePixelWidth, 64, DefaultMaxThumbnailSize);
 
     /// <summary>
     /// Reads the provider stream asynchronously so a slow player cannot hold the UI thread.
@@ -90,7 +106,9 @@ internal static class ArtworkLoader
         if (bytes is null || bytes.Length == 0 || cancellationToken.IsCancellationRequested)
             return default;
 
-        int targetWidth = maxThumbnailSize > 0 ? maxThumbnailSize : ResolveDecodePixelWidth();
+        int targetWidth = maxThumbnailSize > 0
+            ? Math.Clamp(maxThumbnailSize, 32, MaxExplicitDecodePixelWidth)
+            : ResolveDecodePixelWidth();
         using var stream = new MemoryStream(bytes, writable: false);
         var image = DecodeThumbnail(stream, targetWidth, out var hash, cancellationToken);
         if (image is null || cancellationToken.IsCancellationRequested)
@@ -107,6 +125,10 @@ internal static class ArtworkLoader
     {
         hashCode = 0;
         if (stream.Length == 0) return null;
+        int effectiveCap = maxThumbnailSize > 0
+            ? Math.Clamp(maxThumbnailSize, 32, MaxExplicitDecodePixelWidth)
+            : ResolveDecodePixelWidth();
+
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         SHA256.HashData(stream, hash);
         token.ThrowIfCancellationRequested();
@@ -114,22 +136,26 @@ internal static class ArtworkLoader
         if (hashCode == 0)
             hashCode = 1;
 
-        if (ThumbnailCache.TryGetValue(hashCode, out var cachedImage))
+        if (TryGetCachedEntry(hashCode, out var cachedEntry) && cachedEntry.DecodeCap == effectiveCap)
         {
-            if (cachedImage is not null)
-                RememberImageHash(cachedImage, hashCode);
-            return cachedImage;
+            if (cachedEntry.Image is not null)
+                RememberImageHash(cachedEntry.Image, hashCode);
+            return cachedEntry.Image;
         }
 
         try
         {
             stream.Position = 0;
             int naturalWidth = 0;
+            int naturalHeight = 0;
             try
             {
                 var probe = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                 if (probe.Frames.Count > 0)
+                {
                     naturalWidth = probe.Frames[0].PixelWidth;
+                    naturalHeight = probe.Frames[0].PixelHeight;
+                }
             }
             catch
             {
@@ -140,28 +166,63 @@ internal static class ArtworkLoader
             BitmapImage image = new();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            // Only downscale oversized covers; never upscale genuinely low-resolution SMTC thumbnails
-            // so OnlineArtworkService.NeedsResolutionUpgrade can detect and replace blurry covers.
-            if (naturalWidth <= 0 || naturalWidth > maxThumbnailSize)
-                image.DecodePixelWidth = maxThumbnailSize;
+            // 仅对超出像素上限的大封面在 WIC 解码期直接下采样（同时约束长宽两边，保持原始宽高比），
+            // 绝不放大原本低分辨率的小缩略图，使 OnlineArtworkService.NeedsResolutionUpgrade 仍能准确识别低清封面。
+            // Downscale oversized covers during WIC decode (bounding both axes while preserving aspect ratio)
+            // without ever upscaling genuinely small thumbnails.
+            if (naturalWidth <= 0 || naturalHeight <= 0)
+            {
+                image.DecodePixelWidth = effectiveCap;
+            }
+            else if (Math.Max(naturalWidth, naturalHeight) > effectiveCap)
+            {
+                if (naturalWidth >= naturalHeight)
+                {
+                    image.DecodePixelWidth = effectiveCap;
+                }
+                else
+                {
+                    image.DecodePixelHeight = effectiveCap;
+                }
+            }
+
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
 
             if (token.IsCancellationRequested) return null;
             RememberImageHash(image, hashCode);
-            ThumbnailCache.Set(hashCode, image);
+            SetCachedEntry(hashCode, new CachedThumbnail(image, effectiveCap));
             return image;
         }
         catch (Exception ex)
         {
             // A new payload has its own cache key. Repeated timeline events can reuse this failure.
             if (ex is IOException or NotSupportedException or FormatException)
-                ThumbnailCache.Set(hashCode, null);
+                SetCachedEntry(hashCode, new CachedThumbnail(null, effectiveCap));
             Debug.WriteLine($"[ArtworkLoader] Failed to decode SMTC thumbnail: {ex}");
             AppLogService.Current?.Warn("Artwork", $"SMTC 封面解码失败，已回退无图 / SMTC thumbnail decode failed: {ex.GetType().Name}: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>
+    /// 对支持边缘缩图的已知音乐源封面 URL（如网易云 <c>*.music.126.net</c> 原始未裁切原图）附加有界尺寸参数，
+    /// 避免每次切歌将 3000×3000 数兆原图读入托管大对象堆（LOH）。
+    /// Appends bounded CDN resize parameters to known raw studio-cover URLs (such as NetEase <c>*.music.126.net</c>)
+    /// so multi-megabyte 3000×3000 originals are resized at the CDN edge instead of landing on the LOH.
+    /// </summary>
+    internal static Uri NormalizeArtworkUri(Uri uri)
+    {
+        if ((uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            string.IsNullOrEmpty(uri.Query) &&
+            uri.Host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new UriBuilder(uri) { Query = "param=300y300" };
+            return builder.Uri;
+        }
+
+        return uri;
     }
 
     /// <summary>
@@ -180,9 +241,22 @@ internal static class ArtworkLoader
 
         try
         {
-            using var response = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+            var primaryUri = NormalizeArtworkUri(uri);
+            using var response = await HttpClient.GetAsync(primaryUri, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
+                if (!ReferenceEquals(primaryUri, uri) && primaryUri != uri)
+                {
+                    using var fallbackResponse = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+                    if (!fallbackResponse.IsSuccessStatusCode)
+                        return null;
+                    var fallbackBytes = await fallbackResponse.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return DecodeThumbnailBytes(fallbackBytes, ResolveDecodePixelWidth(), updateCurrentHash: false, cancellationToken).Image;
+                }
+
                 return null;
+            }
 
             var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -205,7 +279,39 @@ internal static class ArtworkLoader
     /// Drops the thumbnail cache. Bitmaps already handed to the interface stay alive because it holds its own references; what is dropped is only the
     /// copy that saved a re-decode.
     /// </summary>
-    internal static void ClearCache() => ThumbnailCache.Clear();
+    internal static void ClearCache()
+    {
+        lock (CacheGate)
+        {
+            _thumbnailCache?.Clear();
+            _thumbnailCache = null;
+        }
+    }
+
+    /// <summary>
+    /// 在浮层空闲到期后裁剪缩略图缓存，仅保留当前在播曲目的单张缩略图并淘汰所有历史曲目位图。
+    /// Trims the thumbnail cache after panel idle expiry so at most the single currently active track's thumbnail remains.
+    /// </summary>
+    internal static void TrimCacheToActive()
+    {
+        int activeHash = CurrentThumbnailHash;
+        lock (CacheGate)
+        {
+            if (_thumbnailCache is null)
+            {
+                return;
+            }
+
+            if (activeHash != 0 && _thumbnailCache.TryGetValue(activeHash, out _))
+            {
+                _thumbnailCache.TrimToCount(1);
+                return;
+            }
+
+            _thumbnailCache.Clear();
+            _thumbnailCache = null;
+        }
+    }
 
     /// <summary>
     /// 从缩略图中心裁剪正方形区域。
@@ -230,8 +336,39 @@ internal static class ArtworkLoader
     /// 尝试读取指定哈希对应的缓存缩略图。
     /// Attempts to read the cached thumbnail associated with the specified hash.
     /// </summary>
-    internal static bool TryGetCachedThumbnail(int hashCode, out BitmapImage? image) =>
-        ThumbnailCache.TryGetValue(hashCode, out image);
+    internal static bool TryGetCachedThumbnail(int hashCode, out BitmapImage? image)
+    {
+        if (TryGetCachedEntry(hashCode, out var entry))
+        {
+            image = entry.Image;
+            return true;
+        }
+
+        image = null;
+        return false;
+    }
+
+    private static bool TryGetCachedEntry(int hashCode, out CachedThumbnail entry)
+    {
+        lock (CacheGate)
+        {
+            if (_thumbnailCache is not null && _thumbnailCache.TryGetValue(hashCode, out entry))
+            {
+                return true;
+            }
+        }
+
+        entry = default;
+        return false;
+    }
+
+    private static void SetCachedEntry(int hashCode, CachedThumbnail entry)
+    {
+        lock (CacheGate)
+        {
+            (_thumbnailCache ??= new LruCache<int, CachedThumbnail>(CacheEntryLimit)).Set(hashCode, entry);
+        }
+    }
 
     internal static bool TryGetThumbnailHash(ImageSource? image, out int hashCode)
     {

@@ -304,6 +304,22 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
             AnimatedRoot.Effect = null;
     }
 
+    /// <summary>
+    /// 在通知浮窗隐藏且空闲超期后彻底销毁分层 HWND 与视觉树，供下次切歌通知时按需重建。
+    /// Permanently closes the hidden notification HWND and releases its visual tree during idle memory reclamation.
+    /// </summary>
+    public void CloseForIdleReclaim()
+    {
+        _presentationVersion++;
+        _hideTimer.Stop();
+        StopAnimations();
+        AnimatedRoot.Effect = null;
+        ArtworkPaint.ImageSource = null;
+        Resources.Clear();
+        Content = null;
+        Close();
+    }
+
     /// <summary>停止通知计时并释放窗口。 / Stops notification timing and releases the window.</summary>
     protected override void OnClosed(EventArgs e)
     {

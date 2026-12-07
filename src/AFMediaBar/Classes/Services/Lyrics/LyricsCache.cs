@@ -6,17 +6,34 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 /// <summary>Stores recordings within the lyric memory budget and briefly suppresses repeated misses.</summary>
 internal sealed class LyricsCache(TimeProvider? clock = null)
 {
+    internal const int MaxEntryCapacity = 12;
     internal static readonly TimeSpan MissRetryDelay = TimeSpan.FromSeconds(30);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly LruCache<string, Entry> _entries = new(64,
-        entry => LyricsCacheBudgetPolicy.EstimateBytes(entry.Result?.Document),
-        LyricsCacheBudgetPolicy.DefaultBudgetBytes);
+    private readonly object _gate = new();
+    private LruCache<string, Entry>? _entries;
 
     private sealed record Entry(LyricsResult? Result, long StoredAt);
 
+    internal int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _entries?.Count ?? 0;
+            }
+        }
+    }
+
     public bool TryGetValue(string key, out LyricsResult? result)
     {
-        if (_entries.TryGetValue(key, out var entry) && entry is not null &&
+        Entry? entry = null;
+        lock (_gate)
+        {
+            _entries?.TryGetValue(key, out entry);
+        }
+
+        if (entry is not null &&
             (entry.Result is not null || _clock.GetElapsedTime(entry.StoredAt) < MissRetryDelay))
         {
             result = entry.Result;
@@ -26,8 +43,48 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
         return false;
     }
 
-    public void Set(string key, LyricsResult? result) =>
-        _entries.Set(key, new Entry(result, _clock.GetTimestamp()));
+    public void Set(string key, LyricsResult? result)
+    {
+        var entry = new Entry(result, _clock.GetTimestamp());
+        lock (_gate)
+        {
+            (_entries ??= new LruCache<string, Entry>(
+                MaxEntryCapacity,
+                static item => LyricsCacheBudgetPolicy.EstimateBytes(item.Result?.Document),
+                LyricsCacheBudgetPolicy.DefaultBudgetBytes)).Set(key, entry);
+        }
+    }
 
-    public void Clear() => _entries.Clear();
+    public void TrimToCount(int maxEntries)
+    {
+        lock (_gate)
+        {
+            if (_entries is null)
+            {
+                return;
+            }
+
+            if (maxEntries <= 0)
+            {
+                _entries.Clear();
+                _entries = null;
+                return;
+            }
+
+            _entries.TrimToCount(maxEntries);
+            if (_entries.Count == 0)
+            {
+                _entries = null;
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _entries?.Clear();
+            _entries = null;
+        }
+    }
 }

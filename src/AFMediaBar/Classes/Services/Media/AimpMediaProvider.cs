@@ -23,7 +23,7 @@ namespace AFMediaBar.Classes.Services;
 /// (<c>AIMP2_RemoteInfo</c> memory-mapped file and <c>WM_AIMP_PROPERTY</c>/<c>WM_AIMP_COMMAND</c>),
 /// providing transport controls, seeking, lyrics, and online artwork without any plugin or DLL injection.
 /// </summary>
-public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     internal const string AimpSourceId = "AIMP.exe";
     internal const string AimpProviderKey = "provider:aimp";
@@ -51,12 +51,13 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     private const int PausedPollMilliseconds = 1_500;
     private const int MissingPollMilliseconds = 1_500;
     private const int IdlePollMilliseconds = 2_500;
-    private const int ArtworkCacheCapacity = 8;
+    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
-    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly object _artworkCacheGate = new();
+    private LruCache<string, ImageSource?>? _artworkCache;
     private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
@@ -83,6 +84,17 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
     /// <inheritdoc />
     public string PruneParticipantName => "aimp-source";
+
+    internal int CachedArtworkCount
+    {
+        get
+        {
+            lock (_artworkCacheGate)
+            {
+                return _artworkCache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 创建 AIMP 官方 Remote API 媒体来源提供器。
@@ -134,7 +146,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         if (level >= MemoryPruneLevel.Idle)
         {
-            _artworkCache.Clear();
+            ClearArtworkCache();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -149,6 +161,29 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             ? IdlePollMilliseconds
             : ActivePollMilliseconds;
         Start();
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => TrimCachesToActiveTrack();
+
+    internal void TrimCachesToActiveTrack()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        var activeKey = _currentTrackKey;
+        if (string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        {
+            ClearArtworkCache();
+            _lyricsCache.Clear();
+            return;
+        }
+
+        TrimArtworkCache(activeKey);
+        _lyricsCache.TryGetValue(activeKey, out _);
+        _lyricsCache.TrimToCount(1);
     }
 
     /// <inheritdoc />
@@ -233,6 +268,8 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         _cancellation?.Cancel();
         _cancellation = null;
         _wakeSignal.Dispose();
@@ -332,11 +369,70 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
     private void ClearActiveTrack()
     {
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         if (_currentTrackKey is not null || _currentSnapshot is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
+        }
+    }
+
+    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
+            {
+                return true;
+            }
+        }
+
+        artwork = null;
+        return false;
+    }
+
+    private void SetCachedArtwork(string key, ImageSource? artwork)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        lock (_artworkCacheGate)
+        {
+            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
+        }
+    }
+
+    private void ClearArtworkCache()
+    {
+        lock (_artworkCacheGate)
+        {
+            _artworkCache?.Clear();
+            _artworkCache = null;
+        }
+    }
+
+    private void TrimArtworkCache(string activeKey)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is null)
+            {
+                return;
+            }
+
+            if (_artworkCache.TryGetValue(activeKey, out _))
+            {
+                _artworkCache.TrimToCount(1);
+            }
+            else
+            {
+                _artworkCache.Clear();
+                _artworkCache = null;
+            }
         }
     }
 
@@ -417,7 +513,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
 
         var version = _version;
-        var hasCachedArtwork = _artworkCache.TryGetValue(track.Key, out var artwork);
+        var hasCachedArtwork = TryGetCachedArtwork(track.Key, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(track.Key, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -475,12 +571,14 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         try
         {
             var image = await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
-            _artworkCache.Set(track.Key, image);
-            if (image is not null && !_isDisposed && version == _version &&
-                string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal) &&
-                _currentSnapshot is { } current)
+            if (!_isDisposed && version == _version &&
+                string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal))
             {
-                PublishSnapshot(current with { Artwork = image });
+                SetCachedArtwork(track.Key, image);
+                if (image is not null && _currentSnapshot is { } current)
+                {
+                    PublishSnapshot(current with { Artwork = image });
+                }
             }
         }
         catch (OperationCanceledException)
@@ -488,7 +586,11 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
         catch
         {
-            _artworkCache.Set(track.Key, null);
+            if (!_isDisposed && version == _version &&
+                string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal))
+            {
+                SetCachedArtwork(track.Key, null);
+            }
         }
         finally
         {

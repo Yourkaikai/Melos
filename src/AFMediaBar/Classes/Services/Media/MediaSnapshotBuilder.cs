@@ -16,7 +16,7 @@ namespace AFMediaBar.Classes.Services;
 /// 从选中的 SMTC 会话构建统一媒体快照，并异步补充歌词。
 /// Builds the unified media snapshot from a selected SMTC session and enriches it with lyrics asynchronously.
 /// </summary>
-public sealed class MediaSnapshotBuilder : IMemoryPrunable
+public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     /// <summary>
     /// 无法识别来源时的回退名称，按快照构建时的语言取值：它不能是常量，否则切换语言后来源名会停在启动时的语言上。
@@ -25,12 +25,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     /// </summary>
     private static string UnknownSourceName => Translations.Get("Service.MediaSource.Unknown");
 
-    private const int ArtworkCacheCapacity = 32;
+    private const int ArtworkCacheCapacity = 4;
 
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly LyricsCache _lyricsCache = new();
-    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly object _artworkCacheGate = new();
+    private LruCache<string, ImageSource?>? _artworkCache;
     private CancellationTokenSource? _lyricsLookup;
     private CancellationTokenSource? _onlineArtworkLookup;
     private CancellationTokenSource? _smtcArtworkLookup;
@@ -58,6 +59,19 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
     public string PruneParticipantName => "lyrics-cache";
 
+    internal int CachedArtworkCount
+    {
+        get
+        {
+            lock (_artworkCacheGate)
+            {
+                return _artworkCache?.Count ?? 0;
+            }
+        }
+    }
+
+    internal int CachedLyricsCount => _lyricsCache.Count;
+
     /// <summary>
     /// 丢开歌词缓存。空闲档位就做这件事：此时既没有在播的媒体、用户也已经离开，缓存的歌词文本与解析结果只会占着内存，
     /// 而重新取回它们的代价只是一次网络请求，发生在用户真的回来播放之后。
@@ -80,7 +94,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         CancelOnlineArtworkLookup();
         _lyricsCache.Clear();
         _lyricsCacheGeneration++;
-        _artworkCache.Clear();
+        ClearOnlineArtworkCache();
         ClearSmtcArtwork();
 
         // 封面缩略图与主色缓存也归本构建器管：它们是本类在构建快照时填进去的（见 Build），因此也由本类丢弃，
@@ -89,6 +103,39 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         // drops them too, instead of some cleanup service reaching into another module's static cache.
         ArtworkLoader.ClearCache();
         BitmapHelper.ClearCache();
+        MusicPlayer2ClientControls.ClearKnownTrackCache();
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => PruneAfterPanelIdleCore();
+
+    internal void PruneAfterPanelIdleCore()
+    {
+        bool hasActiveSession = _lastSmtcArtworkIdentity is not null || _selectedLyricsKey is not null;
+        if (!hasActiveSession)
+        {
+            ClearOnlineArtworkCache();
+            _lyricsCache.Clear();
+            ArtworkLoader.ClearCache();
+            BitmapHelper.ClearCache();
+            MusicPlayer2ClientControls.ClearKnownTrackCache();
+            return;
+        }
+
+        if (_selectedLyricsKey is { } activeLyricsKey)
+        {
+            _lyricsCache.TryGetValue(activeLyricsKey, out _);
+            _lyricsCache.TrimToCount(1);
+        }
+        else
+        {
+            _lyricsCache.Clear();
+        }
+
+        TrimOnlineArtworkCache(maxEntries: 1);
+        ArtworkLoader.TrimCacheToActive();
+        BitmapHelper.TrimCacheToActive(ArtworkLoader.CurrentThumbnailHash);
+        MusicPlayer2ClientControls.TrimKnownTrackCache(maxEntries: 8);
     }
 
     /// <summary>
@@ -132,6 +179,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         {
             _selectedLyricsKey = null;
             _selectedLyricsRequest = null;
+            ClearOnlineArtworkCache();
             ClearSmtcArtwork();
             CancelLyricsLookup();
             CancelOnlineArtworkLookup();
@@ -337,7 +385,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
 
     private ImageSource? GetOnlineArtwork(string key, string title, string artist, string? album)
     {
-        if (_artworkCache.TryGetValue(key, out var cached))
+        if (TryGetOnlineArtworkCached(key, out var cached))
         {
             if (ArtworkLoader.TryGetThumbnailHash(cached, out var cachedHash))
             {
@@ -359,6 +407,54 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         _onlineArtworkLookup = lookup;
         _ = LoadOnlineArtworkAsync(key, title, artist, album, lookup);
         return null;
+    }
+
+    private bool TryGetOnlineArtworkCached(string key, out ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
+            {
+                return true;
+            }
+        }
+
+        artwork = null;
+        return false;
+    }
+
+    private void SetOnlineArtworkCached(string key, ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
+        }
+    }
+
+    private void ClearOnlineArtworkCache()
+    {
+        lock (_artworkCacheGate)
+        {
+            _artworkCache?.Clear();
+            _artworkCache = null;
+        }
+    }
+
+    private void TrimOnlineArtworkCache(int maxEntries)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is null)
+            {
+                return;
+            }
+
+            _artworkCache.TrimToCount(maxEntries);
+            if (_artworkCache.Count == 0)
+            {
+                _artworkCache = null;
+            }
+        }
     }
 
     private void CancelOnlineArtworkLookup()
@@ -387,7 +483,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             var image = await _onlineArtworkService.GetArtworkAsync(title, artist, album, lookup.Token);
             if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
-                _artworkCache.Set(key, image);
+                SetOnlineArtworkCached(key, image);
                 if (ReferenceEquals(_onlineArtworkLookup, lookup) &&
                     ArtworkLoader.TryGetThumbnailHash(image, out var onlineHash))
                 {
@@ -403,7 +499,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         {
             if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
-                _artworkCache.Set(key, null);
+                SetOnlineArtworkCached(key, null);
             }
         }
         finally

@@ -1158,7 +1158,17 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
-        if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
+        if (DeviceCombo is not null)
+        {
+            DeviceCombo.IsDropDownOpen = false;
+            DeviceCombo.ItemsSource = null;
+        }
+        if (AudioFlyoutPopup is not null)
+        {
+            AudioFlyoutPopup.IsOpen = false;
+            AudioFlyoutPopup.PlacementTarget = null;
+            AudioFlyoutPopup.Child = null;
+        }
         DisposePanelLyrics();
         DisposePanelInteractions();
         DisposePanelPreferences();
@@ -1169,11 +1179,32 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _timer.Tick -= Timer_Tick;
         _playbackModeTimer.Stop();
         _playbackModeTimer.Tick -= PlaybackModeTimer_Tick;
-        RepeatButton.IsVisibleChanged -= RepeatButton_VisibilityChanged;
+        if (RepeatButton is not null)
+            RepeatButton.IsVisibleChanged -= RepeatButton_VisibilityChanged;
         StopPanelVisuals();
         StopPanelGlowFlowForClose();
+        _paletteArtwork = null;
+        _snapshot = MediaSnapshot.Disconnected;
+        _paletteDestinations.Clear();
+        _cardTopSheenHost = null;
+        _colorOrbSilkScale = null;
+        _playbackAura = null;
         if (ArtworkImage is not null) ArtworkImage.Source = null;
+        if (PanoramicPortrait is not null)
+        {
+            PanoramicPortrait.Content = null;
+            PanoramicPortrait.ContentTemplate = null;
+        }
+        if (PanoramicBackdrop is not null)
+        {
+            foreach (var child in PanoramicBackdrop.Children.OfType<System.Windows.Shapes.Shape>())
+                child.Fill = null;
+            PanoramicBackdrop.Children.Clear();
+        }
         if (ColorFieldDitherGrain is not null) ColorFieldDitherGrain.Fill = null;
+        MelodyStage?.ReleaseResources();
+        StandbySleeveVisual?.ReleaseResources();
+        KineticLyricStage?.ReleaseResources();
         _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
         _mediaSessionService.SessionsChanged -= OnPanelSessionsChanged;
         _qqMusicFavorite.StateChanged -= OnFavoriteStateChanged;
@@ -1184,6 +1215,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= OnUpdateStateChanged;
         Closed -= OnClosed;
+        Resources.MergedDictionaries.Clear();
+        Resources.Clear();
+        Content = null;
     }
 
     private void OnPanelPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)

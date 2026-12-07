@@ -31,7 +31,7 @@ public partial class FullPanelPreferencesWindow : Window
     private readonly UpdateService? _updateService;
     private TaskbarFullPanelWindow? Player => _panelOwner as TaskbarFullPanelWindow;
     private bool _refreshingSessions;
-    private readonly Image? _artworkImage;
+    private Image? _artworkImage;
 
     /// <summary>当前曲目封面预览控件。 / Preview artwork image from the owning player panel.</summary>
     public Image? PreviewArtwork => _artworkImage;
@@ -788,12 +788,17 @@ public partial class FullPanelPreferencesWindow : Window
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= UpdateService_StateChanged;
         if (_artworkImage is not null)
+        {
             ArtworkSourceProperty?.RemoveValueChanged(_artworkImage, OnArtworkChanged);
+            _artworkImage = null;
+        }
         SettingsManager.SettingsChanged -= Settings_Changed;
         ApplicationThemeManager.Changed -= Theme_Changed;
         SystemParameters.StaticPropertyChanged -= SystemParameters_Changed;
         SystemEvents.DisplaySettingsChanged -= DisplaySettings_Changed;
         Translations.LanguageChanged -= Language_Changed;
         Closed -= Window_Closed;
+        Resources.Clear();
+        Content = null;
     }
 }

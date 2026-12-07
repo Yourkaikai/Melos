@@ -12,7 +12,7 @@ public partial class TaskbarFullPanelWindow
 
     private void StopPanelGlowFlowForClose()
     {
-        PanelGradFlow?.Stop();
+        PanelGradFlow?.ReleaseResources();
     }
 
     /// <summary>

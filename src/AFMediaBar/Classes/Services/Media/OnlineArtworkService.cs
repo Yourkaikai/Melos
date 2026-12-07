@@ -226,7 +226,9 @@ public sealed class OnlineArtworkService
                     var picUrl = picUrlProp.GetString();
                     if (!string.IsNullOrWhiteSpace(picUrl))
                     {
-                        return picUrl;
+                        return Uri.TryCreate(picUrl, UriKind.Absolute, out var picUri)
+                            ? ArtworkLoader.NormalizeArtworkUri(picUri).AbsoluteUri
+                            : picUrl;
                     }
                 }
             }

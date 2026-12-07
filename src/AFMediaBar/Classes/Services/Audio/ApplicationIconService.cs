@@ -11,11 +11,26 @@ namespace AFMediaBar.Classes.Services.Audio;
 /// 从音频会话或进程可执行文件读取应用图标，并按来源路径有界缓存原始图像字节。
 /// Reads application icons from audio sessions or process executables and caches raw image bytes in a bounded LRU cache.
 /// </summary>
-public sealed class ApplicationIconService : IMemoryPrunable
+public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPrunable
 {
-    private const int MaximumCachedIcons = 64;
-    private readonly LruCache<string, byte[]> _cache = new(MaximumCachedIcons);
+    private const int MaximumCachedIcons = 12;
+    private const int MaxRawBitmapFileBytes = 16 * 1024;
+    private const int NormalizedIconPixelSize = 32;
+    private readonly object _cacheGate = new();
+    private LruCache<string, byte[]>? _cache;
     private readonly AudioProcessInfoService _processInfo;
+
+    /// <summary>当前缓存的图标条目数（仅供诊断与测试校验）。/ Number of cached icon entries (for diagnostics and tests).</summary>
+    internal int CachedIconCount
+    {
+        get
+        {
+            lock (_cacheGate)
+            {
+                return _cache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
     public string PruneParticipantName => "audio-app-icons";
@@ -34,7 +49,19 @@ public sealed class ApplicationIconService : IMemoryPrunable
     {
         if (level >= MemoryPruneLevel.Idle)
         {
-            _cache.Clear();
+            ClearCache();
+        }
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => ClearCache();
+
+    internal void ClearCache()
+    {
+        lock (_cacheGate)
+        {
+            _cache?.Clear();
+            _cache = null;
         }
     }
 
@@ -57,7 +84,7 @@ public sealed class ApplicationIconService : IMemoryPrunable
 
         foreach (var candidate in candidates)
         {
-            if (_cache.TryGetValue(candidate!, out var cached) && cached is not null)
+            if (TryGetCachedIcon(candidate!, out var cached) && cached is not null)
             {
                 return cached;
             }
@@ -68,11 +95,33 @@ public sealed class ApplicationIconService : IMemoryPrunable
                 continue;
             }
 
-            _cache.Set(candidate!, icon);
+            SetCachedIcon(candidate!, icon);
             return icon;
         }
 
         return null;
+    }
+
+    private bool TryGetCachedIcon(string path, out byte[]? data)
+    {
+        lock (_cacheGate)
+        {
+            if (_cache is not null && _cache.TryGetValue(path, out data))
+            {
+                return true;
+            }
+        }
+
+        data = null;
+        return false;
+    }
+
+    private void SetCachedIcon(string path, byte[] data)
+    {
+        lock (_cacheGate)
+        {
+            (_cache ??= new LruCache<string, byte[]>(MaximumCachedIcons)).Set(path, data);
+        }
     }
 
     private static byte[]? ReadIcon(string path)
@@ -85,13 +134,34 @@ public sealed class ApplicationIconService : IMemoryPrunable
             }
 
             var extension = Path.GetExtension(path);
-            // 位图文件本身就是像素正确的图像，原样交给 WPF 解码。
-            // A bitmap file already carries the correct pixels, so it goes to WPF as it is.
+            // 小体积位图文件直接原样交给 WPF 按 32px 解码；超大应用 Logo PNG/JPG 先缩放到 32×32 PNG，避免把几百 KB 原始字节常驻在缓存里。
+            // Small bitmap files pass straight to WPF; oversized UWP/Electron logo assets are downscaled to 32×32 PNG so large raw byte arrays are never cached.
             if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
             {
-                return File.ReadAllBytes(path);
+                var info = new FileInfo(path);
+                if (info.Length <= MaxRawBitmapFileBytes)
+                {
+                    return File.ReadAllBytes(path);
+                }
+
+                using var sourceBitmap = new Bitmap(path);
+                if (sourceBitmap.Width <= NormalizedIconPixelSize && sourceBitmap.Height <= NormalizedIconPixelSize)
+                {
+                    return File.ReadAllBytes(path);
+                }
+
+                using var scaled = new Bitmap(NormalizedIconPixelSize, NormalizedIconPixelSize, PixelFormat.Format32bppArgb);
+                using (var graphics = Graphics.FromImage(scaled))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.DrawImage(sourceBitmap, new Rectangle(0, 0, NormalizedIconPixelSize, NormalizedIconPixelSize));
+                }
+
+                using var stream = new MemoryStream();
+                scaled.Save(stream, ImageFormat.Png);
+                return stream.ToArray();
             }
 
             // .ico 与 .exe/.dll 都走图标路径：`Icon.Save` 写出的是带 AND 掩码的 DIB，WPF 读它时颜色与透明度都不可靠

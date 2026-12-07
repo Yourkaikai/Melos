@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
@@ -263,6 +264,142 @@ public sealed class PerformanceAndStabilityRemediationTests
             stageCss.Contains("#bg-canvas,\nbody[data-bg-blur=\"on\"] .sea-stage-layer", StringComparison.Ordinal) ||
             stageCss.Contains("#bg-canvas,\r\nbody[data-bg-blur=\"on\"] .sea-stage-layer", StringComparison.Ordinal),
             ".sea-stage-layer must not carry CSS filter: blur(), which breaks DirectComposition NV12 hardware video promotion.");
+    }
+
+    [TestMethod]
+    public void MemoryTrimPolicy_PanelIdleExpired_MapsToDeepWhilePanelClosedStaysGentle()
+    {
+        Assert.AreEqual(7, (int)MemoryTrimTrigger.PanelIdleExpired);
+        Assert.AreEqual(MemoryTrimStrength.Deep, MemoryTrimPolicy.ResolveStrength(MemoryTrimTrigger.PanelIdleExpired));
+        Assert.AreEqual(MemoryTrimStrength.Gentle, MemoryTrimPolicy.ResolveStrength(MemoryTrimTrigger.PanelClosed));
+        Assert.IsFalse(MemoryTrimPolicy.IsManual(MemoryTrimTrigger.PanelIdleExpired));
+    }
+
+    [TestMethod]
+    public void MemoryPruneCoordinator_PruneAfterPanelIdle_NotifiesIdleParticipantsAndIsolatesFailures()
+    {
+        var throwingParticipant = new RecordingIdlePrunable("throwing", shouldThrow: true);
+        var healthyParticipant = new RecordingIdlePrunable("healthy", shouldThrow: false);
+
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(
+            power,
+            catalog,
+            trimmer,
+            new IMemoryPrunable[] { throwingParticipant, healthyParticipant });
+
+        coordinator.PruneAfterPanelIdle();
+
+        Assert.AreEqual(1, throwingParticipant.IdlePruneCount);
+        Assert.AreEqual(1, healthyParticipant.IdlePruneCount, "Healthy participant must still prune after an earlier participant throws.");
+    }
+
+    [TestMethod]
+    public void ArtworkLoaderAndCaches_DownscaleOversizedWithoutUpscalingSmallAndTrimToActiveTrack()
+    {
+        ArtworkLoader.ClearCache();
+        BitmapHelper.ClearCache();
+        Assert.AreEqual(0, ArtworkLoader.CachedThumbnailCount, "Thumbnail cache must be lazy (0 entries when cleared).");
+        Assert.AreEqual(0, BitmapHelper.CachedPaletteCount, "Dominant-color cache must be lazy (0 entries when cleared).");
+
+        // 1. Oversized 800x400 cover decoded with cap=256 downscales preserving 2:1 aspect ratio.
+        byte[] largeWidePng = CreateSolidPng(800, 400, 0x20, 0x80, 0xE0);
+        var (downscaled, largeHash) = ArtworkLoader.DecodeThumbnailBytes(largeWidePng, maxThumbnailSize: 256, updateCurrentHash: true, CancellationToken.None);
+        Assert.IsNotNull(downscaled);
+        Assert.IsTrue(downscaled.IsFrozen);
+        Assert.AreEqual(256, downscaled.PixelWidth);
+        Assert.AreEqual(128, downscaled.PixelHeight);
+
+        // 2. Small 48x48 thumbnail decoded with cap=256 is NEVER upscaled (so resolution upgrade policy still detects blurry covers).
+        byte[] tinyPng = CreateSolidPng(48, 48, 0x60, 0xA0, 0x30);
+        var (tinyDecoded, tinyHash) = ArtworkLoader.DecodeThumbnailBytes(tinyPng, maxThumbnailSize: 256, updateCurrentHash: true, CancellationToken.None);
+        Assert.IsNotNull(tinyDecoded);
+        Assert.IsTrue(tinyDecoded.IsFrozen);
+        Assert.AreEqual(48, tinyDecoded.PixelWidth);
+        Assert.AreEqual(48, tinyDecoded.PixelHeight);
+
+        // 3. Populate a 3rd active track, extract palettes for all 3, then trim both caches to only the active track.
+        byte[] activePng = CreateSolidPng(64, 64, 0xD0, 0x40, 0x90);
+        var (activeDecoded, activeHash) = ArtworkLoader.DecodeThumbnailBytes(activePng, maxThumbnailSize: 256, updateCurrentHash: true, CancellationToken.None);
+        Assert.IsNotNull(activeDecoded);
+        Assert.AreEqual(3, ArtworkLoader.CachedThumbnailCount);
+
+        _ = BitmapHelper.GetDominantColorsForHash(largeHash, 2);
+        _ = BitmapHelper.GetDominantColorsForHash(tinyHash, 2);
+        _ = BitmapHelper.GetDominantColorsForHash(activeHash, 1);
+        _ = BitmapHelper.GetDominantColorsForHash(activeHash, 3);
+        Assert.AreEqual(4, BitmapHelper.CachedPaletteCount);
+
+        ArtworkLoader.TrimCacheToActive();
+        BitmapHelper.TrimCacheToActive(activeHash);
+
+        Assert.AreEqual(1, ArtworkLoader.CachedThumbnailCount, "Only the single active track thumbnail should survive idle trim.");
+        Assert.IsTrue(ArtworkLoader.TryGetCachedThumbnail(activeHash, out var retainedThumb) && retainedThumb is not null);
+        Assert.IsFalse(ArtworkLoader.TryGetCachedThumbnail(largeHash, out _));
+        Assert.AreEqual(2, BitmapHelper.CachedPaletteCount, "Only the active track's palette entries should survive idle trim.");
+
+        // 4. NetEase studio-master cover URL normalization prevents multi-MB 3000x3000 LOH downloads.
+        var rawNetEase = new Uri("https://p1.music.126.net/abcDEF123==/109951169999.jpg");
+        Assert.AreEqual("https://p1.music.126.net/abcDEF123==/109951169999.jpg?param=300y300", ArtworkLoader.NormalizeArtworkUri(rawNetEase).AbsoluteUri);
+
+        var alreadySized = new Uri("https://p2.music.126.net/abcDEF123==/109951169999.jpg?param=500y500");
+        Assert.AreEqual(alreadySized.AbsoluteUri, ArtworkLoader.NormalizeArtworkUri(alreadySized).AbsoluteUri);
+
+        var qqCover = new Uri("https://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg");
+        Assert.AreEqual(qqCover.AbsoluteUri, ArtworkLoader.NormalizeArtworkUri(qqCover).AbsoluteUri);
+
+        // 5. LruCache.TrimToCount evicts oldest entries and updates CurrentCost accurately.
+        var costCache = new LruCache<string, int>(8, costSelector: static v => v, maximumCost: 10_000);
+        costCache.Set("old", 100);
+        costCache.Set("mid", 200);
+        costCache.Set("new", 300);
+        costCache.TrimToCount(1);
+        Assert.AreEqual(1, costCache.Count);
+        Assert.AreEqual(300, costCache.CurrentCost);
+        Assert.IsTrue(costCache.TryGetValue("new", out _));
+        Assert.IsFalse(costCache.TryGetValue("old", out _));
+    }
+
+    [TestMethod]
+    public void MainWindow_AuxiliarySurfaceIdleReclaim_Enforces60SecondTimeoutAndBlocksWhenAnySurfaceOpen()
+    {
+        Assert.AreEqual(TimeSpan.FromSeconds(60), MainWindow.AuxiliarySurfaceIdleTimeout);
+
+        Assert.IsTrue(MainWindow.CanReclaimIdleAuxiliarySurfaces(
+            isHostClosing: false,
+            activeFullPanelCount: 0,
+            isSettingsWindowOpen: false,
+            isFocusWindowOpen: false,
+            isAudioFlyoutVisible: false,
+            isCompactFlyoutVisible: false,
+            isNotificationVisible: false));
+
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(true, 0, false, false, false, false, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 1, false, false, false, false, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 0, true, false, false, false, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 0, false, true, false, false, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 0, false, false, true, false, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 0, false, false, false, true, false));
+        Assert.IsFalse(MainWindow.CanReclaimIdleAuxiliarySurfaces(false, 0, false, false, false, false, true));
+    }
+
+    private sealed class RecordingIdlePrunable(string name, bool shouldThrow) : IMemoryPrunable, IPanelIdleMemoryPrunable
+    {
+        public string PruneParticipantName => name;
+        public int IdlePruneCount { get; private set; }
+
+        public void Prune(MemoryPruneLevel level)
+        {
+        }
+
+        public void PruneAfterPanelIdle()
+        {
+            IdlePruneCount++;
+            if (shouldThrow)
+                throw new InvalidOperationException("Simulated idle-prune participant error.");
+        }
     }
 
     private static void CreateAndAbandonObservedFaultedTask(string marker)

@@ -22,7 +22,7 @@ namespace AFMediaBar.Classes.Services;
 /// Reads NetEase client memory (or falls back to the window caption when the memory signature is unavailable)
 /// and provides precise progress, song identity, artwork, and lyrics.
 /// </summary>
-public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     internal const string MemoryPlayerSourceId = "cloudmusic";
     internal const string NetEaseProviderKey = "provider:cloudmusic";
@@ -61,13 +61,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// tracks, which is a steady memory climb over a long session. Keeping the last few covers is enough: a cover only appears together
     /// with its track, and re-downloading one beats keeping tens of megabytes resident.
     /// </summary>
-    private const int ArtworkCacheCapacity = 8;
+    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly RunningPlayerDiagnosticService? _diagnosticService;
-    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly object _artworkCacheGate = new();
+    private LruCache<string, ImageSource?>? _artworkCache;
     private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.OrdinalIgnoreCase);
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
@@ -300,6 +301,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         _cancellation?.Cancel();
         ResetMemoryPlayer(clearFailureBackoff: true);
         _wakeSignal.Dispose();
@@ -333,6 +336,17 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
     public string PruneParticipantName => "netease-source";
 
+    internal int CachedArtworkCount
+    {
+        get
+        {
+            lock (_artworkCacheGate)
+            {
+                return _artworkCache?.Count ?? 0;
+            }
+        }
+    }
+
     /// <summary>
     /// 按档位丢弃封面与歌词缓存，并放慢或停掉内存轮询。
     /// Drops the artwork and lyric caches for the level and slows down or stops the memory poll.
@@ -356,7 +370,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             // 缓存清掉不会让界面变空：正在显示的那张封面由快照自己持有，这里丢掉的只是"下次再要时不用重新下载"的那一份。
             // Clearing the caches does not blank the interface: the cover on screen is held by the snapshot itself, and what is dropped here is only
             // the copy that saved a re-download.
-            _artworkCache.Clear();
+            ClearArtworkCache();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -374,6 +388,37 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         // 从 L2/L3 回到 L0/L1 时轮询是停着的，这里按需重启（Start 自身幂等）。
         // Coming back from L2/L3 the poll is stopped, so it is restarted here on demand; Start is idempotent by itself.
         Start();
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => TrimCachesToActiveTrack();
+
+    internal void TrimCachesToActiveTrack()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (_currentInfo is not { } currentInfo || _currentSnapshot is not { IsConnected: true })
+        {
+            ClearArtworkCache();
+            _lyricsCache.Clear();
+            return;
+        }
+
+        var artworkKey = !string.IsNullOrWhiteSpace(currentInfo.Cover) ? currentInfo.Cover : currentInfo.Identity;
+        if (!string.IsNullOrWhiteSpace(artworkKey))
+        {
+            TrimArtworkCache(artworkKey);
+        }
+        else
+        {
+            ClearArtworkCache();
+        }
+
+        _lyricsCache.TryGetValue(currentInfo.Identity, out _);
+        _lyricsCache.TrimToCount(1);
     }
 
     /// <summary>
@@ -420,6 +465,8 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 else
                 {
                     _currentInfo = null;
+                    ClearArtworkCache();
+                    _lyricsCache.Clear();
                     CancelLyricsLookup();
                     PublishSnapshot(null);
                     await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds), token).ConfigureAwait(false);
@@ -622,7 +669,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         _currentInfo = info;
 
         var artworkKey = !string.IsNullOrWhiteSpace(info.Cover) ? info.Cover : info.Identity;
-        var hasCachedArtwork = _artworkCache.TryGetValue(artworkKey, out var artwork);
+        var hasCachedArtwork = TryGetCachedArtwork(artworkKey, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(info.Identity, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
             lyrics = _currentSnapshot?.Lyrics;
@@ -693,6 +740,63 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             DispatcherPriority.Background);
     }
 
+    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
+            {
+                return true;
+            }
+        }
+
+        artwork = null;
+        return false;
+    }
+
+    private void SetCachedArtwork(string key, ImageSource? artwork)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        lock (_artworkCacheGate)
+        {
+            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
+        }
+    }
+
+    private void ClearArtworkCache()
+    {
+        lock (_artworkCacheGate)
+        {
+            _artworkCache?.Clear();
+            _artworkCache = null;
+        }
+    }
+
+    private void TrimArtworkCache(string activeKey)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is null)
+            {
+                return;
+            }
+
+            if (_artworkCache.TryGetValue(activeKey, out _))
+            {
+                _artworkCache.TrimToCount(1);
+            }
+            else
+            {
+                _artworkCache.Clear();
+                _artworkCache = null;
+            }
+        }
+    }
+
     private async Task LoadArtworkAsync(string artworkKey, PlayerInfo info, int version, CancellationToken token)
     {
         try
@@ -700,13 +804,15 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             ImageSource? artwork = !string.IsNullOrWhiteSpace(info.Cover)
                 ? await ArtworkLoader.GetImageFromUrlAsync(info.Cover, token)
                 : await _onlineArtworkService.GetArtworkAsync(info.Title, info.Artists, info.Album, token);
-            _artworkCache.Set(artworkKey, artwork);
-            if (artwork is not null && !_isDisposed && version == _version &&
+            if (!_isDisposed && version == _version &&
                 _currentInfo is { } currentInfo &&
-                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal) &&
-                _currentSnapshot is { } current)
+                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
             {
-                PublishSnapshot(current with { Artwork = artwork });
+                SetCachedArtwork(artworkKey, artwork);
+                if (artwork is not null && _currentSnapshot is { } current)
+                {
+                    PublishSnapshot(current with { Artwork = artwork });
+                }
             }
         }
         catch (OperationCanceledException)
@@ -714,7 +820,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         }
         catch
         {
-            _artworkCache.Set(artworkKey, null);
+            if (!_isDisposed && version == _version &&
+                _currentInfo is { } currentInfo &&
+                string.Equals(currentInfo.Identity, info.Identity, StringComparison.Ordinal))
+            {
+                SetCachedArtwork(artworkKey, null);
+            }
         }
         finally
         {

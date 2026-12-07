@@ -23,7 +23,7 @@ namespace AFMediaBar.Classes.Services;
 /// metadata and playback state, dispatches tray-safe <c>WM_HOTKEY</c> transport controls without stealing focus, and
 /// enriches artwork and synced lyrics via Melos's online pipeline (promoting QQ Music for TME catalog alignment).
 /// </summary>
-public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     internal const string BodianSourceId = "bodian_pc.exe";
     internal const string BodianProviderKey = "provider:bodian";
@@ -32,14 +32,15 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     private const int PausedPollMilliseconds = 1_500;
     private const int NotRunningPollMilliseconds = 5_000;
     private const int IdlePollMilliseconds = 2_500;
-    private const int ArtworkCacheCapacity = 8;
+    private const int ArtworkCacheCapacity = 4;
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
     private readonly ApplicationVolumeService? _audioVolumes;
     private readonly BodianLocalStateReader _reader;
-    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly object _artworkCacheGate = new();
+    private LruCache<string, ImageSource?>? _artworkCache;
     private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
@@ -75,6 +76,17 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
     /// <inheritdoc />
     public string PruneParticipantName => "bodian-source";
+
+    internal int CachedArtworkCount
+    {
+        get
+        {
+            lock (_artworkCacheGate)
+            {
+                return _artworkCache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 创建波点音乐媒体来源提供器。
@@ -157,7 +169,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
         if (level >= MemoryPruneLevel.Idle)
         {
-            _artworkCache.Clear();
+            ClearArtworkCache();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -176,6 +188,29 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             Start();
             SignalWake();
         }
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => TrimCachesToActiveTrack();
+
+    internal void TrimCachesToActiveTrack()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        var activeKey = _currentTrackKey;
+        if (_nativeActive || string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        {
+            ClearArtworkCache();
+            _lyricsCache.Clear();
+            return;
+        }
+
+        TrimArtworkCache(activeKey);
+        _lyricsCache.TryGetValue(activeKey, out _);
+        _lyricsCache.TrimToCount(1);
     }
 
     /// <inheritdoc />
@@ -295,6 +330,8 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         StopPolling();
         try
         {
@@ -506,11 +543,70 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             _intentExpiresUtc = default;
         }
 
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         if (_currentTrackKey is not null || _currentSnapshot is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
+        }
+    }
+
+    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
+            {
+                return true;
+            }
+        }
+
+        artwork = null;
+        return false;
+    }
+
+    private void SetCachedArtwork(string key, ImageSource? artwork)
+    {
+        if (_isDisposed || _nativeActive)
+        {
+            return;
+        }
+
+        lock (_artworkCacheGate)
+        {
+            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
+        }
+    }
+
+    private void ClearArtworkCache()
+    {
+        lock (_artworkCacheGate)
+        {
+            _artworkCache?.Clear();
+            _artworkCache = null;
+        }
+    }
+
+    private void TrimArtworkCache(string activeKey)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is null)
+            {
+                return;
+            }
+
+            if (_artworkCache.TryGetValue(activeKey, out _))
+            {
+                _artworkCache.TrimToCount(1);
+            }
+            else
+            {
+                _artworkCache.Clear();
+                _artworkCache = null;
+            }
         }
     }
 
@@ -556,7 +652,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
 
         var version = _version;
-        var hasCachedArtwork = _artworkCache.TryGetValue(trackKey, out var artwork);
+        var hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null && !trackChanged)
         {
@@ -631,12 +727,14 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             }
 
             image ??= await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
-            _artworkCache.Set(trackKey, image);
-            if (image is not null && !_isDisposed && version == _version &&
-                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) &&
-                _currentSnapshot is { } current)
+            if (!_isDisposed && !_nativeActive && version == _version &&
+                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                PublishSnapshot(current with { Artwork = image });
+                SetCachedArtwork(trackKey, image);
+                if (image is not null && _currentSnapshot is { } current)
+                {
+                    PublishSnapshot(current with { Artwork = image });
+                }
             }
         }
         catch (OperationCanceledException)
@@ -644,7 +742,11 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         }
         catch
         {
-            _artworkCache.Set(trackKey, null);
+            if (!_isDisposed && !_nativeActive && version == _version &&
+                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
+            {
+                SetCachedArtwork(trackKey, null);
+            }
         }
         finally
         {

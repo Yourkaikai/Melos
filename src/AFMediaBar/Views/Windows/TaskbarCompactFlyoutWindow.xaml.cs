@@ -312,11 +312,19 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     {
         if (_allowClose) return;
         _allowClose = true;
+        _isHiding = false;
+        _isOutputDropDownOpen = false;
         QuickLaunchSelected = null;
         OutputDeviceSelected = null;
         OutputDeviceWheelRequested = null;
         VolumeWheelRequested = null;
         VolumeValueRequested = null;
+        OutputDeviceComboBox.IsDropDownOpen = false;
+        QuickLaunchList.ItemsSource = null;
+        OutputDeviceComboBox.ItemsSource = null;
+        FlyoutShadow.Effect = null;
+        Resources.Clear();
+        Content = null;
         Close();
     }
 }

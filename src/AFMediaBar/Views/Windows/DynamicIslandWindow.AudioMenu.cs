@@ -16,6 +16,10 @@ public partial class DynamicIslandWindow
     private int _menuDeviceIndex;
     private ApplicationVolumeItemViewModel? _menuVolume;
 
+    internal event EventHandler? TrayAudioMenuVisibilityChanged;
+    internal bool IsTrayAudioMenuVisible => _trayAudioMenu is { IsVisible: true };
+    internal bool HasHiddenTrayAudioMenu => _trayAudioMenu is { IsVisible: false };
+
     internal async Task ToggleTrayAudioMenuAsync(TaskbarCompactFlyoutMode mode, TrayIconBounds? bounds, long press)
     {
         if (_isClosing || !IsVisible) return;
@@ -68,6 +72,7 @@ public partial class DynamicIslandWindow
     private TaskbarCompactFlyoutWindow CreateTrayAudioMenu()
     {
         var flyout = new TaskbarCompactFlyoutWindow(_menuAppearance, _menuMouseInput);
+        flyout.IsVisibleChanged += TrayAudioMenu_IsVisibleChanged;
         flyout.OutputDeviceSelected += device => _ = _trayAudio.SelectOutputDeviceAsync(device, defer: false);
         flyout.OutputDeviceWheelRequested += async delta =>
         {
@@ -92,6 +97,23 @@ public partial class DynamicIslandWindow
             if (_menuVolume is { } volume) volume.VolumePercent = value;
         };
         return flyout;
+    }
+
+    private void TrayAudioMenu_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        TrayAudioMenuVisibilityChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>在灵动岛托盘紧凑菜单隐藏时销毁其分层 HWND 并清空列表引用。 / Disposes the hidden Dynamic Island tray audio menu HWND during idle reclamation.</summary>
+    internal bool ReleaseHiddenTrayAudioMenu()
+    {
+        if (_trayAudioMenu is not { IsVisible: false } flyout)
+            return false;
+
+        _trayAudioMenu = null;
+        _menuDevices = [];
+        _menuVolume = null;
+        flyout.IsVisibleChanged -= TrayAudioMenu_IsVisibleChanged;
+        flyout.Dispose();
+        return true;
     }
 
     private TrayIconBounds GetTrayMenuFallbackAnchor()

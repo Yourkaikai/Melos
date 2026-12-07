@@ -78,6 +78,10 @@ public partial class TaskbarWindow : Window
     private readonly MediaSourceActivationService _sourceActivationService;
     private readonly SystemMetricsMonitorService _metricsMonitor;
     private TaskbarCompactFlyoutWindow? _compactFlyout;
+
+    internal event EventHandler? CompactFlyoutVisibilityChanged;
+    internal bool IsCompactFlyoutVisible => _compactFlyout is { IsVisible: true };
+    internal bool HasHiddenCompactFlyout => _compactFlyout is { IsVisible: false };
     private readonly MemoryPruneCoordinator _memoryPruneCoordinator;
     private IDisposable? _metricsSubscription;
     private int _metricsSubscriptionGeneration;
@@ -1721,6 +1725,7 @@ public partial class TaskbarWindow : Window
         var flyout = new TaskbarCompactFlyoutWindow(_appearanceService, _mouseInputMonitor);
         flyout.SetTaskbarEdge(CurrentTaskbarEdge);
         flyout.IsVisibleChanged += CapsuleInteractionPropertyChanged;
+        flyout.IsVisibleChanged += CompactFlyout_IsVisibleChanged;
         flyout.QuickLaunchSelected += MediaControl_QuickLaunchRequested;
         flyout.OutputDeviceSelected += MediaControl_OutputDeviceSelected;
         flyout.OutputDeviceWheelRequested += CompactFlyout_OutputDeviceWheelRequested;
@@ -1728,6 +1733,22 @@ public partial class TaskbarWindow : Window
         flyout.VolumeValueRequested += MediaControl_VolumeValueRequested;
         _compactFlyout = flyout;
         return flyout;
+    }
+
+    private void CompactFlyout_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        CompactFlyoutVisibilityChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>在紧凑浮窗处于隐藏态时彻底销毁其分层 HWND 并清空缓存引用，下次交互时按需重新创建。 / Disposes and clears the cached compact flyout HWND while hidden so idle reclamation frees its layered surface.</summary>
+    internal bool ReleaseHiddenCompactFlyout()
+    {
+        if (_compactFlyout is not { IsVisible: false } flyout)
+            return false;
+
+        _compactFlyout = null;
+        flyout.IsVisibleChanged -= CompactFlyout_IsVisibleChanged;
+        flyout.IsVisibleChanged -= CapsuleInteractionPropertyChanged;
+        flyout.Dispose();
+        return true;
     }
 
     private async void MediaControl_OutputDeviceMenuRequested(object? sender, EventArgs e)
@@ -2867,7 +2888,13 @@ public partial class TaskbarWindow : Window
         MediaControl.OutputDeviceInfoRequested -= MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested -= MediaControl_VolumeInfoRequested;
         MediaControl.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
-        _compactFlyout?.Dispose();
+        if (_compactFlyout is { } compactFlyout)
+        {
+            _compactFlyout = null;
+            compactFlyout.IsVisibleChanged -= CompactFlyout_IsVisibleChanged;
+            compactFlyout.IsVisibleChanged -= CapsuleInteractionPropertyChanged;
+            compactFlyout.Dispose();
+        }
         base.OnClosed(e);
     }
 

@@ -27,7 +27,7 @@ namespace AFMediaBar.Classes.Services;
 /// commands, embedded/folder artwork, and synced lyrics across DUI, CUI, custom skins, and tray-minimized states.
 /// Probes localhost only while <c>foobar2000</c> is running and backs off silently when the component is absent.
 /// </summary>
-public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IMemoryPrunable
+public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     internal const string FoobarSourceId = "foobar2000.exe";
     internal const string FoobarProviderKey = "provider:foobar2000-beefweb";
@@ -42,7 +42,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private const int NotRunningPollMilliseconds = 10_000;
     private const int ApiDisabledBackoffMilliseconds = 10_000;
     private const int IdlePollMilliseconds = 2_500;
-    private const int ArtworkCacheCapacity = 8;
+    private const int ArtworkCacheCapacity = 4;
 
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromMilliseconds(900) };
 
@@ -55,7 +55,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
     private readonly OnlineArtworkService _onlineArtworkService;
-    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly object _artworkCacheGate = new();
+    private LruCache<string, ImageSource?>? _artworkCache;
     private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
     private readonly LyricsCache _lyricsCache = new();
     private readonly object _lookupGate = new();
@@ -92,6 +93,17 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
     /// <inheritdoc />
     public string PruneParticipantName => "foobar-beefweb-source";
+
+    internal int CachedArtworkCount
+    {
+        get
+        {
+            lock (_artworkCacheGate)
+            {
+                return _artworkCache?.Count ?? 0;
+            }
+        }
+    }
 
     /// <summary>
     /// 创建 foobar2000 媒体来源提供器（优先 <c>foo_beefweb</c> Pro 接口，无插件且系统 SMTC 未暴露会话时自动降级为只读 DUI 窗口回退）。
@@ -192,7 +204,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
         if (level >= MemoryPruneLevel.Idle)
         {
-            _artworkCache.Clear();
+            ClearArtworkCache();
             CancelLyricsLookup();
             _lyricsCache.Clear();
         }
@@ -207,6 +219,29 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             ? IdlePollMilliseconds
             : ActivePollMilliseconds;
         Start();
+    }
+
+    /// <inheritdoc />
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle() => TrimCachesToActiveTrack();
+
+    internal void TrimCachesToActiveTrack()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        var activeKey = _currentTrackKey;
+        if (string.IsNullOrEmpty(activeKey) || _currentSnapshot is not { IsConnected: true })
+        {
+            ClearArtworkCache();
+            _lyricsCache.Clear();
+            return;
+        }
+
+        TrimArtworkCache(activeKey);
+        _lyricsCache.TryGetValue(activeKey, out _);
+        _lyricsCache.TrimToCount(1);
     }
 
     /// <inheritdoc />
@@ -379,6 +414,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         _isDisposed = true;
         SettingsManager.SettingsChanged -= OnSettingsChanged;
         CancelLyricsLookup();
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         StopPolling();
         _wakeSignal.Dispose();
     }
@@ -567,11 +604,70 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         _lastFallbackTrackKey = null;
         _lastFallbackPosition = -1;
         _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
+        ClearArtworkCache();
+        _lyricsCache.Clear();
         if (_currentTrackKey is not null || _currentSnapshot is not null)
         {
             _currentTrackKey = null;
             CancelLyricsLookup();
             PublishSnapshot(null);
+        }
+    }
+
+    private bool TryGetCachedArtwork(string key, out ImageSource? artwork)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is not null && _artworkCache.TryGetValue(key, out artwork))
+            {
+                return true;
+            }
+        }
+
+        artwork = null;
+        return false;
+    }
+
+    private void SetCachedArtwork(string key, ImageSource? artwork)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        lock (_artworkCacheGate)
+        {
+            (_artworkCache ??= new LruCache<string, ImageSource?>(ArtworkCacheCapacity)).Set(key, artwork);
+        }
+    }
+
+    private void ClearArtworkCache()
+    {
+        lock (_artworkCacheGate)
+        {
+            _artworkCache?.Clear();
+            _artworkCache = null;
+        }
+    }
+
+    private void TrimArtworkCache(string activeKey)
+    {
+        lock (_artworkCacheGate)
+        {
+            if (_artworkCache is null)
+            {
+                return;
+            }
+
+            if (_artworkCache.TryGetValue(activeKey, out _))
+            {
+                _artworkCache.TrimToCount(1);
+            }
+            else
+            {
+                _artworkCache.Clear();
+                _artworkCache = null;
+            }
         }
     }
 
@@ -605,7 +701,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
 
         var version = _version;
-        var hasCachedArtwork = _artworkCache.TryGetValue(trackKey, out var artwork);
+        var hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -688,7 +784,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
 
         var version = _version;
-        var hasCachedArtwork = _artworkCache.TryGetValue(trackKey, out var artwork);
+        var hasCachedArtwork = TryGetCachedArtwork(trackKey, out var artwork);
         var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
         if (!hasCachedLyrics && _lyricsLookup is not null)
         {
@@ -758,12 +854,14 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 image = await _onlineArtworkService.GetArtworkAsync(lookupTitle, normalized.Artist, state.Album, token).ConfigureAwait(false);
             }
 
-            _artworkCache.Set(trackKey, image);
-            if (image is not null && !_isDisposed && version == _version &&
-                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) &&
-                _currentSnapshot is { } current)
+            if (!_isDisposed && version == _version &&
+                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
             {
-                PublishSnapshot(current with { Artwork = image });
+                SetCachedArtwork(trackKey, image);
+                if (image is not null && _currentSnapshot is { } current)
+                {
+                    PublishSnapshot(current with { Artwork = image });
+                }
             }
         }
         catch (OperationCanceledException)
@@ -771,7 +869,11 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         }
         catch
         {
-            _artworkCache.Set(trackKey, null);
+            if (!_isDisposed && version == _version &&
+                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
+            {
+                SetCachedArtwork(trackKey, null);
+            }
         }
         finally
         {
@@ -793,7 +895,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             }
 
             var bytes = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
-            return ArtworkLoader.DecodeThumbnailBytes(bytes);
+            return ArtworkLoader.DecodeThumbnailBytes(bytes, ArtworkLoader.ResolveDecodePixelWidth(), updateCurrentHash: false, token).Image;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

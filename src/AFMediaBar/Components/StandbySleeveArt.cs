@@ -119,6 +119,22 @@ public sealed class StandbySleeveArt : FrameworkElement
         FocusableProperty.OverrideMetadata(typeof(StandbySleeveArt), new FrameworkPropertyMetadata(false));
     }
 
+    /// <summary>宿主面板关闭时释放保留的 3D 黑胶唱机矢量图组缓存。 / Releases retained 3D turntable vector DrawingGroup layers when the host panel closes.</summary>
+    internal void ReleaseResources()
+    {
+        _plinthAndPlatter = null;
+        _anisotropicSheen = null;
+        _labelStatic = null;
+        _spindleStatic = null;
+        _gimbalBaseStatic = null;
+        _tonearmShadow = null;
+        _tonearmBody = null;
+        _stylusGlow = null;
+        _grooveClip = null;
+        _cachedSize = default;
+        _dirty = true;
+    }
+
     public bool IsConnected
     {
         get => (bool)GetValue(IsConnectedProperty);

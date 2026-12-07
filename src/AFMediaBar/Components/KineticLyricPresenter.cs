@@ -176,6 +176,18 @@ public sealed class KineticLyricPresenter : Grid
         CompositionTarget.Rendering -= PaletteTransition_Rendering;
     }
 
+    /// <summary>宿主窗口关闭时停止色彩时钟并清空所有逐词渐变槽位与字形子元素。 / Stops the palette clock and clears all per-token gradient slots and glyph visuals on host close.</summary>
+    internal void ReleaseResources()
+    {
+        StopPaletteAnimationClock();
+        _currentSlots.Clear();
+        _currentPanel.Children.Clear();
+        _currentLayer.OpacityMask = null;
+        _currentText = string.Empty;
+        _currentTiming = null;
+        _cues = null;
+    }
+
     private void PaletteTransition_Rendering(object? sender, EventArgs e)
     {
         if (!_paletteAnimating) return;

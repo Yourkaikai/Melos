@@ -224,6 +224,31 @@ public sealed partial class GradFlowSurface : Decorator
             _shader.BeginAnimation(property,null);
         }
     }
+
+    /// <summary>
+    /// 彻底解绑指针宿主、停止帧时钟并释放底层 PS 3.0 <see cref="GradFlowEffect"/> 与软件回退位图，
+    /// 让宿主窗口关闭时立即交还 D3D9 着色器纹理与 <see cref="System.Windows.Media.Effects.PixelShader"/> 字节码监听链。
+    /// Detaches pointer handlers, stops the render clock, and releases the underlying PS 3.0 <see cref="GradFlowEffect"/>
+    /// and software fallback bitmap so closing a host window immediately frees D3D9 shader surfaces.
+    /// </summary>
+    public void ReleaseResources()
+    {
+        RenderCapability.TierChanged -= OnTierChanged;
+        DetachPointer();
+        _pointerHost = null;
+        Stop();
+        if (_shader is not null)
+        {
+            _shader.DetachShader();
+            _shader = null;
+        }
+        _gpu.Effect = null;
+        if (Child is Image softwareImage)
+            softwareImage.Source = null;
+        Child = null;
+        Clip = null;
+        _configured = false;
+    }
     private void OnTierChanged(object? sender, EventArgs e)
     {
         UpdateGeometry();

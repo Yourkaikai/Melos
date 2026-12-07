@@ -183,9 +183,9 @@ namespace AFMediaBar
                 services.AddSingleton<MainWindowViewModel>();
                 services.AddSingleton<AudioControlViewModel>();
                 services.AddTransient<DynamicIslandWindow>();
-                services.AddSingleton<AudioControlFlyoutWindow>();
-                services.AddSingleton(sp => new Lazy<AudioControlFlyoutWindow>(
-                    sp.GetRequiredService<AudioControlFlyoutWindow>));
+                services.AddTransient<AudioControlFlyoutWindow>();
+                services.AddSingleton<Func<AudioControlFlyoutWindow>>(sp =>
+                    () => sp.GetRequiredService<AudioControlFlyoutWindow>());
 
                 // === 设置窗口（从任务栏右键菜单打开）Settings Window (opened from taskbar context menu) ===
                 services.AddSingleton<SettingsWindowViewModel>();

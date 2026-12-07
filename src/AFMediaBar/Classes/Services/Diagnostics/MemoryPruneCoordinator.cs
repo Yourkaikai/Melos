@@ -47,9 +47,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <summary>上一次深度回收的时间点，用于同一档位下的冷却。/ When the last deep reclaim ran, used for the cooldown within one level.</summary>
     private readonly Stopwatch _sinceLastDeepAction = Stopwatch.StartNew();
 
-    /// <summary>上一次"按需回收"的时间点与重入标记，二者共同保证同一时刻只跑一次回收。/ When the last on-demand reclaim ran, plus the re-entrancy flag, which together keep only one reclaim running at a time.</summary>
+    /// <summary>上一次"按需回收"的时间点、强度与重入标记，共同保证同一时刻只跑一次回收。/ When the last on-demand reclaim ran, its strength, plus the re-entrancy flag, which together keep only one reclaim running at a time.</summary>
     private readonly object _trimGate = new();
     private DateTime _lastTrimUtc;
+    private MemoryTrimStrength _lastTrimStrength;
     private int _trimInProgress;
 
     /// <summary>
@@ -204,6 +205,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
         }
 
         var now = DateTime.UtcNow;
+        var strength = MemoryTrimPolicy.ResolveStrength(trigger);
         lock (_trimGate)
         {
             if (Interlocked.CompareExchange(ref _trimInProgress, 1, 0) != 0)
@@ -218,9 +220,9 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
 
             _lastTrimUtc = now;
+            _lastTrimStrength = strength;
         }
 
-        var strength = MemoryTrimPolicy.ResolveStrength(trigger);
         _ = Task.Run(() =>
         {
             try
@@ -244,6 +246,54 @@ public sealed class MemoryPruneCoordinator : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// 在所有浮层与辅助弹出窗口关闭且持续空闲到期后，先通知参与者将封面、歌词与图标等缓存裁剪至仅保留当前在播曲目，
+    /// 再触发一次 <see cref="MemoryTrimTrigger.PanelIdleExpired"/> 深度回收（含大对象堆压缩与工作集交还）。
+    /// Trims participant caches (keeping only the active track's artwork and lyrics while dropping historical bitmaps, inactive provider caches,
+    /// and cached icons) once all panels and flyouts stay closed past the idle timeout, then requests a <see cref="MemoryTrimTrigger.PanelIdleExpired"/>
+    /// deep reclaim (including LOH compaction and working-set trim).
+    /// </summary>
+    public void PruneAfterPanelIdle()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var participant in _participants)
+        {
+            if (participant is not IPanelIdleMemoryPrunable idlePrunable)
+            {
+                continue;
+            }
+
+            try
+            {
+                idlePrunable.PruneAfterPanelIdle();
+            }
+            catch (Exception ex)
+            {
+                _log?.Warn(
+                    "Prune",
+                    $"浮层空闲裁剪失败 / participant '{participant.PruneParticipantName}' failed panel-idle prune: {ex.Message}");
+            }
+        }
+
+        // 若此前 5 秒节流窗口内恰好发生过一次温和回收（例如任务栏自动隐藏或刚关闭时的通知浮层），
+        // 不让温和回收吞掉本次空闲到期的深度工作集交还；连续两次深度回收仍照常遵守最小间隔。
+        // Do not let a preceding gentle GC within the 5-second window swallow this post-idle deep working-set reclaim;
+        // back-to-back deep reclaims still obey the minimum interval.
+        lock (_trimGate)
+        {
+            if (_lastTrimStrength == MemoryTrimStrength.Gentle)
+            {
+                _lastTrimUtc = default;
+            }
+        }
+
+        RequestTrim(MemoryTrimTrigger.PanelIdleExpired);
+    }
+
     private void WriteTrimLog(MemoryTrimTrigger trigger, WorkingSetTrimResult result)
     {
         if (_disposed || _log is null)
@@ -256,6 +306,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             MemoryTrimTrigger.SettingsWindowClosed => "设置窗口关闭 settings window closed",
             MemoryTrimTrigger.FocusWindowClosed => "专注窗口关闭 focus window closed",
             MemoryTrimTrigger.PanelClosed => "浮层关闭 panel closed",
+            MemoryTrimTrigger.PanelIdleExpired => "浮层空闲到期深度回收 panel idle expired",
             MemoryTrimTrigger.ManualRequest => "用户手动请求 manual request",
             MemoryTrimTrigger.StartupSettled => "启动已安定 post-startup",
             MemoryTrimTrigger.TaskbarHidden => "任务栏持续自动隐藏 taskbar stayed auto-hidden",
@@ -361,6 +412,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
             lock (_trimGate)
             {
                 _lastTrimUtc = DateTime.UtcNow;
+                _lastTrimStrength = MemoryTrimStrength.Deep;
             }
         }
         else if (level == MemoryPruneLevel.Idle)

@@ -38,7 +38,13 @@ public enum MemoryTrimTrigger
     /// 专注模式窗口关闭：卸载 WebView2 宿主后做一次深度回收，及时把互操作和窗口相关冷页交还系统。
     /// The Focus mode window closed: after tearing down the WebView2 host, run a deep reclaim so interop and host pages return to the OS promptly.
     /// </summary>
-    FocusWindowClosed = 6
+    FocusWindowClosed = 6,
+
+    /// <summary>
+    /// 浮层与辅助弹出窗口关闭后持续空闲到期：在销毁隐藏辅助窗口并裁剪历史封面与图标缓存后执行一次深度回收，使物理内存回到常驻基线。
+    /// Auxiliary panels and flyouts stayed closed past the idle timeout: runs a deep reclaim after tearing down hidden auxiliary windows and trimming historical artwork and icon caches so physical memory returns to the resident baseline.
+    /// </summary>
+    PanelIdleExpired = 7
 }
 
 /// <summary>
@@ -122,6 +128,7 @@ public static class MemoryTrimPolicy
         // request obviously goes as deep as it can.
         MemoryTrimTrigger.SettingsWindowClosed => MemoryTrimStrength.Deep,
         MemoryTrimTrigger.FocusWindowClosed => MemoryTrimStrength.Deep,
+        MemoryTrimTrigger.PanelIdleExpired => MemoryTrimStrength.Deep,
         MemoryTrimTrigger.ManualRequest => MemoryTrimStrength.Deep,
 
         // 启动后的那一次也按最深来：它的全部意义就是把"启动时读进来、之后不会再碰"的冷页面交还系统；只收垃圾等于什么都没做

@@ -246,6 +246,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _volumePillHideTimer.Stop();
         StopAmbientMotion();
 
+        _paletteArtwork = null;
+        _snapshot = MediaSnapshot.Disconnected;
         ArtworkImage.Source = null;
         WideArtworkImage.Source = null;
         BarArtworkImage.Source = null;
@@ -262,6 +264,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (MemoryPruneCoordinator.Current is { } pruneCoordinator)
             pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
+        Resources.Clear();
+        Content = null;
     }
 
     private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
