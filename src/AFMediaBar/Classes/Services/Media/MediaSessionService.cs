@@ -145,6 +145,10 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         var current = CurrentSnapshot ?? _lastResolvedSnapshot;
         var kugou = current.IsConnected && KugouClientControls.IsSource(current.SourceId);
         UpdateKugouTimelineTimer(kugou, current.IsPlaying);
+        var foobarNeedsTimeline = _lastResolvedSnapshot.IsConnected &&
+                                  FoobarClientTimeline.IsSource(_lastResolvedSnapshot.SourceId) &&
+                                  _lastResolvedSnapshot.Duration <= 0;
+        UpdateFoobarTimelineTimer(foobarNeedsTimeline, _lastResolvedSnapshot.IsPlaying);
         UpdateAppleSnapshotTimer(current);
     }
 
@@ -176,6 +180,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _playbackConfirmationTimer.Tick += OnPlaybackConfirmationTimeout;
         _kugouTimelineTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(1250) };
         _kugouTimelineTimer.Tick += OnKugouTimelineTick;
+        _foobarTimelineTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(1000) };
+        _foobarTimelineTimer.Tick += OnFoobarTimelineTick;
         _systemResyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
         _systemResyncTimer.Tick += OnSystemResyncTick;
         _qqPlaybackTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
@@ -779,6 +785,10 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _kugouTimelineTimer.Tick -= OnKugouTimelineTick;
         _kugouContext?.Cancel();
         _kugouContext?.Dispose();
+        _foobarTimelineTimer.Stop();
+        _foobarTimelineTimer.Tick -= OnFoobarTimelineTick;
+        _foobarTimelineContext?.Cancel();
+        _foobarTimelineContext?.Dispose();
         _systemResyncTimer.Stop();
         _systemResyncTimer.Tick -= OnSystemResyncTick;
         _qqPlaybackTimer.Stop();
@@ -1077,6 +1087,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                     : null;
                 if (session is not null) _uniqueSystemProviders.Add(provider);
                 if (provider is NetEaseMediaProvider netEase) netEase.UpdateSystemControls(session);
+                if (provider is FoobarBeefwebProvider foobar)
+                    foobar.UpdateSystemSessionPresence(sessions.Any(s => provider.CanHandle(MediaSessionGuard.GetSourceId(s))));
             }
             if (_qqPlayback.IsSelected || _qqOwner.Waiting) CheckQQProcess();
             PublishDiscoveredSources(sessions);
@@ -1432,7 +1444,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                 return;
             }
 
-            if (_selection.TryAutoSwitchToPlaying(sessions, _qqPlayback.GetPlaying(selected), allowBrowserAutoFollow))
+            if (_selection.TryAutoSwitchToPlaying(sessions, GetObservedSessionPlaying(selected), allowBrowserAutoFollow))
             {
                 selected = sessions.FirstOrDefault(session =>
                     string.Equals(session.Id, _selection.SelectedKey, StringComparison.Ordinal));
@@ -1704,6 +1716,36 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _kugouTimelineTimer.IsEnabled = !_isDisposed && kugou && isPlaying && _pruneLevel < MemoryPruneLevel.Idle;
     }
 
+    private void UpdateFoobarTimelineTimer(bool foobarNeedsTimeline, bool isPlaying)
+    {
+        _foobarTimelineTimer.IsEnabled = !_isDisposed && foobarNeedsTimeline && isPlaying && _pruneLevel < MemoryPruneLevel.Idle;
+    }
+
+    private bool? GetObservedSessionPlaying(MediaSession? selected)
+    {
+        if (_qqPlayback.GetPlaying(selected) is { } qqPlaying)
+        {
+            return qqPlaying;
+        }
+
+        if (selected is null)
+        {
+            return null;
+        }
+
+        var sourceId = MediaSessionGuard.GetSourceId(selected);
+        var beefweb = _sourceProviders.OfType<FoobarBeefwebProvider>().FirstOrDefault();
+        if (beefweb is not null &&
+            beefweb.CanHandle(sourceId) &&
+            _uniqueSystemProviders.Contains(beefweb) &&
+            _sourceSnapshots.GetValueOrDefault(beefweb) is { IsConnected: true } sample)
+        {
+            return sample.IsPlaying;
+        }
+
+        return null;
+    }
+
     private void Publish(MediaSnapshot snapshot, MediaSession? selected = null)
     {
         // Regular Apple Music events defer the fallback poll while the native feed is healthy.
@@ -1786,10 +1828,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         if (providerSnapshot is not { IsConnected: true }) return snapshot;
         var supportsDirectTransport = NetEaseTransport.IsSource(snapshot.SourceId) || provider is IControllableMediaSourceProvider;
         var useSystemClock = snapshot.Duration > 0 && !useProviderClock;
+        var useProviderRepeat = supportsDirectTransport && providerSnapshot.CanChangeRepeat && !snapshot.CanChangeRepeat;
         return providerSnapshot with
         {
             SourceId = snapshot.SourceId,
             IsPlaying = playing,
+            Artwork = provider is FoobarBeefwebProvider ? providerSnapshot.Artwork ?? snapshot.Artwork : providerSnapshot.Artwork,
             Position = useSystemClock ? snapshot.Position : providerSnapshot.Position,
             Duration = useSystemClock ? snapshot.Duration : providerSnapshot.Duration,
             TimelineUpdatedAt = useSystemClock ? snapshot.TimelineUpdatedAt : providerSnapshot.TimelineUpdatedAt,
@@ -1797,8 +1841,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             CanSkipPrevious = snapshot.CanSkipPrevious || (supportsDirectTransport && providerSnapshot.CanSkipPrevious),
             CanSkipNext = snapshot.CanSkipNext || (supportsDirectTransport && providerSnapshot.CanSkipNext),
             CanSeek = snapshot.CanSeek || supportsDirectTransport && providerSnapshot.CanSeek,
-            CanChangeRepeat = snapshot.CanChangeRepeat,
-            RepeatMode = snapshot.RepeatMode,
+            CanChangeRepeat = useProviderRepeat ? providerSnapshot.CanChangeRepeat : snapshot.CanChangeRepeat,
+            RepeatMode = useProviderRepeat ? providerSnapshot.RepeatMode : snapshot.RepeatMode,
             PlaybackRate = useSystemClock || provider is NetEaseMediaProvider ? snapshot.PlaybackRate : providerSnapshot.PlaybackRate
         };
     }
@@ -1868,6 +1912,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             var previousLyrics = _lastResolvedSnapshot.Lyrics;
             bool spotify = snapshot.IsConnected && SpotifyTransport.IsDesktopSource(snapshot.SourceId);
             bool kugou = snapshot.IsConnected && KugouClientControls.IsSource(snapshot.SourceId);
+            bool foobarNeedsTimeline = snapshot.IsConnected &&
+                                       FoobarClientTimeline.IsSource(snapshot.SourceId) &&
+                                       snapshot.Duration <= 0;
             UpdateAppleSnapshotTimer(snapshot);
             if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
             {
@@ -1883,6 +1930,29 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                 }
             }
             UpdateKugouTimelineTimer(kugou, snapshot.IsPlaying);
+            var foobarTrackKey = foobarNeedsTimeline
+                ? $"{snapshot.SourceId}\u001f{snapshot.Title}\u001f{snapshot.Artist}"
+                : null;
+            var foobarTrackChanged = !string.Equals(_foobarTimelineTrackKey, foobarTrackKey, StringComparison.Ordinal);
+            var foobarPlayStateChanged = foobarNeedsTimeline && _lastResolvedSnapshot.IsPlaying != snapshot.IsPlaying;
+            if (!foobarNeedsTimeline || foobarTrackChanged)
+            {
+                _foobarTimelineContext?.Cancel();
+                _foobarTimelineContext?.Dispose();
+                _foobarTimelineContext = foobarNeedsTimeline ? new CancellationTokenSource() : null;
+                _foobarTimelineState = null;
+                _foobarTimelineReadAt = default;
+                _foobarTimelineTrackKey = foobarTrackKey;
+                if (foobarNeedsTimeline)
+                {
+                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
+                }
+            }
+            else if (foobarPlayStateChanged)
+            {
+                _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
+            }
+            UpdateFoobarTimelineTimer(foobarNeedsTimeline, snapshot.IsPlaying);
             if (_nativeModeSource != snapshot.SourceId || spotify && !IsDisplayedRecording(snapshot))
             {
                 _spotifyTrack = null;
@@ -1901,6 +1971,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                 snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
             if (kugou && _kugouState is { Duration: > 0 } kugouTrack && snapshot.Duration <= 0)
                 snapshot = snapshot with { Position = kugouTrack.Position, Duration = kugouTrack.Duration, TimelineUpdatedAt = kugouTrack.UpdatedAt };
+            if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
+                snapshot = snapshot with
+                {
+                    Position = foobarTrack.Position,
+                    Duration = foobarTrack.Duration,
+                    TimelineUpdatedAt = foobarTrack.UpdatedAt,
+                    CanSeek = false
+                };
             if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
             {
                 if (_spotifyTrack is { } track)

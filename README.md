@@ -112,7 +112,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **洛雪音乐（LX Music）** | SMTC / 官方 OpenAPI | 安装版原生 SMTC；绿色便携版或需同步洛雪歌词，请在洛雪「设置 → 开放 API」开启本地服务（默认端口 `23330`）后点重新连接。 | ✅ | ✅ | ✅ | 洛雪 / 在线逐字 |
 | **AIMP** | 官方 Remote SDK 原生直连 | **无需插件**，直接用 AIMP 播放本地音乐即可读取歌名、进度与切歌（适配官方 5.40 SDK 共享内存结构）。 | ✅ | ✅ | ✅ | 在线匹配（自动清理后缀） |
 | **AnyListen** | Windows SMTC | 确认客户端内系统媒体控制已开启后点击重新连接。 | ✅ | ✅ | 视版本 | 在线逐字 |
-| **foobar2000** | 内置 SMTC（新版） / 插件（旧版） | 较新官方版已内置系统媒体控制集成，直接播放即可；老版本可安装开源组件 `foo_mediacontrol`。 | ✅ | ✅ | ✅ | 在线匹配 |
+| **foobar2000** | 内置 SMTC + DUI 状态栏 / 官方 `foo_beefweb` | 零插件即支持播放/暂停/切歌及默认界面（DUI）只读进度与歌词滚动；安装官方组件 `foo_beefweb`（默认 `127.0.0.1:8880`）可解锁全界面与托盘态的精确进度、绝对拖动、循环/随机双向控制与封面（也可用 v2 x64 版 `foo_mediacontrol` 并取消勾选内置 UVC）。注：foobar2000 无通用“我喜欢”收藏，WASAPI 独占/ASIO 会绕过系统音量混音器。 | ✅ | ✅ | 零插件仅查看 / `foo_beefweb` ✅ | 在线匹配 |
 | **MusicBee** | 插件 SMTC | 安装 `mb_MediaControl` 插件至 `Plugins` 目录并在设置中启用后重启播放。 | ✅ | ✅ | ✅ | 在线匹配 |
 | **椒盐音乐 / PotPlayer / VLC / WMP** | Windows SMTC | 确保播放器未关闭系统媒体键 / SMTC 集成，自动清理 `.flac/.mp3` 后缀并拆分 `歌手 - 歌名` 搜歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 

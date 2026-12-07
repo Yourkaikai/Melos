@@ -55,6 +55,12 @@ public interface IControllableMediaSourceProvider : IMediaSourceProvider
     Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 切换播放器的循环/随机模式（如支持，由具体提供器覆盖实现）。
+    /// Cycles the player's repeat or shuffle mode when supported by the provider.
+    /// </summary>
+    Task<bool> TryCycleRepeatModeAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>
     /// 立即重置失败退避并唤醒后台轮询，用于用户点击“重新连接”后立刻生效。
     /// Immediately resets any failure backoff and wakes background polling so a user reconnect takes effect at once.
     /// </summary>

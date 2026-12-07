@@ -21,6 +21,7 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] LxMusicIdFragments = ["lx-music", "cn.toside.music"];
     internal static readonly string[] AnyListenIdFragments = ["any-listen", "anylisten"];
     internal static readonly string[] AimpIdFragments = ["aimp"];
+    internal static readonly string[] FoobarIdFragments = ["foobar"];
     internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
     internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
     internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic", "music.apple"];
@@ -92,6 +93,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, LxMusicIdFragments)) return "lxmusic";
         if (MatchesSourceId(sourceId, AnyListenIdFragments)) return "anylisten";
         if (MatchesSourceId(sourceId, AimpIdFragments)) return "aimp";
+        if (MatchesSourceId(sourceId, FoobarIdFragments)) return "foobar2000";
         if (MatchesSourceId(sourceId, MusicBeeIdFragments)) return "musicbee";
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";

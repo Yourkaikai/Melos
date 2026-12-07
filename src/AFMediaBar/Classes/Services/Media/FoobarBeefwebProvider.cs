@@ -1,0 +1,1308 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
+using AFMediaBar.Resources;
+
+namespace AFMediaBar.Classes.Services;
+
+/// <summary>
+/// 通过官方组件 <c>foo_beefweb</c>（<c>hyperblast/beefweb</c>，默认 <c>http://127.0.0.1:8880</c>）
+/// 为 foobar2000 提供完整 Pro 级适配：实时精确进度、绝对拖动跳转、播放顺序（循环/随机）双向同步、
+/// 播放/暂停/切歌控制、内嵌与目录封面以及在线歌词匹配，跨 DUI/CUI/皮肤与最小化到托盘全程可用。
+/// 仅在检测到 <c>foobar2000</c> 进程运行时探测本机回环端口；未安装组件或接口关闭时静默退避且不刷日志。
+/// Full Pro foobar2000 provider backed by official <c>foo_beefweb</c> (<c>http://127.0.0.1:8880</c>):
+/// unlocks sub-second timeline, absolute seeking, bidirectional Playback Order (repeat/shuffle), transport
+/// commands, embedded/folder artwork, and synced lyrics across DUI, CUI, custom skins, and tray-minimized states.
+/// Probes localhost only while <c>foobar2000</c> is running and backs off silently when the component is absent.
+/// </summary>
+public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IMemoryPrunable
+{
+    internal const string FoobarSourceId = "foobar2000.exe";
+    internal const string FoobarProviderKey = "provider:foobar2000-beefweb";
+    internal const string DefaultBaseUrl = "http://127.0.0.1:8880";
+    internal const string PlayerStateQueryPath = "/api/player?columns=%25title%25,%5B%25artist%25%5D,%5B%25album%25%5D";
+    private const string ProcessName = "foobar2000";
+    private const string PlaybackOrderOptionId = "playbackOrder";
+
+    private const int ActivePollMilliseconds = 450;
+    private const int FallbackActivePollMilliseconds = 750;
+    private const int PausedPollMilliseconds = 1_500;
+    private const int NotRunningPollMilliseconds = 10_000;
+    private const int ApiDisabledBackoffMilliseconds = 10_000;
+    private const int IdlePollMilliseconds = 2_500;
+    private const int ArtworkCacheCapacity = 8;
+
+    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromMilliseconds(900) };
+
+    private readonly HttpClient _http;
+    private readonly string _baseUrl;
+    private readonly Func<bool> _isProcessRunning;
+    private readonly Func<bool> _hasActiveAudioSession;
+    private readonly Func<FoobarWindowState?>? _readWindowFallback;
+    private readonly Func<MediaTransportCommand, string?, bool>? _executeCliFallback;
+    private readonly Dispatcher _dispatcher;
+    private readonly LyricsService _lyricsService;
+    private readonly OnlineArtworkService _onlineArtworkService;
+    private readonly LruCache<string, ImageSource?> _artworkCache = new(ArtworkCacheCapacity);
+    private readonly ConcurrentDictionary<string, byte> _pendingArtwork = new(StringComparer.Ordinal);
+    private readonly LyricsCache _lyricsCache = new();
+    private readonly object _lookupGate = new();
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+
+    private CancellationTokenSource? _cancellation;
+    private CancellationTokenSource? _lyricsLookup;
+    private string? _currentTrackKey;
+    private MediaSnapshot? _currentSnapshot;
+    private BeefwebPlayerState? _lastState;
+    private DateTimeOffset _nextBeefwebProbeAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _transientStopGraceUntil = DateTimeOffset.MinValue;
+    private int _consecutiveStoppedPolls;
+    private string? _lastFallbackExePath;
+    private string? _lastFallbackTrackKey;
+    private double _lastFallbackPosition = -1;
+    private DateTimeOffset _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
+    private bool _hasReportedAvailability;
+    private int _version;
+    private volatile int _cachedProcessId;
+    private volatile bool _hasNativeSmtcSession;
+    private volatile bool _beefwebAvailable;
+    private volatile bool _isDisposed;
+    private volatile int _pollIntervalMilliseconds = ActivePollMilliseconds;
+
+    /// <summary>当 foobar2000 (foo_beefweb) 快照变化时触发。/ Raised when the foobar2000 beefweb snapshot changes.</summary>
+    public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
+
+    /// <inheritdoc />
+    public string ProviderKey => FoobarProviderKey;
+
+    /// <inheritdoc />
+    public string PrimarySourceId => FoobarSourceId;
+
+    /// <inheritdoc />
+    public string PruneParticipantName => "foobar-beefweb-source";
+
+    /// <summary>
+    /// 创建 foobar2000 媒体来源提供器（优先 <c>foo_beefweb</c> Pro 接口，无插件且系统 SMTC 未暴露会话时自动降级为只读 DUI 窗口回退）。
+    /// Creates the foobar2000 media-source provider (prefers <c>foo_beefweb</c> Pro API, with plugin-free DUI window fallback when SMTC is absent).
+    /// </summary>
+    public FoobarBeefwebProvider(
+        LyricsService lyricsService,
+        OnlineArtworkService? onlineArtworkService = null,
+        RunningPlayerDiagnosticService? diagnosticService = null)
+        : this(
+            lyricsService,
+            onlineArtworkService ?? new OnlineArtworkService(),
+            Application.Current.Dispatcher,
+            SharedHttp,
+            DefaultBaseUrl,
+            isProcessRunning: null,
+            hasActiveAudioSession: diagnosticService is null
+                ? null
+                : () => diagnosticService.HasActiveAudioSession(ProcessName),
+            readWindowFallback: FoobarClientTimeline.TryReadWindowState,
+            executeCliFallback: FoobarClientTimeline.TrySendCliCommand)
+    {
+    }
+
+    internal FoobarBeefwebProvider(
+        LyricsService lyricsService,
+        OnlineArtworkService onlineArtworkService,
+        Dispatcher dispatcher,
+        HttpClient httpClient,
+        string baseUrl = DefaultBaseUrl,
+        Func<bool>? isProcessRunning = null,
+        Func<bool>? hasActiveAudioSession = null,
+        Func<FoobarWindowState?>? readWindowFallback = null,
+        Func<MediaTransportCommand, string?, bool>? executeCliFallback = null)
+    {
+        _lyricsService = lyricsService;
+        _onlineArtworkService = onlineArtworkService;
+        _dispatcher = dispatcher;
+        _http = httpClient;
+        _baseUrl = baseUrl.TrimEnd('/');
+        _isProcessRunning = isProcessRunning ?? IsFoobarProcessRunning;
+        _hasActiveAudioSession = hasActiveAudioSession ?? (() => false);
+        _readWindowFallback = readWindowFallback;
+        _executeCliFallback = executeCliFallback;
+        SettingsManager.SettingsChanged += OnSettingsChanged;
+    }
+
+    /// <summary>
+    /// 同步系统 SMTC 中是否存在原生 foobar2000 会话：存在时由 SMTC + L2 状态栏时间轴接管，
+    /// 避免零插件窗口回退与 SMTC 重复；当 <c>foo_beefweb</c> 在线时仍优先提供完整 Pro 能力。
+    /// Tracks whether Windows SMTC exposes a native foobar2000 session so the plugin-free window fallback
+    /// yields cleanly whenever SMTC is present while <c>foo_beefweb</c> remains active whenever installed.
+    /// </summary>
+    internal void UpdateSystemSessionPresence(bool hasNativeSession)
+    {
+        var previous = _hasNativeSmtcSession;
+        _hasNativeSmtcSession = hasNativeSession;
+        if (hasNativeSession && !_beefwebAvailable)
+        {
+            ClearActiveTrack();
+        }
+        else if (previous != hasNativeSession)
+        {
+            SignalWake();
+        }
+    }
+
+    /// <inheritdoc />
+    public bool CanHandle(string sourceId) =>
+        MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.FoobarIdFragments);
+
+    /// <inheritdoc />
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    {
+        // foo_beefweb reports complete track metadata, timeline, and playback order directly.
+    }
+
+    /// <inheritdoc />
+    public void Start()
+    {
+        if (_isDisposed || _cancellation is not null)
+        {
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
+        _ = PollAsync(cancellation, cancellation.Token);
+    }
+
+    /// <inheritdoc />
+    public void Prune(MemoryPruneLevel level)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (level >= MemoryPruneLevel.Idle)
+        {
+            _artworkCache.Clear();
+            CancelLyricsLookup();
+            _lyricsCache.Clear();
+        }
+
+        if (level >= MemoryPruneLevel.DisplayOff)
+        {
+            StopPolling();
+            return;
+        }
+
+        _pollIntervalMilliseconds = level == MemoryPruneLevel.Idle
+            ? IdlePollMilliseconds
+            : ActivePollMilliseconds;
+        Start();
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
+    {
+        if (_isDisposed || !_isProcessRunning())
+        {
+            return false;
+        }
+
+        if (!_beefwebAvailable && _lastState is null && !_hasNativeSmtcSession && _executeCliFallback is not null)
+        {
+            var dispatched = await Task.Run(() => _executeCliFallback(command, _lastFallbackExePath), cancellationToken)
+                .ConfigureAwait(false);
+            if (dispatched)
+            {
+                SignalWake();
+            }
+
+            return dispatched;
+        }
+
+        var path = command switch
+        {
+            MediaTransportCommand.Play => "/api/player/play",
+            MediaTransportCommand.Pause => "/api/player/pause",
+            MediaTransportCommand.TogglePlayPause => "/api/player/play-pause",
+            MediaTransportCommand.Previous => "/api/player/previous",
+            MediaTransportCommand.Next => "/api/player/next",
+            _ => null
+        };
+        if (path is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + path);
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                if (command is MediaTransportCommand.Next or MediaTransportCommand.Previous)
+                {
+                    _transientStopGraceUntil = DateTimeOffset.UtcNow.AddMilliseconds(1500);
+                }
+
+                SignalWake();
+            }
+
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TrySeekAsync(
+        MediaSnapshot snapshot,
+        double positionSeconds,
+        Func<bool>? stillSelected = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_isDisposed || !double.IsFinite(positionSeconds) || positionSeconds < 0 || !_isProcessRunning() ||
+            (!_beefwebAvailable && _lastState is null) ||
+            (stillSelected is not null && !stillSelected()))
+        {
+            return false;
+        }
+
+        var clamped = snapshot.Duration > 0
+            ? Math.Clamp(positionSeconds, 0, snapshot.Duration)
+            : positionSeconds;
+        var payload = string.Format(CultureInfo.InvariantCulture, "{{\"position\":{0:0.###}}}", clamped);
+        try
+        {
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await _http.PostAsync(_baseUrl + "/api/player", content, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                SignalWake();
+            }
+
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryCycleRepeatModeAsync(CancellationToken cancellationToken = default)
+    {
+        if (_isDisposed || !_isProcessRunning() || (!_beefwebAvailable && _lastState is null))
+        {
+            return false;
+        }
+
+        var state = _lastState;
+        if (state is null || !state.Value.HasPlaybackOrder)
+        {
+            var refreshed = await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false);
+            if (refreshed is null || !refreshed.Value.HasPlaybackOrder)
+            {
+                return false;
+            }
+
+            state = refreshed;
+            _lastState = state;
+        }
+
+        if (!TryResolveNextPlaybackOrderIndex(state.Value, out var nextIndex))
+        {
+            return false;
+        }
+
+        var payload = state.Value.UsesOptionsApi
+            ? string.Format(CultureInfo.InvariantCulture, "{{\"options\":[{{\"id\":\"{0}\",\"value\":{1}}}]}}", PlaybackOrderOptionId, nextIndex)
+            : string.Format(CultureInfo.InvariantCulture, "{{\"playbackMode\":{0}}}", nextIndex);
+
+        try
+        {
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await _http.PostAsync(_baseUrl + "/api/player", content, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            // Read back immediately so UI mode glyph/tooltip updates without waiting for the next poll cycle.
+            if (await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false) is { } updated && !updated.IsStopped)
+            {
+                PublishState(updated, DateTimeOffset.UtcNow, cancellationToken);
+            }
+
+            SignalWake();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public void ForceRefreshNow()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _cachedProcessId = 0;
+        _nextBeefwebProbeAt = DateTimeOffset.MinValue;
+        Start();
+        SignalWake();
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        CancelLyricsLookup();
+        StopPolling();
+        _wakeSignal.Dispose();
+    }
+
+    internal async Task<bool> PollOnceForTestAsync(CancellationToken token = default)
+    {
+        if (_isDisposed || !_isProcessRunning())
+        {
+            _beefwebAvailable = false;
+            ClearActiveTrack();
+            return false;
+        }
+
+        var state = await FetchPlayerStateAsync(token).ConfigureAwait(false);
+        if (state is { IsStopped: false } active)
+        {
+            _beefwebAvailable = true;
+            PublishState(active, DateTimeOffset.UtcNow, token);
+            return true;
+        }
+
+        _beefwebAvailable = state is not null;
+        if (!_beefwebAvailable && !_hasNativeSmtcSession && _readWindowFallback is not null)
+        {
+            var win = _readWindowFallback();
+            if (win is not null)
+            {
+                PublishWindowFallbackState(win, DateTimeOffset.UtcNow, token);
+                return true;
+            }
+        }
+
+        ClearActiveTrack();
+        return false;
+    }
+
+    private async Task<BeefwebPlayerState?> FetchPlayerStateAsync(CancellationToken token)
+    {
+        try
+        {
+            using var response = await _http.GetAsync(_baseUrl + PlayerStateQueryPath, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var json = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            return TryParsePlayerResponseJson(json, out var state) ? state : null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task PollAsync(CancellationTokenSource cancellation, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (!_isProcessRunning())
+                {
+                    _beefwebAvailable = false;
+                    _nextBeefwebProbeAt = DateTimeOffset.MinValue;
+                    ClearActiveTrack();
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token);
+                    continue;
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                var shouldProbeBeefweb = _beefwebAvailable || now >= _nextBeefwebProbeAt;
+                BeefwebPlayerState? state = null;
+                var apiReachable = _beefwebAvailable;
+                if (shouldProbeBeefweb)
+                {
+                    apiReachable = false;
+                    try
+                    {
+                        using var response = await _http.GetAsync(_baseUrl + PlayerStateQueryPath, token).ConfigureAwait(false);
+                        if (response.IsSuccessStatusCode)
+                        {
+                            apiReachable = true;
+                            var json = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                            if (TryParsePlayerResponseJson(json, out var parsed))
+                            {
+                                state = parsed;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        apiReachable = false;
+                    }
+
+                    _beefwebAvailable = apiReachable;
+                    _nextBeefwebProbeAt = apiReachable
+                        ? DateTimeOffset.MinValue
+                        : DateTimeOffset.UtcNow.AddMilliseconds(ApiDisabledBackoffMilliseconds);
+                }
+
+                if (!apiReachable)
+                {
+                    if (_hasNativeSmtcSession || _readWindowFallback is null)
+                    {
+                        ClearActiveTrack();
+                        await WaitNextPollAsync(ApiDisabledBackoffMilliseconds, token);
+                        continue;
+                    }
+
+                    var windowState = _readWindowFallback();
+                    if (windowState is not null)
+                    {
+                        var playing = PublishWindowFallbackState(windowState, DateTimeOffset.UtcNow, token);
+                        var delay = playing
+                            ? Math.Max(_pollIntervalMilliseconds, FallbackActivePollMilliseconds)
+                            : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
+                        await WaitNextPollAsync(delay, token);
+                        continue;
+                    }
+
+                    ClearActiveTrack();
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token);
+                    continue;
+                }
+
+                if (state is { IsStopped: false } active)
+                {
+                    _consecutiveStoppedPolls = 0;
+                    _transientStopGraceUntil = DateTimeOffset.MinValue;
+                    PublishState(active, DateTimeOffset.UtcNow, token);
+                    var delay = active.IsPlaying
+                        ? _pollIntervalMilliseconds
+                        : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
+                    await WaitNextPollAsync(delay, token);
+                }
+                else
+                {
+                    // foo_beefweb briefly reports "stopped" for ~100ms while switching tracks on Next/Previous;
+                    // hold the current snapshot across one fast retry so Melos does not flicker to another player.
+                    var inSkipGrace = _currentSnapshot is { IsConnected: true } &&
+                                      (DateTimeOffset.UtcNow < _transientStopGraceUntil || _consecutiveStoppedPolls == 0);
+                    _consecutiveStoppedPolls++;
+                    if (inSkipGrace)
+                    {
+                        await WaitNextPollAsync(250, token);
+                        continue;
+                    }
+
+                    ClearActiveTrack();
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_cancellation, cancellation))
+            {
+                _cancellation = null;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private void ClearActiveTrack()
+    {
+        _lastState = null;
+        _lastFallbackTrackKey = null;
+        _lastFallbackPosition = -1;
+        _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
+        if (_currentTrackKey is not null || _currentSnapshot is not null)
+        {
+            _currentTrackKey = null;
+            CancelLyricsLookup();
+            PublishSnapshot(null);
+        }
+    }
+
+    private bool PublishWindowFallbackState(FoobarWindowState windowState, DateTimeOffset sampledAt, CancellationToken token)
+    {
+        _lastState = null;
+        _lastFallbackExePath = windowState.ExecutablePath;
+        var trackKey = $"win\u001f{windowState.Title}\u001f{windowState.Artist}\u001f{windowState.Album}\u001f{Math.Round(windowState.Duration)}";
+        var sameTrack = string.Equals(_lastFallbackTrackKey, trackKey, StringComparison.Ordinal);
+        if (sameTrack && windowState.Duration > 0 && windowState.Position > _lastFallbackPosition + 0.25)
+        {
+            _lastFallbackAdvanceAt = sampledAt;
+        }
+        else if (!sameTrack)
+        {
+            _lastFallbackAdvanceAt = DateTimeOffset.MinValue;
+        }
+
+        _lastFallbackTrackKey = trackKey;
+        _lastFallbackPosition = windowState.Position;
+
+        var audioActive = _hasActiveAudioSession();
+        var clockRecentlyAdvanced = !audioActive && (sampledAt - _lastFallbackAdvanceAt) <= TimeSpan.FromSeconds(2.5);
+        var isPlaying = audioActive || clockRecentlyAdvanced;
+
+        if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
+        {
+            _currentTrackKey = trackKey;
+            _version++;
+            CancelLyricsLookup();
+        }
+
+        var version = _version;
+        var hasCachedArtwork = _artworkCache.TryGetValue(trackKey, out var artwork);
+        var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
+        if (!hasCachedLyrics && _lyricsLookup is not null)
+        {
+            lyrics = _currentSnapshot?.Lyrics;
+        }
+
+        var snapshot = new MediaSnapshot(
+            IsConnected: true,
+            IsPlaying: isPlaying,
+            CanPlayPause: true,
+            CanSkipPrevious: true,
+            CanSkipNext: true,
+            Title: windowState.Title,
+            Artist: windowState.Artist,
+            SourceId: FoobarSourceId,
+            SourceName: MediaSourceNameFormatter.GetDisplayName(FoobarSourceId, Translations.Get("Service.MediaSource.Unknown")),
+            Artwork: artwork,
+            Lyrics: lyrics,
+            Position: windowState.Position,
+            Duration: windowState.Duration,
+            CanSeek: false,
+            CanChangeRepeat: false,
+            RepeatMode: MediaRepeatMode.Unavailable,
+            PlaybackRate: 1,
+            TimelineUpdatedAt: sampledAt);
+
+        PublishSnapshot(snapshot);
+
+        var enrichmentState = new BeefwebPlayerState(
+            IsPlaying: isPlaying,
+            IsStopped: false,
+            Title: windowState.Title,
+            Artist: windowState.Artist,
+            Album: windowState.Album,
+            PlaylistId: string.Empty,
+            ItemIndex: -1,
+            PositionSeconds: windowState.Position,
+            DurationSeconds: windowState.Duration,
+            HasPlaybackOrder: false,
+            UsesOptionsApi: false,
+            PlaybackOrderIndex: -1,
+            PlaybackOrderNames: Array.Empty<string>(),
+            RepeatMode: MediaRepeatMode.Unavailable);
+
+        if (!hasCachedArtwork && _pendingArtwork.TryAdd(trackKey, 0))
+        {
+            _ = LoadArtworkAsync(trackKey, enrichmentState, version, fetchFromBeefweb: false, token);
+        }
+
+        if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(windowState.Title))
+        {
+            CancellationTokenSource? lookup = null;
+            lock (_lookupGate)
+            {
+                if (_lyricsLookup is null && !_isDisposed)
+                {
+                    lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    _lyricsLookup = lookup;
+                }
+            }
+
+            if (lookup is not null)
+            {
+                _ = LoadLyricsAsync(trackKey, enrichmentState, lookup);
+            }
+        }
+
+        return isPlaying;
+    }
+
+    private void PublishState(BeefwebPlayerState state, DateTimeOffset sampledAt, CancellationToken token)
+    {
+        _lastState = state;
+        var trackKey = $"{state.PlaylistId}\u001f{state.ItemIndex}\u001f{state.Title}\u001f{state.Artist}\u001f{state.Album}\u001f{Math.Round(state.DurationSeconds)}";
+        if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
+        {
+            _currentTrackKey = trackKey;
+            _version++;
+            CancelLyricsLookup();
+        }
+
+        var version = _version;
+        var hasCachedArtwork = _artworkCache.TryGetValue(trackKey, out var artwork);
+        var hasCachedLyrics = _lyricsCache.TryGetValue(trackKey, out var lyrics);
+        if (!hasCachedLyrics && _lyricsLookup is not null)
+        {
+            lyrics = _currentSnapshot?.Lyrics;
+        }
+
+        var repeatMode = state.HasPlaybackOrder ? state.RepeatMode : MediaRepeatMode.Unavailable;
+        var canChangeRepeat = state.HasPlaybackOrder && repeatMode != MediaRepeatMode.Unavailable;
+
+        var snapshot = new MediaSnapshot(
+            IsConnected: true,
+            IsPlaying: state.IsPlaying,
+            CanPlayPause: true,
+            CanSkipPrevious: true,
+            CanSkipNext: true,
+            Title: state.Title,
+            Artist: state.Artist,
+            SourceId: FoobarSourceId,
+            SourceName: MediaSourceNameFormatter.GetDisplayName(FoobarSourceId, Translations.Get("Service.MediaSource.Unknown")),
+            Artwork: artwork,
+            Lyrics: lyrics,
+            Position: state.PositionSeconds,
+            Duration: state.DurationSeconds,
+            CanSeek: state.DurationSeconds > 0,
+            CanChangeRepeat: canChangeRepeat,
+            RepeatMode: repeatMode,
+            PlaybackRate: 1,
+            TimelineUpdatedAt: sampledAt);
+
+        PublishSnapshot(snapshot);
+
+        if (!hasCachedArtwork && _pendingArtwork.TryAdd(trackKey, 0))
+        {
+            _ = LoadArtworkAsync(trackKey, state, version, fetchFromBeefweb: true, token);
+        }
+
+        if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(state.Title))
+        {
+            CancellationTokenSource? lookup = null;
+            lock (_lookupGate)
+            {
+                if (_lyricsLookup is null && !_isDisposed)
+                {
+                    lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    _lyricsLookup = lookup;
+                }
+            }
+
+            if (lookup is not null)
+            {
+                _ = LoadLyricsAsync(trackKey, state, lookup);
+            }
+        }
+    }
+
+    private async Task LoadArtworkAsync(string trackKey, BeefwebPlayerState state, int version, bool fetchFromBeefweb, CancellationToken token)
+    {
+        try
+        {
+            ImageSource? image = fetchFromBeefweb
+                ? await TryFetchBeefwebArtworkAsync(state, token).ConfigureAwait(false)
+                : null;
+            if (image is null && !string.IsNullOrWhiteSpace(state.Title))
+            {
+                var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(state.Title, state.Artist, FoobarSourceId, state.Album);
+                var lookupTitle = string.IsNullOrWhiteSpace(normalized.Title) ? state.Title : normalized.Title;
+                image = await _onlineArtworkService.GetArtworkAsync(lookupTitle, normalized.Artist, state.Album, token).ConfigureAwait(false);
+            }
+
+            _artworkCache.Set(trackKey, image);
+            if (image is not null && !_isDisposed && version == _version &&
+                string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) &&
+                _currentSnapshot is { } current)
+            {
+                PublishSnapshot(current with { Artwork = image });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            _artworkCache.Set(trackKey, null);
+        }
+        finally
+        {
+            _pendingArtwork.TryRemove(trackKey, out _);
+        }
+    }
+
+    private async Task<ImageSource?> TryFetchBeefwebArtworkAsync(BeefwebPlayerState state, CancellationToken token)
+    {
+        var path = !string.IsNullOrWhiteSpace(state.PlaylistId) && state.ItemIndex >= 0
+            ? $"/api/artwork/{Uri.EscapeDataString(state.PlaylistId)}/{state.ItemIndex}"
+            : "/api/artwork/current";
+        try
+        {
+            using var response = await _http.GetAsync(_baseUrl + path, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+            return ArtworkLoader.DecodeThumbnailBytes(bytes);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task LoadLyricsAsync(string trackKey, BeefwebPlayerState state, CancellationTokenSource lookup)
+    {
+        bool IsCurrentLookup()
+        {
+            lock (_lookupGate)
+            {
+                return !_isDisposed && ReferenceEquals(lookup, _lyricsLookup) && !lookup.IsCancellationRequested &&
+                       string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal);
+            }
+        }
+
+        void ShowLyrics(LyricsResult? result)
+        {
+            if (IsCurrentLookup() && _currentSnapshot is { } current && !ReferenceEquals(result, current.Lyrics))
+            {
+                PublishSnapshot(current with { Lyrics = result });
+            }
+        }
+
+        try
+        {
+            var settings = SettingsManager.Current;
+            var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(state.Title, state.Artist, FoobarSourceId, state.Album);
+            var lookupTitle = string.IsNullOrWhiteSpace(normalized.Title) ? state.Title : normalized.Title;
+            var request = new LyricsRequest(
+                lookupTitle,
+                normalized.Artist,
+                state.Album,
+                state.DurationSeconds > 0 ? state.DurationSeconds : null,
+                NetEaseSongId: null,
+                MatchStrictness: settings.LyricsMatchStrictness,
+                FilterInfoLines: settings.LyricsInfoLineFilterEnabled,
+                SourceAppId: FoobarSourceId,
+                ArtistSeparators: settings.LyricsArtistSeparators.Separators);
+
+            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
+            if (!IsCurrentLookup())
+            {
+                return;
+            }
+
+            _lyricsCache.Set(trackKey, result);
+            if (result is not null)
+            {
+                ShowLyrics(result);
+            }
+        }
+        catch (OperationCanceledException) when (lookup.IsCancellationRequested)
+        {
+        }
+        catch
+        {
+            if (IsCurrentLookup())
+            {
+                _lyricsCache.Set(trackKey, _currentSnapshot?.Lyrics);
+            }
+        }
+        finally
+        {
+            lock (_lookupGate)
+            {
+                if (ReferenceEquals(lookup, _lyricsLookup))
+                {
+                    _lyricsLookup = null;
+                }
+            }
+
+            lookup.Dispose();
+        }
+    }
+
+    private void SignalWake()
+    {
+        try
+        {
+            if (!_isDisposed && _wakeSignal.CurrentCount == 0)
+            {
+                _wakeSignal.Release();
+            }
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task WaitNextPollAsync(int milliseconds, CancellationToken token)
+    {
+        try
+        {
+            await _wakeSignal.WaitAsync(milliseconds, token).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void StopPolling()
+    {
+        var cancellation = _cancellation;
+        _cancellation = null;
+        try
+        {
+            cancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (!LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
+        {
+            return;
+        }
+
+        CancelLyricsLookup();
+        _lyricsCache.Clear();
+    }
+
+    private void CancelLyricsLookup()
+    {
+        CancellationTokenSource? previous;
+        lock (_lookupGate)
+        {
+            previous = _lyricsLookup;
+            _lyricsLookup = null;
+        }
+
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void PublishSnapshot(MediaSnapshot? snapshot)
+    {
+        if (_isDisposed || _dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (_hasReportedAvailability && snapshot is null && _currentSnapshot is null)
+        {
+            return;
+        }
+
+        _hasReportedAvailability = true;
+        _currentSnapshot = snapshot;
+        if (_dispatcher.CheckAccess())
+        {
+            SnapshotChanged?.Invoke(this, snapshot);
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(
+                () =>
+                {
+                    if (!_isDisposed)
+                    {
+                        SnapshotChanged?.Invoke(this, snapshot);
+                    }
+                },
+                DispatcherPriority.Background);
+        }
+    }
+
+    private bool IsFoobarProcessRunning()
+    {
+        var cachedPid = _cachedProcessId;
+        if (cachedPid > 0)
+        {
+            try
+            {
+                using var cached = Process.GetProcessById(cachedPid);
+                if (!cached.HasExited && string.Equals(cached.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+
+            _cachedProcessId = 0;
+        }
+
+        var processes = Process.GetProcessesByName(ProcessName);
+        var discoveredPid = 0;
+        foreach (var process in processes)
+        {
+            using (process)
+            {
+                if (discoveredPid == 0)
+                {
+                    try
+                    {
+                        if (!process.HasExited)
+                        {
+                            discoveredPid = process.Id;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+
+        _cachedProcessId = discoveredPid;
+        return discoveredPid > 0;
+    }
+
+    /// <summary>
+    /// 解析 <c>foo_beefweb</c> <c>GET /api/player</c>（或 <c>/api/query?player=true</c>）返回的 JSON 载荷。
+    /// Parses the JSON payload returned by <c>foo_beefweb</c>'s <c>GET /api/player</c> (or <c>/api/query?player=true</c>).
+    /// </summary>
+    internal static bool TryParsePlayerResponseJson(string json, out BeefwebPlayerState state)
+    {
+        state = default;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("player", out var player) ||
+                player.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var playbackState = TryGetString(player, "playbackState") ?? string.Empty;
+            var isPlaying = string.Equals(playbackState, "playing", StringComparison.OrdinalIgnoreCase);
+            var isPaused = string.Equals(playbackState, "paused", StringComparison.OrdinalIgnoreCase);
+            var isStopped = !isPlaying && !isPaused;
+
+            var title = string.Empty;
+            var artist = string.Empty;
+            var album = string.Empty;
+            var playlistId = string.Empty;
+            var itemIndex = -1;
+            var position = 0d;
+            var duration = 0d;
+
+            if (player.TryGetProperty("activeItem", out var activeItem) && activeItem.ValueKind == JsonValueKind.Object)
+            {
+                playlistId = TryGetString(activeItem, "playlistId") ?? string.Empty;
+                itemIndex = TryGetInt(activeItem, "index", -1);
+                position = TryGetDouble(activeItem, "position");
+                duration = TryGetDouble(activeItem, "duration");
+                if (activeItem.TryGetProperty("columns", out var columns) && columns.ValueKind == JsonValueKind.Array)
+                {
+                    var values = new List<string>(3);
+                    foreach (var col in columns.EnumerateArray())
+                    {
+                        values.Add(col.ValueKind == JsonValueKind.String ? col.GetString()?.Trim() ?? string.Empty : string.Empty);
+                    }
+
+                    if (values.Count > 0) title = values[0];
+                    if (values.Count > 1) artist = SanitizeMissingTagPlaceholder(values[1]);
+                    if (values.Count > 2) album = SanitizeMissingTagPlaceholder(values[2]);
+                }
+            }
+
+            if (!isStopped && string.IsNullOrWhiteSpace(title))
+            {
+                return false;
+            }
+
+            var safeDuration = double.IsFinite(duration) && duration > 0 ? duration : 0;
+            var safePosition = double.IsFinite(position) && position >= 0
+                ? (safeDuration > 0 ? Math.Clamp(position, 0, safeDuration) : position)
+                : 0;
+
+            var (hasOrder, usesOptionsApi, orderIndex, orderNames) = ReadPlaybackOrder(player);
+            var repeatMode = hasOrder
+                ? MapPlaybackOrderToRepeatMode(orderNames, orderIndex)
+                : MediaRepeatMode.Unavailable;
+
+            state = new BeefwebPlayerState(
+                Title: title,
+                Artist: artist,
+                Album: album,
+                PlaylistId: playlistId,
+                ItemIndex: itemIndex,
+                PositionSeconds: safePosition,
+                DurationSeconds: safeDuration,
+                IsPlaying: isPlaying,
+                IsStopped: isStopped,
+                HasPlaybackOrder: hasOrder,
+                UsesOptionsApi: usesOptionsApi,
+                PlaybackOrderIndex: orderIndex,
+                PlaybackOrderNames: orderNames,
+                RepeatMode: repeatMode);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal static MediaRepeatMode MapPlaybackOrderToRepeatMode(IReadOnlyList<string> orderNames, int index)
+    {
+        if (orderNames.Count == 0 || index < 0 || index >= orderNames.Count)
+        {
+            return MediaRepeatMode.Unavailable;
+        }
+
+        var name = orderNames[index].Trim();
+        if (name.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
+            name.Contains("track", StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaRepeatMode.One;
+        }
+
+        if (name.Contains("repeat", StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaRepeatMode.All;
+        }
+
+        if (name.Contains("shuffle", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("random", StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaRepeatMode.Shuffle;
+        }
+
+        return MediaRepeatMode.Off;
+    }
+
+    internal static bool TryResolveNextPlaybackOrderIndex(BeefwebPlayerState state, out int targetIndex)
+    {
+        targetIndex = -1;
+        var names = state.PlaybackOrderNames;
+        if (!state.HasPlaybackOrder || names.Length < 2)
+        {
+            return false;
+        }
+
+        var defaultIdx = FindOrderIndex(names, n => n.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
+                                                    n.Contains("default", StringComparison.OrdinalIgnoreCase));
+        var repeatPlaylistIdx = FindOrderIndex(names, n => n.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
+                                                           !n.Contains("track", StringComparison.OrdinalIgnoreCase));
+        var repeatTrackIdx = FindOrderIndex(names, n => n.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
+                                                        n.Contains("track", StringComparison.OrdinalIgnoreCase));
+        var shuffleIdx = FindOrderIndex(names, n => n.Contains("shuffle", StringComparison.OrdinalIgnoreCase) &&
+                                                    n.Contains("track", StringComparison.OrdinalIgnoreCase));
+        if (shuffleIdx < 0)
+        {
+            shuffleIdx = FindOrderIndex(names, n => n.Contains("shuffle", StringComparison.OrdinalIgnoreCase) ||
+                                                    n.Contains("random", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Standard 4-step Melos cycle: Default (Off) -> Repeat (playlist) (All) -> Repeat (track) (One) -> Shuffle (tracks) -> Default.
+        int[] cycle = state.RepeatMode switch
+        {
+            MediaRepeatMode.Off => [repeatPlaylistIdx, repeatTrackIdx, shuffleIdx, defaultIdx],
+            MediaRepeatMode.All => [repeatTrackIdx, shuffleIdx, defaultIdx, repeatPlaylistIdx],
+            MediaRepeatMode.One => [shuffleIdx, defaultIdx, repeatPlaylistIdx, repeatTrackIdx],
+            MediaRepeatMode.Shuffle => [defaultIdx, repeatPlaylistIdx, repeatTrackIdx, shuffleIdx],
+            _ => [repeatPlaylistIdx, repeatTrackIdx, shuffleIdx, defaultIdx]
+        };
+
+        foreach (var candidate in cycle)
+        {
+            if (candidate >= 0 && candidate != state.PlaybackOrderIndex)
+            {
+                targetIndex = candidate;
+                return true;
+            }
+        }
+
+        targetIndex = (state.PlaybackOrderIndex + 1) % names.Length;
+        return targetIndex != state.PlaybackOrderIndex;
+    }
+
+    private static int FindOrderIndex(IReadOnlyList<string> names, Func<string, bool> predicate)
+    {
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (predicate(names[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static (bool HasOrder, bool UsesOptionsApi, int Index, string[] Names) ReadPlaybackOrder(JsonElement player)
+    {
+        // Prefer modern beefweb options[] API (id == "playbackOrder") when present.
+        if (player.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var option in options.EnumerateArray())
+            {
+                if (option.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var id = TryGetString(option, "id");
+                if (!string.Equals(id, PlaybackOrderOptionId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var value = TryGetInt(option, "value", -1);
+                var names = ReadStringArray(option, "enumNames");
+                if (value >= 0 && names.Length > 0 && value < names.Length)
+                {
+                    return (true, true, value, names);
+                }
+            }
+        }
+
+        // Fallback to legacy playbackMode / playbackModes fields for older foo_beefweb versions.
+        var legacyMode = TryGetInt(player, "playbackMode", -1);
+        var legacyNames = ReadStringArray(player, "playbackModes");
+        if (legacyMode >= 0 && legacyNames.Length > 0 && legacyMode < legacyNames.Length)
+        {
+            return (true, false, legacyMode, legacyNames);
+        }
+
+        return (false, false, -1, Array.Empty<string>());
+    }
+
+    private static string SanitizeMissingTagPlaceholder(string value) =>
+        string.Equals(value, "?", StringComparison.Ordinal) ? string.Empty : value;
+
+    private static string[] ReadStringArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<string>();
+        }
+
+        var result = new List<string>();
+        foreach (var item in prop.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                result.Add(item.GetString() ?? string.Empty);
+            }
+        }
+
+        return result.ToArray();
+    }
+
+    private static string? TryGetString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static int TryGetInt(JsonElement root, string name, int fallback) =>
+        root.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var value)
+            ? value
+            : fallback;
+
+    private static double TryGetDouble(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop))
+        {
+            return 0;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var value))
+        {
+            return value;
+        }
+
+        if (prop.ValueKind == JsonValueKind.String &&
+            double.TryParse(prop.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+
+        return 0;
+    }
+
+    internal readonly record struct BeefwebPlayerState(
+        string Title,
+        string Artist,
+        string Album,
+        string PlaylistId,
+        int ItemIndex,
+        double PositionSeconds,
+        double DurationSeconds,
+        bool IsPlaying,
+        bool IsStopped,
+        bool HasPlaybackOrder,
+        bool UsesOptionsApi,
+        int PlaybackOrderIndex,
+        string[] PlaybackOrderNames,
+        MediaRepeatMode RepeatMode);
+}

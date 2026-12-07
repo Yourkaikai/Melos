@@ -108,7 +108,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and click Reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
 | **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
 | **AnyListen** | Windows SMTC | Ensure SMTC is enabled in app settings, then reconnect. | ✅ | ✅ | Varies | Online synced |
-| **foobar2000** | Built-in SMTC / plugin | Recent official builds include built-in Windows media integration; legacy versions can install `foo_mediacontrol`. | ✅ | ✅ | ✅ | Online matched |
+| **foobar2000** | Built-in SMTC + DUI bar / `foo_beefweb` | Plugin-free built-in UVC supports transport plus view-only Default UI status-bar timeline & lyric sync; install official `foo_beefweb` (`127.0.0.1:8880`) for full timeline, absolute seek, repeat/shuffle sync, artwork, and tray-minimized support (or a v2 x64 `foo_mediacontrol` fork with built-in UVC disabled). Note: no universal Favorites concept, and WASAPI Exclusive/ASIO bypasses the Windows volume mixer. | ✅ | ✅ | View-only / `foo_beefweb` ✅ | Online matched |
 | **MusicBee** | Plugin SMTC | Install `mb_MediaControl` into `Plugins`, enable it, and restart MusicBee. | ✅ | ✅ | ✅ | Online matched |
 | **Salt Player / PotPlayer / VLC / WMP** | Windows SMTC | Keep system media key / SMTC integration enabled; strips `.flac/.mp3` extensions automatically. | ✅ | ✅ | ✅ | Online matched |
 

@@ -646,7 +646,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player under Detected sources above, or turn off the source allow-list.");
-        table.Add("Media.Diagnostic.Guide.Foobar2000", "Modern foobar2000 includes built-in Windows media controls—play a track and ensure SMTC is enabled in Preferences; install foo_mediacontrol only on older builds.");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "Enable \"Integrate with Windows Universal Volume Control\" in foobar2000 Preferences → Advanced → Display for zero-plugin playback, skip, and Default UI view-only progress/lyrics. Install foo_beefweb (localhost:8880) for full seek, repeat/shuffle, and tray-minimized support, or an x64 v2 foo_mediacontrol build (with built-in UVC unchecked). Note: foobar2000 has no universal Favorites, and WASAPI Exclusive/ASIO bypasses the Windows volume mixer.");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "Start playback in the player and ensure System Media Transport Controls (SMTC) are enabled in its settings, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Kugou", "Start playback in a recent KuGou desktop build with system media controls enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.LxMusic", "Use the installed build of LX Music for native SMTC, or enable Open API (default port 23330) in LX Music Settings so Melos connects automatically.");
