@@ -4,7 +4,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Services;
 using Windows.Storage.Streams;
@@ -18,11 +20,14 @@ namespace AFMediaBar.Classes.Utils;
 internal static class ArtworkLoader
 {
     private const int MaxThumbnailSize = 256;
-    private const int CacheEntryLimit = 5;
+    private const int CacheEntryLimit = 12;
     private static readonly LruCache<int, BitmapImage?> ThumbnailCache = new(CacheEntryLimit);
+    private static readonly ConditionalWeakTable<BitmapSource, BoxedHash> ImageHashes = new();
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(8) };
     private static readonly AsyncLocal<int> CurrentHashCodeContext = new();
     private static int _currentHashCode;
+
+    private sealed record BoxedHash(int HashCode);
 
     /// <summary>
     /// 获取当前异步上下文最近加载的缩略图哈希；上下文没有值时使用进程内最近值。
@@ -47,8 +52,13 @@ internal static class ArtworkLoader
         {
             using var winrtStream = await thumbnail.OpenReadAsync().AsTask(token).ConfigureAwait(false);
             using var sourceStream = winrtStream.AsStreamForRead();
+            // 跨进程 WinRT SMTC 流在多次同步回绕（SHA256 + WIC 探测 + BitmapImage 解码）下易抛 IOException，先一次性异步缓冲到内存流。
+            // Cross-process WinRT SMTC streams intermittently fault on multi-pass synchronous rewinds; buffer once asynchronously into a MemoryStream first.
+            using var bufferedStream = new MemoryStream();
+            await sourceStream.CopyToAsync(bufferedStream, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            var image = DecodeThumbnail(sourceStream, ResolveDecodePixelWidth(), out var hash, token);
+            bufferedStream.Position = 0;
+            var image = DecodeThumbnail(bufferedStream, ResolveDecodePixelWidth(), out var hash, token);
             return (image, hash);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -68,16 +78,28 @@ internal static class ArtworkLoader
     /// Computes the content hash, decodes, and caches a frozen WPF bitmap from raw image bytes;
     /// returns null instead of throwing on empty or corrupt data.
     /// </summary>
-    internal static BitmapImage? DecodeThumbnailBytes(byte[] bytes, int maxThumbnailSize = 0)
+    internal static BitmapImage? DecodeThumbnailBytes(byte[] bytes, int maxThumbnailSize = 0) =>
+        DecodeThumbnailBytes(bytes, maxThumbnailSize, updateCurrentHash: true, CancellationToken.None).Image;
+
+    internal static (BitmapImage? Image, int Hash) DecodeThumbnailBytes(
+        byte[] bytes,
+        int maxThumbnailSize,
+        bool updateCurrentHash,
+        CancellationToken cancellationToken)
     {
-        if (bytes is null || bytes.Length == 0)
-            return null;
+        if (bytes is null || bytes.Length == 0 || cancellationToken.IsCancellationRequested)
+            return default;
 
         int targetWidth = maxThumbnailSize > 0 ? maxThumbnailSize : ResolveDecodePixelWidth();
         using var stream = new MemoryStream(bytes, writable: false);
-        var image = DecodeThumbnail(stream, targetWidth, out var hash);
-        if (image is not null) SetCurrentHash(hash);
-        return image;
+        var image = DecodeThumbnail(stream, targetWidth, out var hash, cancellationToken);
+        if (image is null || cancellationToken.IsCancellationRequested)
+            return default;
+
+        if (updateCurrentHash)
+            SetCurrentHash(hash);
+
+        return (image, hash);
     }
 
     private static BitmapImage? DecodeThumbnail(Stream stream, int maxThumbnailSize, out int hashCode,
@@ -93,7 +115,11 @@ internal static class ArtworkLoader
             hashCode = 1;
 
         if (ThumbnailCache.TryGetValue(hashCode, out var cachedImage))
+        {
+            if (cachedImage is not null)
+                RememberImageHash(cachedImage, hashCode);
             return cachedImage;
+        }
 
         try
         {
@@ -123,6 +149,7 @@ internal static class ArtworkLoader
             image.Freeze();
 
             if (token.IsCancellationRequested) return null;
+            RememberImageHash(image, hashCode);
             ThumbnailCache.Set(hashCode, image);
             return image;
         }
@@ -158,7 +185,10 @@ internal static class ArtworkLoader
                 return null;
 
             var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return DecodeThumbnailBytes(bytes, ResolveDecodePixelWidth());
+            cancellationToken.ThrowIfCancellationRequested();
+            // 后台在线下载不得直接抢写进程级 _currentHashCode，交由当前代数仍有效的调用方在曲目未切换时确认激活。
+            // Background downloads must not overwrite the process-wide _currentHashCode directly; only the owning current-generation caller promotes it.
+            return DecodeThumbnailBytes(bytes, ResolveDecodePixelWidth(), updateCurrentHash: false, cancellationToken).Image;
         }
         catch (OperationCanceledException)
         {
@@ -202,6 +232,26 @@ internal static class ArtworkLoader
     /// </summary>
     internal static bool TryGetCachedThumbnail(int hashCode, out BitmapImage? image) =>
         ThumbnailCache.TryGetValue(hashCode, out image);
+
+    internal static bool TryGetThumbnailHash(ImageSource? image, out int hashCode)
+    {
+        if (image is BitmapSource bitmap && ImageHashes.TryGetValue(bitmap, out var boxed) && boxed.HashCode != 0)
+        {
+            hashCode = boxed.HashCode;
+            return true;
+        }
+
+        hashCode = 0;
+        return false;
+    }
+
+    private static void RememberImageHash(BitmapSource image, int hashCode)
+    {
+        if (hashCode != 0)
+        {
+            ImageHashes.AddOrUpdate(image, new BoxedHash(hashCode));
+        }
+    }
 
     internal static void SetCurrentHash(int hashCode)
     {

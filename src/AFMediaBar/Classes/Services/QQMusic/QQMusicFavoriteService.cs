@@ -449,6 +449,16 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         var artist = request.Artist;
         try
         {
+            // QQ 切歌瞬态会先推送 pos=0.0/0.0（Duration<=0），约 300–600ms 后才到达真实时长。
+            // 短暂退让等待真实时长快照取消本轮零时长试探，避免每首歌重复触发两次红心识别与曲库请求。
+            // QQ Music initially publishes a transient 0.0/0.0 timeline on track changes before sending the real duration ~300–600ms later;
+            // defer briefly so the real-duration snapshot cancels this zero-duration probe instead of resolving twice per song.
+            if (QQMusicFavoriteResolveKey.IsQqMusicSource(request.SourceAppId) &&
+                (request.DurationSeconds is null or <= 0))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(380), cancellationToken).ConfigureAwait(false);
+            }
+
             var cacheOutcome = await EnsureFavoritesCacheAsync(credentials, cancellationToken);
             if (cacheOutcome != QQMusicFavoriteOutcome.Success)
             {

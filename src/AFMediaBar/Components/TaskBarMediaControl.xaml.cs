@@ -139,7 +139,7 @@ namespace AFMediaBar.Components
             // jumping one character at a time, and it no longer depends on an animation clock being driven by a rendering target.
             AddMarqueeText(SongTitle);
             AddMarqueeText(SongArtist);
-            AddMarqueeText(SongLyrics, SongLyricsHighlight, SongLyricsActiveGlow);
+            AddMarqueeText(SongLyrics);
             AddMarqueeText(SongLyricsSecondary);
             _marqueeTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = MarqueeTiming.FrameInterval };
             _marqueeTimer.Tick += (_, _) => AdvanceMarqueeStep();
@@ -2679,7 +2679,7 @@ namespace AFMediaBar.Components
             }
             else
             {
-                foreground = new SolidColorBrush((!isSolidCapsule ? _capsuleField?.DockInk : null) ?? (presentation.UsesLightText
+                foreground = CreateFrozenSolidBrush((!isSolidCapsule ? _capsuleField?.DockInk : null) ?? (presentation.UsesLightText
                     ? Colors.White
                     : Color.FromRgb(0x1C, 0x1C, 0x1C)));
             }
@@ -2687,7 +2687,7 @@ namespace AFMediaBar.Components
             SongTitle.Foreground = foreground;
             // A manual ink choice belongs to the text and controls. Keep the album pigments for the glass and spectrum.
             Brush lyricInk = !isSolidCapsule && appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
-                ? new SolidColorBrush(album.LyricSung) : foreground;
+                ? CreateFrozenSolidBrush(album.LyricSung) : foreground;
             _inlineLyricForeground = lyricInk;
             CapsuleGlyphInk.AlbumField = isSolidCapsule ? null : _capsuleField;
             if (!_lyricHighlightTimer.IsEnabled)
@@ -2787,16 +2787,204 @@ namespace AFMediaBar.Components
                 return;
 
             MainBorder.Background = SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent
-                ? new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                ? CreateFrozenSolidBrush(Color.FromArgb(1, 0, 0, 0))
                 : SystemParameters.HighContrast
                     ? SystemColors.WindowBrush
-                        : new SolidColorBrush(isDark
+                        : CreateFrozenSolidBrush(isDark
                             ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
                             : Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3));
             UpdateArtworkSpin();
             UpdateAmbientGlowFlow();
             UpdateArtworkAuroraPulse();
 
+        }
+
+        private sealed record PlaceholderBrushSet(
+            RadialGradientBrush Disc,
+            double LusterTopLeftOpacity,
+            double LusterBottomRightOpacity,
+            SolidColorBrush GrooveOuter,
+            SolidColorBrush GrooveMid,
+            SolidColorBrush GrooveInner,
+            RadialGradientBrush LabelFill,
+            SolidColorBrush LabelStroke,
+            SolidColorBrush AccentRing,
+            SolidColorBrush IndexTick,
+            SolidColorBrush CollarFill,
+            SolidColorBrush CollarStroke,
+            RadialGradientBrush PinFill,
+            LinearGradientBrush InnerRim,
+            SolidColorBrush OuterBorderArtwork,
+            SolidColorBrush OuterBorderPlaceholder);
+
+        private static readonly Lazy<PlaceholderBrushSet> DarkPlaceholderBrushes = new(() => CreatePlaceholderBrushSet(isDark: true));
+        private static readonly Lazy<PlaceholderBrushSet> LightPlaceholderBrushes = new(() => CreatePlaceholderBrushSet(isDark: false));
+        private (bool HighContrast, bool IsDark, bool HasTaskbarArtwork, bool Placeholderapplied)? _appliedPlaceholderState;
+
+        private static SolidColorBrush CreateFrozenSolidBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        private static PlaceholderBrushSet CreatePlaceholderBrushSet(bool isDark)
+        {
+            if (isDark)
+            {
+                var disc = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.30, 0.24),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0x24, 0x28, 0x32), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x1A), 0.56),
+                        new GradientStop(Color.FromArgb(0xFF, 0x07, 0x08, 0x0C), 1.0)
+                    }
+                };
+                disc.Freeze();
+
+                var labelFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.34, 0.30),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0x2D, 0x31, 0x3B), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x19, 0x1C, 0x24), 0.74),
+                        new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x19), 1.0)
+                    }
+                };
+                labelFill.Freeze();
+
+                var pinFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.32, 0.28),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.65,
+                    RadiusY = 0.65,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFC), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xAA, 0xB4, 0xC4), 0.55),
+                        new GradientStop(Color.FromArgb(0xFF, 0x5A, 0x63, 0x72), 1.0)
+                    }
+                };
+                pinFill.Freeze();
+
+                var innerRim = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.18, 0),
+                    EndPoint = new Point(0.82, 1),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x14, 0xE6, 0xC6, 0x8A), 0.55),
+                        new GradientStop(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 1.0)
+                    }
+                };
+                innerRim.Freeze();
+
+                return new PlaceholderBrushSet(
+                    disc,
+                    0.24,
+                    0.20,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
+                    labelFill,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x7C, 0xE6, 0xC6, 0x8A)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x90, 0xE6, 0xC6, 0x8A)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0xFF, 0x08, 0x0A, 0x0F)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF)),
+                    pinFill,
+                    innerRim,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)));
+            }
+            else
+            {
+                var disc = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.30, 0.24),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFD), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xE7, 0xEB, 0xF3), 0.58),
+                        new GradientStop(Color.FromArgb(0xFF, 0xD6, 0xDC, 0xE8), 1.0)
+                    }
+                };
+                disc.Freeze();
+
+                var labelFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.34, 0.30),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFE, 0xFB), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xF0, 0xEC, 0xE4), 0.76),
+                        new GradientStop(Color.FromArgb(0xFF, 0xE2, 0xDC, 0xD2), 1.0)
+                    }
+                };
+                labelFill.Freeze();
+
+                var pinFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.32, 0.28),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.65,
+                    RadiusY = 0.65,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x7B, 0x85, 0x98), 0.58),
+                        new GradientStop(Color.FromArgb(0xFF, 0x3B, 0x43, 0x52), 1.0)
+                    }
+                };
+                pinFill.Freeze();
+
+                var innerRim = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.18, 0),
+                    EndPoint = new Point(0.82, 1),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xB4, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x26, 0x18, 0x22, 0x34), 1.0)
+                    }
+                };
+                innerRim.Freeze();
+
+                return new PlaceholderBrushSet(
+                    disc,
+                    0.42,
+                    0.30,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x20, 0x1B, 0x22, 0x33)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x16, 0x1B, 0x22, 0x33)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x22, 0x1B, 0x22, 0x33)),
+                    labelFill,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x28, 0x1B, 0x22, 0x33)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x68, 0xB4, 0x86, 0x3C)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x82, 0xA8, 0x7A, 0x34)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0xFF, 0xB8, 0xC0, 0xCE)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x36, 0x1B, 0x22, 0x33)),
+                    pinFill,
+                    innerRim,
+                    CreateFrozenSolidBrush(Color.FromArgb(0x14, 0x18, 0x22, 0x34)),
+                    CreateFrozenSolidBrush(Color.FromArgb(0x24, 0x18, 0x22, 0x34)));
+            }
         }
 
         private void ApplyPlaceholderAppearance()
@@ -2817,8 +3005,17 @@ namespace AFMediaBar.Components
                 return;
             }
 
-            if (SystemParameters.HighContrast)
+            bool highContrast = SystemParameters.HighContrast;
+            bool hasTaskbarArtwork = _currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null;
+            bool placeholderVisible = SongImagePlaceholder?.Visibility == Visibility.Visible;
+
+            if (highContrast)
             {
+                SongImageBorder.BorderBrush = SystemColors.WindowTextBrush;
+                if (!placeholderVisible || _appliedPlaceholderState == (true, _isDarkAppearance, hasTaskbarArtwork, true))
+                    return;
+
+                _appliedPlaceholderState = (true, _isDarkAppearance, hasTaskbarArtwork, true);
                 PlaceholderDiscSurface.Fill = SystemColors.WindowBrush;
                 PlaceholderVinylLusterTopLeft.Opacity = 0;
                 PlaceholderVinylLusterBottomRight.Opacity = 0;
@@ -2833,205 +3030,29 @@ namespace AFMediaBar.Components
                 PlaceholderSpindleCollar.Stroke = SystemColors.WindowTextBrush;
                 PlaceholderSpindlePin.Fill = SystemColors.WindowBrush;
                 PlaceholderInnerRim.Stroke = SystemColors.WindowTextBrush;
-                SongImageBorder.BorderBrush = SystemColors.WindowTextBrush;
                 return;
             }
 
-            if (_isDarkAppearance)
-            {
-                var disc = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.30, 0.24),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.72,
-                    RadiusY = 0.72
-                };
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x24, 0x28, 0x32), 0.0));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x1A), 0.56));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x07, 0x08, 0x0C), 1.0));
-                disc.Freeze();
-                PlaceholderDiscSurface.Fill = disc;
+            var set = _isDarkAppearance ? DarkPlaceholderBrushes.Value : LightPlaceholderBrushes.Value;
+            SongImageBorder.BorderBrush = hasTaskbarArtwork ? set.OuterBorderArtwork : set.OuterBorderPlaceholder;
+            if (!placeholderVisible || _appliedPlaceholderState == (false, _isDarkAppearance, hasTaskbarArtwork, true))
+                return;
 
-                PlaceholderVinylLusterTopLeft.Opacity = 0.24;
-                PlaceholderVinylLusterBottomRight.Opacity = 0.20;
-
-                var grooveOuter = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
-                grooveOuter.Freeze();
-                var grooveMid = new SolidColorBrush(Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF));
-                grooveMid.Freeze();
-                var grooveInner = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
-                grooveInner.Freeze();
-                PlaceholderVinylGroove.Stroke = grooveOuter;
-                PlaceholderVinylGrooveMid.Stroke = grooveMid;
-                PlaceholderVinylGrooveInner.Stroke = grooveInner;
-
-                var labelFill = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.34, 0.30),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.72,
-                    RadiusY = 0.72,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0x2D, 0x31, 0x3B), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0x19, 0x1C, 0x24), 0.74),
-                        new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x19), 1.0)
-                    }
-                };
-                labelFill.Freeze();
-                PlaceholderCenterLabel.Fill = labelFill;
-
-                var labelStroke = new SolidColorBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
-                labelStroke.Freeze();
-                PlaceholderCenterLabel.Stroke = labelStroke;
-
-                var accentRing = new SolidColorBrush(Color.FromArgb(0x7C, 0xE6, 0xC6, 0x8A));
-                accentRing.Freeze();
-                PlaceholderLabelAccentRing.Stroke = accentRing;
-
-                var indexTick = new SolidColorBrush(Color.FromArgb(0x90, 0xE6, 0xC6, 0x8A));
-                indexTick.Freeze();
-                PlaceholderLabelIndexTick.Stroke = indexTick;
-
-                var collarFill = new SolidColorBrush(Color.FromArgb(0xFF, 0x08, 0x0A, 0x0F));
-                collarFill.Freeze();
-                var collarStroke = new SolidColorBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
-                collarStroke.Freeze();
-                PlaceholderSpindleCollar.Fill = collarFill;
-                PlaceholderSpindleCollar.Stroke = collarStroke;
-
-                var pinFill = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.32, 0.28),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.65,
-                    RadiusY = 0.65,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFC), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0xAA, 0xB4, 0xC4), 0.55),
-                        new GradientStop(Color.FromArgb(0xFF, 0x5A, 0x63, 0x72), 1.0)
-                    }
-                };
-                pinFill.Freeze();
-                PlaceholderSpindlePin.Fill = pinFill;
-
-                var innerRim = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.18, 0),
-                    EndPoint = new Point(0.82, 1),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF), 0.0),
-                        new GradientStop(Color.FromArgb(0x14, 0xE6, 0xC6, 0x8A), 0.55),
-                        new GradientStop(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 1.0)
-                    }
-                };
-                innerRim.Freeze();
-                PlaceholderInnerRim.Stroke = innerRim;
-
-                var outerBorder = new SolidColorBrush(Color.FromArgb(
-                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x12 : 0x26), 0xFF, 0xFF, 0xFF));
-                outerBorder.Freeze();
-                SongImageBorder.BorderBrush = outerBorder;
-            }
-            else
-            {
-                var disc = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.30, 0.24),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.72,
-                    RadiusY = 0.72
-                };
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFD), 0.0));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xE7, 0xEB, 0xF3), 0.58));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xD6, 0xDC, 0xE8), 1.0));
-                disc.Freeze();
-                PlaceholderDiscSurface.Fill = disc;
-
-                PlaceholderVinylLusterTopLeft.Opacity = 0.42;
-                PlaceholderVinylLusterBottomRight.Opacity = 0.30;
-
-                var grooveOuter = new SolidColorBrush(Color.FromArgb(0x20, 0x1B, 0x22, 0x33));
-                grooveOuter.Freeze();
-                var grooveMid = new SolidColorBrush(Color.FromArgb(0x16, 0x1B, 0x22, 0x33));
-                grooveMid.Freeze();
-                var grooveInner = new SolidColorBrush(Color.FromArgb(0x22, 0x1B, 0x22, 0x33));
-                grooveInner.Freeze();
-                PlaceholderVinylGroove.Stroke = grooveOuter;
-                PlaceholderVinylGrooveMid.Stroke = grooveMid;
-                PlaceholderVinylGrooveInner.Stroke = grooveInner;
-
-                var labelFill = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.34, 0.30),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.72,
-                    RadiusY = 0.72,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFE, 0xFB), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0xF0, 0xEC, 0xE4), 0.76),
-                        new GradientStop(Color.FromArgb(0xFF, 0xE2, 0xDC, 0xD2), 1.0)
-                    }
-                };
-                labelFill.Freeze();
-                PlaceholderCenterLabel.Fill = labelFill;
-
-                var labelStroke = new SolidColorBrush(Color.FromArgb(0x28, 0x1B, 0x22, 0x33));
-                labelStroke.Freeze();
-                PlaceholderCenterLabel.Stroke = labelStroke;
-
-                var accentRing = new SolidColorBrush(Color.FromArgb(0x68, 0xB4, 0x86, 0x3C));
-                accentRing.Freeze();
-                PlaceholderLabelAccentRing.Stroke = accentRing;
-
-                var indexTick = new SolidColorBrush(Color.FromArgb(0x82, 0xA8, 0x7A, 0x34));
-                indexTick.Freeze();
-                PlaceholderLabelIndexTick.Stroke = indexTick;
-
-                var collarFill = new SolidColorBrush(Color.FromArgb(0xFF, 0xB8, 0xC0, 0xCE));
-                collarFill.Freeze();
-                var collarStroke = new SolidColorBrush(Color.FromArgb(0x36, 0x1B, 0x22, 0x33));
-                collarStroke.Freeze();
-                PlaceholderSpindleCollar.Fill = collarFill;
-                PlaceholderSpindleCollar.Stroke = collarStroke;
-
-                var pinFill = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.32, 0.28),
-                    Center = new Point(0.5, 0.5),
-                    RadiusX = 0.65,
-                    RadiusY = 0.65,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0x7B, 0x85, 0x98), 0.58),
-                        new GradientStop(Color.FromArgb(0xFF, 0x3B, 0x43, 0x52), 1.0)
-                    }
-                };
-                pinFill.Freeze();
-                PlaceholderSpindlePin.Fill = pinFill;
-
-                var innerRim = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.18, 0),
-                    EndPoint = new Point(0.82, 1),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xB4, 0xFF, 0xFF, 0xFF), 0.0),
-                        new GradientStop(Color.FromArgb(0x26, 0x18, 0x22, 0x34), 1.0)
-                    }
-                };
-                innerRim.Freeze();
-                PlaceholderInnerRim.Stroke = innerRim;
-
-                var outerBorder = new SolidColorBrush(Color.FromArgb(
-                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x14 : 0x24), 0x18, 0x22, 0x34));
-                outerBorder.Freeze();
-                SongImageBorder.BorderBrush = outerBorder;
-            }
+            _appliedPlaceholderState = (false, _isDarkAppearance, hasTaskbarArtwork, true);
+            PlaceholderDiscSurface.Fill = set.Disc;
+            PlaceholderVinylLusterTopLeft.Opacity = set.LusterTopLeftOpacity;
+            PlaceholderVinylLusterBottomRight.Opacity = set.LusterBottomRightOpacity;
+            PlaceholderVinylGroove.Stroke = set.GrooveOuter;
+            PlaceholderVinylGrooveMid.Stroke = set.GrooveMid;
+            PlaceholderVinylGrooveInner.Stroke = set.GrooveInner;
+            PlaceholderCenterLabel.Fill = set.LabelFill;
+            PlaceholderCenterLabel.Stroke = set.LabelStroke;
+            PlaceholderLabelAccentRing.Stroke = set.AccentRing;
+            PlaceholderLabelIndexTick.Stroke = set.IndexTick;
+            PlaceholderSpindleCollar.Fill = set.CollarFill;
+            PlaceholderSpindleCollar.Stroke = set.CollarStroke;
+            PlaceholderSpindlePin.Fill = set.PinFill;
+            PlaceholderInnerRim.Stroke = set.InnerRim;
         }
 
         private void ApplyTaskbarHoverAppearance(Brush foreground)
@@ -3045,17 +3066,17 @@ namespace AFMediaBar.Components
 
             _taskbarHoverPalette = palette;
             _appliedTaskbarHoverForeground = palette.Foreground;
-            Resources["TaskbarHoverForegroundBrush"] = new SolidColorBrush(_taskbarHoverPalette.Foreground);
+            Resources["TaskbarHoverForegroundBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.Foreground);
             // 玻璃按钮描边只随这套前景走：悬停/按下底色画刷由色板的 ButtonHover/ButtonPressed 档发布，
             // 模板触发器经 DynamicResource 消费——浅色任务栏上不再出现固定白色泛光。
             // Glass buttons follow only this foreground: the hover/pressed fills publish the palette's
             // ButtonHover/ButtonPressed tiers, consumed by the template triggers through DynamicResource —
             // a light taskbar no longer receives a fixed white wash.
-            Resources["TaskbarHoverHandleBrush"] = new SolidColorBrush(_taskbarHoverPalette.Handle);
-            Resources["TaskbarHoverButtonHoverBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonHover);
-            Resources["TaskbarHoverButtonPressedBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonPressed);
-            Resources["TaskbarHoverButtonHoverBorderBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonHoverBorder);
-            Resources["TaskbarHoverButtonPressedBorderBrush"] = new SolidColorBrush(_taskbarHoverPalette.ButtonPressedBorder);
+            Resources["TaskbarHoverHandleBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.Handle);
+            Resources["TaskbarHoverButtonHoverBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.ButtonHover);
+            Resources["TaskbarHoverButtonPressedBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.ButtonPressed);
+            Resources["TaskbarHoverButtonHoverBorderBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.ButtonHoverBorder);
+            Resources["TaskbarHoverButtonPressedBorderBrush"] = CreateFrozenSolidBrush(_taskbarHoverPalette.ButtonPressedBorder);
             var rimGradient = new LinearGradientBrush
             {
                 StartPoint = new Point(0.5, 0),
@@ -3065,6 +3086,7 @@ namespace AFMediaBar.Components
             rimGradient.GradientStops.Add(new GradientStop(
                 Color.FromArgb(0, _taskbarHoverPalette.ButtonRimHighlight.R, _taskbarHoverPalette.ButtonRimHighlight.G, _taskbarHoverPalette.ButtonRimHighlight.B),
                 0.55));
+            rimGradient.Freeze();
             Resources["TaskbarHoverButtonRimGradientBrush"] = rimGradient;
             ApplyTaskbarWidgetChipAppearance();
             RefreshTaskbarHoverAppearance();
@@ -3263,8 +3285,7 @@ namespace AFMediaBar.Components
                     if (_currentMode == WindowMode.Taskbar)
                     {
                         CapsuleShellHost.Visibility = Visibility.Collapsed;
-                        MainBorder.Background = new SolidColorBrush(Colors.Transparent);
-                        MainBorder.Background.Opacity = 0;
+                        MainBorder.Background = Brushes.Transparent;
                         MainBorder.BorderBrush = Brushes.Transparent;
                         MainBorder.BorderThickness = new Thickness(0);
                         TopBorder.BorderBrush = Brushes.Transparent;

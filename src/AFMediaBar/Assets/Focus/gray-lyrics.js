@@ -20,6 +20,50 @@
   let cached = null;
   let flagFontStarted = false;
   let flagFontReady = false;
+  const MAX_TEXT_MASK_POOL = 64;
+  const MAX_EMOJI_MASK_POOL = 16;
+  const textMaskPool = [];
+  const emojiMaskPool = [];
+
+  function acquireMaskCanvas(dim, isEmoji) {
+    const pool = isEmoji ? emojiMaskPool : textMaskPool;
+    const mask = pool.pop() || document.createElement('canvas');
+    if (mask.width !== dim || mask.height !== dim) {
+      mask.width = mask.height = dim;
+    }
+    mask._glyphRev = (mask._glyphRev || 0) + 1;
+    const g = mask.getContext('2d', { willReadFrequently: !isEmoji });
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, dim, dim);
+    return { mask, g };
+  }
+
+  function recyclePlanGlyphs(plan) {
+    if (!plan?.glyphs) return;
+    for (const glyph of plan.glyphs) {
+      const mask = glyph?.mask;
+      if (!mask) continue;
+      glyph.mask = null;
+      const pool = glyph.isColorEmoji ? emojiMaskPool : textMaskPool;
+      const cap = glyph.isColorEmoji ? MAX_EMOJI_MASK_POOL : MAX_TEXT_MASK_POOL;
+      if (pool.length < cap) {
+        pool.push(mask);
+      } else {
+        mask.width = mask.height = 1;
+      }
+    }
+  }
+
+  function releaseMaskPools() {
+    while (textMaskPool.length) {
+      const c = textMaskPool.pop();
+      c.width = c.height = 1;
+    }
+    while (emojiMaskPool.length) {
+      const c = emojiMaskPool.pop();
+      c.width = c.height = 1;
+    }
+  }
 
   function loadFlagFont() {
     if (flagFontStarted || typeof FontFace !== 'function') return;
@@ -165,6 +209,9 @@
       }
     }
 
+    recyclePlanGlyphs(cached);
+    cached = null;
+
     const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
     const typo = resolveTypography(stageObj, styleKey);
     const chars = splitGraphemes(text);
@@ -259,9 +306,8 @@
         const pad = 2;
         const originY = Math.max(size * 1.04, m.actualBoundingBoxAscent + pad);
         const box = Math.ceil(Math.max(1, size * 1.56, 2 * (Math.max(m.actualBoundingBoxLeft, m.actualBoundingBoxRight) + pad), originY + m.actualBoundingBoxDescent + pad));
-        const mask = document.createElement('canvas');
-        mask.width = mask.height = Math.ceil(box * density);
-        const g = mask.getContext('2d', { willReadFrequently: !faces[index] });
+        const isEmoji = Boolean(faces[index]);
+        const { mask, g } = acquireMaskCanvas(Math.ceil(box * density), isEmoji);
         g.scale(mask.width / box, mask.height / box);
         g.font = glyphFont(size, faces[index]);
         g.textAlign = 'center';
@@ -313,5 +359,16 @@
     return cached;
   }
 
-  window.focusStageType = { layout, clear() { cached = null; } };
+  window.focusStageType = {
+    layout,
+    clear() {
+      recyclePlanGlyphs(cached);
+      cached = null;
+    },
+    dispose() {
+      recyclePlanGlyphs(cached);
+      cached = null;
+      releaseMaskPools();
+    },
+  };
 })();

@@ -47,6 +47,8 @@ public partial class PlayPauseMorphIcon : UserControl
             new PropertyMetadata(null));
 
     private bool _initialized;
+    private double _morphTarget;
+    private readonly Point[] _framePoints = new Point[MorphFrameTable.ItemsPerFrame * MorphFrameTable.PointsPerItem];
 
     /// <summary>当前挂在 MorphProgress 上的形变时钟；它脱离可视化树后仍会继续走，卸载时必须摘掉。
     /// The morph clock currently attached to MorphProgress; it keeps ticking out of the visual tree, so it must be detached on unload.</summary>
@@ -61,7 +63,8 @@ public partial class PlayPauseMorphIcon : UserControl
         // The initial frame must land through the MorphProgress property: painting it directly leaves the DP at
         // its default 0, so every later morph starts from the wrong baseline — with music already playing at
         // launch, the icon would show the play triangle for the whole session.
-        MorphProgress = IsPlaying ? 0.0 : 1.0;
+        _morphTarget = IsPlaying ? 0.0 : 1.0;
+        MorphProgress = _morphTarget;
         // ApplyAnimationClock 挂上的时钟不随元素卸载而停走：脱离可视化树后它仍随全局动画节拍逐帧回调，
         // 持续写 MorphProgress 并重建几何，还借事件句柄把整个控件钉在内存里——这与 TaskBarMediaControl
         // 卸载时停掉封面旋转与液体摆动是同一类问题，因此卸载时必须把时钟摘下来。
@@ -69,7 +72,7 @@ public partial class PlayPauseMorphIcon : UserControl
         // still ticks with the global animation beat, keeps writing MorphProgress and rebuilding geometry, and pins
         // the whole control in memory through its event handler — the same problem TaskBarMediaControl addresses by
         // stopping its artwork spin and liquid head bob on unload, so the clock has to come off here.
-        Unloaded += (_, _) => DetachMorphClock();
+        Unloaded += (_, _) => DetachMorphClock(snapToTarget: true);
     }
 
     /// <summary>true = 正在播放（显示暂停双条）；false = 已暂停（显示播放三角）。/ Playing shows the pause bars.</summary>
@@ -101,6 +104,7 @@ public partial class PlayPauseMorphIcon : UserControl
         var playing = (bool)e.NewValue;
 
         var target = playing ? 0.0 : 1.0;   // 播放中 → 双条（帧 0）；已暂停 → 三角（帧 1）。
+        glyph._morphTarget = target;
 
         // 控件不在可视化树里就不挂时钟：ApplyAnimationClock 的时钟脱离树后仍会一直走（见构造函数里的
         // Unloaded 清理）。此时先摘掉已有时钟，再直接把进度落位到目标帧——这样"卸载期间播放状态变化→
@@ -109,39 +113,39 @@ public partial class PlayPauseMorphIcon : UserControl
         // ticking after the element leaves the tree (see the Unloaded cleanup in the constructor). Detach any clock
         // first and land the progress on the target frame directly, so after a play-state change during unload and a
         // reload the icon's first frame is the correct state, not a morph frozen halfway.
-        if (!glyph.IsLoaded)
+        if (!glyph.IsLoaded || !MotionPolicy.ResolveCurrent().UseTransitions)
         {
             glyph.DetachMorphClock();
             glyph.MorphProgress = target;
             return;
         }
 
-        if (!MotionPolicy.ResolveCurrent().UseTransitions)
-        {
-            // 直接落位前先摘掉旧时钟：换挡（过渡开关切换）前挂上的 To-only 时钟仍会逐帧覆盖直接赋值，
-            // 不摘的话图标会停在旧目标帧而不是本次的目标帧。
-            // Detach the old clock before landing directly: a To-only clock attached before the policy switch still
-            // overwrites a direct assignment frame by frame, which would freeze the icon on the previous target frame.
-            glyph.DetachMorphClock();
-            glyph.MorphProgress = target;
-            return;
-        }
-
-        // 时钟逐帧驱动 MorphProgress；To-only 让中断的形变从当前位置自然续走。
+        // 先读取当前合成值（含中途被打断的形变位置），再摘除旧时钟并以显式 From->To 时钟驱动 MorphProgress，
+        // 移除原先 CurrentTimeInvalidated 内重复写 MorphProgress 导致的单帧双次 RebuildFrame，并在完成时立即摘除时钟。
         var from = glyph.MorphProgress;
-        var animation = new DoubleAnimation(target, TimeSpan.FromMilliseconds(420))
+        glyph.DetachMorphClock();
+        if (Math.Abs(target - from) < 0.0001)
+        {
+            glyph.MorphProgress = target;
+            return;
+        }
+
+        var animation = new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(420))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.HoldEnd,
         };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(animation);
         var clock = animation.CreateClock();
-        clock.CurrentTimeInvalidated += (_, _) =>
-            glyph.MorphProgress = from + (target - from) * (clock.CurrentProgress ?? 1);
-        // ApplyAnimationClock 会顶掉旧时钟，但 _morphClock 只记得最后挂上的那个：引用必须跟着换成新时钟，
-        // Unloaded 时的清理摘掉的才是真正还在走的那个。
-        // ApplyAnimationClock displaces the old clock, but _morphClock only remembers the last one attached: the
-        // reference must be swapped to the new clock in step, so the Unloaded cleanup detaches the one still running.
-        glyph.ApplyAnimationClock(MorphProgressProperty, clock);
         glyph._morphClock = clock;
+        clock.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(glyph._morphClock, clock))
+                return;
+            glyph.DetachMorphClock();
+            glyph.MorphProgress = target;
+        };
+        glyph.ApplyAnimationClock(MorphProgressProperty, clock);
     }
 
     /// <summary>
@@ -150,12 +154,15 @@ public partial class PlayPauseMorphIcon : UserControl
     /// Detaches the morph clock attached to MorphProgress and clears the reference: the reference must always name
     /// the clock actually attached, so the unload cleanup detaches precisely the one still running.
     /// </summary>
-    private void DetachMorphClock()
+    private void DetachMorphClock(bool snapToTarget = false)
     {
-        if (_morphClock is null)
-            return;
-        ApplyAnimationClock(MorphProgressProperty, null);
-        _morphClock = null;
+        if (_morphClock is not null)
+        {
+            ApplyAnimationClock(MorphProgressProperty, null);
+            _morphClock = null;
+        }
+        if (snapToTarget)
+            MorphProgress = _morphTarget;
     }
 
     private static void OnMorphProgressChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -182,8 +189,7 @@ public partial class PlayPauseMorphIcon : UserControl
         // panel's play key; the pause key shares the defect). 21 is the table's historical largest vertical
         // span, so using it as the slot keeps every frame's Viewbox scale identical to the old rendering and
         // only recentres the position.
-        var count = MorphFrameTable.ItemsPerFrame * MorphFrameTable.PointsPerItem;
-        var points = new Point[count];
+        var points = _framePoints;
         for (var item = 0; item < MorphFrameTable.ItemsPerFrame; item++)
         {
             for (var i = 0; i < MorphFrameTable.PointsPerItem; i++)

@@ -67,7 +67,16 @@ public sealed class UpdateService : IDisposable
     /// <summary>当前运行的版本，已按显示格式去掉尾部零。/ Running version, formatted without trailing zeros.</summary>
     public string CurrentVersion { get; }
 
-    public bool IsPortable => !_installInfo.IsInstalled;
+    public bool IsPortable
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return !_installInfo.IsInstalled;
+            }
+        }
+    }
 
     /// <summary>当前状态。/ Current state.</summary>
     public UpdateState CurrentState
@@ -445,6 +454,7 @@ public sealed class UpdateService : IDisposable
 
     public void Dispose()
     {
+        CancellationTokenSource? operation;
         lock (_gate)
         {
             if (_disposed)
@@ -453,7 +463,23 @@ public sealed class UpdateService : IDisposable
             }
 
             _disposed = true;
-            _operation?.Cancel();
+            operation = _operation;
+            _operation = null;
+        }
+
+        if (operation is not null)
+        {
+            try
+            {
+                operation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                operation.Dispose();
+            }
         }
 
         SettingsManager.SettingsChanged -= OnSettingsChanged;
@@ -677,11 +703,23 @@ public sealed class UpdateService : IDisposable
 
     private void RefreshInstallInfo()
     {
-        _installInfo = _probe.Probe();
+        var probed = _probe.Probe();
+        lock (_gate)
+        {
+            _installInfo = probed;
+        }
     }
 
-    private string? ResolveBlockedReason() =>
-        UpdateInstallPlanPolicy.GetBlockedReason(_installInfo);
+    private string? ResolveBlockedReason()
+    {
+        InstalledApplicationInfo info;
+        lock (_gate)
+        {
+            info = _installInfo;
+        }
+
+        return UpdateInstallPlanPolicy.GetBlockedReason(info);
+    }
 
     private static bool TryOpenUrl(string url)
     {

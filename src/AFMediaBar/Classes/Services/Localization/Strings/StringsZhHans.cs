@@ -1240,8 +1240,13 @@ internal static class StringsZhHans
         table.Add("About.PerformanceMode.Auto", "自动识别 (推荐)");
         table.Add("About.PerformanceMode.High", "高性能");
         table.Add("About.PerformanceMode.Balanced", "均衡");
-        table.Add("About.PerformanceMode.Efficiency", "轻量节能");
-        table.Add("About.PerformanceMode.StatusWithHardware", "当前生效：{0}（{1} Hz）· {2}");
+        table.Add("About.PerformanceMode.Efficiency", "省电");
+        table.Add("About.PerformanceMode.Minimal", "极简低配");
+        table.Add("About.PerformanceMode.Option.High", "高性能 (最高 240 Hz)");
+        table.Add("About.PerformanceMode.Option.Balanced", "均衡 (最高 120 Hz)");
+        table.Add("About.PerformanceMode.Option.Efficiency", "省电 (60 Hz)");
+        table.Add("About.PerformanceMode.Option.Minimal", "极简低配 (30 Hz)");
+        table.Add("About.PerformanceMode.StatusWithHardware", "当前生效：{0}（上限 {1} Hz）· {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "当前生效：{0}（动画上限 {1} Hz）");
         table.Add("Lyrics.SystemAnimationDisabled.Message", "系统已关闭 Windows「动画效果」，任务栏流光与逐字高亮将被系统自动停用。可在 Windows 设置 → 辅助功能 → 视觉效果 → 开启「动画效果」恢复。");
         table.Add("Lyrics.SystemAnimationDisabled.Action", "打开视觉效果设置");

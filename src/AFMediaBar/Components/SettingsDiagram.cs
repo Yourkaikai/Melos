@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Components;
 
@@ -103,6 +104,8 @@ public class SettingsDiagram : Control
     public SettingsDiagram()
     {
         IsVisibleChanged += (_, _) => RefreshLiveState();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     /// <summary>说明图种类。/ Diagram kind.</summary>
@@ -127,14 +130,30 @@ public class SettingsDiagram : Control
     protected override void OnVisualParentChanged(DependencyObject oldParent)
     {
         base.OnVisualParentChanged(oldParent);
-        DetachWindow();
         AttachWindow(Window.GetWindow(this));
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e) =>
+        AttachWindow(Window.GetWindow(this));
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        DetachWindow();
+        RefreshLiveState();
     }
 
     private void AttachWindow(Window? window)
     {
+        if (ReferenceEquals(_window, window))
+        {
+            RefreshLiveState();
+            return;
+        }
+
+        DetachWindow();
         if (window is null)
         {
+            RefreshLiveState();
             return;
         }
 
@@ -249,6 +268,7 @@ public class SettingsDiagram : Control
         animation.KeyFrames.Add(new LinearDoubleKeyFrame(0.35d, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(700))));
         animation.KeyFrames.Add(new LinearDoubleKeyFrame(1d, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1500))));
         animation.KeyFrames.Add(new LinearDoubleKeyFrame(1d, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1800))));
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(animation);
 
         element.BeginAnimation(UIElement.OpacityProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
@@ -273,6 +293,7 @@ public class SettingsDiagram : Control
             RepeatBehavior = RepeatBehavior.Forever,
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(animation);
 
         transform.BeginAnimation(TranslateTransform.YProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }

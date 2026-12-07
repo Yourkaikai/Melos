@@ -86,17 +86,26 @@ internal sealed class AdaptiveForegroundSamplingSession : IDisposable
         try
         {
             var samples = await _sampler.SampleAsync(bounds, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested ||
+                !PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) ||
+                _dispatcher.HasShutdownStarted ||
+                _dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
             var decision = PlayerForegroundPolicy.Resolve(samples, previousDecision);
+            // AdvanceGeneration 在调整胶囊尺寸时会同步释放旧 CancellationTokenSource；此处切勿将已可能释放的 token 传给 InvokeAsync。
+            // AdvanceGeneration disposes the previous CancellationTokenSource synchronously on resize; do not pass its token into InvokeAsync.
             await _dispatcher.InvokeAsync(() =>
             {
-                if (!PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) ||
-                    cancellationToken.IsCancellationRequested || decision is null)
+                if (!PlayerForegroundPolicy.IsCurrent(_disposed, generation, _generation) || decision is null)
                     return;
                 if (_lastDecision == decision)
                     return;
                 _lastDecision = decision;
                 _apply(decision);
-            }, DispatcherPriority.Background, cancellationToken);
+            }, DispatcherPriority.Background);
         }
         catch (OperationCanceledException)
         {

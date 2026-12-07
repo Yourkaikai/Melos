@@ -105,7 +105,7 @@ public partial class TaskBarMediaControl
                 _capsuleLightEntrance = 0;
                 _capsuleLightLastFrame = Stopwatch.GetTimestamp();
                 _auroraPulsing = true;
-                CompositionTarget.Rendering += CapsuleMusicLight_Frame;
+                SyncCapsuleContinuousRenderSubscription();
             }
             NotifyAudioPresentationChanged();
         }
@@ -120,32 +120,7 @@ public partial class TaskBarMediaControl
     /// Resolves the capsule music-light redraw cap from the active tier budget so 144–240 Hz displays do not rebuild comet geometry every VSync.
     /// </summary>
     internal static int ResolveCapsuleMusicLightCapHz(int maxAnimationFrameRateHz) =>
-        Math.Clamp(maxAnimationFrameRateHz, 30, 60);
-
-    private void CapsuleMusicLight_Frame(object? sender, EventArgs e)
-    {
-        if (!CanPresentCapsuleLight)
-        {
-            StopCapsuleMusicLight(animate: false);
-            return;
-        }
-        long now = Stopwatch.GetTimestamp();
-        int capHz = ResolveCapsuleMusicLightCapHz(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz);
-        double minFrameMs = (1000.0 / capHz) - 0.8;
-        if (_capsuleLightLastFrame != 0)
-        {
-            double elapsedMs = Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalMilliseconds;
-            if (elapsedMs < minFrameMs)
-                return;
-        }
-        double seconds = _capsuleLightLastFrame == 0
-            ? 1.0 / capHz
-            : Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalSeconds;
-        _capsuleLightLastFrame = now;
-        bool fresh = _capsuleLightLastSample != 0 &&
-            (now - _capsuleLightLastSample) / (double)Stopwatch.Frequency < 0.25;
-        AdvanceCapsuleMusicLight(_capsuleLightRms, _capsuleLightBass, fresh && _capsuleLightAudioAvailable, seconds);
-    }
+        Math.Clamp(maxAnimationFrameRateHz, 20, 60);
 
     private void AdvanceCapsuleMusicLight(double rms, double bass, bool available, double seconds)
     {
@@ -449,9 +424,9 @@ public partial class TaskBarMediaControl
             NotifyAudioPresentationChanged();
             return; // Finish the visible frame through the shared release.
         }
-        if (_auroraPulsing) CompositionTarget.Rendering -= CapsuleMusicLight_Frame;
         _capsuleLightEntrance = 0;
         _auroraPulsing = false;
+        SyncCapsuleContinuousRenderSubscription();
         NotifyAudioPresentationChanged();
         _capsuleLightLastFrame = _capsuleLightLastSample = _kineticLastSample = 0;
         _capsuleLightAudioAvailable = _kineticAudioAvailable = false;

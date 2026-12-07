@@ -1241,7 +1241,12 @@ internal static class StringsEn
         table.Add("About.PerformanceMode.High", "High");
         table.Add("About.PerformanceMode.Balanced", "Balanced");
         table.Add("About.PerformanceMode.Efficiency", "Efficiency");
-        table.Add("About.PerformanceMode.StatusWithHardware", "Active: {0} ({1} Hz) · {2}");
+        table.Add("About.PerformanceMode.Minimal", "Minimal");
+        table.Add("About.PerformanceMode.Option.High", "High (up to 240 Hz)");
+        table.Add("About.PerformanceMode.Option.Balanced", "Balanced (up to 120 Hz)");
+        table.Add("About.PerformanceMode.Option.Efficiency", "Efficiency (60 Hz)");
+        table.Add("About.PerformanceMode.Option.Minimal", "Minimal (30 Hz)");
+        table.Add("About.PerformanceMode.StatusWithHardware", "Active: {0} (up to {1} Hz) · {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "Active: {0} (up to {1} Hz)");
         table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows \"Animation effects\" is turned off, so taskbar ambient glow and syllable highlighting are automatically disabled. Turn on \"Animation effects\" in Windows Settings → Accessibility → Visual effects to restore them.");
         table.Add("Lyrics.SystemAnimationDisabled.Action", "Open Visual Effects");

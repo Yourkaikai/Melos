@@ -38,18 +38,17 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly LruCache<string, BitmapImage?> _memory = new(MemoryCacheCapacity);
     private readonly SemaphoreSlim _concurrency = new(MaximumConcurrentDownloads, MaximumConcurrentDownloads);
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <summary>
     /// 创建头像加载器。
     /// Creates the avatar loader.
     /// </summary>
-    /// <param name="directoryPath">磁盘缓存目录；省略时取 <c>%LOCALAPPDATA%\AFMediaBar\cache\avatars</c>。/ Disk cache directory, defaulting to <c>%LOCALAPPDATA%\AFMediaBar\cache\avatars</c>.</param>
+    /// <param name="directoryPath">磁盘缓存目录；省略时按 <see cref="SettingsPersistenceService.ResolveDefaultDataDirectory"/> 解析 <c>cache\avatars</c>。/ Disk cache directory, defaulting to <c>cache\avatars</c> under <see cref="SettingsPersistenceService.ResolveDefaultDataDirectory"/>.</param>
     public AvatarImageLoader(string? directoryPath = null)
     {
         _directoryPath = directoryPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AFMediaBar",
+            SettingsPersistenceService.ResolveDefaultDataDirectory(),
             "cache",
             "avatars");
     }
@@ -83,9 +82,16 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
             return fromDisk;
         }
 
-        await _concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var acquired = false;
         try
         {
+            await _concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+            if (_disposed)
+            {
+                return null;
+            }
+
             var bytes = await DownloadAsync(requestUrl, cancellationToken).ConfigureAwait(false);
             if (bytes is null)
             {
@@ -97,16 +103,29 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
 
             var image = Decode(bytes);
             _memory.Set(requestUrl, image);
-            if (image is not null)
+            if (image is not null && !_disposed)
             {
                 TryWriteToDisk(cacheFile, bytes);
             }
 
             return image;
         }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
         finally
         {
-            _concurrency.Release();
+            if (acquired)
+            {
+                try
+                {
+                    _concurrency.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 
@@ -205,10 +224,10 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
 
     private void TryWriteToDisk(string path, byte[] bytes)
     {
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             Directory.CreateDirectory(_directoryPath);
-            var temp = path + ".tmp";
             File.WriteAllBytes(temp, bytes);
             File.Move(temp, path, overwrite: true);
         }
@@ -217,6 +236,15 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
             // 写不进磁盘只是下次还要再下一次，不影响本次显示。
             // A failed disk write only means the next run downloads again; this display is unaffected.
             Debug.WriteLine($"[Credits] Avatar cache write failed: {exception.Message}");
+            try
+            {
+                if (File.Exists(temp))
+                    File.Delete(temp);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"[Credits] Could not delete temporary avatar file: {cleanup.Message}");
+            }
         }
     }
 }

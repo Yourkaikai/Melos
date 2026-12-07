@@ -19,8 +19,9 @@ internal static class BitmapHelper
     /// Maximum sampling edge length in pixels: 64 px is enough for a dominant-colour distribution and keeps the buffer at 16 KB.</summary>
     private const int MaximumSampleSize = 64;
 
-    // cached bitmapImage hashes and their dominant colors
-    private static readonly LruCache<int, List<SolidColorBrush>> _dominantColorsCache = new(5);
+    // 按 (图像内容哈希, 请求颜色数) 复合键缓存主色，避免 GetDominantColors(1) 污染 GetDominantColors(2/3/4) 的多色提取结果。
+    // Keyed by (thumbnail content hash, requested colorCount) so single-color warmups never poison multi-color palette requests.
+    private static readonly LruCache<(int Hash, int ColorCount), List<SolidColorBrush>> _dominantColorsCache = new(16);
 
     // current or latest dominant colors
     private static List<SolidColorBrush>? _currentDominantColors;
@@ -60,9 +61,16 @@ internal static class BitmapHelper
     /// <param name="colorCount">需要的颜色数量。/ Number of colors needed.</param>
     /// <param name="maxIterations">K-means 最大迭代次数。/ Maximum K-means iterations.</param>
     /// <returns>缓存位图对应的主色画刷列表。/ Dominant-color brushes for the cached bitmap.</returns>
-    public static List<SolidColorBrush> GetDominantColors(int colorCount, int maxIterations = 15)
+    public static List<SolidColorBrush> GetDominantColors(int colorCount, int maxIterations = 15) =>
+        GetDominantColorsForHash(ArtworkLoader.CurrentThumbnailHash, colorCount, maxIterations);
+
+    /// <summary>
+    /// 按显式指定的缩略图内容哈希与颜色数量提取主色，避免并发切歌解码竞态。
+    /// Extracts dominant colors for an explicit thumbnail content hash and color count without relying on shared mutable hash state.
+    /// </summary>
+    internal static List<SolidColorBrush> GetDominantColorsForHash(int hashCode, int colorCount, int maxIterations = 15)
     {
-        int hashCode = ArtworkLoader.CurrentThumbnailHash;
+        int normalizedColorCount = Math.Max(1, colorCount);
         if (!UseAlbumArtAsAccentColor || hashCode == 0)
         {
             // 强调色回退统一取自应用调色板；取不到时退回系统高亮色，绝不会是空画刷。
@@ -84,9 +92,8 @@ internal static class BitmapHelper
 
         try
         {
-            // check if we've already calculated colors for this thumbnail by checking
-            // the current hash with cache (dumb method because we're assuming it's always the latest)
-            if (_dominantColorsCache.TryGetValue(hashCode, out var cachedColors) && cachedColors != null)
+            var cacheKey = (hashCode, normalizedColorCount);
+            if (_dominantColorsCache.TryGetValue(cacheKey, out var cachedColors) && cachedColors != null)
             {
                 _currentDominantColors = cachedColors;
                 return _currentDominantColors;
@@ -119,7 +126,7 @@ internal static class BitmapHelper
                     pixels,
                     width,
                     height,
-                    colorCount,
+                    normalizedColorCount,
                     maxIterations,
                     ApplicationThemeManager.GetSystemTheme() == SystemTheme.Dark);
             }
@@ -138,8 +145,8 @@ internal static class BitmapHelper
 
             _currentDominantColors = brushes;
 
-            // save brushes to cache with current hash as key
-            _dominantColorsCache.Set(hashCode, _currentDominantColors);
+            // save brushes to cache with (hash, colorCount) composite key
+            _dominantColorsCache.Set(cacheKey, _currentDominantColors);
 
 #if DEBUG
             stopwatch.Stop();

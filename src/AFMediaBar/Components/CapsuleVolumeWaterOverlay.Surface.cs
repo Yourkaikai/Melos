@@ -135,12 +135,9 @@ public sealed partial class CapsuleVolumeWaterOverlay
         {
             MappingMode = BrushMappingMode.Absolute,
             StartPoint = new Point(0, top),
-            EndPoint = new Point(0, rect.Bottom)
+            EndPoint = new Point(0, rect.Bottom),
+            GradientStops = _cachedTransmittedWaterStops!
         };
-        body.GradientStops.Add(new GradientStop(_palette.WaterTopTransmittance, 0.0));
-        body.GradientStops.Add(new GradientStop(_palette.WaterMidTransmittance, 0.32));
-        body.GradientStops.Add(new GradientStop(_palette.WaterMidTransmittance, 0.57));
-        body.GradientStops.Add(new GradientStop(_palette.WaterBottomTransmittance, 1.0));
         body.Freeze();
         dc.DrawRectangle(body, null, new Rect(rect.Left, top, rect.Width, depth));
         if (_palette.CausticLight.A == 0)

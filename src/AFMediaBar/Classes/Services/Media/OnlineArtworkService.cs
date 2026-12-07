@@ -180,7 +180,10 @@ public sealed class OnlineArtworkService
 
             if (match is QQMusicSearchResult qq && !string.IsNullOrWhiteSpace(qq.Id))
             {
-                var song = await _qqApi.GetSong(qq.Id).WaitAsync(cancellationToken).ConfigureAwait(false);
+                LyricifyHttpTimeoutConfig.EnsureConfigured(_qqApi);
+                var song = await LyricifyHttpTimeoutConfig
+                    .AwaitObservingFaultAsync(_qqApi.GetSong(qq.Id), cancellationToken)
+                    .ConfigureAwait(false);
                 var mid = song?.Data?.FirstOrDefault()?.Album?.Mid;
                 if (!string.IsNullOrWhiteSpace(mid))
                 {

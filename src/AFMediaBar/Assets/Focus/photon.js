@@ -100,11 +100,30 @@
     for(let i=0;i<31;i++) glints.push({start:random(),band:random()*2-1,bank:i%2,
       alpha:.06+random()*.22,phase:random()*6.28, speed:.008+random()*.014});
     // Very fine film texture only. It never scintillates under the lyric.
-    g.fillStyle='#ced6dc';
-    for(let i=0;i<width*height*.045;i++) {
-      g.globalAlpha=random()*.050;g.fillRect(random()*width,random()*height,.7,.7);
+    const filmImg=g.getImageData(0,0,width,height),filmData=filmImg.data;
+    const grainCount=Math.floor(width*height*.045);
+    for(let i=0;i<grainCount;i++) {
+      const a=random()*.050, gx=random()*width, gy=random()*height;
+      const x1=gx+.7, y1=gy+.7;
+      if(x1<=0||y1<=0||gx>=width||gy>=height||a<=.0005) continue;
+      const ix0=Math.max(0,gx|0), iy0=Math.max(0,gy|0);
+      const ix1=Math.min(width-1,x1|0), iy1=Math.min(height-1,y1|0);
+      for(let py=iy0;py<=iy1;py++) {
+        const covY=Math.min(y1,py+1)-Math.max(gy,py);
+        if(covY<=0) continue;
+        const rowOff=py*width;
+        for(let px=ix0;px<=ix1;px++) {
+          const covX=Math.min(x1,px+1)-Math.max(gx,px);
+          if(covX<=0) continue;
+          const eff=a*covX*covY;
+          const o=(rowOff+px)*4;
+          filmData[o]=Math.min(255,(filmData[o]+(206-filmData[o])*eff+.5)|0);
+          filmData[o+1]=Math.min(255,(filmData[o+1]+(214-filmData[o+1])*eff+.5)|0);
+          filmData[o+2]=Math.min(255,(filmData[o+2]+(220-filmData[o+2])*eff+.5)|0);
+        }
+      }
     }
-    g.globalAlpha=1;
+    g.putImageData(filmImg,0,0);
     return {plate,w,h,glints};
   }
   function wrap(ctx, paragraph, width) {

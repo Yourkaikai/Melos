@@ -197,6 +197,8 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         _presentationVersion++;
         _hideTimer.Stop();
         StopAnimations();
+        AnimatedRoot.Effect = null;
+        ArtworkPaint.ImageSource = null;
         if (IsVisible)
             Hide();
     }

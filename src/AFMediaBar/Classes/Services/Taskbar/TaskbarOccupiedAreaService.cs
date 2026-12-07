@@ -13,8 +13,8 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public sealed class TaskbarOccupiedAreaService
 {
-    private static readonly TimeSpan ProbeCacheDuration = TimeSpan.FromMilliseconds(250);
-    private static readonly TimeSpan ProbeResultTimeout = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan ProbeCacheDuration = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan ProbeResultTimeout = TimeSpan.FromMilliseconds(TaskbarOccupiedAreaProbe.WorkerHardTimeoutMilliseconds);
     private readonly ITaskbarOccupiedAreaProbe _probe;
     private readonly object _cacheGate = new();
     private readonly Dictionary<ProbeCacheKey, CacheEntry> _cache = [];

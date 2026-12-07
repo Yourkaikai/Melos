@@ -32,7 +32,8 @@ public sealed class FocusFlightTransitionWindow : Window
     private const int WsExToolWindow = 0x00000080;
     private const int MaxCaptureEdgePixels = 2048;
     private const double MaxGutterPixels = 96.0;
-    private const double MaxStationarySurfaceEdgePixels = 8192.0;
+    private const double MaxStationarySurfaceEdgePixels = 4096.0;
+    private const double MaxStationarySurfaceAreaPixels = 4096.0 * 2400.0;
     private const double MaxCurtainHoldAfterLandingMs = 420.0;
     private const double MinCurtainHoldAfterLandingMs = 50.0;
 
@@ -392,7 +393,8 @@ public sealed class FocusFlightTransitionWindow : Window
         double canvasBottom = Math.Ceiling(union.Bottom + 56.0);
         _stationaryCanvasRect = new Rect(canvasLeft, canvasTop, Math.Max(1.0, canvasRight - canvasLeft), Math.Max(1.0, canvasBottom - canvasTop));
         _useStationaryCanvas = _stationaryCanvasRect.Width <= MaxStationarySurfaceEdgePixels &&
-                               _stationaryCanvasRect.Height <= MaxStationarySurfaceEdgePixels;
+                               _stationaryCanvasRect.Height <= MaxStationarySurfaceEdgePixels &&
+                               (_stationaryCanvasRect.Width * _stationaryCanvasRect.Height) <= MaxStationarySurfaceAreaPixels;
 
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
@@ -661,6 +663,8 @@ public sealed class FocusFlightTransitionWindow : Window
         _glowHalo.Margin = new Thickness(-frame.GlowOpacity * 14.0);
         _glowHalo.CornerRadius = new CornerRadius(cornerRadiusDip + 12.0);
         _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+        if (frame.CardImageOpacity <= 0.001 && _cardSnapshotImage.Source is not null)
+            _cardSnapshotImage.Source = null;
 
         double backingOpacity = frame.AmbientFieldOpacity <= 0.0
             ? 0.0
@@ -908,6 +912,8 @@ public sealed class FocusFlightTransitionWindow : Window
         _tiltTransform.Angle = frame.TiltDegrees;
 
         _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+        if (frame.CardImageOpacity <= 0.001 && _cardSnapshotImage.Source is not null)
+            _cardSnapshotImage.Source = null;
 
         // Keep the Rothko backing fully solid as soon as the card snapshot begins to dissolve so
         // Porter-Duff over-compositing never dips into desktop transparency mid-flight.

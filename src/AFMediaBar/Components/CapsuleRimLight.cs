@@ -99,21 +99,24 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     private static readonly Brush GlintFeather = CreateGlintFeather();
     private static readonly Brush WireframeFlowHighlightBrush = CreateFrozenBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
     private readonly EllipseGeometry _headFootprint = new();
-    private readonly DrawingGroup _headSpot = new();
+    private double _headSpotOpacity;
     private double _pointBeat;
     private double _tailLight;
     private double _wakeLength;
     // Lag and reach are measured in capsule diameters. Overlapping feathers follow
     // the arc itself, so the tail stays on the previous rail as the head turns.
+    // Plain value fields avoid 60 detached Freezable DP mutations per frame while feeding reflection gain queries.
     private sealed class TrailSample(double lag, double reach, double opacity)
     {
         public double Lag { get; } = lag;
         public double Reach { get; } = reach;
         public double BaseOpacity { get; } = opacity;
-        public TranslateTransform Position { get; } = new();
-        public EllipseGeometry Footprint { get; } = new();
-        public DrawingGroup Light { get; } = new() { Opacity = 0 };
+        public double X;
+        public double Y;
+        public double Opacity;
     }
+
+    private const double CounterTrailMaxLag = 1.88;
 
     private readonly TrailSample[] _trail =
     [
@@ -124,14 +127,6 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         new(1.52, 0.50, 0.33),
         new(2.02, 0.52, 0.20),
         new(2.58, 0.52, 0.10)
-    ];
-    private readonly TrailSample[] _counterTrail =
-    [
-        new(0.00, 0.34, 0.54),
-        new(0.38, 0.40, 0.42),
-        new(0.82, 0.44, 0.28),
-        new(1.32, 0.46, 0.16),
-        new(1.88, 0.48, 0.08)
     ];
     internal double KineticMix { get; set; } = 1;
     internal CapsuleRimMode ActiveMode { get; private set; } = CapsuleRimMode.Resting;
@@ -149,10 +144,15 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     private readonly RadialGradientBrush _haloFalloffBrush = CreateLiveFalloffBrush();
     private readonly RadialGradientBrush _rimFalloffBrush = CreateLiveFalloffBrush();
     private readonly RadialGradientBrush _catchlightFalloffBrush = CreateLiveFalloffBrush();
-    private readonly RadialGradientBrush _primaryCometBrush = CreateCometFadeBrush();
-    private readonly RadialGradientBrush _primarySpecBrush = CreateCometFadeBrush();
-    private readonly RadialGradientBrush _counterCometBrush = CreateCometFadeBrush();
-    private readonly RadialGradientBrush _headCometBrush = CreateCometFadeBrush();
+    private readonly CometBrushSlot _primaryComet = new();
+    private readonly CometBrushSlot _primarySpecComet = new();
+    private readonly CometBrushSlot _counterComet = new();
+    private readonly CometBrushSlot _headComet = new();
+    private readonly ReusablePerimeterArc _primaryArc = new();
+    private readonly ReusablePerimeterArc _counterArc = new();
+    private readonly ReusablePerimeterArc _headArc = new();
+    private (Rect Bounds, bool Vertical, double Source, bool Dark, Color Tint) _falloffCacheKey;
+    private bool _falloffCacheValid;
     private Pen? _primaryOuterPen, _primaryMidPen, _primaryCorePen, _primarySpecPen;
     private Pen? _counterOuterPen, _counterCorePen;
     private Pen? _headOuterPen, _headCorePen;
@@ -522,8 +522,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double remaining = 1;
         foreach (var sample in _trail)
         {
-            double dx = Math.Abs(sample.Position.X - tip.X);
-            double dy = Math.Abs(sample.Position.Y - tip.Y);
+            double dx = Math.Abs(sample.X - tip.X);
+            double dy = Math.Abs(sample.Y - tip.Y);
             double alongDist = vertical ? dy : dx;
             double crossDist = vertical ? dx : dy;
             if (alongDist >= alongCutoff || crossDist >= crossCutoff) continue;
@@ -531,9 +531,9 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             double alongGain = SmoothStep(alongCutoff, 0, alongDist);
             double crossGain = SmoothStep(crossCutoff, crossFull, crossDist);
             // Let a rounded shoulder start catching the light as it turns onto the lower rail.
-            double side = vertical ? diameter - sample.Position.X : sample.Position.Y;
+            double side = vertical ? diameter - sample.X : sample.Y;
             double lowerSide = SmoothStep(0.48 * diameter, 0.84 * diameter, side);
-            double contribution = Math.Min(1, sample.Light.Opacity * 1.45) * alongGain * crossGain * lowerSide;
+            double contribution = Math.Min(1, sample.Opacity * 1.45) * alongGain * crossGain * lowerSide;
             remaining *= 1 - contribution;
         }
 
@@ -557,19 +557,19 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double dirX = 0, dirY = 0;
         foreach (var sample in _trail)
         {
-            double dx = sample.Position.X - centre.X;
-            double dy = sample.Position.Y - centre.Y;
+            double dx = sample.X - centre.X;
+            double dy = sample.Y - centre.Y;
             double distSq = dx * dx + dy * dy;
             if (distSq >= outerDistSq) continue;
 
             double dist = Math.Sqrt(distSq);
             double proximity = SmoothStep(outerDist, innerDist, dist);
-            double contribution = Math.Min(1, sample.Light.Opacity * 1.40) * proximity;
+            double contribution = Math.Min(1, sample.Opacity * 1.40) * proximity;
             remaining *= 1 - contribution;
 
             if (dist > 1e-6)
             {
-                double dirWeight = sample.Light.Opacity * proximity * proximity;
+                double dirWeight = sample.Opacity * proximity * proximity;
                 dirX += (dx / dist) * dirWeight;
                 dirY += (dy / dist) * dirWeight;
             }
@@ -617,18 +617,20 @@ public sealed partial class CapsuleRimLight : FrameworkElement
 
         double head = Travel(distance);
         var headPoint = SampleShellEdge(head, straight, radius, vertical, out _, out _, out _, out _);
-        _headFootprint.Center = headPoint;
+        if (_headFootprint.Center != headPoint)
+            _headFootprint.Center = headPoint;
         double gathering = SmoothStep(0, 0.43, _phraseProgress);
         double pointRadius = 2.4 + (Math.Clamp(0.29 * radius, 4.2, 6.2) - 2.4) * gathering + 0.7 * VocalFlow;
-        _headFootprint.RadiusX = _headFootprint.RadiusY = pointRadius;
-        _headSpot.Opacity = gathering * (0.64 + 0.30 * _pointBeat * VocalFlow);
+        if (Math.Abs(_headFootprint.RadiusX - pointRadius) > 0.005)
+            _headFootprint.RadiusX = _headFootprint.RadiusY = pointRadius;
+        _headSpotOpacity = gathering * (0.64 + 0.30 * _pointBeat * VocalFlow);
         if (VocalFlow == 0)
         {
-            foreach (var sample in _trail) sample.Light.Opacity = 0;
-            foreach (var sample in _counterTrail) sample.Light.Opacity = 0;
-            SurfaceReflectionDrawing.Opacity = 0;
+            foreach (var sample in _trail) sample.Opacity = 0;
+            if (SurfaceReflectionDrawing.Opacity != 0)
+                SurfaceReflectionDrawing.Opacity = 0;
             ClearCometDrawings();
-            if (_headSpot.Opacity > 0.005)
+            if (_headSpotOpacity > 0.005)
                 RebuildHeadCometDrawing(head, headPoint, straight, radius, vertical);
             return;
         }
@@ -646,17 +648,15 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             double along = Travel(distance - Math.Min(lag, _wakeLength));
             var p = SampleShellEdge(along, straight, radius, vertical,
                 out _, out _, out _, out _);
-            sample.Position.X = p.X;
-            sample.Position.Y = p.Y;
+            sample.X = p.X;
+            sample.Y = p.Y;
             double tail = Math.Min(1, sample.Lag);
-            double extent = (2 * radius * sample.Reach) * (0.26 + 0.74 * open);
-            sample.Footprint.RadiusX = sample.Footprint.RadiusY = extent;
             double reveal = SmoothStep(Math.Max(0, lag - 0.34 * trailScale), lag + 0.16 * trailScale, _wakeLength);
             // The afterglow reaches just the first two feathers of the existing
             // trail. A kick changes the light on the rim, never its width.
             double nearHead = 1 - SmoothStep(0, 0.90, sample.Lag);
             double gain = 1 + 0.22 * _tailLight * nearHead;
-            sample.Light.Opacity = VocalFlow * reveal * Math.Min(1.0, sample.BaseOpacity * gain *
+            sample.Opacity = VocalFlow * reveal * Math.Min(1.0, sample.BaseOpacity * gain *
                 (0.86 + crestLift * crest * (1 - tail) + tailLift * release * tail));
         }
 
@@ -671,24 +671,8 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             double counterScale = trailScale * 0.92;
             counterOpen = SmoothStep(0.35, 1.18, _wakeLength / trailScale);
             counterHead = Travel(counterDistance);
-            counterWake = Math.Min(_wakeLength, _counterTrail[^1].Lag * counterScale);
-            double counterCrest = SmoothStep(window, 0, Math.Abs(BendOffset(counterHead)));
+            counterWake = Math.Min(_wakeLength, CounterTrailMaxLag * counterScale);
             counterGain = 0.75 + 0.19 * _kineticTreble;
-            foreach (var sample in _counterTrail)
-            {
-                double lag = sample.Lag * counterScale;
-                double along = Travel(counterDistance - Math.Min(lag, _wakeLength));
-                var p = SampleShellEdge(along, straight, radius, vertical,
-                    out _, out _, out _, out _);
-                sample.Position.X = p.X;
-                sample.Position.Y = p.Y;
-                double tail = Math.Min(1, sample.Lag);
-                double extent = 2 * radius * sample.Reach * (0.26 + 0.74 * open);
-                sample.Footprint.RadiusX = sample.Footprint.RadiusY = extent;
-                double reveal = SmoothStep(Math.Max(0, lag - 0.34 * counterScale), lag + 0.16 * counterScale, _wakeLength);
-                sample.Light.Opacity = VocalFlow * counterOpen * reveal * Math.Min(1.0, sample.BaseOpacity * counterGain * KineticMix *
-                    (0.82 + 0.22 * counterCrest * (1 - tail)));
-            }
         }
 
         RebuildFlowCometDrawings(
@@ -710,31 +694,34 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         if (_wireframeCometDrawing.Children.Count > 0) using (_wireframeCometDrawing.Open()) { }
     }
 
-    private void RebuildHeadCometDrawing(double headAlong, Point headPoint, double straight, double radius, bool vertical)
+    private Geometry? RebuildHeadCometDrawing(double headAlong, Point headPoint, double straight, double radius, bool vertical)
     {
         double strokeScale = _lastCometStrokeScale;
-        double headOpacity = _headSpot.Opacity * (IsDarkTheme ? 0.78 : 0.86);
+        double headOpacity = _headSpotOpacity * (IsDarkTheme ? 0.78 : 0.86);
         double span = Math.Clamp(_headFootprint.RadiusX * 1.35, 3.5, 11.0);
-        var headArc = BuildPerimeterArcGeometry(headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
-        using (var dc = _headCometDrawing.Open())
+        var headArc = _headArc.Update(headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
+        if (headArc is not null && headOpacity > 0.005)
         {
-            if (headArc is not null && headOpacity > 0.005)
-            {
-                Color headColor = IsDarkTheme ? Colors.FloralWhite : _tint.Color;
-                UpdateCometFadeBrush(_headCometBrush, headPoint, span * 0.92, headColor);
+            Color headColor = IsDarkTheme ? Colors.FloralWhite : _tint.Color;
+            _headComet.Update(headPoint, span * 0.92, headColor);
 
-                var outerPen = EnsureRoundPen(ref _headOuterPen, _headCometBrush, 3.0 * strokeScale);
-                var corePen = EnsureRoundPen(ref _headCorePen, _headCometBrush, 1.35 * strokeScale);
+            using var dc = _headCometDrawing.Open();
+            var outerPen = EnsureRoundPen(ref _headOuterPen, _headComet.Brush, 3.0 * strokeScale);
+            var corePen = EnsureRoundPen(ref _headCorePen, _headComet.Brush, 1.35 * strokeScale);
 
-                dc.PushOpacity(headOpacity * 0.36);
-                dc.DrawGeometry(null, outerPen, headArc);
-                dc.Pop();
+            dc.PushOpacity(headOpacity * 0.36);
+            dc.DrawGeometry(null, outerPen, headArc);
+            dc.Pop();
 
-                dc.PushOpacity(headOpacity * 0.92);
-                dc.DrawGeometry(null, corePen, headArc);
-                dc.Pop();
-            }
+            dc.PushOpacity(headOpacity * 0.92);
+            dc.DrawGeometry(null, corePen, headArc);
+            dc.Pop();
+            return headArc;
         }
+
+        if (_headCometDrawing.Children.Count > 0)
+            using (_headCometDrawing.Open()) { }
+        return headArc;
     }
 
     private static Pen EnsureRoundJoinPen(ref Pen? slot, Brush brush, double thickness)
@@ -799,19 +786,20 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double maxOuterWidth = Math.Min(Math.Max(2.2, _lastCometReach * 1.05), 4.6 * strokeScale);
         double baseBoost = Math.Clamp(VocalFlow * (0.86 + 0.28 * crest + 0.18 * release) * (1.0 + 0.18 * _tailLight), 0, 1.22);
 
-        // Single continuous perimeter arc shaded by an absolute radial gradient centered at the comet head:
-        // completely eliminates stepped sub-segment pill seams while keeping zero OpacityMask / zero VRAM overhead.
+        // Single continuous perimeter arc shaded by a unit-space radial gradient transformed to the comet head:
+        // completely eliminates stepped sub-segment pill seams, per-frame StreamGeometry allocations, and 40-DP brush churn.
         double maxHalfLoop = straight + Math.PI * radius * 0.82;
         double primarySpan = Math.Clamp(wakeLength * (0.50 + 0.50 * open), 6.0, maxHalfLoop);
         double headLead = Math.Min(7.5, Math.Max(2.5, primarySpan * 0.11));
-        var primaryGeo = BuildPerimeterArcGeometry(headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
+        var primaryGeo = _primaryArc.Update(headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
         var tailPoint = SampleShellEdge(headAlong - primarySpan, straight, radius, vertical, out _, out _, out _, out _);
         double tailChord = (headPoint - tailPoint).Length;
         double primaryFadeRadius = Math.Max(4.0, Math.Min(primarySpan * 0.98, Math.Max(12.0, tailChord * 0.96)));
 
         Color tintColor = _tint.Color;
-        UpdateCometFadeBrush(_primaryCometBrush, headPoint, primaryFadeRadius, tintColor);
-        UpdateCometFadeBrush(_primarySpecBrush, headPoint, Math.Max(8.0, primaryFadeRadius * 0.42), Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
+        _primaryComet.Update(headPoint, primaryFadeRadius, tintColor);
+        if (IsDarkTheme)
+            _primarySpecComet.Update(headPoint, Math.Max(8.0, primaryFadeRadius * 0.42), Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
 
         using (var dc = _primaryCometDrawing.Open())
         {
@@ -822,38 +810,38 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                 {
                     // Feathered outer atmospheric mist + mid body + crisp laser core along ONE seamless stroke.
                     dc.PushOpacity(wAlpha * 0.24);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryOuterPen, _primaryCometBrush, maxOuterWidth), primaryGeo);
+                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryOuterPen, _primaryComet.Brush, maxOuterWidth), primaryGeo);
                     dc.Pop();
 
                     dc.PushOpacity(wAlpha * 0.54);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryMidPen, _primaryCometBrush, Math.Max(1.0, 2.35 * strokeScale)), primaryGeo);
+                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryMidPen, _primaryComet.Brush, Math.Max(1.0, 2.35 * strokeScale)), primaryGeo);
                     dc.Pop();
 
                     dc.PushOpacity(wAlpha * 0.88);
-                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryCorePen, _primaryCometBrush, Math.Max(0.7, 1.15 * strokeScale)), primaryGeo);
+                    dc.DrawGeometry(null, EnsureRoundPen(ref _primaryCorePen, _primaryComet.Brush, Math.Max(0.7, 1.15 * strokeScale)), primaryGeo);
                     dc.Pop();
 
                     if (IsDarkTheme)
                     {
                         dc.PushOpacity(wAlpha * 0.52);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _primarySpecPen, _primarySpecBrush, Math.Max(0.45, 0.70 * strokeScale)), primaryGeo);
+                        dc.DrawGeometry(null, EnsureRoundPen(ref _primarySpecPen, _primarySpecComet.Brush, Math.Max(0.45, 0.70 * strokeScale)), primaryGeo);
                         dc.Pop();
                     }
                 }
             }
         }
 
-        StreamGeometry? counterGeo = null;
+        Geometry? counterGeo = null;
         if (kinetic && counterIntensity > 0.01 && counterWakeLength > 2.0)
         {
             Color secColor = _secondaryTint.Color.A > 0 ? _secondaryTint.Color : tintColor;
             double counterSpan = Math.Clamp(counterWakeLength * (0.48 + 0.52 * open), 5.0, maxHalfLoop);
             double counterLead = Math.Min(6.0, Math.Max(2.0, counterSpan * 0.11));
-            counterGeo = BuildPerimeterArcGeometry(counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
+            counterGeo = _counterArc.Update(counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
             var counterHeadPt = SampleShellEdge(counterHeadAlong, straight, radius, vertical, out _, out _, out _, out _);
             var counterTailPt = SampleShellEdge(counterHeadAlong - counterSpan, straight, radius, vertical, out _, out _, out _, out _);
             double counterRadius = Math.Max(4.0, Math.Min(counterSpan * 0.98, Math.Max(10.0, (counterHeadPt - counterTailPt).Length * 0.96)));
-            UpdateCometFadeBrush(_counterCometBrush, counterHeadPt, counterRadius, secColor);
+            _counterComet.Update(counterHeadPt, counterRadius, secColor);
 
             using (var dc = _counterCometDrawing.Open())
             {
@@ -863,11 +851,11 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                     if (wAlpha > 0.004)
                     {
                         dc.PushOpacity(wAlpha * 0.24);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterOuterPen, _counterCometBrush, maxOuterWidth * 0.85), counterGeo);
+                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterOuterPen, _counterComet.Brush, maxOuterWidth * 0.85), counterGeo);
                         dc.Pop();
 
                         dc.PushOpacity(wAlpha * 0.68);
-                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterCorePen, _counterCometBrush, Math.Max(0.85, 1.75 * strokeScale)), counterGeo);
+                        dc.DrawGeometry(null, EnsureRoundPen(ref _counterCorePen, _counterComet.Brush, Math.Max(0.85, 1.75 * strokeScale)), counterGeo);
                         dc.Pop();
                     }
                 }
@@ -878,9 +866,9 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             using (_counterCometDrawing.Open()) { }
         }
 
-        RebuildHeadCometDrawing(headAlong, headPoint, straight, radius, vertical);
+        var headArc = RebuildHeadCometDrawing(headAlong, headPoint, straight, radius, vertical);
 
-        // Mirror crisp keyline flow into the wireframe overlay reusing the exact same seamless gradient strokes.
+        // Mirror crisp keyline flow into the wireframe overlay reusing the exact same primary, counter, and head arc geometries.
         using (var wdc = _wireframeCometDrawing.Open())
         {
             if (primaryGeo is not null)
@@ -889,10 +877,10 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                 if (wAlpha > 0.004)
                 {
                     wdc.PushOpacity(wAlpha * 0.36);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryOuterPen, _primaryCometBrush, 1.85), primaryGeo);
+                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryOuterPen, _primaryComet.Brush, 1.85), primaryGeo);
                     wdc.Pop();
                     wdc.PushOpacity(wAlpha * 0.74);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryCorePen, _primaryCometBrush, 0.95), primaryGeo);
+                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wirePrimaryCorePen, _primaryComet.Brush, 0.95), primaryGeo);
                     wdc.Pop();
                 }
             }
@@ -903,84 +891,159 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                 if (wAlpha > 0.004)
                 {
                     wdc.PushOpacity(wAlpha);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wireCounterPen, _counterCometBrush, 1.10), counterGeo);
+                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wireCounterPen, _counterComet.Brush, 1.10), counterGeo);
                     wdc.Pop();
                 }
             }
 
-            double wireHeadAlpha = _headSpot.Opacity * (IsDarkTheme ? 0.42 : 0.55);
-            if (wireHeadAlpha > 0.005)
+            double wireHeadAlpha = _headSpotOpacity * (IsDarkTheme ? 0.42 : 0.55);
+            if (wireHeadAlpha > 0.005 && headArc is not null)
             {
-                double span = Math.Clamp(_headFootprint.RadiusX * 1.10, 2.8, 8.5);
-                var headArc = BuildPerimeterArcGeometry(headAlong - span, headAlong + span * 0.45, straight, radius, vertical);
-                if (headArc is not null)
-                {
-                    wdc.PushOpacity(wireHeadAlpha);
-                    wdc.DrawGeometry(null, EnsureRoundPen(ref _wireHeadPen, _headCometBrush, 1.15), headArc);
-                    wdc.Pop();
-                }
+                wdc.PushOpacity(wireHeadAlpha);
+                wdc.DrawGeometry(null, EnsureRoundPen(ref _wireHeadPen, _headComet.Brush, 1.15), headArc);
+                wdc.Pop();
             }
         }
     }
 
-    private static RadialGradientBrush CreateCometFadeBrush()
+    /// <summary>
+    /// 单位圆空间（中心 (0,0)、半径 1）的彗星衰减画刷槽位：颜色变化时一次性冻结 <see cref="GradientStopCollection"/>，
+    /// 逐帧仅更新单个 <see cref="MatrixTransform.Matrix"/>，把原先 4 只画刷每帧 40 次依赖属性变更缩减至 2–3 次矩阵赋值。
+    /// Unit-circle comet fade brush slot: freezes <see cref="GradientStopCollection"/> once per color change and updates
+    /// only a single <see cref="MatrixTransform.Matrix"/> per frame instead of mutating 10 brush properties per comet.
+    /// </summary>
+    private sealed class CometBrushSlot
     {
-        var brush = new RadialGradientBrush
+        public MatrixTransform Transform { get; } = new();
+        public RadialGradientBrush Brush { get; }
+        private Color? _lastColor;
+        private Point _lastCenter = new(double.NaN, double.NaN);
+        private double _lastRadius = double.NaN;
+
+        public CometBrushSlot()
         {
-            MappingMode = BrushMappingMode.Absolute,
-            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation
-        };
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.00));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.14));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.34));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.58));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.80));
-        brush.GradientStops.Add(new GradientStop(Colors.Transparent, 1.00));
-        return brush;
+            Brush = new RadialGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute,
+                Center = new Point(0, 0),
+                GradientOrigin = new Point(0, 0),
+                RadiusX = 1.0,
+                RadiusY = 1.0,
+                ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation,
+                Transform = Transform
+            };
+        }
+
+        public void Update(Point headPoint, double radius, Color baseColor)
+        {
+            if (_lastColor != baseColor)
+            {
+                _lastColor = baseColor;
+                double a = baseColor.A / 255.0;
+                var stops = new GradientStopCollection(6)
+                {
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 255.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.00),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 218.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.14),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 136.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.34),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 56.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.58),
+                    new(Color.FromArgb((byte)Math.Clamp(Math.Round(a * 14.0), 0, 255), baseColor.R, baseColor.G, baseColor.B), 0.80),
+                    new(Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B), 1.00)
+                };
+                stops.Freeze();
+                Brush.GradientStops = stops;
+            }
+
+            double r = Math.Max(4.0, radius);
+            if (Math.Abs(headPoint.X - _lastCenter.X) >= 0.04 ||
+                Math.Abs(headPoint.Y - _lastCenter.Y) >= 0.04 ||
+                Math.Abs(r - _lastRadius) >= 0.05)
+            {
+                _lastCenter = headPoint;
+                _lastRadius = r;
+                Transform.Matrix = new Matrix(r, 0, 0, r, headPoint.X, headPoint.Y);
+            }
+        }
     }
 
-    private static void UpdateCometFadeBrush(RadialGradientBrush brush, Point headPoint, double radius, Color baseColor)
+    /// <summary>
+    /// 可原地复用的胶囊周长弧段几何缓冲，消除逐帧 4 次 <see cref="StreamGeometry"/> 与 <see cref="Point"/> 数组堆分配。
+    /// Reusable in-place capsule perimeter arc buffer that eliminates per-frame <see cref="StreamGeometry"/> and <see cref="Point"/>[] allocations.
+    /// </summary>
+    private sealed class ReusablePerimeterArc
     {
-        double r = Math.Max(4.0, radius);
-        brush.Center = headPoint;
-        brush.GradientOrigin = headPoint;
-        brush.RadiusX = r;
-        brush.RadiusY = r;
+        private readonly PathFigure _figure;
+        private readonly PolyLineSegment _segment;
+        private double _lastStart = double.NaN;
+        private double _lastEnd = double.NaN;
+        private double _lastStraight = double.NaN;
+        private double _lastRadius = double.NaN;
+        private bool _lastVertical;
+        private bool _hasValidArc;
 
-        double a = baseColor.A / 255.0;
-        brush.GradientStops[0].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(a * 255.0), 0, 255), baseColor.R, baseColor.G, baseColor.B);
-        brush.GradientStops[1].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(a * 218.0), 0, 255), baseColor.R, baseColor.G, baseColor.B);
-        brush.GradientStops[2].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(a * 136.0), 0, 255), baseColor.R, baseColor.G, baseColor.B);
-        brush.GradientStops[3].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(a * 56.0), 0, 255), baseColor.R, baseColor.G, baseColor.B);
-        brush.GradientStops[4].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(a * 14.0), 0, 255), baseColor.R, baseColor.G, baseColor.B);
-        brush.GradientStops[5].Color = Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B);
-    }
+        public PathGeometry Geometry { get; }
 
-    private static StreamGeometry? BuildPerimeterArcGeometry(
-        double startAlong,
-        double endAlong,
-        double straight,
-        double radius,
-        bool vertical)
-    {
-        double span = endAlong - startAlong;
-        if (span <= 0.25 || radius <= 0) return null;
-        int steps = Math.Clamp((int)Math.Ceiling(span / 4.0), 3, 44);
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
+        public ReusablePerimeterArc()
         {
-            var p0 = SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _);
-            ctx.BeginFigure(p0, isFilled: false, isClosed: false);
-            var points = new Point[steps];
+            _segment = new PolyLineSegment
+            {
+                Points = new PointCollection(44),
+                IsStroked = true,
+                IsSmoothJoin = true
+            };
+            _figure = new PathFigure
+            {
+                IsFilled = false,
+                IsClosed = false
+            };
+            _figure.Segments.Add(_segment);
+            Geometry = new PathGeometry();
+            Geometry.Figures.Add(_figure);
+        }
+
+        public Geometry? Update(double startAlong, double endAlong, double straight, double radius, bool vertical)
+        {
+            double span = endAlong - startAlong;
+            if (span <= 0.25 || radius <= 0)
+            {
+                _hasValidArc = false;
+                return null;
+            }
+
+            if (_hasValidArc &&
+                _lastVertical == vertical &&
+                Math.Abs(straight - _lastStraight) < 0.05 &&
+                Math.Abs(radius - _lastRadius) < 0.05 &&
+                Math.Abs(startAlong - _lastStart) < 0.12 &&
+                Math.Abs(endAlong - _lastEnd) < 0.12)
+            {
+                return Geometry;
+            }
+
+            _lastStart = startAlong;
+            _lastEnd = endAlong;
+            _lastStraight = straight;
+            _lastRadius = radius;
+            _lastVertical = vertical;
+            _hasValidArc = true;
+
+            int steps = Math.Clamp((int)Math.Ceiling(span / 4.0), 3, 44);
+            _figure.StartPoint = SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _);
+
+            var points = _segment.Points;
+            while (points.Count > steps)
+                points.RemoveAt(points.Count - 1);
             for (int i = 1; i <= steps; i++)
             {
                 double s = startAlong + span * (i / (double)steps);
-                points[i - 1] = SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _);
+                var pt = SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _);
+                if (i - 1 < points.Count)
+                    points[i - 1] = pt;
+                else
+                    points.Add(pt);
             }
-            ctx.PolyLineTo(points, isStroked: true, isSmoothJoin: true);
+
+            return Geometry;
         }
-        geometry.Freeze();
-        return geometry;
     }
 
     private static RadialGradientBrush CreateLiveFalloffBrush()
@@ -999,6 +1062,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
 
     private void SyncFalloffBrushColors()
     {
+        _falloffCacheValid = false;
         Color tint = _tint.Color;
         ApplyFalloffColors(_haloFalloffBrush, tint, farAlpha: 0.22);
         ApplyFalloffColors(_rimFalloffBrush, tint, farAlpha: 0.05);
@@ -1009,10 +1073,17 @@ public sealed partial class CapsuleRimLight : FrameworkElement
 
     private void UpdateTintedFalloffBrushes(Rect shellBounds, bool vertical)
     {
+        double normalizedSource = double.IsFinite(SourcePosition) ? Math.Round(SourcePosition, 4) : -1;
+        var key = (shellBounds, vertical, normalizedSource, IsDarkTheme, _tint.Color);
+        if (_falloffCacheValid && _falloffCacheKey == key)
+            return;
+
         UpdateFalloffGeometry(_haloFalloffBrush, shellBounds, vertical, SourcePosition, reachFactor: 0.96);
         UpdateFalloffGeometry(_rimFalloffBrush, shellBounds, vertical, SourcePosition, reachFactor: 0.86);
         UpdateFalloffGeometry(_catchlightFalloffBrush, shellBounds, vertical, SourcePosition, reachFactor: 0.52);
         SyncFalloffBrushColors();
+        _falloffCacheKey = key;
+        _falloffCacheValid = true;
     }
 
     private static void UpdateFalloffGeometry(

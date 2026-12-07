@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -55,6 +56,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     private string? _lastLiveLyricKey;
     private LyricsResult? _lastLiveLyricResult;
     private bool _hasReportedAvailability;
+    private readonly Dictionary<int, long> _nonLxChromiumPids = [];
     private int _version;
     private volatile int _cachedProcessId;
     private volatile bool _isDisposed;
@@ -657,36 +659,58 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             }
             catch
             {
-                // Cached process exited or became inaccessible; fall through to scan once.
+                // Cached process exited or became inaccessible; fall through to window scan.
             }
 
             _cachedProcessId = 0;
         }
 
-        var processes = Process.GetProcessesByName(ProcessName);
-        var discoveredPid = 0;
-        foreach (var process in processes)
+        // lx-music-desktop 基于 Electron，运行期间（含最小化到托盘）始终持有 Chrome_WidgetWin_1 / Chrome_WidgetWin_0 顶层窗口；
+        // 先枚举少量顶层 Chromium 窗口并缓存非洛雪 PID，避免每 10 秒调用 Process.GetProcessesByName 扫描整机进程表。
+        // LX Music is Electron-based and always owns a Chrome_WidgetWin_1/0 HWND (even when tray-hidden); inspect those few HWNDs
+        // with negative-PID caching instead of running full-system Process.GetProcessesByName scans every 10s.
+        var nowTick = Environment.TickCount64;
+        if (_nonLxChromiumPids.Count > 128)
         {
-            using (process)
+            _nonLxChromiumPids.Clear();
+        }
+
+        var checkedPids = new HashSet<int>();
+        foreach (var className in new[] { "Chrome_WidgetWin_1", "Chrome_WidgetWin_0" })
+        {
+            var cursor = IntPtr.Zero;
+            while ((cursor = NativeMethods.FindWindowEx(IntPtr.Zero, cursor, className, null)) != IntPtr.Zero)
             {
-                if (discoveredPid == 0)
+                if (NativeMethods.GetWindowThreadProcessId(cursor, out var rawPid) == 0 || rawPid == 0)
+                    continue;
+
+                var pid = unchecked((int)rawPid);
+                if (pid <= 0 || pid == Environment.ProcessId || !checkedPids.Add(pid))
+                    continue;
+
+                if (_nonLxChromiumPids.TryGetValue(pid, out var expiresAt) && nowTick < expiresAt)
+                    continue;
+
+                try
                 {
-                    try
+                    using var candidate = Process.GetProcessById(pid);
+                    if (!candidate.HasExited &&
+                        string.Equals(candidate.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!process.HasExited)
-                        {
-                            discoveredPid = process.Id;
-                        }
+                        _cachedProcessId = pid;
+                        return true;
                     }
-                    catch
-                    {
-                    }
+
+                    _nonLxChromiumPids[pid] = nowTick + 60_000;
+                }
+                catch
+                {
+                    _nonLxChromiumPids[pid] = nowTick + 15_000;
                 }
             }
         }
 
-        _cachedProcessId = discoveredPid;
-        return discoveredPid > 0;
+        return false;
     }
 
     /// <summary>

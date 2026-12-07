@@ -1,6 +1,10 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Automation;
 using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 
 namespace AFMediaBar.Classes.Services;
@@ -98,33 +102,82 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
     {
         if (browsers.Length == 0) return null;
         var matches = new List<YouTubeMusicPage>();
-        var windows = AutomationElement.RootElement.FindAll(TreeScope.Children,
-            new PropertyCondition(AutomationElement.ClassNameProperty, "Chrome_WidgetWin_1"));
-        foreach (AutomationElement window in windows)
+        var captionBuffer = new StringBuilder(512);
+        nint cursor = IntPtr.Zero;
+        while ((cursor = NativeMethods.FindWindowEx(IntPtr.Zero, cursor, "Chrome_WidgetWin_1", null)) != IntPtr.Zero)
         {
             token.ThrowIfCancellationRequested();
+            int hwnd = unchecked((int)cursor.ToInt64());
+            if (onlyWindow != 0 && hwnd != onlyWindow)
+                continue;
+            if (!NativeMethods.IsWindowVisible(cursor))
+                continue;
+
+            // 先用零成本 Win32 GetWindowText 过滤窗口标题，避免对无关浏览器标签页或 Electron 应用（如 IDE/聊天软件）膨胀整棵跨进程 UIA 树。
+            // Pre-filter top-level Chromium window titles via Win32 GetWindowText before inflating cross-process UIA Descendants trees.
+            captionBuffer.Clear();
+            int captionLength = GetWindowTextW(cursor, captionBuffer, captionBuffer.Capacity);
+            if (captionLength <= 0)
+                continue;
+
+            var caption = captionBuffer.ToString();
+            if (!IsCandidateBrowserCaption(caption, expected))
+                continue;
+
+            if (NativeMethods.GetWindowThreadProcessId(cursor, out var rawPid) == 0 || rawPid == 0)
+                continue;
+
+            string process;
             try
             {
-                int hwnd = window.Current.NativeWindowHandle;
-                if (onlyWindow != 0 && hwnd != onlyWindow) continue;
-                using var owner = Process.GetProcessById(window.Current.ProcessId);
-                var process = owner.ProcessName;
-                if (!browsers.Contains(process, StringComparer.OrdinalIgnoreCase)) continue;
+                using var owner = Process.GetProcessById(unchecked((int)rawPid));
+                process = owner.ProcessName;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                continue;
+            }
+
+            if (!browsers.Contains(process, StringComparer.OrdinalIgnoreCase))
+                continue;
+
+            try
+            {
+                var window = AutomationElement.FromHandle(cursor);
                 foreach (AutomationElement doc in window.FindAll(TreeScope.Descendants, Documents))
                 {
+                    token.ThrowIfCancellationRequested();
                     var page = ReadPage(doc, WebSource + process, hwnd);
                     if (page is null || (expected is not null && !Matches(page, expected))) continue;
                     matches.Add(page);
                 }
             }
-            catch (ElementNotAvailableException) { }
-            catch (ArgumentException) { } // Window closed during discovery.
+            catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or ArgumentException)
+            {
+                // Browser tab or window closed during UIA inspection.
+            }
         }
         if (matches.Count == 1) return matches[0];
         if (expected is not null) return null;
         var playing = matches.Where(p => p.Track.IsPlaying).Take(2).ToArray();
         return playing.Length == 1 ? playing[0] : null;
     }
+
+    internal static bool IsCandidateBrowserCaption(string? caption, MediaSnapshot? expected)
+    {
+        if (string.IsNullOrWhiteSpace(caption))
+            return false;
+
+        if (caption.Contains("YouTube Music", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var expectedTitle = expected?.Title?.Trim();
+        return !string.IsNullOrEmpty(expectedTitle) &&
+               caption.Contains(expectedTitle, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(nint hWnd, StringBuilder lpString, int nMaxCount);
 
     private static bool Matches(YouTubeMusicPage page, MediaSnapshot expected) =>
         MatchesTrack(page.Track, page.Artists, expected);

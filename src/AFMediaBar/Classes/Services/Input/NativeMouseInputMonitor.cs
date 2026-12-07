@@ -154,48 +154,69 @@ public sealed class NativeMouseInputMonitor : IDisposable
         {
             if (code >= 0)
             {
-                var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-                var message = wParam.ToInt32();
-                if (message == NativeMethods.WM_LBUTTONDOWN)
+                // 先按消息号做 O(1) 过滤，让 1000 Hz 的 WM_MOUSEMOVE 零封送直接放行。
+                // Filter wParam message IDs in O(1) first so 1000 Hz WM_MOUSEMOVE exits with zero struct marshaling.
+                var message = unchecked((int)wParam.ToInt64());
+                switch (message)
                 {
-                    Volatile.Write(ref _leftButtonState, (_leftButtonState | 1) + 2);
-                    Post(() => LeftButtonPressed?.Invoke(
-                        this,
-                        new NativeMouseButtonEventArgs(data.Point.X, data.Point.Y)));
-                }
-                else if (message == NativeMethods.WM_LBUTTONUP)
-                {
-                    Volatile.Write(ref _leftButtonState, _leftButtonState & ~1L);
-                }
-                else if (message == NativeMethods.WM_RBUTTONDOWN)
-                {
-                    Volatile.Write(ref _rightButtonState, (_rightButtonState | 1) + 2);
-                }
-                else if (message == NativeMethods.WM_RBUTTONUP)
-                {
-                    Volatile.Write(ref _rightButtonState, _rightButtonState & ~1L);
-                }
-                else if (message == NativeMethods.WM_MOUSEWHEEL)
-                {
-                    var delta = unchecked((short)(data.MouseData >> 16));
-                    var screenX = data.Point.X;
-                    var screenY = data.Point.Y;
-                    var isShiftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
-                    var isLeftButtonDown = IsLeftButtonDown;
-                    var isRightButtonDown = IsRightButtonDown;
-                    var leftPressId = LastLeftButtonPressId;
-                    var rightPressId = LastRightButtonPressId;
-                    Post(() =>
+                    case NativeMethods.WM_LBUTTONUP:
+                        Volatile.Write(ref _leftButtonState, _leftButtonState & ~1L);
+                        break;
+
+                    case NativeMethods.WM_RBUTTONDOWN:
+                        Volatile.Write(ref _rightButtonState, (_rightButtonState | 1) + 2);
+                        break;
+
+                    case NativeMethods.WM_RBUTTONUP:
+                        Volatile.Write(ref _rightButtonState, _rightButtonState & ~1L);
+                        break;
+
+                    case NativeMethods.WM_LBUTTONDOWN:
                     {
-                        if (_trayIcon.TryGetBounds(out var bounds) && bounds.Contains(screenX, screenY))
+                        var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                        Volatile.Write(ref _leftButtonState, (_leftButtonState | 1) + 2);
+                        if (LeftButtonPressed is not null)
                         {
-                            WheelChanged?.Invoke(this, new TrayWheelEventArgs(
-                                delta,
-                                isShiftDown,
-                                isLeftButtonDown,
-                                isRightButtonDown) { LeftPressId = leftPressId, RightPressId = rightPressId });
+                            var screenX = data.Point.X;
+                            var screenY = data.Point.Y;
+                            Post(() => LeftButtonPressed?.Invoke(
+                                this,
+                                new NativeMouseButtonEventArgs(screenX, screenY)));
                         }
-                    });
+
+                        break;
+                    }
+
+                    case NativeMethods.WM_MOUSEWHEEL:
+                    {
+                        if (WheelChanged is null)
+                            break;
+
+                        var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                        var screenX = data.Point.X;
+                        var screenY = data.Point.Y;
+                        // 在钩子线程先用带短 TTL 缓存的托盘边界做命中过滤，避免普通页面滚动高频分配闭包并唤醒 UI Dispatcher。
+                        // Hit-test cached tray bounds on the hook thread first so normal desktop scrolling neither allocates closures nor wakes the UI Dispatcher.
+                        if (!_trayIcon.TryGetBounds(out var bounds) || !bounds.Contains(screenX, screenY))
+                            break;
+
+                        var delta = unchecked((short)(data.MouseData >> 16));
+                        var isShiftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+                        var isLeftButtonDown = IsLeftButtonDown;
+                        var isRightButtonDown = IsRightButtonDown;
+                        var leftPressId = LastLeftButtonPressId;
+                        var rightPressId = LastRightButtonPressId;
+                        Post(() => WheelChanged?.Invoke(this, new TrayWheelEventArgs(
+                            delta,
+                            isShiftDown,
+                            isLeftButtonDown,
+                            isRightButtonDown)
+                        {
+                            LeftPressId = leftPressId,
+                            RightPressId = rightPressId
+                        }));
+                        break;
+                    }
                 }
             }
         }

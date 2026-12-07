@@ -65,8 +65,6 @@ namespace AFMediaBar.ViewModels.Windows
             OpenSettingsCommand = new RelayCommand(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
             ExitApplicationCommand = new RelayCommand(() => Application.Current.Shutdown());
             TogglePlayPauseCommand = new AsyncRelayCommand(mediaSessionService.TogglePlayPauseAsync);
-            SetPlaybackAsync = (source, play) => mediaSessionService.CurrentSnapshot?.SourceId == source
-                ? mediaSessionService.SetPlaybackAsync(play) : Task.FromResult(false);
             SkipPreviousCommand = CreateTransportCommand(mediaSessionService.SkipPreviousAsync);
             SkipNextCommand = CreateTransportCommand(mediaSessionService.SkipNextAsync);
             SeekCommand = new AsyncRelayCommand<double>(mediaSessionService.SeekAsync);

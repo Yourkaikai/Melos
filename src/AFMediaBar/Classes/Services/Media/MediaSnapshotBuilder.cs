@@ -308,10 +308,10 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
                 token).WaitAsync(token);
             if (_smtcArtworkLookup != lookup || token.IsCancellationRequested) return;
             _lastSmtcArtwork = SelectRetainedArtworkAfterDecode(_lastSmtcArtwork, image);
-            if (image is not null)
+            if (image is not null && hash != 0)
             {
                 ArtworkLoader.SetCurrentHash(hash);
-                BitmapHelper.GetDominantColors(1);
+                BitmapHelper.GetDominantColorsForHash(hash, 1);
             }
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested) { }
@@ -339,6 +339,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     {
         if (_artworkCache.TryGetValue(key, out var cached))
         {
+            if (ArtworkLoader.TryGetThumbnailHash(cached, out var cachedHash))
+            {
+                ArtworkLoader.SetCurrentHash(cachedHash);
+                BitmapHelper.GetDominantColorsForHash(cachedHash, 1);
+            }
+
             return cached;
         }
 
@@ -382,6 +388,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             if (!lookup.IsCancellationRequested && generation == _lyricsCacheGeneration)
             {
                 _artworkCache.Set(key, image);
+                if (ReferenceEquals(_onlineArtworkLookup, lookup) &&
+                    ArtworkLoader.TryGetThumbnailHash(image, out var onlineHash))
+                {
+                    ArtworkLoader.SetCurrentHash(onlineHash);
+                    BitmapHelper.GetDominantColorsForHash(onlineHash, 1);
+                }
             }
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)

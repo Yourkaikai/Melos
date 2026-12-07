@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title>Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261207-bilingual-v4">
+  <link rel="stylesheet" href="stage.css?v=20261208-perf-v1">
 </head>
 <body data-polarity="dark">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制">
@@ -267,7 +267,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261207-v16';
+          script.src = name + '?v=20261208-perf-v1';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

@@ -18,16 +18,32 @@ namespace AFMediaBar.Classes.Services.Audio;
 public sealed class AudioDeviceService
 {
     private static readonly Guid PolicyConfigClientClassId = new("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
+    private const long DeviceCacheTtlMilliseconds = 3_000;
+    private readonly object _cacheGate = new();
+    private IReadOnlyList<AudioDeviceOption>? _cachedDevices;
+    private string? _cachedDefaultId;
+    private long _cacheExpiresTick;
 
     /// <summary>
-    /// 异步枚举活动渲染设备，并返回可安全绑定到 UI 的不可变选项列表。
-    /// Asynchronously enumerates active render devices and returns an immutable option list safe for UI binding.
+    /// 异步枚举活动渲染设备，并返回可安全绑定到 UI 的不可变选项列表（带短周期缓存并在默认端点变化时自动失效，避免高频触发 WinRT PnP 枚举）。
+    /// Asynchronously enumerates active render devices and returns an immutable option list safe for UI binding, with short-TTL caching invalidated on default-device changes.
     /// </summary>
     public async Task<IReadOnlyList<AudioDeviceOption>> GetRenderDevicesAsync()
     {
         var defaultId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
+        var nowTick = Environment.TickCount64;
+        lock (_cacheGate)
+        {
+            if (_cachedDevices is not null &&
+                nowTick < _cacheExpiresTick &&
+                string.Equals(_cachedDefaultId, defaultId, StringComparison.OrdinalIgnoreCase))
+            {
+                return _cachedDevices;
+            }
+        }
+
         var devices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioRenderSelector());
-        return devices
+        var resolved = devices
             .Where(device => device.IsEnabled)
             .Select(device => new AudioDeviceOption(
                 device.Id,
@@ -39,6 +55,15 @@ public sealed class AudioDeviceService
             .OrderBy(device => device.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(device => device.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        lock (_cacheGate)
+        {
+            _cachedDevices = resolved;
+            _cachedDefaultId = defaultId;
+            _cacheExpiresTick = Environment.TickCount64 + DeviceCacheTtlMilliseconds;
+        }
+
+        return resolved;
     }
 
     private static string CleanDeviceDisplayName(string name)
@@ -75,6 +100,11 @@ public sealed class AudioDeviceService
             var policy = (IPolicyConfig)client;
             Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(policyDeviceId, ERole.Console));
             Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(policyDeviceId, ERole.Multimedia));
+            lock (_cacheGate)
+            {
+                _cacheExpiresTick = 0;
+                _cachedDevices = null;
+            }
         }
         finally
         {

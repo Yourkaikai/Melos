@@ -150,9 +150,12 @@ public sealed class KineticLyricPresenter : Grid
         if (!_paletteAnimating)
         {
             _paletteAnimating = true;
+            _paletteLastRenderTick = 0;
             CompositionTarget.Rendering += PaletteTransition_Rendering;
         }
     }
+
+    private long _paletteLastRenderTick;
 
     public void SettlePaletteTransition()
     {
@@ -176,8 +179,16 @@ public sealed class KineticLyricPresenter : Grid
     private void PaletteTransition_Rendering(object? sender, EventArgs e)
     {
         if (!_paletteAnimating) return;
-        double elapsed = Stopwatch.GetElapsedTime(_paletteAnimStart, Stopwatch.GetTimestamp()).TotalSeconds;
+        long now = Stopwatch.GetTimestamp();
+        double elapsed = Stopwatch.GetElapsedTime(_paletteAnimStart, now).TotalSeconds;
         double raw = Math.Clamp(elapsed / _paletteAnimDurationSec, 0.0, 1.0);
+        if (raw < 1.0 && _paletteLastRenderTick != 0)
+        {
+            int capHz = Math.Clamp(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz, 30, 60);
+            if (Stopwatch.GetElapsedTime(_paletteLastRenderTick, now).TotalMilliseconds < (1000.0 / capHz) - 0.8)
+                return;
+        }
+        _paletteLastRenderTick = now;
         double eased = PerceptualColorAnimation.EaseFluidCrossfade(raw);
 
         _sungColor = PerceptualColorAnimation.Lerp(_fromSung, _toSung, eased);

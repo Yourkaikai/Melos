@@ -27,6 +27,7 @@ public partial class TaskbarFullPanelWindow
     private PanelLyricGlide? _panelLyricGlide;
     private bool _panelLyricRenderingSubscribed;
     private bool _panelLyricMotionDisposed;
+    private long _panelLyricLastRenderTick;
 
     private readonly record struct LyricPose(
         double Y,
@@ -724,6 +725,7 @@ public partial class TaskbarFullPanelWindow
     private void SetPanelLyricRendering(bool active)
     {
         if (active == _panelLyricRenderingSubscribed) return;
+        _panelLyricLastRenderTick = 0;
         if (active) CompositionTarget.Rendering += PanelLyricMotion_Rendering;
         else CompositionTarget.Rendering -= PanelLyricMotion_Rendering;
         _panelLyricRenderingSubscribed = active;
@@ -737,9 +739,29 @@ public partial class TaskbarFullPanelWindow
             SetPanelLyricRendering(false);
             return;
         }
+
+        long now = Stopwatch.GetTimestamp();
+        bool hasActiveGlide = _panelLyricGlide is not null;
+        int tierMaxHz = HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz;
+        int capHz = Math.Clamp(
+            Math.Min(DisplayRefreshRatePolicy.CurrentDesiredFrameRate, tierMaxHz),
+            30,
+            hasActiveGlide ? 60 : 45);
+        double minFrameMs = (1000.0 / capHz) - 0.8;
+
+        bool glideCompleting = _panelLyricGlide is { } pendingGlide &&
+            (Stopwatch.GetElapsedTime(pendingGlide.StartedAt, now).TotalSeconds >= pendingGlide.Duration || !PanelLyricCanGlide);
+        if (!glideCompleting &&
+            _panelLyricLastRenderTick != 0 &&
+            Stopwatch.GetElapsedTime(_panelLyricLastRenderTick, now).TotalMilliseconds < minFrameMs)
+        {
+            return;
+        }
+        _panelLyricLastRenderTick = now;
+
         if (_panelLyricGlide is { } glide)
         {
-            double progress = Stopwatch.GetElapsedTime(glide.StartedAt).TotalSeconds / glide.Duration;
+            double progress = Stopwatch.GetElapsedTime(glide.StartedAt, now).TotalSeconds / glide.Duration;
             if (progress >= 1 || !PanelLyricCanGlide) SettlePanelLyricTransition();
             else ApplyPanelLyricGlide(glide, progress);
         }

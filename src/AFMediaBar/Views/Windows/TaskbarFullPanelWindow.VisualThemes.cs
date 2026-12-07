@@ -55,11 +55,16 @@ public partial class TaskbarFullPanelWindow
         Closed += OnSolidThemeWindowClosed;
     }
 
-    private void OnSolidThemeWindowClosed(object? sender, EventArgs e)
+    private void DisposeSolidColorThemeHooks()
     {
+        if (!_solidThemeHooksAttached) return;
+        _solidThemeHooksAttached = false;
         SettingsManager.SettingsChanged -= OnSolidThemeSettingsChanged;
         Closed -= OnSolidThemeWindowClosed;
     }
+
+    private void OnSolidThemeWindowClosed(object? sender, EventArgs e) =>
+        DisposeSolidColorThemeHooks();
 
     private void OnSolidThemeSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {

@@ -118,14 +118,16 @@ public sealed class Stage5CarbonNeonFixesTests
         double centerY = TaskBarMediaControl.ResolveProgressScrubCenterY(8.0, 2.25, 0.0, 1.5);
         Assert.AreEqual(5.0, centerY, 0.001);
 
-        // High-refresh VSync cap keeps 144-240 Hz displays bounded without starving 60 Hz.
+        // High-refresh VSync cap keeps 144-240 Hz displays bounded while allowing Minimal 30 Hz tier to drop cleanly.
         Assert.AreEqual(60, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(240));
         Assert.AreEqual(60, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(144));
         Assert.AreEqual(60, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(60));
         Assert.AreEqual(30, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(30));
+        Assert.AreEqual(20, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(15));
         Assert.AreEqual(40, TaskBarMediaControl.ResolveArtworkSpinCapHz(240));
         Assert.AreEqual(40, TaskBarMediaControl.ResolveArtworkSpinCapHz(120));
         Assert.AreEqual(30, TaskBarMediaControl.ResolveArtworkSpinCapHz(60));
+        Assert.AreEqual(20, TaskBarMediaControl.ResolveArtworkSpinCapHz(30));
 
         // Adaptive widget chips use dark tint on light taskbars and white tint on dark taskbars.
         var darkChip = TaskBarMediaControl.ResolveTaskbarWidgetChipColors(isDarkAppearance: true);

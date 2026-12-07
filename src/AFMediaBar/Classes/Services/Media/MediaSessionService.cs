@@ -59,10 +59,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     private readonly MediaPlaybackExpectation _playbackExpectation = new();
     private readonly DispatcherTimer _playbackConfirmationTimer;
     private readonly PanelAudioCommandQueue _transportCommands = new();
-    private static readonly TimeSpan NormalQQPoll = TimeSpan.FromMilliseconds(350);
-    private static readonly TimeSpan PausedQQPoll = TimeSpan.FromMilliseconds(2000);
-    private static readonly TimeSpan CommandQQPoll = TimeSpan.FromMilliseconds(75);
+    private static readonly TimeSpan NormalQQPoll = TimeSpan.FromMilliseconds(1000);
+    private static readonly TimeSpan PausedQQPoll = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan CommandQQPoll = TimeSpan.FromMilliseconds(120);
     private long _lastQQCommand;
+    private int _pendingQQNativeRefresh;
     private int _playbackIntent;
     private int _pendingRefresh;
     private int _artworkRefreshNeeded = 1;
@@ -170,6 +171,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _snapshotBuilder = snapshotBuilder;
         _qqPlayback = new QQMusicPlaybackMonitor(trackTimeline: snapshotBuilder.QQTimeline,
             recoveryCaption: () => _qqOwner.Generation > 0 ? _qqOwner.ReadCaption() : null);
+        _qqPlayback.NativeStateChanged += OnQQNativeStateChanged;
         _sourceProviders = sourceProviders.ToArray();
         _sourceActivator = sourceActivator;
         _diagnosticService = diagnosticService;
@@ -243,6 +245,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         if (_isDisposed) return Task.CompletedTask;
         _systemResyncTimer.Stop();
         _systemRetryIndex = 0;
+        _qqPlayback.ResetNativeConnection();
         return _catalog.ReconnectAsync();
     }
 
@@ -802,8 +805,10 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _systemResyncTimer.Tick -= OnSystemResyncTick;
         _qqPlaybackTimer.Stop();
         _qqPlaybackTimer.Tick -= OnQQPlaybackTick;
+        _qqPlayback.NativeStateChanged -= OnQQNativeStateChanged;
         _qqTrackPreview.Clear();
         _qqPlayback.Select(null, MediaSnapshot.Disconnected);
+        _qqPlayback.Dispose();
         _catalog.ConnectionChanging -= OnSystemConnectionChanging;
         _catalog.ConnectionChanged -= OnSystemConnectionChanged;
         _catalog.AnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
@@ -1222,6 +1227,27 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         }
         RefreshSnapshot(refreshMetadata: true);
         ScheduleSystemRetry();
+    }
+
+    private void OnQQNativeStateChanged()
+    {
+        if (_isDisposed || _dispatcher.HasShutdownStarted)
+            return;
+
+        if (Interlocked.CompareExchange(ref _pendingQQNativeRefresh, 1, 0) != 0)
+            return;
+
+        _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            Interlocked.Exchange(ref _pendingQQNativeRefresh, 0);
+            if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff)
+                return;
+
+            if (_qqPlayback.IsSelected || _qqOwner.WatchWithoutSession(DateTimeOffset.UtcNow))
+            {
+                OnQQPlaybackTick(this, EventArgs.Empty);
+            }
+        }));
     }
 
     private async void OnQQPlaybackTick(object? sender, EventArgs e)

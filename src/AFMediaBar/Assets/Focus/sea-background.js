@@ -133,11 +133,11 @@
 
   function chooseTier(frame) {
     const tier = document.body?.dataset?.perfTier || 'high';
-    if (tier === 'efficiency' || tier === 'balanced') return hd;
+    if (tier === 'minimal' || tier === 'efficiency' || tier === 'balanced') return hd;
     const dpr = window.devicePixelRatio || 1;
     const pw = frame.w * dpr;
     const ph = frame.h * dpr;
-    return pw > 2200 || ph > 1250 ? uhd : hd;
+    return pw > 2880 || ph > 1620 ? uhd : hd;
   }
 
   function syncPoster(tier) {

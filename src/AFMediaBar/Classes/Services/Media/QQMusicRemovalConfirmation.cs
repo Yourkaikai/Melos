@@ -120,14 +120,25 @@ internal static class QQMusicRemovalConfirmation
                 if (id != 0 || node.accChildCount is not (> 0 and <= 64)) return;
                 var children = new object[node.accChildCount];
                 if (AccessibleChildren(node, 0, children.Length, children, out var count) < 0) return;
-                foreach (var child in children.Take(count))
+                // 先统一登记本次取回的全部 IAccessible RCW，再递归访问，确保中途异常时 finally 能完整释放所有节点。
+                // Register all returned IAccessible RCWs before recursing so finally releases every sibling even if Visit throws midway.
+                for (var index = 0; index < count; index++)
                 {
+                    if (children[index] is IAccessible childAccessible)
+                        acquired.Add(childAccessible);
+                }
+
+                for (var index = 0; index < count; index++)
+                {
+                    var child = children[index];
                     if (child is IAccessible accessible)
                     {
-                        acquired.Add(accessible);
                         Visit(accessible, 0, depth + 1, parentButton);
                     }
-                    else if (child is int childId && childId > 0) Visit(node, childId, depth + 1, parentButton);
+                    else if (child is int childId && childId > 0)
+                    {
+                        Visit(node, childId, depth + 1, parentButton);
+                    }
                 }
             }
         }

@@ -119,9 +119,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         // Poll the modifier state while the bubble is open: the shell tray icon offers no key events, and "hold the chord key" has to
         // show up in the tooltip immediately.
         _trayTooltipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        _trayTooltipTimer.Tick += (_, _) => AdvanceTrayTooltipPoll();
+        _trayTooltipTimer.Tick += OnTrayTooltipTimerTick;
         _mouseInputMonitor.Start();
-        QueueTrayTooltipRefresh();
+        ApplyLightweightTrayHint();
     }
 
     /// <summary>
@@ -552,8 +552,17 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
         _tooltipSourceId = snapshot.SourceId;
         _tooltipSourceName = snapshot.SourceName;
-        if (SettingsManager.Current.Interaction.TrayPrimaryWheelAction == TrayWheelBehavior.AdjustVolume)
+        // 仅在托盘悬停气泡正处于打开状态时才触发 CoreAudio 音量枚举；平时切歌不跑后台端点/进程扫描。
+        // Only run CoreAudio session enumeration when the tray tooltip is actively open; skip background scans on non-hovered track switches.
+        if (_trayTooltipTimer.IsEnabled &&
+            SettingsManager.Current.Interaction.TrayPrimaryWheelAction == TrayWheelBehavior.AdjustVolume)
+        {
             QueueTrayTooltipRefresh();
+        }
+        else if (!_trayTooltipTimer.IsEnabled)
+        {
+            ApplyLightweightTrayHint();
+        }
     }
 
     private void OnTrayTooltipOpening(object? sender, EventArgs e)
@@ -568,8 +577,26 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnInteractionSettingsChanged(object? sender, EventArgs e)
     {
-        QueueTrayTooltipRefresh();
+        if (_trayTooltipTimer.IsEnabled)
+            QueueTrayTooltipRefresh();
+        else
+            ApplyLightweightTrayHint();
     }
+
+    private void ApplyLightweightTrayHint()
+    {
+        if (_disposed)
+            return;
+
+        var settings = SettingsManager.Current.Interaction.Normalize();
+        var hint = WheelTooltipPolicy.BuildHint(
+            WheelGestureSlot.Primary,
+            settings.Modifier,
+            WheelTooltipPolicy.BuildActionName(settings.TrayPrimaryWheelAction));
+        _trayIconService.UpdateTooltip(WheelTooltipPolicy.BuildHintWithValue(hint, null));
+    }
+
+    private void OnTrayTooltipTimerTick(object? sender, EventArgs e) => AdvanceTrayTooltipPoll();
 
     private void QueueTrayTooltipRefresh()
     {
@@ -689,6 +716,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     {
         _disposed = true;
         _tooltipRefreshVersion++;
+        _trayTooltipTimer.Stop();
+        _trayTooltipTimer.Tick -= OnTrayTooltipTimerTick;
         _localization.LanguageChanged -= OnLanguageChanged;
         _trayIconService.LeftClicked -= OnTrayLeftClicked;
         _trayIconService.ContextMenuRequested -= OnTrayContextMenuRequested;

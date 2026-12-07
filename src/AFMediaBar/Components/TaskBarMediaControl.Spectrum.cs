@@ -317,8 +317,6 @@ public partial class TaskBarMediaControl
         // A style or bar-count change must be painted once here, otherwise the fresh tree sits at its initial stub height
         // until the next sample arrives.
         DrawSmoothedSpectrum(settings);
-        if (!SpectrumPresentationPolicy.NeedsFrameDrivenSmoothing(settings.Style))
-            ApplyBarSpectrum(ReadOnlySpan<float>.Empty, settings);
     }
 
     /// <summary>
@@ -340,23 +338,12 @@ public partial class TaskBarMediaControl
             return;
 
         var settings = SettingsManager.Current.SpectrumComponent;
-        if (!SpectrumPresentationPolicy.NeedsFrameDrivenSmoothing(settings.Style))
-        {
-            // 柱状图与对称柱状图仍由 WPF 的 ScaleY 动画插值：采样只负责重设目标，帧与帧之间由合成线程补齐。
-            // The bar styles keep interpolating through the WPF ScaleY animation: a sample only retargets, and the composition
-            // thread fills in every frame in between.
-            StopSpectrumFrameTimer();
-            ApplyBarSpectrum(bands, settings);
-            return;
-        }
-
         CaptureSpectrumTargets(bands);
         bool targetsChanged = !_targetSpectrum.AsSpan().SequenceEqual(_displayedSpectrum);
         if (!CurrentMotion.UseContinuousMotion)
         {
-            // 动效被降级时不做时间跟随，直接把显示值落到采样值上——与柱状图在该档位下的行为一致。
-            // When motion is downgraded there is no follower: displayed levels snap onto the samples, matching what the bar
-            // styles already do at that tier.
+            // 动效被降级时不做时间跟随，直接把显示值落到采样值上。
+            // When motion is downgraded there is no follower: displayed levels snap onto the samples immediately.
             StopSpectrumFrameTimer();
             if (targetsChanged)
             {
@@ -450,6 +437,11 @@ public partial class TaskBarMediaControl
             : Stopwatch.GetElapsedTime(_lastSpectrumFrameTimestamp, timestamp);
         _lastSpectrumFrameTimestamp = timestamp;
 
+        var settings = SettingsManager.Current.SpectrumComponent;
+        var followDuration = IsKineticStageActive && !SpectrumPresentationPolicy.NeedsFrameDrivenSmoothing(settings.Style)
+            ? TimeSpan.FromMilliseconds(85)
+            : motion.FastDuration;
+
         var settled = true;
         for (var index = 0; index < _appliedSpectrumBandCount && index < _displayedSpectrum.Length; index++)
         {
@@ -457,7 +449,7 @@ public partial class TaskBarMediaControl
                 _displayedSpectrum[index],
                 _targetSpectrum[index],
                 elapsed,
-                motion.FastDuration);
+                followDuration);
             if (settled && !SpectrumPresentationPolicy.IsDisplayedLevelSettled(_displayedSpectrum[index], _targetSpectrum[index]))
                 settled = false;
         }
@@ -470,7 +462,7 @@ public partial class TaskBarMediaControl
             SnapSpectrumTargets();
             StopSpectrumFrameTimer();
         }
-        DrawSmoothedSpectrum(SettingsManager.Current.SpectrumComponent);
+        DrawSmoothedSpectrum(settings);
     }
 
     private void DrawSmoothedSpectrum(SpectrumComponentSettings settings)
@@ -482,6 +474,9 @@ public partial class TaskBarMediaControl
                 break;
             case SpectrumStyle.Waveform:
                 DrawWaveformSpectrum(settings);
+                break;
+            default:
+                DrawBarSpectrum(settings);
                 break;
         }
     }
@@ -612,41 +607,27 @@ public partial class TaskBarMediaControl
         }
     }
 
-    private void ApplyBarSpectrum(ReadOnlySpan<float> bands, SpectrumComponentSettings settings)
+    /// <summary>
+    /// 按跟随后的显示值直接写柱高缩放，替代原先每次采样新建 5 条 <see cref="DoubleAnimation"/> 与 <see cref="CubicEase"/>
+    /// 并触发 240 Hz 合成时钟的路径，同时在静音收敛后彻底归零重绘开销。
+    /// Writes bar vertical scales directly from smoothed display levels instead of allocating new <see cref="DoubleAnimation"/>
+    /// and <see cref="CubicEase"/> clocks on every audio sample.
+    /// </summary>
+    private void DrawBarSpectrum(SpectrumComponentSettings settings)
     {
-        var motion = CurrentMotion;
         var effectiveHeight = ResolveEffectiveSpectrumHeightDip(settings);
         for (var index = 0; index < _spectrumBars.Count; index++)
         {
             var (_, scale) = _spectrumBars[index];
-            var value = index < bands.Length ? bands[index] : 0;
+            var value = index < _appliedSpectrumBandCount ? _displayedSpectrum[index] : 0;
             var targetScale = SpectrumPresentationPolicy.ResolveBarScale(
                 value,
                 settings.SensitivityPercent,
                 effectiveHeight);
-            if (!motion.UseContinuousMotion)
-            {
-                SnapSpectrumBar(scale, targetScale);
-                continue;
-            }
-
-            if (Math.Abs((double)scale.GetAnimationBaseValue(ScaleTransform.ScaleYProperty) - targetScale) < 0.0001)
-                continue;
-
-            var duration = IsKineticStageActive ? TimeSpan.FromMilliseconds(85) : motion.FastDuration;
-            var currentScale = scale.ScaleY;
-            scale.ScaleY = targetScale;
-            scale.BeginAnimation(
-                ScaleTransform.ScaleYProperty,
-                new DoubleAnimation
-                {
-                    From = currentScale,
-                    To = targetScale,
-                    Duration = duration,
-                    EasingFunction = CreateEaseOut(),
-                    FillBehavior = FillBehavior.Stop
-                },
-                HandoffBehavior.SnapshotAndReplace);
+            if (scale.HasAnimatedProperties)
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            if (Math.Abs(scale.ScaleY - targetScale) >= 0.0005)
+                scale.ScaleY = targetScale;
         }
     }
 

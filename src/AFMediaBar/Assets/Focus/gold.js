@@ -18,10 +18,16 @@ function dustPlates(){
   u=>.79+.18*Math.sin(u*5.2+.63)-.049*Math.sin(u*9.3-.1),
   u=>.30+.24*Math.sin(u*4.3+.44)+.040*Math.sin(u*7.9+1.4)
  ];
- const tones=[['#b09265','#e6c590','#f6e1ab','#88715a'],['#957052','#c49b71','#e8cdb2','#797780'],['#989a9e','#b9ac92','#ccbaa2','#74777d']];
+ const toneRgb=[
+  [[176,146,101],[230,197,144],[246,225,171],[136,113,90]],
+  [[149,112,82],[196,155,113],[232,205,178],[121,119,128]],
+  [[152,154,158],[185,172,146],[204,186,162],[116,119,125]]
+ ];
  for(let layer=0;layer<3;layer++){
-  const c=surface(width,height),g=c.getContext('2d'),colors=tones[layer];
+  const c=surface(width,height),g=c.getContext('2d'),colors=toneRgb[layer];
+  const img=g.createImageData(width,height),data=img.data;
   const count=Math.floor(area*[.097,.099,.042][layer]);
+  const layerScale=layer===2?.86:1;
   for(let i=0;i<count;i++){
    const u=random()*1.22-.11, lane=random(), r=random();
    const spread=(random()+random()+random()-1.5);
@@ -42,11 +48,43 @@ function dustPlates(){
    const folded=u+.023*Math.sin(y*12+u*5+layer)+offset*.33;
    const brightness=(.43+.57*(.5+.5*Math.sin(u*14+4*spread+layer)))*(.52+.48*Math.abs(u-.48)*1.8);
    const centerFall=.30+.70*clamp(Math.abs(y-.49)*4.7+Math.abs(folded-.5)*.51);
-   g.globalAlpha=(.21+.76*r*r)*brightness*centerFall*(layer===2?.86:1);
-   g.fillStyle=colors[r>.984?2:r>.69?1:r>.22?0:3];
+   const baseAlpha=(.21+.76*r*r)*brightness*centerFall*layerScale;
+   const rgb=colors[r>.984?2:r>.69?1:r>.22?0:3];
    const grain=.45+random()*.70+(r>.992?.68:0);
-   g.fillRect(folded*width,y*height,grain,grain*(.62+random()*.44));
+   const gh=grain*(.62+random()*.44);
+   const x0=folded*width, y0=y*height, x1=x0+grain, y1=y0+gh;
+   if(x1<=0||y1<=0||x0>=width||y0>=height||baseAlpha<=.002)continue;
+   const ix0=Math.max(0,x0|0), iy0=Math.max(0,y0|0);
+   const ix1=Math.min(width-1,x1|0), iy1=Math.min(height-1,y1|0);
+   const cr=rgb[0], cg=rgb[1], cb=rgb[2];
+   for(let py=iy0;py<=iy1;py++){
+    const covY=Math.min(y1,py+1)-Math.max(y0,py);
+    if(covY<=0)continue;
+    const rowOff=py*width;
+    for(let px=ix0;px<=ix1;px++){
+     const covX=Math.min(x1,px+1)-Math.max(x0,px);
+     if(covX<=0)continue;
+     const sa=(baseAlpha*covX*covY*255+.5)|0;
+     if(sa<=0)continue;
+     const o=(rowOff+px)*4;
+     const da=data[o+3];
+     if(da===0){
+      data[o]=cr;data[o+1]=cg;data[o+2]=cb;data[o+3]=sa;
+     }else{
+      const inv=255-sa;
+      const outA=sa+((da*inv+127)/255|0);
+      if(outA>0){
+       const denom=outA*255;
+       data[o]=((cr*sa*255+data[o]*da*inv)/denom+.5)|0;
+       data[o+1]=((cg*sa*255+data[o+1]*da*inv)/denom+.5)|0;
+       data[o+2]=((cb*sa*255+data[o+2]*da*inv)/denom+.5)|0;
+       data[o+3]=outA;
+      }
+     }
+    }
+   }
   }
+  g.putImageData(img,0,0);
   plates.push(c);
  }
  for(let i=0;i<Math.max(46,Math.floor(area/5600));i++){

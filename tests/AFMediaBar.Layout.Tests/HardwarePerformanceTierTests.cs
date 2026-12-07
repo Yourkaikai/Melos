@@ -112,21 +112,21 @@ public sealed class HardwarePerformanceTierTests
     }
 
     [TestMethod]
-    public void AutoTier_LowRamOrDualCore_ResolvesEfficiencyEvenWithDedicatedVram()
+    public void AutoTier_LowRamOrDualCore_ResolvesMinimalEvenWithDedicatedVram()
     {
         var lowRam = HighSpecDgpu with { TotalRamGiB = 4.0 };
         var dualCore = HighSpecDgpu with { LogicalCoreCount = 2 };
 
         Assert.AreEqual(
-            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTier.Minimal,
             HardwarePerformanceTierPolicy.ResolveTier(lowRam, AcLocal, PerformanceTierPreference.Auto));
         Assert.AreEqual(
-            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTier.Minimal,
             HardwarePerformanceTierPolicy.ResolveTier(dualCore, AcLocal, PerformanceTierPreference.Auto));
     }
 
     [TestMethod]
-    public void AutoTier_BatterySaverRdpAndSoftwarePaths_ResolveEfficiency()
+    public void AutoTier_BatterySaverRdpAndSoftwarePaths_ResolveExpectedTiers()
     {
         var batterySaver = new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: true, IsRemoteSession: false);
         var rdp = new PowerProfileSnapshot(IsOnBattery: false, IsBatterySaverActive: false, IsRemoteSession: true);
@@ -141,13 +141,16 @@ public sealed class HardwarePerformanceTierTests
             HardwarePerformanceTier.Efficiency,
             HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { WpfRenderTier = 1 }, AcLocal, PerformanceTierPreference.Auto));
         Assert.AreEqual(
-            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTier.Minimal,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { WpfRenderTier = 0 }, AcLocal, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Minimal,
             HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { IsSoftwareRendering = true }, AcLocal, PerformanceTierPreference.Auto));
         Assert.AreEqual(
-            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTier.Minimal,
             HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { SupportsPixelShader3 = false }, AcLocal, PerformanceTierPreference.Auto));
         Assert.AreEqual(
-            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTier.Minimal,
             HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { IsSoftwareAdapter = true }, AcLocal, PerformanceTierPreference.Auto));
     }
 
@@ -166,6 +169,9 @@ public sealed class HardwarePerformanceTierTests
         Assert.AreEqual(
             HardwarePerformanceTier.Efficiency,
             HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Efficiency));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Minimal,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Minimal));
 
         // Even if the user forces High on a software-rendered machine, hardware-only PS 3.0 shaders stay guarded off.
         var guardedHighBudget = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.High, swHw, AcLocal);
@@ -239,6 +245,25 @@ public sealed class HardwarePerformanceTierTests
         Assert.AreEqual(160, efficiencyLocal.ArtworkDecodePixelWidth);
         Assert.AreEqual(1.5, efficiencyLocal.MediaPollIntervalMultiplier);
         Assert.AreEqual("efficiency", efficiencyLocal.FocusTierName);
+        Assert.IsTrue(efficiencyLocal.AllowContinuousMotion);
+
+        // Minimal — 30 Hz ultra-light floor for low-spec PCs and background gaming
+        var minimal = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Minimal);
+        Assert.AreEqual(30, minimal.MaxAnimationFrameRateHz);
+        Assert.IsFalse(minimal.AllowContinuousMotion);
+        Assert.IsFalse(minimal.AllowAmbientOrbDrift);
+        Assert.AreEqual(0, minimal.AmbientOrbTargetFps);
+        Assert.IsFalse(minimal.AllowBlueNoiseDither);
+        Assert.IsFalse(minimal.AllowCapsuleSurfaceReflection);
+        Assert.IsFalse(minimal.AllowLiveSettingsScene);
+        Assert.IsFalse(minimal.AllowTranslucentBackdrop);
+        Assert.AreEqual(20, minimal.MelodyTargetFps);
+        Assert.AreEqual(15, minimal.SpectrumMaxHz);
+        Assert.IsFalse(minimal.KeepLoopbackForAmbientGlow);
+        Assert.AreEqual(15_000, minimal.BackgroundSampleIntervalMs);
+        Assert.AreEqual(128, minimal.ArtworkDecodePixelWidth);
+        Assert.AreEqual(2.0, minimal.MediaPollIntervalMultiplier);
+        Assert.AreEqual("minimal", minimal.FocusTierName);
     }
 
     [TestMethod]
@@ -247,7 +272,10 @@ public sealed class HardwarePerformanceTierTests
         Assert.AreEqual(240, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 240], 240));
         Assert.AreEqual(120, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 165], 120));
         Assert.AreEqual(60, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 165, 240], 60));
-        Assert.AreEqual(60, DisplayRefreshRatePolicy.ResolveDesiredFrameRate(144, 30), "Ceiling must never drop below 60 Hz core animation floor.");
+        Assert.AreEqual(30, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 165, 240], 30));
+        Assert.AreEqual(30, DisplayRefreshRatePolicy.ResolveDesiredFrameRate(144, 30), "Minimal 30 Hz tier must be allowed to drop below 60 Hz.");
+        Assert.AreEqual(30, DisplayRefreshRatePolicy.ResolveDesiredFrameRate(144, 15), "Ceiling must never drop below 30 Hz minimum floor.");
+        Assert.AreEqual(30, DisplayRefreshRatePolicy.ResolveDesiredFrameRate(Array.Empty<int>(), 30));
     }
 
     [TestMethod]

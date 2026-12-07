@@ -14,8 +14,8 @@
         duplicated per page, so pages express intent instead of raw values.
     -->
 
-    <!-- 版心与字段宽度 / Content measure and field widths -->
-    <FontFamily x:Key="AfSettingsTypeface">/AFMediaBar;component/Resources/Fonts/#Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
+    <!-- 版心与字段宽度 / Content measure and field widths (OnStartup publishes disk-mapped Noto Sans SC into AfSettingsTypeface) -->
+    <FontFamily x:Key="AfSettingsTypeface">Microsoft YaHei UI, Segoe UI</FontFamily>
     <sys:Double x:Key="AfSettingsContentMaxWidth">900</sys:Double>
     <sys:Double x:Key="AfSettingsFieldWidth">380</sys:Double>
     <sys:Double x:Key="AfSettingsFieldWidthWide">440</sys:Double>

@@ -36,6 +36,7 @@ public sealed class SettingsPersistenceService : IDisposable
     private readonly string _userDefaultsPath;
     private readonly TimeSpan _debounce;
     private readonly object _gate = new();
+    private readonly object _saveGate = new();
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         WriteIndented = true,
@@ -49,6 +50,7 @@ public sealed class SettingsPersistenceService : IDisposable
     private bool _initialized;
     private bool _disposed;
     private bool _dirty;
+    private long _writeGeneration;
     private bool _isFirstRun;
     private int? _loadedSchemaVersion;
 
@@ -109,13 +111,16 @@ public sealed class SettingsPersistenceService : IDisposable
     /// <summary>在 Host 启动前加载设置并订阅后续变化。 / Loads settings before Host startup and subscribes to later changes.</summary>
     public void Initialize()
     {
-        lock (_gate)
+        lock (_saveGate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_initialized) return;
-            _initialized = true;
-            LoadCore();
-            SettingsManager.SettingsChanged += OnSettingsChanged;
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_initialized) return;
+                _initialized = true;
+                LoadCore();
+                SettingsManager.SettingsChanged += OnSettingsChanged;
+            }
         }
     }
 
@@ -126,14 +131,41 @@ public sealed class SettingsPersistenceService : IDisposable
         Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_directoryPath}\"", UseShellExecute = true });
     }
 
-    /// <summary>等待当前防抖写入并同步落盘。 / Flushes the pending debounced write synchronously.</summary>
+    /// <summary>等待当前防抖写入并同步落盘（独立在 <c>_saveGate</c> 上串行化物理磁盘刷写，不阻塞 UI 线程的设置变更通知）。 / Flushes pending debounced writes synchronously under a dedicated save lock without blocking UI-thread setting updates on <c>_gate</c>.</summary>
     public void Flush()
     {
-        lock (_gate)
+        lock (_saveGate)
         {
-            _timer?.Change(Timeout.Infinite, Timeout.Infinite);
-            if (_dirty)
-                _dirty = !SaveCore(SettingsManager.Current);
+            for (var pass = 0; pass < 4; pass++)
+            {
+                AppSettings snapshot;
+                long generation;
+                lock (_gate)
+                {
+                    _timer?.Change(Timeout.Infinite, Timeout.Infinite);
+                    if (!_dirty)
+                        return;
+
+                    generation = _writeGeneration;
+                    snapshot = SettingsManager.Current.Clone();
+                }
+
+                var saved = SaveCore(snapshot);
+                lock (_gate)
+                {
+                    if (!saved)
+                    {
+                        _dirty = true;
+                        return;
+                    }
+
+                    if (_writeGeneration == generation)
+                    {
+                        _dirty = false;
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -227,6 +259,7 @@ public sealed class SettingsPersistenceService : IDisposable
         {
             if (_disposed || !_initialized) return;
             _dirty = true;
+            _writeGeneration++;
             _timer ??= new Timer(static state => ((SettingsPersistenceService)state!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
             _timer.Change(_debounce, Timeout.InfiniteTimeSpan);
         }
@@ -283,7 +316,7 @@ public sealed class SettingsPersistenceService : IDisposable
                 if (settings[property] is null) settings.Remove(property);
             }
         }
-        var envelope = JsonSerializer.Deserialize<SettingsEnvelope>(node.ToJsonString(), _jsonOptions)
+        var envelope = node.Deserialize<SettingsEnvelope>(_jsonOptions)
             ?? throw new JsonException("Settings envelope is empty.");
         // 只接受当前编号：编号不同的文件（含 1.1.1 写出的一切旧编号）既不读取也不改写，由调用方隔离后回到内置默认值。
         // Only the current number is accepted: a file carrying a different one — including everything 1.1.1 wrote — is neither read
@@ -341,15 +374,18 @@ public sealed class SettingsPersistenceService : IDisposable
 
     public void Dispose()
     {
+        Timer? timer;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             SettingsManager.SettingsChanged -= OnSettingsChanged;
-            _timer?.Dispose();
+            timer = _timer;
             _timer = null;
-            Flush();
         }
+
+        timer?.Dispose();
+        Flush();
     }
 
     private sealed record SettingsEnvelope(int SchemaVersion, AppSettings? Settings);

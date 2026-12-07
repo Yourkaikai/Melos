@@ -14,14 +14,21 @@ public sealed class ShellTrayIconService : IDisposable
 {
     private const uint IconId = 1;
     private const int CallbackMessage = NativeMethods.WM_APP + 17;
+    private const long PositiveBoundsCacheTtlMilliseconds = 2_500;
+    private const long NegativeBoundsCacheTtlMilliseconds = 1_000;
     private readonly HwndSource _messageWindow;
+    private readonly IntPtr _messageWindowHandle;
     private readonly uint _taskbarCreatedMessage;
     private readonly AppIconService _appIconService;
+    private readonly object _boundsGate = new();
+    private TrayIconBounds _cachedBounds;
+    private bool _cachedBoundsValid;
+    private long _boundsExpiresTick;
     private AppIconService.TrayIcon? _trayIcon;
     private IntPtr _icon;
     private string _tooltipText = "Melos";
-    private bool _isAdded;
-    private bool _disposed;
+    private volatile bool _isAdded;
+    private volatile bool _disposed;
 
     /// <summary>
     /// 创建隐藏消息窗口、注册 Explorer 重建消息并立即安装通知区域图标。
@@ -41,6 +48,7 @@ public sealed class ShellTrayIconService : IDisposable
             ExtendedWindowStyle = NativeMethods.WS_EX_NOACTIVATE
         });
         _messageWindow.AddHook(WindowHook);
+        _messageWindowHandle = _messageWindow.Handle;
         _taskbarCreatedMessage = unchecked((uint)NativeMethods.RegisterWindowMessage("TaskbarCreated"));
         LoadApplicationIcon();
 
@@ -106,30 +114,59 @@ public sealed class ShellTrayIconService : IDisposable
     }
 
     /// <summary>
-    /// 查询通知图标的物理屏幕边界，图标尚未安装或 Shell 查询失败时返回 <see langword="false"/>。
-    /// Queries the notification icon bounds in physical screen coordinates; returns <see langword="false"/> when unavailable.
+    /// 查询通知图标的物理屏幕边界（带短周期线程安全缓存，避免全局滚轮钩子每次滚动都触发跨进程 Explorer IPC）；
+    /// 图标尚未安装或 Shell 查询失败时返回 <see langword="false"/>。
+    /// Queries the notification icon bounds in physical screen coordinates with short-TTL thread-safe caching so global wheel hooks
+    /// do not invoke cross-process Explorer IPC on every scroll tick; returns <see langword="false"/> when unavailable.
     /// </summary>
     public bool TryGetBounds(out TrayIconBounds bounds)
     {
         bounds = default;
-        if (!_isAdded)
+        if (!_isAdded || _disposed || _messageWindowHandle == IntPtr.Zero)
         {
             return false;
+        }
+
+        var nowTick = Environment.TickCount64;
+        lock (_boundsGate)
+        {
+            if (nowTick < _boundsExpiresTick)
+            {
+                bounds = _cachedBounds;
+                return _cachedBoundsValid;
+            }
         }
 
         var identifier = new NativeMethods.NOTIFYICONIDENTIFIER
         {
             cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONIDENTIFIER>(),
-            hWnd = _messageWindow.Handle,
+            hWnd = _messageWindowHandle,
             uID = IconId
         };
-        if (NativeMethods.Shell_NotifyIconGetRect(ref identifier, out var rect) != 0)
+
+        var succeeded = NativeMethods.Shell_NotifyIconGetRect(ref identifier, out var rect) == 0;
+        var resolved = succeeded ? new TrayIconBounds(rect.Left, rect.Top, rect.Right, rect.Bottom) : default;
+        var valid = succeeded && resolved.Right > resolved.Left && resolved.Bottom > resolved.Top;
+
+        lock (_boundsGate)
         {
-            return false;
+            _cachedBounds = valid ? resolved : default;
+            _cachedBoundsValid = valid;
+            _boundsExpiresTick = nowTick + (valid ? PositiveBoundsCacheTtlMilliseconds : NegativeBoundsCacheTtlMilliseconds);
         }
 
-        bounds = new TrayIconBounds(rect.Left, rect.Top, rect.Right, rect.Bottom);
-        return bounds.Right > bounds.Left && bounds.Bottom > bounds.Top;
+        bounds = valid ? resolved : default;
+        return valid;
+    }
+
+    internal void InvalidateBoundsCache()
+    {
+        lock (_boundsGate)
+        {
+            _boundsExpiresTick = 0;
+            _cachedBoundsValid = false;
+            _cachedBounds = default;
+        }
     }
 
     /// <summary>
@@ -157,16 +194,20 @@ public sealed class ShellTrayIconService : IDisposable
         if (unchecked((uint)message) == _taskbarCreatedMessage)
         {
             _isAdded = false;
+            InvalidateBoundsCache();
             OnApplicationIconChanged();
             AddIcon();
             ShellRestarted?.Invoke(this, EventArgs.Empty);
             return IntPtr.Zero;
         }
 
-        if (TaskbarHostMessagePolicy.IsEnvironmentChange(message) &&
-            _trayIcon?.PixelSize != AppIconService.GetTrayIconPixelSize())
+        if (TaskbarHostMessagePolicy.IsEnvironmentChange(message))
         {
-            OnApplicationIconChanged();
+            InvalidateBoundsCache();
+            if (_trayIcon?.PixelSize != AppIconService.GetTrayIconPixelSize())
+            {
+                OnApplicationIconChanged();
+            }
         }
 
         if (message != CallbackMessage)
@@ -175,6 +216,11 @@ public sealed class ShellTrayIconService : IDisposable
         }
 
         var notification = unchecked((int)(lParam.ToInt64() & 0xFFFF));
+        if (notification == NativeMethods.NIN_POPUPOPEN)
+        {
+            InvalidateBoundsCache();
+        }
+
         if (notification is NativeMethods.NIN_SELECT or NativeMethods.NIN_KEYSELECT)
         {
             LeftClicked?.Invoke(notification == NativeMethods.NIN_KEYSELECT);
@@ -256,6 +302,7 @@ public sealed class ShellTrayIconService : IDisposable
         data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON |
             NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
         _isAdded = NativeMethods.ShellNotifyIcon(NativeMethods.NIM_ADD, ref data);
+        InvalidateBoundsCache();
         if (!_isAdded)
         {
             Debug.WriteLine($"[ShellTrayIconService] Add failed: {Marshal.GetLastWin32Error()}");
@@ -290,6 +337,7 @@ public sealed class ShellTrayIconService : IDisposable
         }
 
         _disposed = true;
+        InvalidateBoundsCache();
         if (_isAdded)
         {
             var data = CreateData();
