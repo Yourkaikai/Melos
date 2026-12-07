@@ -323,8 +323,12 @@ public partial class FullPanelPreferencesWindow : Window
         var solidColor = SolidCardThemePalette.ParseSolidColor(normalizedHex);
         var swatchInk = SolidCardThemePalette.ResolvePrimaryInk(solidColor);
 
-        Resources["SolidThemeSwatchPreviewBrush"] = new SolidColorBrush(solidColor);
-        Resources["SolidThemeSwatchInkBrush"] = new SolidColorBrush(swatchInk);
+        var previewBrush = new SolidColorBrush(solidColor);
+        previewBrush.Freeze();
+        var inkBrush = new SolidColorBrush(swatchInk);
+        inkBrush.Freeze();
+        Resources["SolidThemeSwatchPreviewBrush"] = previewBrush;
+        Resources["SolidThemeSwatchInkBrush"] = inkBrush;
 
         bool showPicker = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
         SolidColorPickerSection.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
@@ -351,7 +355,7 @@ public partial class FullPanelPreferencesWindow : Window
             {
                 _updatingSolidHexInput = false;
             }
-            SolidColorInputPreview.Background = new SolidColorBrush(solidColor);
+            SolidColorInputPreview.Background = previewBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;
@@ -371,7 +375,9 @@ public partial class FullPanelPreferencesWindow : Window
         string raw = SolidColorHexTextBox.Text.Trim();
         if (ColorHex.TryParse(raw, out var parsed))
         {
-            SolidColorInputPreview.Background = new SolidColorBrush(Color.FromRgb(parsed.R, parsed.G, parsed.B));
+            var parsedBrush = new SolidColorBrush(Color.FromRgb(parsed.R, parsed.G, parsed.B));
+            parsedBrush.Freeze();
+            SolidColorInputPreview.Background = parsedBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;

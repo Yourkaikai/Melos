@@ -33,6 +33,39 @@
 
   const stripCanvas = document.createElement('canvas');
   const stripCtx = stripCanvas.getContext('2d');
+  const settledCanvas = document.createElement('canvas');
+  const settledCtx = settledCanvas.getContext('2d');
+  let capturingSettled = false;
+  const settledCache = {
+    valid: false,
+    plan: null,
+    stageId: '',
+    inkStyle: '',
+    variant: '',
+    dpi: 1,
+    tier: 'high',
+    t: -999,
+    x: 0,
+    y: 0,
+    drawW: 0,
+    drawH: 0,
+  };
+
+  function resolveInkPerfTier() {
+    return document.body?.dataset?.perfTier || 'high';
+  }
+
+  function isLowCostInkTier() {
+    const tier = resolveInkPerfTier();
+    return tier === 'minimal' || tier === 'efficiency';
+  }
+
+  function clearStripBuffers() {
+    settledCache.valid = false;
+    settledCache.plan = null;
+    stripCanvas.width = stripCanvas.height = 1;
+    settledCanvas.width = settledCanvas.height = 1;
+  }
 
   const inkByLayout = new WeakMap();
 
@@ -327,11 +360,12 @@
   function flushStripWithShadow(ctx, frame, stage, rect, refractAlpha, refractInset, shadowScale = 1, postOverlayFn = null) {
     const { x, y, width, height, dpi } = rect;
     const isLight = stage.polarity === 'light';
+    const lowCost = isLowCostInkTier();
     if (refractAlpha > 0.005) {
       stripCtx.save();
       stripCtx.globalCompositeOperation = 'source-atop';
-      stripCtx.globalAlpha = refractAlpha;
-      if (stage.engine !== 'sea') {
+      stripCtx.globalAlpha = lowCost ? refractAlpha * 0.85 : refractAlpha;
+      if (stage.engine !== 'sea' && !lowCost) {
         stripCtx.filter = isLight
           ? 'saturate(0.45) contrast(1.15) brightness(0.84)'
           : 'grayscale(0.55) contrast(1.24) brightness(1.98)';
@@ -347,11 +381,47 @@
       stripCtx.restore();
     }
 
+    const drawW = stripCanvas.width / dpi;
+    const drawH = stripCanvas.height / dpi;
+    const shadowCol = stage.ink?.shadow || (isLight ? 'rgba(255,255,255,.55)' : 'rgba(4,8,20,.72)');
+    const shadowOffY = Math.max(1, frame.size * 0.022 * shadowScale) * dpi;
+    const shadowBlurPx = lowCost ? 0 : Math.max(1.5, frame.size * 0.048 * shadowScale) * dpi;
+
+    if (capturingSettled) {
+      const pw = stripCanvas.width;
+      const ph = stripCanvas.height;
+      if (settledCanvas.width !== pw || settledCanvas.height !== ph) {
+        settledCanvas.width = pw;
+        settledCanvas.height = ph;
+      }
+      const ctxScale = Math.max(0.5, ctx.getTransform().a || dpi);
+      const scaleRatio = dpi / ctxScale;
+      settledCtx.setTransform(1, 0, 0, 1, 0, 0);
+      settledCtx.clearRect(0, 0, pw, ph);
+      settledCtx.save();
+      if (!lowCost) {
+        settledCtx.shadowColor = shadowCol;
+        settledCtx.shadowOffsetY = shadowOffY * scaleRatio;
+        settledCtx.shadowBlur = shadowBlurPx * scaleRatio;
+      }
+      settledCtx.drawImage(stripCanvas, 0, 0);
+      settledCtx.restore();
+      settledCache.x = x;
+      settledCache.y = y;
+      settledCache.drawW = drawW;
+      settledCache.drawH = drawH;
+      settledCache.valid = true;
+      ctx.drawImage(settledCanvas, x, y, drawW, drawH);
+      return;
+    }
+
     ctx.save();
-    ctx.shadowColor = stage.ink?.shadow || (isLight ? 'rgba(255,255,255,.55)' : 'rgba(4,8,20,.72)');
-    ctx.shadowOffsetY = Math.max(1, frame.size * 0.022 * shadowScale) * dpi;
-    ctx.shadowBlur = Math.max(1.5, frame.size * 0.048 * shadowScale) * dpi;
-    ctx.drawImage(stripCanvas, x, y, stripCanvas.width / dpi, stripCanvas.height / dpi);
+    if (!lowCost) {
+      ctx.shadowColor = shadowCol;
+      ctx.shadowOffsetY = shadowOffY;
+      ctx.shadowBlur = shadowBlurPx;
+    }
+    ctx.drawImage(stripCanvas, x, y, drawW, drawH);
     ctx.restore();
   }
 
@@ -371,15 +441,20 @@
 
   const glowMaskCache = new WeakMap();
   function getGlowMask(mask, color) {
-    let map = glowMaskCache.get(mask);
-    if (!map) { map = {}; glowMaskCache.set(mask, map); }
-    if (!map[color]) map[color] = makeTintedMask(mask, color);
-    return map[color];
+    const rev = mask._glyphRev || 0;
+    let entry = glowMaskCache.get(mask);
+    if (!entry || entry._rev !== rev) {
+      entry = { _rev: rev, tints: Object.create(null) };
+      glowMaskCache.set(mask, entry);
+    }
+    if (!entry.tints[color]) entry.tints[color] = makeTintedMask(mask, color);
+    return entry.tints[color];
   }
 
   function applyInnerGlowPass(ctx, plan, stage, mods) {
     if (!mods) return;
     const isLight = stage.polarity === 'light';
+    const lowCost = isLowCostInkTier();
     const size = plan.size;
     const dpi = Math.min(2, Math.max(1, ctx.getTransform().a));
     ctx.save();
@@ -393,11 +468,13 @@
       withGlyphMod(ctx, glyph, mod, () => {
         ctx.save();
         ctx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
-        ctx.shadowColor = glowColor;
-        ctx.shadowBlur = size * (isLight ? 0.12 : 0.24) * clamp(mod.glow) * dpi;
-        ctx.globalAlpha = clamp(mod.glow * (isLight ? 0.36 : 0.80));
+        if (!lowCost) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = size * (isLight ? 0.12 : 0.24) * clamp(mod.glow) * dpi;
+        }
+        ctx.globalAlpha = clamp(mod.glow * (isLight ? 0.36 : (lowCost ? 0.52 : 0.80)));
         ctx.drawImage(tint, glyph.left, glyph.top, glyph.box, glyph.box);
-        if (!isLight && mod.glow > 0.45) {
+        if (!isLight && !lowCost && mod.glow > 0.45) {
           // Crisp hot inner highlight for "亮" flash peak
           ctx.shadowBlur = size * 0.09 * dpi;
           ctx.globalAlpha = clamp((mod.glow - 0.34) * 0.90);
@@ -586,7 +663,7 @@
       withGlyphMod(ctx, glyph, mods?.[i], () => {
         if (progress >= 1 && exit <= 0) {
           ctx.save();
-          if (stage.id !== 'gold') {
+          if (stage.id !== 'gold' && !isLowCostInkTier()) {
             ctx.shadowColor = stage.ink?.shadow || 'rgba(6,8,18,.64)';
             ctx.shadowBlur = Math.max(2, size * 0.048);
             ctx.shadowOffsetY = Math.max(1, size * 0.018);
@@ -738,7 +815,7 @@
       withGlyphMod(ctx, glyph, mods?.[i], () => {
         if (p >= 1 && retired <= 0) {
           ctx.save();
-          if (stage.id !== 'mist') {
+          if (stage.id !== 'mist' && !isLowCostInkTier()) {
             ctx.shadowColor = stage.ink?.shadow || (isLight ? 'rgba(255,250,248,.6)' : 'rgba(6,8,20,.70)');
             ctx.shadowBlur = Math.max(2, size * 0.044);
             ctx.shadowOffsetY = Math.max(1, size * 0.018);
@@ -1258,8 +1335,10 @@
       withGlyphMod(ctx, glyph, mods?.[i], () => {
         if (enter >= 1 && leave <= 0) {
           ctx.save();
-          ctx.shadowColor = stage.ink?.shadow || 'rgba(243,236,222,.90)';
-          ctx.shadowBlur = Math.max(2.5, size * 0.045);
+          if (!isLowCostInkTier()) {
+            ctx.shadowColor = stage.ink?.shadow || 'rgba(243,236,222,.90)';
+            ctx.shadowBlur = Math.max(2.5, size * 0.045);
+          }
           ctx.globalAlpha = 1;
           ctx.drawImage(item.plate, left, top, box, box);
           ctx.restore();
@@ -1379,7 +1458,7 @@
       withGlyphMod(ctx, glyph, mods?.[i], () => {
         if (progress >= 1 && exit <= 0) {
           ctx.save();
-          if (stage.id !== 'photon') {
+          if (stage.id !== 'photon' && !isLowCostInkTier()) {
             ctx.shadowColor = stage.ink?.shadow || 'rgba(10,16,24,.64)';
             ctx.shadowBlur = Math.max(2, size * 0.04);
           }
@@ -1434,6 +1513,20 @@
     tide:     [0.72, 0.44, 0.095],
   };
 
+  const STRIP_ENGINES = new Set(['silk', 'prism', 'curtain', 'corona']);
+
+  function isStationaryStripHold(plan, timing, mods) {
+    const { enters, leaves } = timing;
+    for (let i = 0; i < plan.glyphs.length; i++) {
+      if (enters[i] < 1 || leaves[i] > 0) return false;
+      const mod = mods?.[i];
+      if (mod && (Math.abs(mod.dx) >= 0.05 || Math.abs(mod.dy) >= 0.05 || Math.abs(mod.rot) >= 0.001 || Math.abs(mod.scale - 1) >= 0.001)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // ── Master Dispatch (Back FX -> Kinetic Ink with Glyph Physics -> Inner Stroke Glow -> Front FX/Stickers) ──
   function draw(ctx, frame, stage, mode, inkOverride, semanticMode = 'cute') {
     if (!frame.text) return null;
@@ -1480,7 +1573,49 @@
     } else {
       if (plan.colorGlyphs.length < plan.glyphs.length) {
         const drawInk = INK_ENGINES[inkStyle] || drawSilk;
-        telemetry = drawInk(ctx, frame, plan, effectiveStage, mode, timing, mods);
+        const useStripHoldCache = STRIP_ENGINES.has(inkStyle) && isStationaryStripHold(plan, timing, mods);
+        if (useStripHoldCache) {
+          const tier = resolveInkPerfTier();
+          const dpi = Math.min(2, Math.max(1, ctx.getTransform().a));
+          const variant = effectiveStage.inkVariant || '';
+          const staticHold = frame.reduced || frame.paused || (
+            effectiveStage.engine !== 'gradflow' &&
+            !(inkStyle === 'curtain' && variant === 'rays') &&
+            !(inkStyle === 'corona' && variant !== 'topo')
+          );
+          const refreshInterval = tier === 'minimal' || tier === 'efficiency' ? 0.05 : (tier === 'balanced' ? 0.04 : 0.033);
+          if (
+            settledCache.valid &&
+            settledCache.plan === plan &&
+            settledCache.stageId === (effectiveStage.id || '') &&
+            settledCache.inkStyle === inkStyle &&
+            settledCache.variant === variant &&
+            settledCache.dpi === dpi &&
+            settledCache.tier === tier &&
+            (staticHold || Math.abs(frame.t - settledCache.t) < refreshInterval)
+          ) {
+            ctx.drawImage(settledCanvas, settledCache.x, settledCache.y, settledCache.drawW, settledCache.drawH);
+          } else {
+            capturingSettled = true;
+            settledCache.valid = false;
+            try {
+              telemetry = drawInk(ctx, frame, plan, effectiveStage, mode, timing, mods);
+              if (settledCache.valid) {
+                settledCache.plan = plan;
+                settledCache.stageId = effectiveStage.id || '';
+                settledCache.inkStyle = inkStyle;
+                settledCache.variant = variant;
+                settledCache.dpi = dpi;
+                settledCache.tier = tier;
+                settledCache.t = frame.t;
+              }
+            } finally {
+              capturingSettled = false;
+            }
+          }
+        } else {
+          telemetry = drawInk(ctx, frame, plan, effectiveStage, mode, timing, mods);
+        }
       }
       drawSourceEmoji(ctx, plan, timing, mods);
     }
@@ -1508,5 +1643,5 @@
     return telemetry;
   }
 
-  window.focusKineticStage = { draw };
+  window.focusKineticStage = { draw, clear: clearStripBuffers };
 })();

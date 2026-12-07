@@ -12,17 +12,27 @@ namespace AFMediaBar.Classes.Services;
 /// 使用 UI Automation 和 Shell 子窗口回退探测任务栏占用区域。
 /// Probes taskbar occupancy with UI Automation and Shell child-window fallbacks.
 ///
-/// 每次探测在单独的 MTA 后台线程运行，避免持有 Explorer 子 HWND 的 WPF 线程同步等待 Explorer。
-/// Each probe runs on a dedicated MTA background thread so the WPF thread owning an Explorer child HWND never waits on Explorer.
+/// 所有探测复用单个常驻 MTA 后台工作线程与合并信号；仅当旧线程卡在无响应的 Explorer UIA 调用超过硬超时后才分离并替换新工作线程，避免每次探测新建线程及槽位耗尽永久死锁。
+/// Probes share a single persistent MTA background worker thread with request coalescing; a hung worker stuck in an unresponsive Explorer UIA call past the hard timeout is detached and replaced cleanly so probing neither churns threads nor permanently deadlocks.
 /// </summary>
 public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
 {
     private const int MinimumElementPrimaryPixels = 8;
     private const double MaximumElementPrimaryDip = 340;
     private const int DwmwaCloaked = 14;
+    private const long ProcessNameCacheTtlMilliseconds = 30_000;
+    private const int MaxProcessNameCacheEntries = 128;
     internal const double OccupiedGapDip = 6.0;
     internal const int MaxConcurrentProbeThreads = 4;
-    private static int _activeProbeThreads;
+    internal const int WorkerHardTimeoutMilliseconds = 4000;
+
+    private static readonly object WorkerGate = new();
+    private static ProbeWorker? _currentWorker;
+    private static int _abandonedStuckWorkers;
+    private static int _frozenExplorerPid;
+
+    private static readonly object ProcessNameCacheGate = new();
+    private static readonly Dictionary<int, (string? Name, long ExpiresTick)> ProcessNameCache = [];
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int valueSize);
@@ -81,6 +91,13 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
     }
 
+    /// <summary>
+    /// 判断被拒的覆盖窗口是否应写入现场诊断日志：仅真正落在任务栏带上的窄非 Shell 浮层值得记录，普通桌面高/宽窗口（TooTall/TooWide）一律排除。
+    /// Determines whether a rejected candidate belongs in diagnostic overlay logs: only taskbar-sized non-Shell overlays qualify; normal TooTall/TooWide desktop windows are excluded.
+    /// </summary>
+    internal static bool ShouldLogRejectedOverlay(TaskbarOverlayRejection rejection) =>
+        rejection == TaskbarOverlayRejection.NotShellOwned;
+
     /// <inheritdoc />
     public void Start(
         IntPtr taskbarHandle,
@@ -94,43 +111,329 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         ArgumentNullException.ThrowIfNull(succeeded);
         ArgumentNullException.ThrowIfNull(failed);
 
-        if (!TryAcquireProbeSlot(ref _activeProbeThreads))
-        {
-            failed();
-            return;
-        }
+        var workItem = new ProbeWorkItem(
+            taskbarHandle,
+            taskbarRect,
+            orientation,
+            dpiScale,
+            edgePaddingPixels,
+            succeeded,
+            failed);
+
+        List<Action>? callbacksToFail = null;
+        Action? supersededFailure = null;
+        var started = false;
 
         try
         {
-            var thread = new Thread(() =>
+            lock (WorkerGate)
             {
-                try
+                var nowTick = Environment.TickCount64;
+                if (_currentWorker is not null &&
+                    _currentWorker.IsStuck(nowTick, WorkerHardTimeoutMilliseconds, out var stuckPid))
                 {
-                    Probe(
-                        taskbarHandle,
-                        taskbarRect,
-                        orientation,
-                        dpiScale,
-                        edgePaddingPixels,
-                        succeeded,
-                        failed);
+                    callbacksToFail = _currentWorker.AbandonAndDrainPending();
+                    Interlocked.Increment(ref _abandonedStuckWorkers);
+                    if (stuckPid > 0)
+                    {
+                        _frozenExplorerPid = stuckPid;
+                    }
+
+                    _currentWorker = null;
                 }
-                finally
+
+                if (_currentWorker is null)
                 {
-                    ReleaseProbeSlot(ref _activeProbeThreads);
+                    _ = GetWindowThreadProcessId(taskbarHandle, out var currentExplorerPid);
+                    if (Volatile.Read(ref _abandonedStuckWorkers) >= MaxConcurrentProbeThreads &&
+                        _frozenExplorerPid > 0 &&
+                        currentExplorerPid == _frozenExplorerPid)
+                    {
+                        started = false;
+                    }
+                    else
+                    {
+                        var replacement = new ProbeWorker();
+                        replacement.Start();
+                        _currentWorker = replacement;
+                    }
                 }
-            })
+
+                if (_currentWorker is not null)
+                {
+                    started = _currentWorker.TryEnqueue(workItem, out supersededFailure);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            started = false;
+        }
+
+        if (callbacksToFail is not null)
+        {
+            foreach (var callback in callbacksToFail)
+            {
+                InvokeSafe(callback);
+            }
+        }
+
+        if (supersededFailure is not null)
+        {
+            InvokeSafe(supersededFailure);
+        }
+
+        if (!started)
+        {
+            InvokeSafe(failed);
+        }
+    }
+
+    private static void InvokeSafe(Action callback)
+    {
+        try
+        {
+            callback();
+        }
+        catch
+        {
+        }
+    }
+
+    private static void OnAbandonedWorkerUnwound()
+    {
+        ReleaseProbeSlot(ref _abandonedStuckWorkers);
+        if (Volatile.Read(ref _abandonedStuckWorkers) == 0)
+        {
+            lock (WorkerGate)
+            {
+                if (Volatile.Read(ref _abandonedStuckWorkers) == 0)
+                {
+                    _frozenExplorerPid = 0;
+                }
+            }
+        }
+    }
+
+    private static void OnWorkerProbeCompleted(int explorerPid)
+    {
+        if (explorerPid > 0 && Volatile.Read(ref _frozenExplorerPid) == explorerPid)
+        {
+            lock (WorkerGate)
+            {
+                if (_frozenExplorerPid == explorerPid)
+                {
+                    _frozenExplorerPid = 0;
+                }
+            }
+        }
+    }
+
+    private readonly record struct ProbeWorkItem(
+        IntPtr TaskbarHandle,
+        RECT TaskbarRect,
+        LayoutOrientation Orientation,
+        double DpiScale,
+        int EdgePaddingPixels,
+        Action<IReadOnlyList<TaskbarPrimaryRange>> Succeeded,
+        Action Failed);
+
+    private sealed class ProbeWorker
+    {
+        private readonly object _queueGate = new();
+        private readonly AutoResetEvent _signal = new(false);
+        private readonly Dictionary<IntPtr, ProbeWorkItem> _pendingByTaskbar = [];
+        private readonly Queue<IntPtr> _order = new();
+        private readonly Thread _thread;
+        private long _activeStartedTick;
+        private int _activeExplorerPid;
+        private volatile bool _abandoned;
+
+        public ProbeWorker()
+        {
+            _thread = new Thread(RunLoop)
             {
                 IsBackground = true,
                 Name = "AFMediaBar.TaskbarUiaProbe"
             };
-            thread.SetApartmentState(ApartmentState.MTA);
-            thread.Start();
+            _thread.SetApartmentState(ApartmentState.MTA);
         }
-        catch (Exception)
+
+        public void Start() => _thread.Start();
+
+        public bool IsStuck(long nowTick, int timeoutMilliseconds, out int stuckPid)
         {
-            ReleaseProbeSlot(ref _activeProbeThreads);
-            failed();
+            var started = Volatile.Read(ref _activeStartedTick);
+            stuckPid = Volatile.Read(ref _activeExplorerPid);
+            return started != 0 && nowTick - started > timeoutMilliseconds;
+        }
+
+        public bool TryEnqueue(ProbeWorkItem item, out Action? supersededFailed)
+        {
+            supersededFailed = null;
+            lock (_queueGate)
+            {
+                if (_abandoned)
+                    return false;
+
+                if (_pendingByTaskbar.TryGetValue(item.TaskbarHandle, out var previous))
+                {
+                    supersededFailed = previous.Failed;
+                    _pendingByTaskbar[item.TaskbarHandle] = item;
+                }
+                else
+                {
+                    _pendingByTaskbar[item.TaskbarHandle] = item;
+                    _order.Enqueue(item.TaskbarHandle);
+                }
+            }
+
+            try
+            {
+                _signal.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public List<Action> AbandonAndDrainPending()
+        {
+            var stranded = new List<Action>();
+            lock (_queueGate)
+            {
+                _abandoned = true;
+                while (_order.Count > 0)
+                {
+                    var key = _order.Dequeue();
+                    if (_pendingByTaskbar.Remove(key, out var item))
+                    {
+                        stranded.Add(item.Failed);
+                    }
+                }
+
+                foreach (var remaining in _pendingByTaskbar.Values)
+                {
+                    stranded.Add(remaining.Failed);
+                }
+
+                _pendingByTaskbar.Clear();
+            }
+
+            try
+            {
+                _signal.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            return stranded;
+        }
+
+        private bool TryDequeue(out ProbeWorkItem item)
+        {
+            lock (_queueGate)
+            {
+                while (_order.Count > 0 && !_abandoned)
+                {
+                    var key = _order.Dequeue();
+                    if (_pendingByTaskbar.Remove(key, out item))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            item = default;
+            return false;
+        }
+
+        private void RunLoop()
+        {
+            var countedAsAbandoned = false;
+            try
+            {
+                while (!_abandoned)
+                {
+                    if (!TryDequeue(out var item))
+                    {
+                        try
+                        {
+                            _signal.WaitOne(5000);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    if (_abandoned)
+                    {
+                        InvokeSafe(item.Failed);
+                        countedAsAbandoned = true;
+                        break;
+                    }
+
+                    _ = GetWindowThreadProcessId(item.TaskbarHandle, out var explorerPid);
+                    Volatile.Write(ref _activeExplorerPid, explorerPid);
+                    Volatile.Write(ref _activeStartedTick, Environment.TickCount64);
+                    try
+                    {
+                        Probe(
+                            item.TaskbarHandle,
+                            item.TaskbarRect,
+                            item.Orientation,
+                            item.DpiScale,
+                            item.EdgePaddingPixels,
+                            ranges =>
+                            {
+                                if (_abandoned)
+                                    InvokeSafe(item.Failed);
+                                else
+                                    item.Succeeded(ranges);
+                            },
+                            () => InvokeSafe(item.Failed));
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _activeStartedTick, 0);
+                    }
+
+                    if (_abandoned)
+                    {
+                        countedAsAbandoned = true;
+                        break;
+                    }
+
+                    OnWorkerProbeCompleted(explorerPid);
+                }
+
+                if (_abandoned)
+                {
+                    countedAsAbandoned = true;
+                }
+            }
+            finally
+            {
+                if (countedAsAbandoned)
+                {
+                    OnAbandonedWorkerUnwound();
+                }
+
+                try
+                {
+                    _signal.Dispose();
+                }
+                catch
+                {
+                }
+            }
         }
     }
 
@@ -268,8 +571,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     {
         var ownProcessId = Environment.ProcessId;
         var seen = new HashSet<IntPtr>();
-        var accepted = new List<(IntPtr Handle, TaskbarPrimaryRange Range)>();
-        var rejected = new List<(IntPtr Handle, TaskbarOverlayRejection Reason)>();
+        var accepted = new List<(IntPtr Handle, int ProcessId, RECT WindowRect, TaskbarPrimaryRange Range)>();
+        var rejected = new List<(IntPtr Handle, int ProcessId, RECT WindowRect, TaskbarOverlayRejection Reason)>();
 
         void Consider(IntPtr candidate)
         {
@@ -292,47 +595,54 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (!GetWindowRect(candidate, out var windowRect))
                 return;
 
-            if (TaskbarOverlayRangePolicy.TryResolve(windowRect, taskbarRect, orientation, out var range, out var rejection))
+            // 普通桌面窗口（TooTall / TooWide / 不重叠）在触碰 OpenProcess 或格式化日志前直接剔除，杜绝 Alt-Tab Z 序抖动刷屏与进程句柄开销。
+            // Reject normal desktop windows (TooTall / TooWide / non-overlapping) before touching OpenProcess or formatting logs.
+            if (!TaskbarOverlayRangePolicy.TryResolve(windowRect, taskbarRect, orientation, out var range, out _))
+                return;
+
+            // 几何只能说明“有一个窄窗口盖在任务栏带上”，无法区分 Windows 10 搜索框与截图工具的浮动工具条。
+            // 只有 Windows Shell 自己的体验进程可以进入占用区；普通应用覆盖任务栏时不应让媒体栏折叠或跳位。
+            // Geometry only says that a narrow window overlaps the taskbar band; it cannot distinguish the Windows 10 search box
+            // from a capture tool's floating toolbar. Only Windows Shell experience processes may become occupancy, because an
+            // ordinary application covering the taskbar must not collapse or move the media bar.
+            if (!TaskbarOverlayOwnerPolicy.IsShellOwned(TryGetProcessName(processId)))
             {
-                // 几何只能说明“有一个窄窗口盖在任务栏带上”，无法区分 Windows 10 搜索框与截图工具的浮动工具条。
-                // 只有 Windows Shell 自己的体验进程可以进入占用区；普通应用覆盖任务栏时不应让媒体栏折叠或跳位。
-                // Geometry only says that a narrow window overlaps the taskbar band; it cannot distinguish the Windows 10 search box
-                // from a capture tool's floating toolbar. Only Windows Shell experience processes may become occupancy, because an
-                // ordinary application covering the taskbar must not collapse or move the media bar.
-                if (!TaskbarOverlayOwnerPolicy.IsShellOwned(TryGetProcessName(processId)))
+                if (ShouldLogRejectedOverlay(TaskbarOverlayRejection.NotShellOwned))
                 {
-                    rejected.Add((candidate, TaskbarOverlayRejection.NotShellOwned));
-                    return;
+                    rejected.Add((candidate, processId, windowRect, TaskbarOverlayRejection.NotShellOwned));
                 }
 
-                accepted.Add((candidate, range));
-                occupied.Add(range);
                 return;
             }
 
-            // 不覆盖任务栏的窗口不值得记录：它们与"媒体栏放在哪里"无关。
-            // Windows that do not lie over the taskbar are not worth recording: they cannot affect where the bar goes.
-            if (rejection is TaskbarOverlayRejection.TooTall or TaskbarOverlayRejection.TooWide)
-                rejected.Add((candidate, rejection));
+            accepted.Add((candidate, processId, windowRect, range));
+            occupied.Add(range);
         }
 
         CollectWindowsAboveTaskbar(taskbarHandle, Consider);
         CollectHitTestWindows(taskbarHandle, taskbarRect, orientation, primaryLength, ownProcessId, Consider);
 
         if (accepted.Count == 0 && rejected.Count == 0)
-            return;
+        {
+            lock (OverlaySignatureGate)
+            {
+                LastOverlaySignatures.Remove(taskbarHandle);
+            }
 
+            return;
+        }
+
+        // 按 HWND 稳定排序而非按 Z 序拼接，避免焦点切换时相同窗口集合反复触发日志落盘。
+        // Order deterministically by HWND instead of Z-order so focus switches do not re-log identical window sets.
         var description = string.Join(
             "; ",
             accepted
-                .Select(candidate => $"{DescribeWindow(candidate.Handle)} range={candidate.Range.Start}..{candidate.Range.End}")
-                .Concat(rejected.Select(candidate => $"{DescribeWindow(candidate.Handle)} 被拒/{candidate.Reason}")));
+                .OrderBy(static candidate => candidate.Handle.ToInt64())
+                .Select(candidate => $"{DescribeWindow(candidate.Handle, candidate.ProcessId, candidate.WindowRect)} range={candidate.Range.Start}..{candidate.Range.End}")
+                .Concat(rejected
+                    .OrderBy(static candidate => candidate.Handle.ToInt64())
+                    .Select(candidate => $"{DescribeWindow(candidate.Handle, candidate.ProcessId, candidate.WindowRect)} 被拒/{candidate.Reason}")));
 
-        // 探测每 250 毫秒重跑一次，因此只有内容变化时才写日志：这一行是"媒体栏为什么被放在这里"的唯一现场证据，
-        // 用户报障的机器（Release 构建）拿不到调试输出，所以它 MUST 进日志而不是只进调试输出。
-        // The probe re-runs every 250 ms, so the line is only written when its content changes. This is the only on-site evidence for
-        // "why the bar ended up here", and a reporting user runs a Release build with no debug output, so it MUST go to the log
-        // rather than to debug output only.
         lock (OverlaySignatureGate)
         {
             if (LastOverlaySignatures.TryGetValue(taskbarHandle, out var previous) &&
@@ -413,12 +723,10 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
     }
 
-    private static string DescribeWindow(IntPtr handle)
+    private static string DescribeWindow(IntPtr handle, int processId, RECT rect)
     {
         var className = new System.Text.StringBuilder(128);
         _ = GetClassName(handle, className, className.Capacity);
-        _ = GetWindowThreadProcessId(handle, out var processId);
-        GetWindowRect(handle, out var rect);
         var processName = TryGetProcessName(processId) ?? "?";
         return $"{className} process={processName} pid={processId} rect=({rect.Left},{rect.Top})-({rect.Right},{rect.Bottom})";
     }
@@ -428,23 +736,42 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         if (processId <= 0)
             return null;
 
+        var nowTick = Environment.TickCount64;
+        lock (ProcessNameCacheGate)
+        {
+            if (ProcessNameCache.TryGetValue(processId, out var cached) && nowTick < cached.ExpiresTick)
+            {
+                return cached.Name;
+            }
+        }
+
+        string? resolved = null;
         try
         {
             using var process = Process.GetProcessById(processId);
-            return process.ProcessName;
+            resolved = process.ProcessName;
         }
         catch (ArgumentException)
         {
-            return null;
         }
         catch (InvalidOperationException)
         {
-            return null;
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return null;
         }
+
+        lock (ProcessNameCacheGate)
+        {
+            if (ProcessNameCache.Count >= MaxProcessNameCacheEntries)
+            {
+                ProcessNameCache.Clear();
+            }
+
+            ProcessNameCache[processId] = (resolved, nowTick + ProcessNameCacheTtlMilliseconds);
+        }
+
+        return resolved;
     }
 
     private static bool IsDescendantOf(IntPtr handle, IntPtr ancestor)

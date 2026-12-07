@@ -97,6 +97,7 @@ public partial class TaskbarWindow : Window
 
     private IntPtr _lastTaskbarHandle;
     private IntPtr _windowHandle;
+    private HwndSource? _windowSource;
     private bool _positionUpdateInProgress;
     private int _taskbarMotionEventQueued;
     private int _taskbarChildEventQueued;
@@ -350,9 +351,12 @@ public partial class TaskbarWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        HwndSource source = (HwndSource)PresentationSource.FromDependencyObject(this);
-        _windowHandle = source.Handle;
-        source.AddHook(WindowProc);
+        if (PresentationSource.FromDependencyObject(this) is HwndSource source)
+        {
+            _windowSource = source;
+            _windowHandle = source.Handle;
+            source.AddHook(WindowProc);
+        }
         ApplyCapsuleAlphaSurface();
     }
 
@@ -415,6 +419,9 @@ public partial class TaskbarWindow : Window
         };
 
         var threadId = GetWindowThreadProcessId(taskbarHandle, out var processId);
+        if (threadId == 0 || processId == 0)
+            return;
+
         _taskbarLocationHook = SetWinEventHook(
             EVENT_OBJECT_LOCATIONCHANGE,
             EVENT_OBJECT_LOCATIONCHANGE,
@@ -2045,6 +2052,7 @@ public partial class TaskbarWindow : Window
         {
             if (_isClosing) return;
             ApplyExtraFeaturesSettings();
+            MediaControl.ApplyAppearanceSettings();
             UpdateAudioSampling();
         }, DispatcherPriority.Background);
     }
@@ -2822,6 +2830,8 @@ public partial class TaskbarWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;
+        _windowSource?.RemoveHook(WindowProc);
+        _windowSource = null;
         _memoryPruneCoordinator.LevelChanged -= MemoryPruneCoordinator_LevelChanged;
         _timer.Stop();
         _fullscreenProbeTimer.Stop();

@@ -399,7 +399,7 @@ public static class SettingsSearchIndex
             "Common.Group.Diagnostics",
             "Search.Application.Diagnostics.Description",
             language,
-            ["日志", "log", "logs", "诊断", "diagnostics", "报错", "崩溃", "crash", "上报", "报告", "排查", "打开文件夹", "导出", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集", "性能模式", "效能模式", "省电", "轻量", "低配", "帧率", "高刷", "performance", "efficiency", "fps"]),
+            ["日志", "log", "logs", "诊断", "diagnostics", "报错", "崩溃", "crash", "上报", "报告", "排查", "打开文件夹", "导出", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集", "性能模式", "效能模式", "省电", "省電", "轻量", "极简", "極簡", "低配", "30hz", "60hz", "120hz", "帧率", "高刷", "performance", "efficiency", "minimal", "fps"]),
 
         // ---- 关于 / About ----
         Create(

@@ -1241,8 +1241,13 @@ internal static class StringsZhHant
         table.Add("About.PerformanceMode.Auto", "自動識別 (建議)");
         table.Add("About.PerformanceMode.High", "高效能");
         table.Add("About.PerformanceMode.Balanced", "均衡");
-        table.Add("About.PerformanceMode.Efficiency", "輕量節能");
-        table.Add("About.PerformanceMode.StatusWithHardware", "目前生效：{0}（{1} Hz）· {2}");
+        table.Add("About.PerformanceMode.Efficiency", "省電");
+        table.Add("About.PerformanceMode.Minimal", "極簡低配");
+        table.Add("About.PerformanceMode.Option.High", "高效能 (最高 240 Hz)");
+        table.Add("About.PerformanceMode.Option.Balanced", "均衡 (最高 120 Hz)");
+        table.Add("About.PerformanceMode.Option.Efficiency", "省電 (60 Hz)");
+        table.Add("About.PerformanceMode.Option.Minimal", "極簡低配 (30 Hz)");
+        table.Add("About.PerformanceMode.StatusWithHardware", "目前生效：{0}（上限 {1} Hz）· {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "目前生效：{0}（動畫上限 {1} Hz）");
         table.Add("Lyrics.SystemAnimationDisabled.Message", "系統已關閉 Windows「動畫效果」，工作列流光與逐字高亮將被系統自動停用。可在 Windows 設定 → 協助工具 → 視覺效果 → 開啟「動畫效果」恢復。");
         table.Add("Lyrics.SystemAnimationDisabled.Action", "開啟視覺效果設定");

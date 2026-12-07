@@ -383,15 +383,59 @@ internal static class QQMusicProgress
         }
     }
 
+    private static readonly object SharedManagerGate = new();
+    private static readonly SemaphoreSlim SharedManagerInitGate = new(1, 1);
+    private static GlobalSystemMediaTransportControlsSessionManager? _sharedManager;
+
     private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync()
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+            GlobalSystemMediaTransportControlsSessionManager? manager;
+            lock (SharedManagerGate)
+            {
+                manager = _sharedManager;
+            }
+
+            if (manager is null)
+            {
+                await SharedManagerInitGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    lock (SharedManagerGate)
+                    {
+                        manager = _sharedManager;
+                    }
+
+                    if (manager is null)
+                    {
+                        manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+                        lock (SharedManagerGate)
+                        {
+                            _sharedManager ??= manager;
+                            manager = _sharedManager;
+                        }
+                    }
+                }
+                finally
+                {
+                    SharedManagerInitGate.Release();
+                }
+            }
+
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             return matches is { Length: 1 } ? matches[0] : null;
+        }
+        catch (COMException)
+        {
+            lock (SharedManagerGate)
+            {
+                _sharedManager = null;
+            }
+
+            return null;
         }
         catch
         {

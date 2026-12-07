@@ -11,8 +11,11 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class DisplayRefreshRatePolicy
 {
-    /// <summary>默认最低目标帧率（Hz）。 / Minimum supported animation target frame rate (Hz).</summary>
-    public const int MinimumFrameRate = 60;
+    /// <summary>支持降频的最低目标帧率（Hz），供极简低配档锁定 30 Hz 使用。 / Minimum supported animation target frame rate (Hz), allowing the Minimal low-spec tier to cap at 30 Hz.</summary>
+    public const int MinimumFrameRate = 30;
+
+    /// <summary>默认常规显示器安全帧率下限（Hz），用于在显示器上报异常或极低刷新率时兜底。 / Default standard display frame-rate floor (Hz) used as a safe fallback when reported display refresh rates are invalid or below 60 Hz under standard tiers.</summary>
+    public const int DefaultDisplayFrameRate = 60;
 
     /// <summary>安全上限目标帧率（Hz），避免极高刷或异常驱动报告导致过度调度。 / Upper safety bound (Hz) preventing runaway scheduling.</summary>
     public const int MaximumFrameRate = 240;
@@ -20,15 +23,15 @@ public static class DisplayRefreshRatePolicy
     private const int EnumCurrentSettings = -1;
     private const int DisplayDeviceActive = 0x00000001;
 
-    private static int _currentDesiredFrameRate = MinimumFrameRate;
+    private static int _currentDesiredFrameRate = DefaultDisplayFrameRate;
     private static int _frameRateCeiling = MaximumFrameRate;
     private static int _initialized;
     private static int _metadataApplied;
 
-    /// <summary>当前生效的目标动画帧率（60–240 Hz），随显示器设置与硬件性能档位自动刷新。 / Current resolved target animation frame rate (60–240 Hz), refreshed on display and tier changes.</summary>
+    /// <summary>当前生效的目标动画帧率（30–240 Hz），随显示器设置与硬件性能档位自动刷新。 / Current resolved target animation frame rate (30–240 Hz), refreshed on display and tier changes.</summary>
     public static int CurrentDesiredFrameRate => Volatile.Read(ref _currentDesiredFrameRate);
 
-    /// <summary>当前生效的硬件性能档位帧率上限（60–240 Hz）。 / Current hardware-tier animation frame-rate ceiling (60–240 Hz).</summary>
+    /// <summary>当前生效的硬件性能档位帧率上限（30–240 Hz）。 / Current hardware-tier animation frame-rate ceiling (30–240 Hz).</summary>
     public static int CurrentFrameRateCeiling => Volatile.Read(ref _frameRateCeiling);
 
     /// <summary>
@@ -39,17 +42,18 @@ public static class DisplayRefreshRatePolicy
         ResolveDesiredFrameRate(reportedRefreshRateHz, MaximumFrameRate);
 
     /// <summary>
-    /// 将系统报告的刷新率按指定性能档位上限规整为安全的目标动画帧率（夹紧在 60 Hz 至有效上限之间）。
-    /// Normalizes a reported display refresh rate against a tier ceiling into a safe target frame rate (clamped between 60 Hz and the effective ceiling).
+    /// 将系统报告的刷新率按指定性能档位上限规整为安全的目标动画帧率（允许极简低配档下探至 30 Hz，其余档位在 60 Hz 至有效上限之间夹紧）。
+    /// Normalizes a reported display refresh rate against a tier ceiling into a safe target frame rate (allows the Minimal tier to drop to 30 Hz while keeping standard tiers clamped between 60 Hz and the ceiling).
     /// </summary>
     /// <param name="reportedRefreshRateHz">系统报告的刷新率（Hz）。/ Reported display refresh rate in Hz.</param>
     /// <param name="maxFrameRateHz">硬件性能档位允许的帧率上限（Hz）。/ Upper frame-rate ceiling allowed by the active performance tier.</param>
     public static int ResolveDesiredFrameRate(int reportedRefreshRateHz, int maxFrameRateHz)
     {
         int ceiling = Math.Clamp(maxFrameRateHz, MinimumFrameRate, MaximumFrameRate);
+        int floor = Math.Min(DefaultDisplayFrameRate, ceiling);
         if (reportedRefreshRateHz <= 1)
-            return MinimumFrameRate;
-        return Math.Clamp(reportedRefreshRateHz, MinimumFrameRate, ceiling);
+            return floor;
+        return Math.Clamp(reportedRefreshRateHz, floor, ceiling);
     }
 
     /// <summary>
@@ -67,13 +71,14 @@ public static class DisplayRefreshRatePolicy
     /// <param name="maxFrameRateHz">硬件性能档位允许的帧率上限（Hz）。/ Upper frame-rate ceiling allowed by the active performance tier.</param>
     public static int ResolveDesiredFrameRate(IEnumerable<int> reportedRefreshRatesHz, int maxFrameRateHz)
     {
-        int best = MinimumFrameRate;
+        int ceiling = Math.Clamp(maxFrameRateHz, MinimumFrameRate, MaximumFrameRate);
+        int best = Math.Min(DefaultDisplayFrameRate, ceiling);
         if (reportedRefreshRatesHz is null)
             return best;
 
         foreach (int hz in reportedRefreshRatesHz)
         {
-            int resolved = ResolveDesiredFrameRate(hz, maxFrameRateHz);
+            int resolved = ResolveDesiredFrameRate(hz, ceiling);
             if (resolved > best)
                 best = resolved;
         }

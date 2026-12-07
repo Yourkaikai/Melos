@@ -9,6 +9,11 @@ namespace AFMediaBar.Classes.Services;
 
 internal sealed record KuwoFooter(bool Playing, Point Play, Point Previous, Point Next, bool? Liked, Point Heart)
 {
+    private static readonly object BitmapCacheGate = new();
+    private static Bitmap? _cachedBitmap;
+    private static int _cachedWidth;
+    private static int _cachedHeight;
+
     // Kuwo 9.6 draws the footer itself and exposes only one MSAA client. Identify
     // the rendered controls in its own window before dispatching any pointer message.
     internal static KuwoFooter? Read(nint window)
@@ -20,29 +25,64 @@ internal sealed record KuwoFooter(bool Playing, Point Play, Point Previous, Poin
         if (width < 550 || height < 160 || (long)width * height > 12_000_000) return null;
         double scale = Math.Clamp(NativeMethods.GetDpiForWindow(window) / 96.0, 1, 3);
         int rows = Math.Min(height, (int)Math.Ceiling(95 * scale));
+        var pixels = ArrayPool<int>.Shared.Rent(width * rows);
         try
         {
-            using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppRgb);
-            using (var graphics = Graphics.FromImage(bitmap))
+            lock (BitmapCacheGate)
             {
-                var dc = graphics.GetHdc();
-                try { if (!PrintWindow(window, dc, 2)) return null; }
-                finally { graphics.ReleaseHdc(dc); }
+                if (_cachedBitmap is null || _cachedWidth != width || _cachedHeight != height)
+                {
+                    _cachedBitmap?.Dispose();
+                    _cachedBitmap = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+                    _cachedWidth = width;
+                    _cachedHeight = height;
+                }
+
+                using (var graphics = Graphics.FromImage(_cachedBitmap))
+                {
+                    var dc = graphics.GetHdc();
+                    try
+                    {
+                        if (!PrintWindow(window, dc, 2))
+                            return null;
+                    }
+                    finally
+                    {
+                        graphics.ReleaseHdc(dc);
+                    }
+                }
+
+                var data = _cachedBitmap.LockBits(
+                    new Rectangle(0, height - rows, width, rows),
+                    ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppRgb);
+                try
+                {
+                    Marshal.Copy(data.Scan0, pixels, 0, width * rows);
+                }
+                finally
+                {
+                    _cachedBitmap.UnlockBits(data);
+                }
             }
-            var pixels = ArrayPool<int>.Shared.Rent(width * rows);
-            try
-            {
-                var data = bitmap.LockBits(new Rectangle(0, height - rows, width, rows),
-                    ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                try { Marshal.Copy(data.Scan0, pixels, 0, width * rows); }
-                finally { bitmap.UnlockBits(data); }
-                return Locate(pixels, width, rows, scale, bounds.Left, bounds.Bottom - rows);
-            }
-            finally { ArrayPool<int>.Shared.Return(pixels); }
+
+            return Locate(pixels, width, rows, scale, bounds.Left, bounds.Bottom - rows);
         }
         catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidOperationException or OutOfMemoryException)
         {
+            lock (BitmapCacheGate)
+            {
+                _cachedBitmap?.Dispose();
+                _cachedBitmap = null;
+                _cachedWidth = 0;
+                _cachedHeight = 0;
+            }
+
             return null;
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(pixels);
         }
     }
 

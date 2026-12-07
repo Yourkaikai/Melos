@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -999,11 +1000,46 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             _cachedProcessId = 0;
         }
 
+        // 快速路径：先做微秒级 Win32 窗口类探测（DUI / CUI 即使最小化到托盘也保留顶层 HWND），避免每 10 秒全系统扫描进程表。
+        // Fast path: probe DUI / CUI top-level window classes first (~5 us, works even when tray-hidden) to avoid 10s full-OS process scans.
+        var window = NativeMethods.FindWindow(FoobarClientTimeline.DefaultUiWindowClass, null);
+        if (window == IntPtr.Zero)
+        {
+            window = NativeMethods.FindWindow(FoobarClientTimeline.ColumnsUiWindowClass, null);
+        }
+
+        if (window != IntPtr.Zero &&
+            NativeMethods.GetWindowThreadProcessId(window, out var windowPid) != 0 &&
+            windowPid > 0)
+        {
+            var pid = unchecked((int)windowPid);
+            try
+            {
+                using var candidate = Process.GetProcessById(pid);
+                if (!candidate.HasExited &&
+                    string.Equals(candidate.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cachedProcessId = pid;
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        // 若既未发现标准 foobar2000 窗口，当前系统 SMTC 也未检测到 foobar2000 会话，则直接判定未运行，跳过 Process.GetProcessesByName。
+        // Skip Process.GetProcessesByName altogether unless SMTC indicates a custom-skin foobar2000 session is active.
+        if (!_hasNativeSmtcSession)
+        {
+            return false;
+        }
+
         var processes = Process.GetProcessesByName(ProcessName);
         var discoveredPid = 0;
-        foreach (var process in processes)
+        try
         {
-            using (process)
+            foreach (var process in processes)
             {
                 if (discoveredPid == 0)
                 {
@@ -1018,6 +1054,13 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     {
                     }
                 }
+            }
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
             }
         }
 

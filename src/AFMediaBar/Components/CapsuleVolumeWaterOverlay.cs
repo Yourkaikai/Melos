@@ -14,10 +14,47 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 {
     private const double ShellInset = 0.5;
     private const int SurfaceSamples = 96;
+    private const int MaxCachedFormattedTexts = 64;
+
+    private static readonly LinearGradientBrush StaticHorizontalWhiteFadeMask = CreateHorizontalTaperedBrush(Colors.White, 1.0);
+    private static readonly LinearGradientBrush StaticDarkCavityShade = CreateStaticCavityShade(isDarkSurface: true);
+    private static readonly LinearGradientBrush StaticLightCavityShade = CreateStaticCavityShade(isDarkSurface: false);
+    private static readonly GradientStopCollection StaticMirrorFadeStops = CreateStaticMirrorFadeStops();
+    private static readonly GradientStopCollection StaticApertureMaskStops = CreateStaticApertureMaskStops();
 
     private readonly CapsuleWaterPhysics _physics = new();
     private CapsuleWaterPalette _palette = CapsuleWaterPalettePolicy.Resolve(null, isDarkSurface: true);
     private FontFamily _readoutFont = new("Inter, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+    private Typeface? _cachedRegularTypeface;
+    private Typeface? _cachedLightTypeface;
+    private readonly Dictionary<(string Text, int SizeCentipx, bool IsLight, Brush Brush, int DpiMilli), FormattedText> _formattedTextCache = new();
+    private bool _paletteResourcesValid;
+    private LinearGradientBrush? _cachedChamberBrush;
+    private LinearGradientBrush? _cachedEtchedNumBrush;
+    private LinearGradientBrush? _cachedEtchedPctBrush;
+    private LinearGradientBrush? _cachedWaterNumBrush;
+    private LinearGradientBrush? _cachedWaterPctBrush;
+    private LinearGradientBrush? _cachedVerticalAirPctBrush;
+    private LinearGradientBrush? _cachedVerticalWaterBrush;
+    private LinearGradientBrush? _cachedVerticalWaterPctBrush;
+    private SolidColorBrush? _cachedEtchShadowBrush;
+    private SolidColorBrush? _cachedReflNumBrush;
+    private SolidColorBrush? _cachedReflPctBrush;
+    private SolidColorBrush? _cachedConeFillAir;
+    private SolidColorBrush? _cachedConeFillWater;
+    private Pen? _cachedSpeakerOutlinePenEtched;
+    private Pen? _cachedSpeakerOutlinePenWater;
+    private Pen? _cachedSpeakerOutlinePenRefl;
+    private Pen? _cachedDryHairlinePen;
+    private GradientStopCollection? _cachedTransmittedWaterStops;
+    private GradientStopCollection? _cachedReadoutHaloStops;
+    private Rect _cachedShellRect;
+    private double _cachedShellRadius = double.NaN;
+    private RectangleGeometry? _cachedShellClip;
+    private StreamGeometry? _cachedLeftCapArc;
+    private StreamGeometry? _cachedRightCapArc;
+    private Point _cachedSpeakerBodyCenter = new(double.NaN, double.NaN);
+    private StreamGeometry? _cachedSpeakerBodyGeo;
     private bool _renderingSubscribed;
     private long _lastFrameTicks;
     private double _lastNotifiedReveal = -1;
@@ -70,9 +107,21 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     /// <summary>更新无色光学水色板与读数字体。 / Updates the optical water palette and readout font family.</summary>
     public void SetPalette(CapsuleWaterPalette palette, FontFamily? readoutFont = null)
     {
+        bool fontChanged = readoutFont is not null && !Equals(_readoutFont, readoutFont);
+        bool paletteChanged = !_palette.Equals(palette);
         _palette = palette;
         if (readoutFont is not null)
             _readoutFont = readoutFont;
+        if (paletteChanged || fontChanged)
+        {
+            _paletteResourcesValid = false;
+            if (fontChanged)
+            {
+                _cachedRegularTypeface = null;
+                _cachedLightTypeface = null;
+            }
+            _formattedTextCache.Clear();
+        }
         if (_physics.IsActive)
             InvalidateVisual();
     }
@@ -137,7 +186,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         if (_renderingSubscribed || !IsLoaded || !IsVisible)
             return;
 
-        _lastFrameTicks = Stopwatch.GetTimestamp();
+        _lastFrameTicks = 0;
         _renderingSubscribed = true;
         CompositionTarget.Rendering += OnRenderFrame;
     }
@@ -168,8 +217,16 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         }
 
         long now = Stopwatch.GetTimestamp();
+        int capHz = Math.Clamp(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz, 30, 60);
+        double minFrameMs = (1000.0 / capHz) - 0.8;
+        if (_lastFrameTicks != 0 &&
+            Stopwatch.GetElapsedTime(_lastFrameTicks, now).TotalMilliseconds < minFrameMs)
+        {
+            return;
+        }
+
         double dt = _lastFrameTicks == 0
-            ? 1.0 / 60.0
+            ? 1.0 / capHz
             : Stopwatch.GetElapsedTime(_lastFrameTicks, now).TotalSeconds;
         _lastFrameTicks = now;
 
@@ -229,8 +286,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             ? Math.Clamp(Math.Min(innerW, innerH) * 0.32, 10.0, 16.0)
             : Math.Min(innerW, innerH) * 0.5;
         var shellRect = new Rect(ShellInset, ShellInset, innerW, innerH);
-        var shellClip = new RectangleGeometry(shellRect, radius, radius);
-        shellClip.Freeze();
+        EnsurePaletteResources();
+        EnsureShellGeometryCache(shellRect, radius);
 
         double fill = Math.Clamp(_physics.DisplayFill, 0.0, 1.0);
 
@@ -247,7 +304,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             dc.Pop();
         }
 
-        dc.PushClip(shellClip);
+        dc.PushClip(_cachedShellClip!);
         RenderCrystalGlassWaterCapsule(dc, shellRect, radius, fill, stage, shellAlpha, waterAlpha, uiAlpha);
         dc.Pop(); // shellClip
     }
@@ -318,40 +375,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             if (chamberAlpha < 0.999)
                 dc.PushOpacity(chamberAlpha);
 
-            var chamberBrush = new LinearGradientBrush
-            {
-                StartPoint = new Point(0.5, 0.0),
-                EndPoint = new Point(0.5, 1.0),
-                ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation
-            };
-            chamberBrush.GradientStops.Add(new GradientStop(_palette.ChamberTop, 0.0));
-            chamberBrush.GradientStops.Add(new GradientStop(_palette.ChamberBottom, 0.52));
-            chamberBrush.GradientStops.Add(new GradientStop(_palette.ChamberTop, 1.0));
-            chamberBrush.Freeze();
-            dc.DrawRectangle(chamberBrush, null, rect);
-
-            // Concave cylindrical wall shading gives the empty crystal glass deep optical contrast.
-            var cavityShade = new LinearGradientBrush
-            {
-                StartPoint = new Point(0.5, 0.0),
-                EndPoint = new Point(0.5, 1.0)
-            };
-            if (_palette.IsDarkSurface)
-            {
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(48, 0, 0, 0), 0.0));
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(92, 0, 0, 0), 0.24));
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(62, 0, 0, 0), 0.68));
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(18, 0, 0, 0), 1.0));
-            }
-            else
-            {
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(24, 10, 18, 30), 0.0));
-                cavityShade.GradientStops.Add(new GradientStop(Colors.Transparent, 0.28));
-                cavityShade.GradientStops.Add(new GradientStop(Colors.Transparent, 0.76));
-                cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(30, 10, 18, 30), 1.0));
-            }
-            cavityShade.Freeze();
-            dc.DrawRectangle(cavityShade, null, rect);
+            dc.DrawRectangle(_cachedChamberBrush, null, rect);
+            dc.DrawRectangle(_palette.IsDarkSurface ? StaticDarkCavityShade : StaticLightCavityShade, null, rect);
 
             if (chamberAlpha < 0.999)
                 dc.Pop();
@@ -480,10 +505,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double pctSize = numSize * 0.78;
 
         Color reflColor = _palette.IsDarkSurface ? _palette.MeniscusHighlight : _palette.ChamberInk;
-        var numBrush = new SolidColorBrush(reflColor);
-        numBrush.Freeze();
-        var pctBrush = new SolidColorBrush(ScaleAlpha(reflColor, 0.78));
-        pctBrush.Freeze();
+        var numBrush = _cachedReflNumBrush!;
+        var pctBrush = _cachedReflPctBrush!;
 
         var numMeasure = CreateReadoutText(currNumStr, numSize, FontWeights.Regular, numBrush, dpi);
         var pctRefl = CreateReadoutText("%", pctSize, FontWeights.Light, pctBrush, dpi);
@@ -512,12 +535,9 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         {
             MappingMode = BrushMappingMode.Absolute,
             StartPoint = new Point(0, mirrorY),
-            EndPoint = new Point(0, Math.Min(rect.Bottom, mirrorY + 17.5))
+            EndPoint = new Point(0, Math.Min(rect.Bottom, mirrorY + 17.5)),
+            GradientStops = StaticMirrorFadeStops
         };
-        fadeMask.GradientStops.Add(new GradientStop(Colors.White, 0.0));
-        fadeMask.GradientStops.Add(new GradientStop(Color.FromArgb(164, 255, 255, 255), 0.42));
-        fadeMask.GradientStops.Add(new GradientStop(Color.FromArgb(42, 255, 255, 255), 0.80));
-        fadeMask.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
         fadeMask.Freeze();
 
         dc.PushOpacity(reflOpacity);
@@ -526,7 +546,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
         // Subtle mirrored speaker silhouette ties the whole left optical cluster to the water surface.
         dc.PushOpacity(0.58);
-        DrawHorologicalSpeakerGlyph(dc, speakerCenter, numBrush, ScaleAlpha(reflColor, 0.72), isSubmerged: false);
+        DrawHorologicalSpeakerGlyph(dc, speakerCenter, numBrush, ScaleAlpha(reflColor, 0.72), isSubmerged: false, _cachedSpeakerOutlinePenRefl);
         dc.Pop();
 
         DrawRollingReadoutNumerals(
@@ -559,7 +579,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double w = rect.Width;
         double h = rect.Height;
         double yBottom = rect.Bottom;
-        var hFadeMask = CreateHorizontalTaperedBrush(Colors.White, 1.0);
+        var hFadeMask = StaticHorizontalWhiteFadeMask;
 
         // 1. DUAL-LAYER STUDIO SOFTBOX TOP REFLECTION:
         //    (a) Soft cylindrical overhead dome reflection with index-matching softening near 100% water contact.
@@ -692,29 +712,10 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         };
         arcPen.Freeze();
 
-        // Left crescent refraction arc (118° to 242°).
-        var leftArc = new StreamGeometry();
-        using (var ctx = leftArc.Open())
-        {
-            var start = new Point(leftCx + Math.Cos(2.15) * rArc, cy + Math.Sin(2.15) * rArc);
-            var end = new Point(leftCx + Math.Cos(4.13) * rArc, cy + Math.Sin(4.13) * rArc);
-            ctx.BeginFigure(start, false, false);
-            ctx.ArcTo(end, new Size(rArc, rArc), 0, isLargeArc: false, SweepDirection.Clockwise, true, true);
-        }
-        leftArc.Freeze();
-        dc.DrawGeometry(null, arcPen, leftArc);
-
-        // Right crescent refraction arc (-62° to +62°).
-        var rightArc = new StreamGeometry();
-        using (var ctx = rightArc.Open())
-        {
-            var start = new Point(rightCx + Math.Cos(-1.02) * rArc, cy + Math.Sin(-1.02) * rArc);
-            var end = new Point(rightCx + Math.Cos(1.02) * rArc, cy + Math.Sin(1.02) * rArc);
-            ctx.BeginFigure(start, false, false);
-            ctx.ArcTo(end, new Size(rArc, rArc), 0, isLargeArc: false, SweepDirection.Clockwise, true, true);
-        }
-        rightArc.Freeze();
-        dc.DrawGeometry(null, arcPen, rightArc);
+        if (_cachedLeftCapArc is not null)
+            dc.DrawGeometry(null, arcPen, _cachedLeftCapArc);
+        if (_cachedRightCapArc is not null)
+            dc.DrawGeometry(null, arcPen, _cachedRightCapArc);
     }
 
     private void DrawIntegratedGlassReadout(
@@ -751,8 +752,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double pctSize = numSize * 0.78;
 
         // Glass-etched vertical metallic-crystal ink gradient (catches the same studio overhead light as the capsule dome!).
-        var etchedNumBrush = CreateGlassEtchedInkBrush(_palette.ChamberInk, _palette.ChamberInkLower, 1.0);
-        var etchedPctBrush = CreateGlassEtchedInkBrush(_palette.ChamberMuted, ScaleAlpha(_palette.ChamberMuted, 0.82), 1.0);
+        var etchedNumBrush = _cachedEtchedNumBrush!;
+        var etchedPctBrush = _cachedEtchedPctBrush!;
 
         var numMeasure = CreateReadoutText(currNumStr, numSize, FontWeights.Regular, etchedNumBrush, dpi);
         var pctAir = CreateReadoutText("%", pctSize, FontWeights.Light, etchedPctBrush, dpi);
@@ -777,26 +778,20 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             Center = new Point(haloCenterX, cy),
             GradientOrigin = new Point(haloCenterX, cy),
             RadiusX = 52.0,
-            RadiusY = h * 0.46
+            RadiusY = h * 0.46,
+            GradientStops = _cachedReadoutHaloStops!
         };
-        Color haloTint = _palette.IsDarkSurface ? Color.FromArgb(72, 5, 7, 11) : Color.FromArgb(62, 250, 252, 255);
-        readoutHalo.GradientStops.Add(new GradientStop(haloTint, 0.0));
-        readoutHalo.GradientStops.Add(new GradientStop(ScaleAlpha(haloTint, 0.0), 1.0));
         readoutHalo.Freeze();
         dc.DrawEllipse(readoutHalo, null, new Point(haloCenterX, cy), 52.0, h * 0.46);
 
         // Micro-recessed crystal glass engraving shadow (0.65 DIP) gives tactile etched-in-glass integration!
-        Color etchShadowColor = _palette.IsDarkSurface
-            ? Color.FromArgb(118, 0, 0, 0)
-            : Color.FromArgb(148, 255, 255, 255);
-        var shadowBrush = new SolidColorBrush(etchShadowColor);
-        shadowBrush.Freeze();
+        var shadowBrush = _cachedEtchShadowBrush!;
         DrawRollingReadoutNumerals(dc, prevNumStr, currNumStr, numSize, shadowBrush, textLeft, numTop + 0.65, numMeasure.Height, rolling, rollT, digitRollDir, dpi);
         var pctShadow = CreateReadoutText("%", pctSize, FontWeights.Light, shadowBrush, dpi);
         dc.DrawText(pctShadow, new Point(pctLeft, pctTop + 0.65));
 
         // 1. Bespoke horological rounded-bezel outlined speaker icon with continuous volume-responsive acoustic arcs & mute morph.
-        DrawHorologicalSpeakerGlyph(dc, speakerCenter, etchedNumBrush, _palette.ChamberMuted, isSubmerged: false);
+        DrawHorologicalSpeakerGlyph(dc, speakerCenter, etchedNumBrush, _palette.ChamberMuted, isSubmerged: false, _cachedSpeakerOutlinePenEtched);
 
         // 2. Water-aware optical meniscus hairline divider (glows below the waterline with a tiny capillary bead glint right at the crossing!).
         double? dividerWaterY = SampleSurfaceYAtX(frontPoints, rect, dividerX);
@@ -812,11 +807,11 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
         dc.PushClip(frontWaterGeometry);
 
-        var waterNumBrush = CreateGlassEtchedInkBrush(_palette.WaterInk, ScaleAlpha(_palette.WaterInk, 0.92), 1.0);
-        var waterPctBrush = CreateGlassEtchedInkBrush(_palette.WaterMuted, ScaleAlpha(_palette.WaterMuted, 0.90), 1.0);
+        var waterNumBrush = _cachedWaterNumBrush!;
+        var waterPctBrush = _cachedWaterPctBrush!;
         var pctWater = CreateReadoutText("%", pctSize, FontWeights.Light, waterPctBrush, dpi);
 
-        DrawHorologicalSpeakerGlyph(dc, speakerCenter, waterNumBrush, _palette.WaterMuted, isSubmerged: true);
+        DrawHorologicalSpeakerGlyph(dc, speakerCenter, waterNumBrush, _palette.WaterMuted, isSubmerged: true, _cachedSpeakerOutlinePenWater);
         DrawRollingReadoutNumerals(dc, prevNumStr, currNumStr, numSize, waterNumBrush, textLeft, numTop, numMeasure.Height, rolling, rollT, digitRollDir, dpi);
         dc.DrawText(pctWater, new Point(pctLeft, pctTop));
 
@@ -855,12 +850,9 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         {
             MappingMode = BrushMappingMode.Absolute,
             StartPoint = new Point(0, yTop - padY),
-            EndPoint = new Point(0, yTop + lineHeight + padY)
+            EndPoint = new Point(0, yTop + lineHeight + padY),
+            GradientStops = StaticApertureMaskStops
         };
-        apertureMask.GradientStops.Add(new GradientStop(Colors.Transparent, 0.0));
-        apertureMask.GradientStops.Add(new GradientStop(Colors.White, 0.18));
-        apertureMask.GradientStops.Add(new GradientStop(Colors.White, 0.82));
-        apertureMask.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
         apertureMask.Freeze();
 
         if (prevText.Length == currText.Length)
@@ -932,13 +924,9 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double pctSize = fontSize * 0.72;
         bool showSpeaker = rect.Height >= 46.0;
 
-        void RenderCluster(Brush mainBrush, Color mutedColor, bool isSubmerged)
+        void RenderCluster(Brush mainBrush, Brush pctBrush, Color mutedColor, bool isSubmerged, Pen? cachedPen)
         {
             var numFormatted = CreateReadoutText(numText, fontSize, FontWeights.Regular, mainBrush, dpi);
-            var pctBrush = CreateGlassEtchedInkBrush(
-                ScaleAlpha(isSubmerged ? _palette.WaterInk : _palette.ChamberInk, 0.80),
-                ScaleAlpha(isSubmerged ? _palette.WaterInk : _palette.ChamberInkLower, 0.72),
-                1.0);
             var pctFormatted = CreateReadoutText("%", pctSize, FontWeights.Light, pctBrush, dpi);
             double totalWidth = numFormatted.Width + 0.5 + pctFormatted.Width;
             double clusterTopOffset = showSpeaker ? 8.0 : 0.0;
@@ -952,7 +940,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
                 var speakerCenter = new Point(rect.Left + rect.Width * 0.5, numTop - 9.0 * speakerScale);
                 if (speakerScale < 0.99)
                     dc.PushTransform(new ScaleTransform(speakerScale, speakerScale, speakerCenter.X, speakerCenter.Y));
-                DrawHorologicalSpeakerGlyph(dc, speakerCenter, mainBrush, mutedColor, isSubmerged);
+                DrawHorologicalSpeakerGlyph(dc, speakerCenter, mainBrush, mutedColor, isSubmerged, cachedPen);
                 if (speakerScale < 0.99)
                     dc.Pop();
             }
@@ -961,15 +949,13 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             dc.DrawText(pctFormatted, new Point(numLeft + numFormatted.Width + 0.5, pctTop));
         }
 
-        var airBrush = CreateGlassEtchedInkBrush(_palette.ChamberInk, _palette.ChamberInkLower, 1.0);
-        RenderCluster(airBrush, ScaleAlpha(_palette.ChamberInk, 0.72), isSubmerged: false);
+        RenderCluster(_cachedEtchedNumBrush!, _cachedVerticalAirPctBrush!, ScaleAlpha(_palette.ChamberInk, 0.72), isSubmerged: false, _cachedSpeakerOutlinePenEtched);
 
         if (frontWaterGeometry is null)
             return;
 
         dc.PushClip(frontWaterGeometry);
-        var waterBrush = CreateGlassEtchedInkBrush(_palette.WaterInk, ScaleAlpha(_palette.WaterInk, 0.90), 1.0);
-        RenderCluster(waterBrush, ScaleAlpha(_palette.WaterInk, 0.78), isSubmerged: true);
+        RenderCluster(_cachedVerticalWaterBrush!, _cachedVerticalWaterPctBrush!, ScaleAlpha(_palette.WaterInk, 0.78), isSubmerged: true, null);
         dc.Pop();
     }
 
@@ -978,45 +964,49 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         Point center,
         Brush strokeBrush,
         Color mutedInk,
-        bool isSubmerged)
+        bool isSubmerged,
+        Pen? cachedOutlinePen = null)
     {
         double cx = center.X;
         double cy = center.Y;
         double muteAlpha = SmoothStep(_physics.MuteMorph);
         double activeAlpha = 1.0 - muteAlpha;
 
-        // Smooth chamfered rounded-corner speaker cone (like a tiny blown-glass acoustic chamber!).
-        var bodyGeo = new StreamGeometry();
-        using (var ctx = bodyGeo.Open())
+        // Smooth chamfered rounded-corner speaker cone (cached until speaker center shifts).
+        if (_cachedSpeakerBodyGeo is null || _cachedSpeakerBodyCenter != center)
         {
-            ctx.BeginFigure(new Point(cx - 6.7, cy - 1.5), isFilled: true, isClosed: true);
-            ctx.QuadraticBezierTo(new Point(cx - 6.7, cy - 2.3), new Point(cx - 5.9, cy - 2.3), true, true);
-            ctx.LineTo(new Point(cx - 4.1, cy - 2.3), true, true);
-            ctx.LineTo(new Point(cx - 1.5, cy - 4.8), true, true);
-            ctx.QuadraticBezierTo(new Point(cx - 0.9, cy - 5.3), new Point(cx - 0.9, cy - 4.5), true, true);
-            ctx.LineTo(new Point(cx - 0.9, cy + 4.5), true, true);
-            ctx.QuadraticBezierTo(new Point(cx - 0.9, cy + 5.3), new Point(cx - 1.5, cy + 4.8), true, true);
-            ctx.LineTo(new Point(cx - 4.1, cy + 2.3), true, true);
-            ctx.LineTo(new Point(cx - 5.9, cy + 2.3), true, true);
-            ctx.QuadraticBezierTo(new Point(cx - 6.7, cy + 2.3), new Point(cx - 6.7, cy + 1.5), true, true);
+            var bodyGeo = new StreamGeometry();
+            using (var ctx = bodyGeo.Open())
+            {
+                ctx.BeginFigure(new Point(cx - 6.7, cy - 1.5), isFilled: true, isClosed: true);
+                ctx.QuadraticBezierTo(new Point(cx - 6.7, cy - 2.3), new Point(cx - 5.9, cy - 2.3), true, true);
+                ctx.LineTo(new Point(cx - 4.1, cy - 2.3), true, true);
+                ctx.LineTo(new Point(cx - 1.5, cy - 4.8), true, true);
+                ctx.QuadraticBezierTo(new Point(cx - 0.9, cy - 5.3), new Point(cx - 0.9, cy - 4.5), true, true);
+                ctx.LineTo(new Point(cx - 0.9, cy + 4.5), true, true);
+                ctx.QuadraticBezierTo(new Point(cx - 0.9, cy + 5.3), new Point(cx - 1.5, cy + 4.8), true, true);
+                ctx.LineTo(new Point(cx - 4.1, cy + 2.3), true, true);
+                ctx.LineTo(new Point(cx - 5.9, cy + 2.3), true, true);
+                ctx.QuadraticBezierTo(new Point(cx - 6.7, cy + 2.3), new Point(cx - 6.7, cy + 1.5), true, true);
+            }
+            bodyGeo.Freeze();
+            _cachedSpeakerBodyGeo = bodyGeo;
+            _cachedSpeakerBodyCenter = center;
         }
-        bodyGeo.Freeze();
 
-        // Delicate frosted crystal interior tint inside the speaker cone ties it physically into the glass shell.
-        Color coneTint = _palette.IsDarkSurface
-            ? Color.FromArgb(isSubmerged ? (byte)32 : (byte)20, 255, 255, 255)
-            : Color.FromArgb(isSubmerged ? (byte)28 : (byte)18, 18, 26, 38);
-        var coneFill = new SolidColorBrush(coneTint);
-        coneFill.Freeze();
-
-        var outlinePen = new Pen(strokeBrush, 1.24)
+        var coneFill = isSubmerged ? _cachedConeFillWater! : _cachedConeFillAir!;
+        var outlinePen = cachedOutlinePen;
+        if (outlinePen is null)
         {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-            LineJoin = PenLineJoin.Round
-        };
-        outlinePen.Freeze();
-        dc.DrawGeometry(coneFill, outlinePen, bodyGeo);
+            outlinePen = new Pen(strokeBrush, 1.24)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            outlinePen.Freeze();
+        }
+        dc.DrawGeometry(coneFill, outlinePen, _cachedSpeakerBodyGeo);
 
         // Smooth continuous mute cross morph (fades & scales gracefully when crossing 0% <-> >0%).
         if (muteAlpha > 0.015)
@@ -1083,21 +1073,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double? localWaterY,
         double fill)
     {
-        // Base glass-etched dry vertical separator hairline (feathers gracefully at top & bottom).
-        var dryBrush = new LinearGradientBrush
-        {
-            StartPoint = new Point(0.5, 0.0),
-            EndPoint = new Point(0.5, 1.0)
-        };
-        dryBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.0));
-        dryBrush.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.ChamberInk, _palette.IsDarkSurface ? 0.26 : 0.22), 0.18));
-        dryBrush.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.ChamberInk, _palette.IsDarkSurface ? 0.26 : 0.22), 0.82));
-        dryBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
-        dryBrush.Freeze();
-
-        var dryPen = new Pen(dryBrush, 0.85) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        dryPen.Freeze();
-        dc.DrawLine(dryPen, new Point(x, yTop), new Point(x, yBottom));
+        // Base glass-etched dry vertical separator hairline (cached per palette).
+        dc.DrawLine(_cachedDryHairlinePen!, new Point(x, yTop), new Point(x, yBottom));
 
         if (localWaterY is not double waterY || fill <= 0.02)
             return;
@@ -1295,10 +1272,236 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         return brush;
     }
 
+    private void EnsurePaletteResources()
+    {
+        if (_paletteResourcesValid)
+            return;
+
+        _formattedTextCache.Clear();
+
+        var chamber = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.0),
+            EndPoint = new Point(0.5, 1.0),
+            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation
+        };
+        chamber.GradientStops.Add(new GradientStop(_palette.ChamberTop, 0.0));
+        chamber.GradientStops.Add(new GradientStop(_palette.ChamberBottom, 0.52));
+        chamber.GradientStops.Add(new GradientStop(_palette.ChamberTop, 1.0));
+        chamber.Freeze();
+        _cachedChamberBrush = chamber;
+
+        _cachedEtchedNumBrush = CreateGlassEtchedInkBrush(_palette.ChamberInk, _palette.ChamberInkLower, 1.0);
+        _cachedEtchedPctBrush = CreateGlassEtchedInkBrush(_palette.ChamberMuted, ScaleAlpha(_palette.ChamberMuted, 0.82), 1.0);
+        _cachedWaterNumBrush = CreateGlassEtchedInkBrush(_palette.WaterInk, ScaleAlpha(_palette.WaterInk, 0.92), 1.0);
+        _cachedWaterPctBrush = CreateGlassEtchedInkBrush(_palette.WaterMuted, ScaleAlpha(_palette.WaterMuted, 0.90), 1.0);
+        _cachedVerticalAirPctBrush = CreateGlassEtchedInkBrush(
+            ScaleAlpha(_palette.ChamberInk, 0.80),
+            ScaleAlpha(_palette.ChamberInkLower, 0.72),
+            1.0);
+        _cachedVerticalWaterBrush = CreateGlassEtchedInkBrush(_palette.WaterInk, ScaleAlpha(_palette.WaterInk, 0.90), 1.0);
+        _cachedVerticalWaterPctBrush = CreateGlassEtchedInkBrush(
+            ScaleAlpha(_palette.WaterInk, 0.80),
+            ScaleAlpha(_palette.WaterInk, 0.72),
+            1.0);
+
+        Color etchShadowColor = _palette.IsDarkSurface
+            ? Color.FromArgb(118, 0, 0, 0)
+            : Color.FromArgb(148, 255, 255, 255);
+        var shadow = new SolidColorBrush(etchShadowColor);
+        shadow.Freeze();
+        _cachedEtchShadowBrush = shadow;
+
+        Color reflColor = _palette.IsDarkSurface ? _palette.MeniscusHighlight : _palette.ChamberInk;
+        var reflNum = new SolidColorBrush(reflColor);
+        reflNum.Freeze();
+        _cachedReflNumBrush = reflNum;
+
+        var reflPct = new SolidColorBrush(ScaleAlpha(reflColor, 0.78));
+        reflPct.Freeze();
+        _cachedReflPctBrush = reflPct;
+
+        var coneAir = new SolidColorBrush(_palette.IsDarkSurface
+            ? Color.FromArgb(20, 255, 255, 255)
+            : Color.FromArgb(18, 18, 26, 38));
+        coneAir.Freeze();
+        _cachedConeFillAir = coneAir;
+
+        var coneWater = new SolidColorBrush(_palette.IsDarkSurface
+            ? Color.FromArgb(32, 255, 255, 255)
+            : Color.FromArgb(28, 18, 26, 38));
+        coneWater.Freeze();
+        _cachedConeFillWater = coneWater;
+
+        _cachedSpeakerOutlinePenEtched = CreateFrozenSpeakerPen(_cachedEtchedNumBrush);
+        _cachedSpeakerOutlinePenWater = CreateFrozenSpeakerPen(_cachedWaterNumBrush);
+        _cachedSpeakerOutlinePenRefl = CreateFrozenSpeakerPen(_cachedReflNumBrush);
+
+        var dryBrush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.0),
+            EndPoint = new Point(0.5, 1.0)
+        };
+        dryBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 0.0));
+        dryBrush.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.ChamberInk, _palette.IsDarkSurface ? 0.26 : 0.22), 0.18));
+        dryBrush.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.ChamberInk, _palette.IsDarkSurface ? 0.26 : 0.22), 0.82));
+        dryBrush.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
+        dryBrush.Freeze();
+        var dryPen = new Pen(dryBrush, 0.85) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dryPen.Freeze();
+        _cachedDryHairlinePen = dryPen;
+
+        var waterStops = new GradientStopCollection(4)
+        {
+            new(_palette.WaterTopTransmittance, 0.0),
+            new(_palette.WaterMidTransmittance, 0.32),
+            new(_palette.WaterMidTransmittance, 0.57),
+            new(_palette.WaterBottomTransmittance, 1.0)
+        };
+        waterStops.Freeze();
+        _cachedTransmittedWaterStops = waterStops;
+
+        Color haloTint = _palette.IsDarkSurface ? Color.FromArgb(72, 5, 7, 11) : Color.FromArgb(62, 250, 252, 255);
+        var haloStops = new GradientStopCollection(2)
+        {
+            new(haloTint, 0.0),
+            new(ScaleAlpha(haloTint, 0.0), 1.0)
+        };
+        haloStops.Freeze();
+        _cachedReadoutHaloStops = haloStops;
+
+        _paletteResourcesValid = true;
+    }
+
+    private void EnsureShellGeometryCache(Rect shellRect, double radius)
+    {
+        if (_cachedShellClip is not null &&
+            _cachedShellRect == shellRect &&
+            Math.Abs(_cachedShellRadius - radius) < 0.01)
+        {
+            return;
+        }
+
+        _cachedShellRect = shellRect;
+        _cachedShellRadius = radius;
+        var clip = new RectangleGeometry(shellRect, radius, radius);
+        clip.Freeze();
+        _cachedShellClip = clip;
+
+        if (radius < 10.0)
+        {
+            _cachedLeftCapArc = null;
+            _cachedRightCapArc = null;
+            return;
+        }
+
+        double rArc = radius - 2.4;
+        double cy = shellRect.Top + shellRect.Height * 0.5;
+        double leftCx = shellRect.Left + radius;
+        double rightCx = shellRect.Right - radius;
+
+        var leftArc = new StreamGeometry();
+        using (var ctx = leftArc.Open())
+        {
+            var start = new Point(leftCx + Math.Cos(2.15) * rArc, cy + Math.Sin(2.15) * rArc);
+            var end = new Point(leftCx + Math.Cos(4.13) * rArc, cy + Math.Sin(4.13) * rArc);
+            ctx.BeginFigure(start, false, false);
+            ctx.ArcTo(end, new Size(rArc, rArc), 0, isLargeArc: false, SweepDirection.Clockwise, true, true);
+        }
+        leftArc.Freeze();
+        _cachedLeftCapArc = leftArc;
+
+        var rightArc = new StreamGeometry();
+        using (var ctx = rightArc.Open())
+        {
+            var start = new Point(rightCx + Math.Cos(-1.02) * rArc, cy + Math.Sin(-1.02) * rArc);
+            var end = new Point(rightCx + Math.Cos(1.02) * rArc, cy + Math.Sin(1.02) * rArc);
+            ctx.BeginFigure(start, false, false);
+            ctx.ArcTo(end, new Size(rArc, rArc), 0, isLargeArc: false, SweepDirection.Clockwise, true, true);
+        }
+        rightArc.Freeze();
+        _cachedRightCapArc = rightArc;
+    }
+
+    private static Pen CreateFrozenSpeakerPen(Brush brush)
+    {
+        var pen = new Pen(brush, 1.24)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static LinearGradientBrush CreateStaticCavityShade(bool isDarkSurface)
+    {
+        var cavityShade = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.0),
+            EndPoint = new Point(0.5, 1.0)
+        };
+        if (isDarkSurface)
+        {
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(48, 0, 0, 0), 0.0));
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(92, 0, 0, 0), 0.24));
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(62, 0, 0, 0), 0.68));
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(18, 0, 0, 0), 1.0));
+        }
+        else
+        {
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(24, 10, 18, 30), 0.0));
+            cavityShade.GradientStops.Add(new GradientStop(Colors.Transparent, 0.28));
+            cavityShade.GradientStops.Add(new GradientStop(Colors.Transparent, 0.76));
+            cavityShade.GradientStops.Add(new GradientStop(Color.FromArgb(30, 10, 18, 30), 1.0));
+        }
+        cavityShade.Freeze();
+        return cavityShade;
+    }
+
+    private static GradientStopCollection CreateStaticMirrorFadeStops()
+    {
+        var stops = new GradientStopCollection(4)
+        {
+            new(Colors.White, 0.0),
+            new(Color.FromArgb(164, 255, 255, 255), 0.42),
+            new(Color.FromArgb(42, 255, 255, 255), 0.80),
+            new(Colors.Transparent, 1.0)
+        };
+        stops.Freeze();
+        return stops;
+    }
+
+    private static GradientStopCollection CreateStaticApertureMaskStops()
+    {
+        var stops = new GradientStopCollection(4)
+        {
+            new(Colors.Transparent, 0.0),
+            new(Colors.White, 0.18),
+            new(Colors.White, 0.82),
+            new(Colors.Transparent, 1.0)
+        };
+        stops.Freeze();
+        return stops;
+    }
+
     private FormattedText CreateReadoutText(string text, double size, FontWeight weight, Brush brush, double dpi)
     {
-        var typeface = new Typeface(_readoutFont, FontStyles.Normal, weight, FontStretches.Normal);
-        return new FormattedText(
+        bool isLight = weight == FontWeights.Light;
+        int sizeCentipx = (int)Math.Round(size * 100.0);
+        int dpiMilli = (int)Math.Round(dpi * 1000.0);
+        var key = (text, sizeCentipx, isLight, brush, dpiMilli);
+        if (_formattedTextCache.TryGetValue(key, out var cached))
+            return cached;
+
+        if (_formattedTextCache.Count >= MaxCachedFormattedTexts)
+            _formattedTextCache.Clear();
+
+        var typeface = isLight
+            ? (_cachedLightTypeface ??= new Typeface(_readoutFont, FontStyles.Normal, FontWeights.Light, FontStretches.Normal))
+            : (_cachedRegularTypeface ??= new Typeface(_readoutFont, FontStyles.Normal, weight, FontStretches.Normal));
+        var created = new FormattedText(
             text,
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
@@ -1306,6 +1509,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             size,
             brush,
             dpi);
+        _formattedTextCache[key] = created;
+        return created;
     }
 
     private static double ComputeWaveEnvelope(double fill)

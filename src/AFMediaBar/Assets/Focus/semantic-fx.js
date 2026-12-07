@@ -305,12 +305,19 @@
     return { open, close, vis, age };
   }
 
+  function resolveFxPerfTier() {
+    return document.body?.dataset?.perfTier || 'high';
+  }
+
   // ── BACK LAYER (Drawn BEHIND Lyrics): Spotlight, Rainbow Arch, Sunburst, Planet Back-Ring, Ripples ──
   function drawBack(ctx, frame, plan, stage, timing, motifs, fxMode) {
     if (fxMode === 'off' || !motifs.length) return;
     const isLight = stage.polarity === 'light';
     const size = plan.size;
     const t = frame.reduced ? 0 : frame.t;
+    const tier = resolveFxPerfTier();
+    const lowCostFx = tier === 'minimal' || tier === 'efficiency';
+    const balancedFx = tier === 'balanced';
 
     ctx.save();
     for (const m of motifs) {
@@ -333,16 +340,18 @@
         ctx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
 
         ctx.save();
-        ctx.filter = `blur(${blurOuter}px)`;
+        if (!lowCostFx) {
+          ctx.filter = `blur(${balancedFx ? Math.min(12, blurOuter) : blurOuter}px)`;
+        }
         const beamGrad = ctx.createLinearGradient(topX, 0, m.cx, coneH);
         if (isLight) {
-          beamGrad.addColorStop(0, `rgba(240, 166, 62, ${0.22 * vis})`);
-          beamGrad.addColorStop(0.65, `rgba(244, 186, 94, ${0.16 * vis})`);
+          beamGrad.addColorStop(0, `rgba(240, 166, 62, ${(lowCostFx ? 0.16 : 0.22) * vis})`);
+          beamGrad.addColorStop(0.65, `rgba(244, 186, 94, ${(lowCostFx ? 0.11 : 0.16) * vis})`);
           beamGrad.addColorStop(1, 'rgba(244, 186, 94, 0)');
         } else {
-          beamGrad.addColorStop(0, `rgba(255, 245, 212, ${0.36 * vis})`);
-          beamGrad.addColorStop(0.55, `rgba(255, 238, 194, ${0.26 * vis})`);
-          beamGrad.addColorStop(0.86, `rgba(255, 232, 180, ${0.12 * vis})`);
+          beamGrad.addColorStop(0, `rgba(255, 245, 212, ${(lowCostFx ? 0.26 : 0.36) * vis})`);
+          beamGrad.addColorStop(0.55, `rgba(255, 238, 194, ${(lowCostFx ? 0.18 : 0.26) * vis})`);
+          beamGrad.addColorStop(0.86, `rgba(255, 232, 180, ${(lowCostFx ? 0.08 : 0.12) * vis})`);
           beamGrad.addColorStop(1, 'rgba(255, 232, 180, 0)');
         }
         ctx.fillStyle = beamGrad;
@@ -355,21 +364,23 @@
         ctx.fill();
         ctx.restore();
 
-        ctx.save();
-        ctx.filter = `blur(${blurCore}px)`;
-        const coreGrad = ctx.createLinearGradient(topX, 0, m.cx, m.cy + size * 0.72);
-        coreGrad.addColorStop(0, isLight ? `rgba(246, 176, 68, ${0.18 * vis})` : `rgba(255, 253, 240, ${0.34 * vis})`);
-        coreGrad.addColorStop(0.72, isLight ? `rgba(246, 176, 68, ${0.12 * vis})` : `rgba(255, 246, 215, ${0.22 * vis})`);
-        coreGrad.addColorStop(1, 'rgba(255, 246, 215, 0)');
-        ctx.fillStyle = coreGrad;
-        ctx.beginPath();
-        ctx.moveTo(topX - coreTop, topY);
-        ctx.lineTo(topX + coreTop, topY);
-        ctx.lineTo(m.cx + coreBot, m.cy + size * 0.72);
-        ctx.lineTo(m.cx - coreBot * 0.88, m.cy + size * 0.72);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        if (!balancedFx) {
+          ctx.save();
+          if (!lowCostFx) ctx.filter = `blur(${blurCore}px)`;
+          const coreGrad = ctx.createLinearGradient(topX, 0, m.cx, m.cy + size * 0.72);
+          coreGrad.addColorStop(0, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.13 : 0.18) * vis})` : `rgba(255, 253, 240, ${(lowCostFx ? 0.22 : 0.34) * vis})`);
+          coreGrad.addColorStop(0.72, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.08 : 0.12) * vis})` : `rgba(255, 246, 215, ${(lowCostFx ? 0.14 : 0.22) * vis})`);
+          coreGrad.addColorStop(1, 'rgba(255, 246, 215, 0)');
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.moveTo(topX - coreTop, topY);
+          ctx.lineTo(topX + coreTop, topY);
+          ctx.lineTo(m.cx + coreBot, m.cy + size * 0.72);
+          ctx.lineTo(m.cx - coreBot * 0.88, m.cy + size * 0.72);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
 
         const poolR = size * 1.24 * (0.94 + 0.06 * Math.sin(t * 2.8));
         const pool = ctx.createRadialGradient(m.cx, m.cy, 0, m.cx, m.cy, poolR);
@@ -400,8 +411,10 @@
         const rayAlpha = vis * (0.48 + 0.52 * flash);
         if (rayAlpha > 0.03) {
           ctx.strokeStyle = isLight ? `rgba(232, 146, 38, ${rayAlpha * 0.90})` : `rgba(255, 248, 206, ${rayAlpha})`;
-          ctx.shadowColor = isLight ? 'rgba(232, 146, 38, 0.35)' : 'rgba(255, 242, 176, 0.72)';
-          ctx.shadowBlur = size * 0.12;
+          if (!lowCostFx) {
+            ctx.shadowColor = isLight ? 'rgba(232, 146, 38, 0.35)' : 'rgba(255, 242, 176, 0.72)';
+            ctx.shadowBlur = size * 0.12;
+          }
           ctx.lineWidth = Math.max(1.6, size * 0.025);
           ctx.lineCap = 'round';
           const rIn = size * (0.62 + 0.06 * flash);
@@ -427,12 +440,15 @@
           const baseY = m.cy - size * 0.14;
           ctx.save();
           ctx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
-          ctx.filter = `blur(${Math.round(Math.max(4, size * 0.065))}px)`;
+          if (!lowCostFx) {
+            const rainbowBlur = Math.round(Math.max(4, size * 0.065));
+            ctx.filter = `blur(${balancedFx ? Math.min(6, rainbowBlur) : rainbowBlur}px)`;
+          }
           ctx.lineCap = 'round';
-          ctx.globalAlpha = vis;
+          ctx.globalAlpha = lowCostFx ? vis * 0.78 : vis;
           bands.forEach((col, bi) => {
             ctx.strokeStyle = col;
-            ctx.lineWidth = Math.max(3.5, size * 0.066);
+            ctx.lineWidth = Math.max(3.5, size * (lowCostFx ? 0.088 : 0.066));
             ctx.beginPath();
             ctx.arc(m.spanCx, baseY, arcR - bi * size * 0.060, Math.PI, Math.PI + Math.PI * sweep, false);
             ctx.stroke();
@@ -566,6 +582,7 @@
     const isLight = stage.polarity === 'light';
     const size = plan.size;
     const t = frame.reduced ? 0 : frame.t;
+    const lowCostFx = resolveFxPerfTier() === 'minimal' || resolveFxPerfTier() === 'efficiency';
     const accentStroke = isLight ? 'rgba(28, 38, 72, 0.58)' : 'rgba(242, 249, 255, 0.88)';
     const goldSpark = isLight ? '#e88b28' : '#fff4c8';
 
@@ -585,8 +602,10 @@
         if (ribbonVis > 0.01) {
           ctx.save();
           ctx.strokeStyle = accentStroke;
-          ctx.shadowColor = isLight ? 'rgba(28, 38, 72, 0.14)' : 'rgba(180, 232, 255, 0.54)';
-          ctx.shadowBlur = size * 0.10;
+          if (!lowCostFx) {
+            ctx.shadowColor = isLight ? 'rgba(28, 38, 72, 0.14)' : 'rgba(180, 232, 255, 0.54)';
+            ctx.shadowBlur = size * 0.10;
+          }
           ctx.lineCap = 'round';
           for (let r = 0; r < 2; r++) {
             const ox = m.cx - size * 0.88 + sweep * size * 0.92;
@@ -687,8 +706,10 @@
         const by = m.cy - size * 0.62;
         ctx.save();
         ctx.strokeStyle = isLight ? '#e88e12' : '#fff08a';
-        ctx.shadowColor = isLight ? 'rgba(232,142,18,0.45)' : 'rgba(130,236,255,0.85)';
-        ctx.shadowBlur = size * 0.14;
+        if (!lowCostFx) {
+          ctx.shadowColor = isLight ? 'rgba(232,142,18,0.45)' : 'rgba(130,236,255,0.85)';
+          ctx.shadowBlur = size * 0.14;
+        }
         ctx.lineWidth = Math.max(2.0, size * 0.028);
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
@@ -725,8 +746,10 @@
         const mx = Math.cos(ang) * rx;
         const my = Math.sin(ang) * ry;
         ctx.fillStyle = isLight ? '#eb9224' : '#fff4c8';
-        ctx.shadowColor = isLight ? 'rgba(235,146,36,0.4)' : 'rgba(255,240,188,0.85)';
-        ctx.shadowBlur = size * 0.10;
+        if (!lowCostFx) {
+          ctx.shadowColor = isLight ? 'rgba(235,146,36,0.4)' : 'rgba(255,240,188,0.85)';
+          ctx.shadowBlur = size * 0.10;
+        }
         ctx.beginPath();
         ctx.arc(mx, my, Math.max(2.4, size * 0.042), 0, TAU);
         ctx.fill();
@@ -838,8 +861,10 @@
           const cy = m.cy + dirY * size * 1.20;
           ctx.save();
           ctx.strokeStyle = isLight ? 'rgba(36,56,118,0.58)' : 'rgba(242,248,255,0.82)';
-          ctx.shadowColor = isLight ? 'rgba(255,255,255,0.5)' : 'rgba(6,10,24,0.55)';
-          ctx.shadowBlur = size * 0.08;
+          if (!lowCostFx) {
+            ctx.shadowColor = isLight ? 'rgba(255,255,255,0.5)' : 'rgba(6,10,24,0.55)';
+            ctx.shadowBlur = size * 0.08;
+          }
           ctx.lineWidth = Math.max(1.6, size * 0.022);
           ctx.setLineDash([size * 0.07, size * 0.065]);
           ctx.globalAlpha = trailVis * 0.90;

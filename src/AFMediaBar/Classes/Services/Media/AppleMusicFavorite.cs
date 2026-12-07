@@ -24,11 +24,35 @@ internal static class AppleMusicFavorite
         {
             return await Task.Run<bool?>(async () =>
             {
-                using var player = Process.GetProcessesByName("AppleMusic").FirstOrDefault();
-                if (player is null || player.MainWindowHandle == 0)
+                nint mainWindowHandle = 0;
+                var processes = Process.GetProcessesByName("AppleMusic");
+                try
+                {
+                    foreach (var process in processes)
+                    {
+                        if (mainWindowHandle != 0)
+                            continue;
+
+                        try
+                        {
+                            if (!process.HasExited && process.MainWindowHandle != 0)
+                                mainWindowHandle = process.MainWindowHandle;
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                        {
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (var process in processes)
+                        process.Dispose();
+                }
+
+                if (mainWindowHandle == 0)
                     return null;
 
-                var window = AutomationElement.FromHandle(player.MainWindowHandle);
+                var window = AutomationElement.FromHandle(mainWindowHandle);
                 var lcd = window.FindFirst(TreeScope.Descendants, ById("TransportBar"))?
                     .FindFirst(TreeScope.Descendants, ById("LCD"));
                 if (lcd is null || ReadStar(lcd, track) is not { } before)

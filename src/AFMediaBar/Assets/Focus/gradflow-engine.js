@@ -968,9 +968,10 @@
     if (gl && sharedVS && buffer && !lost) return true;
     if (unavailable || lost) return false;
     if (!canvas) {
-      canvas = document.createElement('canvas');
-      canvas.setAttribute('aria-hidden', 'true');
-      canvas.addEventListener('webglcontextlost', (e) => {
+      const targetCanvas = document.createElement('canvas');
+      targetCanvas.setAttribute('aria-hidden', 'true');
+      targetCanvas.addEventListener('webglcontextlost', (e) => {
+        if (e.target !== canvas) return;
         e.preventDefault();
         lost = true;
         hasFrame = false;
@@ -983,21 +984,24 @@
         fboW = 0;
         fboH = 0;
       });
-      canvas.addEventListener('webglcontextrestored', () => {
+      targetCanvas.addEventListener('webglcontextrestored', (e) => {
+        if (e.target !== canvas) return;
         lost = false;
         if (initGLResources()) {
           requestProgram(state.type);
         }
       });
+      canvas = targetCanvas;
     }
     if (!gl) {
+      const tier = document.body?.dataset?.perfTier || 'high';
       gl = canvas.getContext('webgl', {
         alpha: false,
         antialias: false,
         depth: false,
         stencil: false,
         preserveDrawingBuffer: true,
-        powerPreference: 'high-performance',
+        powerPreference: tier === 'high' ? 'high-performance' : 'low-power',
       });
     }
     if (!gl || !initGLResources()) {
@@ -1166,6 +1170,7 @@
 
   function prewarm(stageOrType) {
     if (unavailable || lost) return;
+    if (!gl && (document.body?.dataset?.perfTier || 'high') !== 'high') return;
     if (!ensureGL() || !parallelExt) return;
     if (hasCompilingProgram()) return;
     let typeNum = TYPE_NUMBER.silk;
@@ -1256,7 +1261,7 @@
     }
   }
 
-  function render(w, h, dt, stage, coupling, reduced) {
+  function render(w, h, dt, stage, coupling, reduced, paused = false, targetMaxEdge = 0) {
     if (w < 1 || h < 1) return null;
     if (!current) setStage(stage, true);
     updateCoupling(dt, coupling, reduced);
@@ -1267,7 +1272,7 @@
     const prevProg = needMorph ? requestProgram(state.prevType) : null;
 
     if (!targetProg) {
-      if (reduced && stage?.id && programs.get(state.type)?.status === 'compiling') {
+      if ((reduced || paused) && stage?.id && programs.get(state.type)?.status === 'compiling') {
         scheduleReadyWatch(stage.id, state.type);
       }
       // If a cross-type target is still compiling asynchronously, keep rendering prevProg smoothly
@@ -1283,9 +1288,12 @@
       }
     }
 
-    // Cap render buffer at 1360px longest edge for silky 60fps alongside LoL
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const maxEdge = 1360;
+    // Adapt render buffer ceiling by performance tier and soft-focus target canvas size
+    const tier = document.body?.dataset?.perfTier || 'high';
+    const dprCap = tier === 'minimal' ? 0.65 : (tier === 'efficiency' ? 0.85 : (tier === 'balanced' ? 1.0 : 1.5));
+    const tierMaxEdge = tier === 'minimal' ? 720 : (tier === 'efficiency' ? 960 : (tier === 'balanced' ? 1152 : 1360));
+    const maxEdge = targetMaxEdge > 0 ? Math.min(tierMaxEdge, Math.max(256, targetMaxEdge)) : tierMaxEdge;
+    const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
     const rawW = w * dpr, rawH = h * dpr;
     const ratio = Math.min(1, maxEdge / Math.max(rawW, rawH));
     const pw = Math.max(1, Math.round(rawW * ratio));
@@ -1301,6 +1309,9 @@
 
     if (needMorph && targetProg && prevProg) {
       const morphProg = requestProgram('morph');
+      if (!morphProg && (reduced || paused) && stage?.id && programs.get('morph')?.status === 'compiling') {
+        scheduleReadyWatch(stage.id, 'morph');
+      }
       if (morphProg && ensureFBOs(pw, ph)) {
         gl.viewport(0, 0, pw, ph);
 
@@ -1386,6 +1397,7 @@
     drawFallback,
     project,
     getCanvas: () => canvas,
+    isTransitioning: () => transitionStart > 0 || (state.mix < 0.999 && state.prevType !== state.type),
     isReady: (stage) => {
       if (!stage) return hasFrame;
       const preset = window.focusCatalog?.GRADFLOW_PRESETS?.[stage.gradflowPreset || stage.id];
@@ -1395,8 +1407,31 @@
     deactivate() {
       stopReadyWatch();
       hasFrame = false;
+      transitionStart = 0;
+      state.mix = 1;
+      state.prevType = state.type;
       releaseFBOs();
-      if (canvas) canvas.width = canvas.height = 1;
+      const oldGl = gl;
+      const oldCanvas = canvas;
+      if (oldGl && !lost) {
+        for (const entry of programs.values()) {
+          if (entry.fs) oldGl.deleteShader(entry.fs);
+          if (entry.program) oldGl.deleteProgram(entry.program);
+        }
+        if (sharedVS) oldGl.deleteShader(sharedVS);
+        if (buffer) oldGl.deleteBuffer(buffer);
+      }
+      programs.clear();
+      sharedVS = null;
+      buffer = null;
+      parallelExt = null;
+      gl = null;
+      canvas = null;
+      lost = false;
+      if (oldCanvas) oldCanvas.width = oldCanvas.height = 1;
+      try {
+        oldGl?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {}
     },
     getState: () => ({
       time: state.time,

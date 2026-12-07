@@ -4,7 +4,7 @@
   'use strict';
   const {settings,seed}=window.focusMistPreset;
   const target=document.getElementById('scene')||document.querySelector('.stage-viewport')||document.body;
-  let renderer, renderCanvas, video, poster, playRequested=false, readyWatchId=0;
+  let renderer, renderCanvas, video, poster, playRequested=false, readyWatchId=0, isMistActive=false;
   const pointer={x:.5,y:.54,presence:0};
   const aim={...pointer};
   let pointerIdle=true;
@@ -16,8 +16,10 @@
   function initWebGL() {
     const canvas=document.createElement('canvas');
     renderCanvas=canvas;
+    const tier = document.body?.dataset?.perfTier || 'high';
     const gl=canvas.getContext('webgl',{alpha:false,antialias:false,depth:false,
-      stencil:false,preserveDrawingBuffer:true,failIfMajorPerformanceCaveat:true});
+      stencil:false,preserveDrawingBuffer:true,failIfMajorPerformanceCaveat:true,
+      powerPreference:tier==='high'?'high-performance':'low-power'});
     if(!gl)return null;
     const parallelExt=gl.getExtension('KHR_parallel_shader_compile');
     const program=gl.createProgram();
@@ -32,7 +34,9 @@
 
     let status='compiling';
     let uniforms=null;
-    let lastT, lastStatic=false;
+    let lastT, lastStatic=false, lastDrawWallMs=-Infinity, hasDrawnFrame=false;
+    const fpsCap=Math.max(15,Number(settings.fpsCap)||45);
+    const minFrameMs=1000/fpsCap;
 
     function finalize() {
       if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
@@ -129,13 +133,13 @@
       readyWatchId = requestAnimationFrame(poll);
     }
 
-    canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();stopReadyWatch();});
-    canvas.addEventListener('webglcontextrestored',()=>{renderer=undefined});
+    canvas.addEventListener('webglcontextlost',event=>{if(event.target!==renderCanvas)return;event.preventDefault();stopReadyWatch();});
+    canvas.addEventListener('webglcontextrestored',()=>{if(renderCanvas===canvas)renderer=undefined});
     return function draw(ctx,frame){
       if(gl.isContextLost())return 'failed';
       if(status==='compiling'){
         if(parallelExt && !gl.getProgramParameter(program,parallelExt.COMPLETION_STATUS_KHR)){
-          if(frame.reduced)watchReducedReady();
+          if(frame.reduced || frame.paused)watchReducedReady();
           return 'pending';
         }
         if(!finalize())return 'failed';
@@ -149,7 +153,9 @@
       if(resized){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}
       const t=frame.reduced?0:frame.t;
       const moving=!frame.reduced&&!frame.paused;
-      if(resized || moving || !lastStatic || lastT!==t){
+      const now=performance.now();
+      const due=!moving ? (!lastStatic || lastT!==t) : (lastStatic || now-lastDrawWallMs+0.5>=minFrameMs);
+      if(resized || !hasDrawnFrame || due){
         const enabled=settings.pointerEnabled && !frame.reduced;
         if(enabled && moving){
           pointer.x+=(aim.x-pointer.x)*.08;pointer.y+=(aim.y-pointer.y)*.08;
@@ -158,7 +164,8 @@
         gl.uniform2f(uniforms.u_resolution,w,h);gl.uniform1f(uniforms.u_time,t);
         gl.uniform2f(uniforms.u_pointer,pointer.x,pointer.y);
         gl.uniform1f(uniforms.u_pointer_presence,enabled?pointer.presence:0);
-        gl.drawArrays(gl.TRIANGLES,0,6);lastStatic=!moving;lastT=t;
+        gl.drawArrays(gl.TRIANGLES,0,6);
+        lastStatic=!moving;lastT=t;lastDrawWallMs=now;hasDrawnFrame=true;
       }
       ctx.drawImage(canvas,0,0,frame.w,frame.h);return 'ready';
     };
@@ -168,6 +175,7 @@
     if(video){playRequested=false;video.pause()}
   }
   function deactivate() {
+    isMistActive = false;
     stopReadyWatch();
     pauseVideo();
     if (video) {
@@ -176,7 +184,16 @@
       video = undefined;
     }
     poster = undefined;
-    if (renderCanvas) renderCanvas.width = renderCanvas.height = 1;
+    if (renderCanvas) {
+      const oldCanvas = renderCanvas;
+      const loseExt = oldCanvas.getContext('webgl')?.getExtension('WEBGL_lose_context');
+      renderCanvas = undefined;
+      renderer = undefined;
+      oldCanvas.width = oldCanvas.height = 1;
+      loseExt?.loseContext();
+    } else {
+      renderer = undefined;
+    }
   }
   function drawPosterFrame(ctx,frame){
     if (!poster) {
@@ -217,6 +234,7 @@
     ctx.drawImage(src,(frame.w-dw)/2,(frame.h-dh)/2,dw,dh);
   }
   function drawBackground(ctx,frame){
+    isMistActive = true;
     if(renderer===undefined)renderer=initWebGL();
     const state=renderer?renderer(ctx,frame):'failed';
     if(state==='ready'){if(playRequested)pauseVideo();return}
@@ -224,9 +242,11 @@
     drawRecording(ctx,frame);
   }
   function pointerMove(event){
-    const rect=target.getBoundingClientRect();
-    aim.x=(event.clientX-rect.left)/Math.max(rect.width,1);
-    aim.y=1-(event.clientY-rect.top)/Math.max(rect.height,1);
+    if(!isMistActive)return;
+    const w=Math.max(window.innerWidth||1,1);
+    const h=Math.max(window.innerHeight||1,1);
+    aim.x=Math.max(0,Math.min(1,event.clientX/w));
+    aim.y=Math.max(0,Math.min(1,1-event.clientY/h));
     aim.presence=1;
     pointerIdle=false;
   }

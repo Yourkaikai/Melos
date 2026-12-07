@@ -529,9 +529,16 @@ internal static class NetEaseTransport
         if (AccessibleChildren(node, 0, count, buffer, out var received) < 0)
             return;
 
-        foreach (var child in buffer.Take(received).OfType<IAccessible>())
+        // 先将全部返回的 IAccessible 登记到 acquired，再逐个发起跨进程 COM 调用，防止中途异常泄漏后续元素的 RCW 引用计数。
+        // Register all returned IAccessible objects in acquired before invoking COM methods so a mid-loop exception never leaks remaining RCWs.
+        var children = buffer.Take(received).OfType<IAccessible>().ToArray();
+        foreach (var child in children)
         {
             acquired.Add(child);
+        }
+
+        foreach (var child in children)
+        {
             if (NetEaseClientFavorite.Role(child) == ButtonRole)
             {
                 buttons.Add(child);

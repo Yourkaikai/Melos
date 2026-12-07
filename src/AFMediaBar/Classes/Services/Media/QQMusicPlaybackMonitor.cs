@@ -6,7 +6,7 @@ namespace AFMediaBar.Classes.Services;
 
 /// <summary>QQ's long-lived SMTC session can lag by ten seconds, even when a newly requested
 /// Windows session already reports the native player's current transport state.</summary>
-internal sealed class QQMusicPlaybackMonitor
+internal sealed class QQMusicPlaybackMonitor : IDisposable
 {
     internal const string SourceId = "Tencent.QQMusic";
     internal readonly record struct Sample(bool Playing, double Position, double Duration, DateTimeOffset UpdatedAt,
@@ -16,10 +16,17 @@ internal sealed class QQMusicPlaybackMonitor
         public GlobalSystemMediaTransportControlsSessionMediaProperties? MediaProperties { get; init; }
     }
 
-    private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromMilliseconds(1750);
+    private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromSeconds(5);
     private readonly Func<Task<Sample?>> _readAsync;
     private readonly TimeProvider _clock;
     private readonly QQMusicTrackTimeline _trackTimeline;
+    private readonly object _nativeGate = new();
+    private readonly SemaphoreSlim _managerInitGate = new(1, 1);
+    private GlobalSystemMediaTransportControlsSessionManager? _cachedManager;
+    private GlobalSystemMediaTransportControlsSession? _attachedSession;
+    private volatile bool _sessionsDirty = true;
+    private volatile bool _metadataDirty = true;
+    private volatile bool _disposed;
     private object? _session;
     private MediaSnapshot _baseline = MediaSnapshot.Disconnected;
     private string _title = "";
@@ -42,6 +49,8 @@ internal sealed class QQMusicPlaybackMonitor
         _readAsync = readAsync ?? (() => ReadCurrentSessionAsync(recoveryCaption));
         _trackTimeline = trackTimeline ?? new QQMusicTrackTimeline(_clock);
     }
+
+    internal event Action? NativeStateChanged;
 
     public bool IsSelected => _session is not null;
     public bool HasUniqueControlSession => _fresh?.ControlSession is not null;
@@ -70,7 +79,18 @@ internal sealed class QQMusicPlaybackMonitor
             return;
 
         if (!ReferenceEquals(_session, session))
+        {
             _fresh = null;
+            if (session is null)
+            {
+                DetachActiveSession();
+            }
+            else
+            {
+                _sessionsDirty = true;
+                _metadataDirty = true;
+            }
+        }
         _session = session;
         _title = snapshot.Title;
         _artist = snapshot.Artist;
@@ -93,7 +113,27 @@ internal sealed class QQMusicPlaybackMonitor
     {
         _generation++;
         _lastMetadataReadAt = default;
+        _metadataDirty = true;
+        _sessionsDirty = true;
         WaitingForCommandSample = true;
+    }
+
+    internal void ResetNativeConnection()
+    {
+        ResetNativeManager();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _session = null;
+        _fresh = null;
+        _sample = null;
+        _lastTimeline = null;
+        ResetNativeManager();
     }
 
     public async Task<bool> RefreshAsync()
@@ -229,38 +269,267 @@ internal sealed class QQMusicPlaybackMonitor
         };
     }
 
-    private async Task<Sample?> ReadCurrentSessionAsync(Func<QQMusicTrackPreview.Track?>? recoveryCaption)
+    private async Task<GlobalSystemMediaTransportControlsSessionManager?> GetOrCreateManagerAsync()
     {
+        if (_disposed)
+            return null;
+
+        lock (_nativeGate)
+        {
+            if (_cachedManager is not null)
+                return _cachedManager;
+        }
+
+        await _managerInitGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
-            GlobalSystemMediaTransportControlsSession? selected = null;
-            if (manager?.GetSessions() is not { } sessions) return null;
-            var matches = sessions.Where(s => string.Equals(s?.SourceAppUserModelId, SourceId,
-                StringComparison.OrdinalIgnoreCase)).ToArray();
-            GlobalSystemMediaTransportControlsSessionMediaProperties? matchedProps = null;
-            if (matches.Length == 1) selected = matches[0];
-            else if (matches.Length > 1 && recoveryCaption?.Invoke() is { } caption)
-            {
-                // A crashed client can remain on the Windows list alongside its replacement.
-                // Use only an unambiguous match with the surviving desktop client's caption.
-                foreach (var candidate in matches)
-                {
-                    GlobalSystemMediaTransportControlsSessionMediaProperties? props;
-                    try { props = await candidate.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false); }
-                    catch (Exception ex) when (ex is COMException or InvalidOperationException or System.IO.IOException)
-                    { continue; }
-                    if (props is null || QQMusicTrackPreview.Track.From(props.Title ?? "", props.Artist ?? "") != caption) continue;
-                    if (selected is not null) return null;
-                    selected = candidate;
-                    matchedProps = props;
-                }
-            }
-            if (selected is null)
+            if (_disposed)
                 return null;
 
-            if (selected.GetPlaybackInfo() is not { } playback)
+            lock (_nativeGate)
+            {
+                if (_cachedManager is not null)
+                    return _cachedManager;
+            }
+
+            var created = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+            if (created is null)
                 return null;
+
+            if (_disposed)
+                return null;
+
+            lock (_nativeGate)
+            {
+                if (_cachedManager is null)
+                {
+                    try
+                    {
+                        created.SessionsChanged += OnManagerSessionsChanged;
+                    }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                    {
+                        return null;
+                    }
+
+                    _cachedManager = created;
+                    _sessionsDirty = true;
+                    _metadataDirty = true;
+                }
+
+                return _cachedManager;
+            }
+        }
+        finally
+        {
+            _managerInitGate.Release();
+        }
+    }
+
+    private void AttachActiveSession(GlobalSystemMediaTransportControlsSession? next)
+    {
+        GlobalSystemMediaTransportControlsSession? previous;
+        lock (_nativeGate)
+        {
+            if (ReferenceEquals(_attachedSession, next))
+                return;
+
+            previous = _attachedSession;
+            _attachedSession = _disposed ? null : next;
+            _metadataDirty = true;
+            if (_attachedSession is not null)
+            {
+                try
+                {
+                    _attachedSession.PlaybackInfoChanged += OnSessionPlaybackInfoChanged;
+                    _attachedSession.TimelinePropertiesChanged += OnSessionTimelinePropertiesChanged;
+                    _attachedSession.MediaPropertiesChanged += OnSessionMediaPropertiesChanged;
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                {
+                    _attachedSession = null;
+                    _sessionsDirty = true;
+                }
+            }
+        }
+
+        UnsubscribeSessionEvents(previous);
+    }
+
+    private void DetachActiveSession() => AttachActiveSession(null);
+
+    private void ResetNativeManager()
+    {
+        GlobalSystemMediaTransportControlsSessionManager? manager;
+        GlobalSystemMediaTransportControlsSession? session;
+        lock (_nativeGate)
+        {
+            manager = _cachedManager;
+            _cachedManager = null;
+            session = _attachedSession;
+            _attachedSession = null;
+            _sessionsDirty = true;
+            _metadataDirty = true;
+        }
+
+        UnsubscribeSessionEvents(session);
+        if (manager is not null)
+        {
+            try
+            {
+                manager.SessionsChanged -= OnManagerSessionsChanged;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    private void UnsubscribeSessionEvents(GlobalSystemMediaTransportControlsSession? session)
+    {
+        if (session is null)
+            return;
+
+        try { session.PlaybackInfoChanged -= OnSessionPlaybackInfoChanged; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        try { session.TimelinePropertiesChanged -= OnSessionTimelinePropertiesChanged; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        try { session.MediaPropertiesChanged -= OnSessionMediaPropertiesChanged; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void OnManagerSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
+    {
+        if (_disposed)
+            return;
+
+        _sessionsDirty = true;
+        _metadataDirty = true;
+        NativeStateChanged?.Invoke();
+    }
+
+    private void OnSessionPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
+    {
+        if (_disposed)
+            return;
+
+        NativeStateChanged?.Invoke();
+    }
+
+    private void OnSessionTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
+    {
+        if (_disposed)
+            return;
+
+        NativeStateChanged?.Invoke();
+    }
+
+    private void OnSessionMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+    {
+        if (_disposed)
+            return;
+
+        _metadataDirty = true;
+        NativeStateChanged?.Invoke();
+    }
+
+    private async Task<Sample?> ReadCurrentSessionAsync(Func<QQMusicTrackPreview.Track?>? recoveryCaption)
+    {
+        if (_disposed)
+            return null;
+
+        try
+        {
+            var manager = await GetOrCreateManagerAsync().ConfigureAwait(false);
+            if (manager is null)
+                return null;
+
+            GlobalSystemMediaTransportControlsSession? selected = null;
+            GlobalSystemMediaTransportControlsSessionMediaProperties? matchedProps = null;
+            var recoveryTarget = recoveryCaption?.Invoke();
+
+            GlobalSystemMediaTransportControlsSession? cachedSession;
+            lock (_nativeGate)
+            {
+                cachedSession = _attachedSession;
+            }
+
+            if (cachedSession is not null && !_sessionsDirty && recoveryTarget is null)
+            {
+                selected = cachedSession;
+            }
+            else
+            {
+                IReadOnlyList<GlobalSystemMediaTransportControlsSession>? sessions;
+                try
+                {
+                    sessions = manager.GetSessions();
+                    _sessionsDirty = false;
+                }
+                catch (COMException)
+                {
+                    ResetNativeManager();
+                    return null;
+                }
+
+                if (sessions is null)
+                {
+                    DetachActiveSession();
+                    return null;
+                }
+
+                var matches = sessions.Where(s => string.Equals(s?.SourceAppUserModelId, SourceId,
+                    StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length == 1)
+                {
+                    selected = matches[0];
+                }
+                else if (matches.Length > 1 && recoveryTarget is { } caption)
+                {
+                    // A crashed client can remain on the Windows list alongside its replacement.
+                    // Use only an unambiguous match with the surviving desktop client's caption.
+                    foreach (var candidate in matches)
+                    {
+                        GlobalSystemMediaTransportControlsSessionMediaProperties? props;
+                        try { props = await candidate.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false); }
+                        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.IO.IOException)
+                        { continue; }
+                        if (props is null || QQMusicTrackPreview.Track.From(props.Title ?? "", props.Artist ?? "") != caption) continue;
+                        if (selected is not null) return null;
+                        selected = candidate;
+                        matchedProps = props;
+                    }
+                }
+            }
+
+            if (selected is null)
+            {
+                DetachActiveSession();
+                return null;
+            }
+
+            AttachActiveSession(selected);
+
+            GlobalSystemMediaTransportControlsSessionPlaybackInfo? playback;
+            try
+            {
+                playback = selected.GetPlaybackInfo();
+            }
+            catch (COMException)
+            {
+                _sessionsDirty = true;
+                DetachActiveSession();
+                return null;
+            }
+
+            if (playback is null)
+            {
+                _sessionsDirty = true;
+                return null;
+            }
+
             var playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline;
             try
@@ -277,8 +546,10 @@ internal sealed class QQMusicPlaybackMonitor
             var now = _clock.GetUtcNow();
             var previous = _fresh;
             var canReuseMetadata = matchedProps is null &&
+                                   !_metadataDirty &&
                                    !WaitingForCommandSample &&
-                                   previous is { Title.Length: > 0 } prev &&
+                                   previous is { Title.Length: > 0, MediaProperties: not null } prev &&
+                                   ReferenceEquals(prev.ControlSession, selected) &&
                                    prev.Playing == playing &&
                                    Math.Abs(duration - prev.Duration) < 0.1 &&
                                    position >= prev.Position - 1.5 &&
@@ -290,10 +561,14 @@ internal sealed class QQMusicPlaybackMonitor
                 metadata = await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
                 if (metadata is null)
                     return null;
+                _metadataDirty = false;
                 _lastMetadataReadAt = now;
             }
             else if (matchedProps is not null)
+            {
+                _metadataDirty = false;
                 _lastMetadataReadAt = now;
+            }
 
             return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default,
                 metadata.Title ?? "", metadata.Artist ?? "")
@@ -302,7 +577,12 @@ internal sealed class QQMusicPlaybackMonitor
                 MediaProperties = metadata
             };
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.IO.IOException)
+        catch (COMException)
+        {
+            ResetNativeManager();
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.IO.IOException)
         {
             return null;
         }

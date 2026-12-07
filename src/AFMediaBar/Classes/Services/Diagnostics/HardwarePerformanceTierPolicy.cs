@@ -11,14 +11,17 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public enum HardwarePerformanceTier
 {
-    /// <summary>轻量节能档：面向低配核显、节电模式、远程桌面或软件渲染，锁定 60 Hz 动画上限并关闭非必要离屏装饰。/ Efficiency tier for low-spec iGPUs, Battery Saver, RDP, or software rendering: caps animations at 60 Hz and disables costly offscreen flourishes.</summary>
+    /// <summary>省电档：面向中低配核显、节电模式或远程桌面，锁定 60 Hz 动画上限并关闭非必要离屏装饰。/ Efficiency tier for modest iGPUs, Battery Saver, or RDP: caps animations at 60 Hz and disables costly offscreen flourishes.</summary>
     Efficiency = 0,
 
     /// <summary>均衡档：面向主流核显本与未插电笔记本，最高 120 Hz 动画并平衡视觉质感与功耗。/ Balanced tier for modern iGPUs and unplugged laptops: up to 120 Hz animation with balanced visuals and power draw.</summary>
     Balanced = 1,
 
     /// <summary>高性能档：面向插电独显主机/笔记本，开放 240 Hz 高刷动画与全部实时着色器效果。/ High-performance tier for AC-powered dGPU machines: unlocks up to 240 Hz animation and full real-time shader effects.</summary>
-    High = 2
+    High = 2,
+
+    /// <summary>极简低配档：面向老旧核显、4 GB 以下内存、软件渲染或后台打游戏场景，动画与专注模式统一锁定 30 Hz 并关闭连续旋转/漂移动效。/ Minimal ultra-light tier for legacy iGPUs, <=4 GB RAM, software rendering, or gaming in background: locks animations and Focus mode to 30 Hz and disables continuous decorative motion.</summary>
+    Minimal = 3
 }
 
 /// <summary>
@@ -33,11 +36,14 @@ public enum PerformanceTierPreference
     /// <summary>强制高性能档（软件渲染或缺少 PS 3.0 时仍保留着色器安全保护）。/ Force High tier (shader safety guard still applies under software rendering or missing PS 3.0).</summary>
     High = 1,
 
-    /// <summary>强制均衡档。/ Force Balanced tier.</summary>
+    /// <summary>强制均衡档（最高 120 Hz）。/ Force Balanced tier (up to 120 Hz).</summary>
     Balanced = 2,
 
-    /// <summary>强制轻量节能档。/ Force Efficiency tier.</summary>
-    Efficiency = 3
+    /// <summary>强制省电档（60 Hz）。/ Force Efficiency tier (60 Hz).</summary>
+    Efficiency = 3,
+
+    /// <summary>强制极简低配档（30 Hz，停用连续动效）。/ Force Minimal ultra-light tier (30 Hz, continuous motion disabled).</summary>
+    Minimal = 4
 }
 
 /// <summary>
@@ -61,7 +67,7 @@ public readonly record struct PowerProfileSnapshot(
 /// Immutable rendering, audio, and polling resource budget for a resolved performance tier, readable in O(1) without locking.
 /// </summary>
 /// <param name="Tier">生效的性能档位。/ Resolved performance tier.</param>
-/// <param name="MaxAnimationFrameRateHz">WPF 全局动画帧率上限（Hz）：始终不低于 60 Hz 以保证核心动画丝滑。/ Global WPF animation frame-rate cap in Hz (never below 60 Hz).</param>
+/// <param name="MaxAnimationFrameRateHz">WPF 全局动画帧率上限（Hz）：支持 30 / 60 / 120 / 240 Hz 四档阶梯。/ Global WPF animation frame-rate cap in Hz across the 30 / 60 / 120 / 240 Hz ladder.</param>
 /// <param name="AllowAmbientOrbDrift">是否允许大卡片/桌面卡背景光斑持续漂移。/ Whether ambient color orbs continuously drift.</param>
 /// <param name="AmbientOrbTargetFps">背景光斑漂移目标帧率（0 表示静止）。/ Target frame rate for ambient orb drift (0 means static).</param>
 /// <param name="AllowBlueNoiseDither">是否允许蓝噪点着色器抖动通道。/ Whether the blue-noise dithering shader pass is enabled.</param>
@@ -74,7 +80,8 @@ public readonly record struct PowerProfileSnapshot(
 /// <param name="BackgroundSampleIntervalMs">任务栏背景亮度自适应采样周期（毫秒）。/ Periodic interval in milliseconds for taskbar adaptive background luminance sampling.</param>
 /// <param name="ArtworkDecodePixelWidth">媒体封面解码像素宽度（兼顾清晰度与显存占用）。/ Target pixel width used when decoding media artwork thumbnails.</param>
 /// <param name="MediaPollIntervalMultiplier">独立媒体提供器活跃轮询周期倍率。/ Multiplier applied to active polling intervals of standalone media providers.</param>
-/// <param name="FocusTierName">传递给专注模式 WebView 渲染器的性能档位标识（<c>high</c> / <c>balanced</c> / <c>efficiency</c>）。/ Performance tier identifier passed to the Focus WebView renderer (<c>high</c>, <c>balanced</c>, or <c>efficiency</c>).</param>
+/// <param name="FocusTierName">传递给专注模式 WebView 渲染器的性能档位标识（<c>high</c> / <c>balanced</c> / <c>efficiency</c> / <c>minimal</c>）。/ Performance tier identifier passed to the Focus WebView renderer (<c>high</c>, <c>balanced</c>, <c>efficiency</c>, or <c>minimal</c>).</param>
+/// <param name="AllowContinuousMotion">是否允许连续旋转封面、持续流光等常驻高频动效（极简低配档关闭以把 GPU 负担压到最低）。/ Whether continuous decorative motion such as spinning artwork and ambient sweep is enabled (disabled in Minimal tier for minimal GPU load).</param>
 public sealed record PerformanceTierBudget(
     HardwarePerformanceTier Tier,
     int MaxAnimationFrameRateHz,
@@ -90,7 +97,8 @@ public sealed record PerformanceTierBudget(
     int BackgroundSampleIntervalMs,
     int ArtworkDecodePixelWidth,
     double MediaPollIntervalMultiplier,
-    string FocusTierName);
+    string FocusTierName,
+    bool AllowContinuousMotion = true);
 
 /// <summary>
 /// 性能档位或预算发生变化时的事件参数。
@@ -171,6 +179,7 @@ public static class HardwarePerformanceTierPolicy
             PerformanceTierPreference.High => HardwarePerformanceTier.High,
             PerformanceTierPreference.Balanced => HardwarePerformanceTier.Balanced,
             PerformanceTierPreference.Efficiency => HardwarePerformanceTier.Efficiency,
+            PerformanceTierPreference.Minimal => HardwarePerformanceTier.Minimal,
             _ => ResolveAutoTier(hw, power)
         };
     }
@@ -244,7 +253,7 @@ public static class HardwarePerformanceTierPolicy
                 MediaPollIntervalMultiplier: 1.0,
                 FocusTierName: "balanced"),
 
-            _ => new PerformanceTierBudget(
+            HardwarePerformanceTier.Efficiency => new PerformanceTierBudget(
                 Tier: HardwarePerformanceTier.Efficiency,
                 MaxAnimationFrameRateHz: 60,
                 AllowAmbientOrbDrift: false,
@@ -259,7 +268,26 @@ public static class HardwarePerformanceTierPolicy
                 BackgroundSampleIntervalMs: 10_000,
                 ArtworkDecodePixelWidth: 160,
                 MediaPollIntervalMultiplier: 1.5,
-                FocusTierName: "efficiency")
+                FocusTierName: "efficiency",
+                AllowContinuousMotion: true),
+
+            _ => new PerformanceTierBudget(
+                Tier: HardwarePerformanceTier.Minimal,
+                MaxAnimationFrameRateHz: 30,
+                AllowAmbientOrbDrift: false,
+                AmbientOrbTargetFps: 0,
+                AllowBlueNoiseDither: false,
+                AllowCapsuleSurfaceReflection: false,
+                AllowLiveSettingsScene: false,
+                AllowTranslucentBackdrop: false,
+                MelodyTargetFps: 20,
+                SpectrumMaxHz: 15,
+                KeepLoopbackForAmbientGlow: false,
+                BackgroundSampleIntervalMs: 15_000,
+                ArtworkDecodePixelWidth: 128,
+                MediaPollIntervalMultiplier: 2.0,
+                FocusTierName: "minimal",
+                AllowContinuousMotion: false)
         };
     }
 
@@ -416,14 +444,19 @@ public static class HardwarePerformanceTierPolicy
         HardwareCapabilitySnapshot hw,
         PowerProfileSnapshot power)
     {
-        if (hw.WpfRenderTier <= 1 ||
+        if (hw.WpfRenderTier <= 0 ||
             hw.IsSoftwareRendering ||
             !hw.SupportsPixelShader3 ||
             hw.IsSoftwareAdapter ||
+            hw.TotalRamGiB <= 4.5 ||
+            hw.LogicalCoreCount <= 2)
+        {
+            return HardwarePerformanceTier.Minimal;
+        }
+
+        if (hw.WpfRenderTier == 1 ||
             power.IsRemoteSession ||
             power.IsBatterySaverActive ||
-            hw.TotalRamGiB <= 4.5 ||
-            hw.LogicalCoreCount <= 2 ||
             (hw.DedicatedVramMiB < 512 && (hw.TotalRamGiB <= 8.5 || hw.LogicalCoreCount <= 4)))
         {
             return HardwarePerformanceTier.Efficiency;

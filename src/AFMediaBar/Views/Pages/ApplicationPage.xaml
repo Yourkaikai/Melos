@@ -79,13 +79,14 @@
                             Icon="{ui:SymbolIcon TopSpeed24}">
                             <ComboBox
                                 x:Name="PerformanceModeComboBox"
-                                MinWidth="172"
+                                MinWidth="196"
                                 SelectedValuePath="Tag"
                                 SelectionChanged="PerformanceModeComboBox_SelectionChanged">
                                 <ComboBoxItem x:Name="PerformanceModeAutoItem" Tag="{x:Static services:PerformanceTierPreference.Auto}" />
                                 <ComboBoxItem x:Name="PerformanceModeHighItem" Tag="{x:Static services:PerformanceTierPreference.High}" />
                                 <ComboBoxItem x:Name="PerformanceModeBalancedItem" Tag="{x:Static services:PerformanceTierPreference.Balanced}" />
                                 <ComboBoxItem x:Name="PerformanceModeEfficiencyItem" Tag="{x:Static services:PerformanceTierPreference.Efficiency}" />
+                                <ComboBoxItem x:Name="PerformanceModeMinimalItem" Tag="{x:Static services:PerformanceTierPreference.Minimal}" />
                             </ComboBox>
                         </components:SettingsRow>
 

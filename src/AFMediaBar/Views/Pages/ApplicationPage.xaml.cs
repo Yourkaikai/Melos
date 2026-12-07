@@ -123,22 +123,28 @@ namespace AFMediaBar.Views.Pages
                 "Auto (Recommended)");
 
             PerformanceModeHighItem.Content = LocalizeOrFallback(
-                "About.PerformanceMode.High",
-                "高性能",
-                "高效能",
-                "High");
+                "About.PerformanceMode.Option.High",
+                "高性能 (最高 240 Hz)",
+                "高效能 (最高 240 Hz)",
+                "High (up to 240 Hz)");
 
             PerformanceModeBalancedItem.Content = LocalizeOrFallback(
-                "About.PerformanceMode.Balanced",
-                "均衡",
-                "均衡",
-                "Balanced");
+                "About.PerformanceMode.Option.Balanced",
+                "均衡 (最高 120 Hz)",
+                "均衡 (最高 120 Hz)",
+                "Balanced (up to 120 Hz)");
 
             PerformanceModeEfficiencyItem.Content = LocalizeOrFallback(
-                "About.PerformanceMode.Efficiency",
-                "轻量节能",
-                "輕量節能",
-                "Efficiency");
+                "About.PerformanceMode.Option.Efficiency",
+                "省电 (60 Hz)",
+                "省電 (60 Hz)",
+                "Efficiency (60 Hz)");
+
+            PerformanceModeMinimalItem.Content = LocalizeOrFallback(
+                "About.PerformanceMode.Option.Minimal",
+                "极简低配 (30 Hz)",
+                "極簡低配 (30 Hz)",
+                "Minimal (30 Hz)");
 
             PerformanceModeRow.Description = BuildPerformanceModeDescription();
 
@@ -159,7 +165,8 @@ namespace AFMediaBar.Views.Pages
             var tierLabel = budget.Tier switch
             {
                 HardwarePerformanceTier.High => LocalizeOrFallback("About.PerformanceMode.High", "高性能", "高效能", "High"),
-                HardwarePerformanceTier.Efficiency => LocalizeOrFallback("About.PerformanceMode.Efficiency", "轻量节能", "輕量節能", "Efficiency"),
+                HardwarePerformanceTier.Efficiency => LocalizeOrFallback("About.PerformanceMode.Efficiency", "省电", "省電", "Efficiency"),
+                HardwarePerformanceTier.Minimal => LocalizeOrFallback("About.PerformanceMode.Minimal", "极简低配", "極簡低配", "Minimal"),
                 _ => LocalizeOrFallback("About.PerformanceMode.Balanced", "均衡", "均衡", "Balanced")
             };
 
@@ -179,9 +186,9 @@ namespace AFMediaBar.Views.Pages
 
             var fullFormat = LocalizeOrFallback(
                 "About.PerformanceMode.StatusWithHardware",
-                "当前生效：{0}（{1} Hz）· {2}",
-                "目前生效：{0}（{1} Hz）· {2}",
-                "Active: {0} ({1} Hz) · {2}");
+                "当前生效：{0}（上限 {1} Hz）· {2}",
+                "目前生效：{0}（上限 {1} Hz）· {2}",
+                "Active: {0} (up to {1} Hz) · {2}");
             return string.Format(fullFormat, tierLabel, budget.MaxAnimationFrameRateHz, hardwareSummary);
         }
 

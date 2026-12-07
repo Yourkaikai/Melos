@@ -184,7 +184,11 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
         FlyoutContainer.IsHitTestVisible = false;
         FlyoutMotion.SetOpen(FlyoutContainer, FlyoutScale, MotionPolicy.ResolveCurrent(), false, () =>
         {
-            if (_isHiding && IsVisible) Hide();
+            if (_isHiding && IsVisible)
+            {
+                FlyoutShadow.Effect = null;
+                Hide();
+            }
             _isHiding = false;
         });
     }

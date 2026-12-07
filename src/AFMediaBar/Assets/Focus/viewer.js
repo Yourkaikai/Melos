@@ -150,6 +150,13 @@
   let backgroundDissolve = null;
   let lyricDissolve = null;
   let lyricCanvasHasInk = false;
+  let bgBlurPx = 0;
+  let bgNeedsRepaint = true;
+  let lastBgPaintStamp = 0;
+  let bgDtAcc = 0;
+  let cachedDockHeight = 48;
+  let bgBlurCanvas = null;
+  let bgBlurCtx = null;
 
   let dockHovered = false;
   let chromeHovered = false;
@@ -421,13 +428,21 @@
     return 'vivid';
   }
 
+  function resolveBgBlurPx() {
+    if (blurMode === 'soft') return activeStage.engine === 'sea' ? 2 : 12;
+    if (blurMode === 'crisp') return 0;
+    return activeStage.softFocus || 0;
+  }
+
   function applySoftFocus() {
-    let px = 0;
-    if (blurMode === 'soft') px = activeStage.engine === 'sea' ? 2 : 12;
-    else if (blurMode === 'crisp') px = 0;
-    else px = activeStage.softFocus || 0;
+    const px = resolveBgBlurPx();
     document.documentElement.style.setProperty('--bg-blur', `${px}px`);
     document.body.dataset.bgBlur = px > 0 ? 'on' : 'off';
+    if (px !== bgBlurPx) {
+      bgBlurPx = px;
+      sizeBackgroundCanvas();
+      bgNeedsRepaint = true;
+    }
   }
 
   function syncChrome() {
@@ -532,14 +547,24 @@
   function sizeCanvas(canvas, ctx, scale) {
     const w = Math.max(1, Math.round(width * scale));
     const h = Math.max(1, Math.round(height * scale));
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
+    let resized = false;
+    if (canvas.width !== w) { canvas.width = w; resized = true; }
+    if (canvas.height !== h) { canvas.height = h; resized = true; }
     ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+    return resized;
   }
 
-  let perfTier = 'high';
+  function normalizePerfTier(value) {
+    return value === 'minimal' || value === 'efficiency' || value === 'balanced' ? value : 'high';
+  }
+
+  let perfTier = normalizePerfTier(new URLSearchParams(location.search).get('tier'));
+  document.body.dataset.perfTier = perfTier;
 
   function resolvePerfLimits() {
+    if (perfTier === 'minimal') {
+      return { bgDpr: 0.65, bgEdge: 720, lyricDpr: 1.0, lyricEdge: 1280, fps: 30 };
+    }
     if (perfTier === 'efficiency') {
       return { bgDpr: 0.85, bgEdge: 960, lyricDpr: 1.15, lyricEdge: 1440, fps: 60 };
     }
@@ -550,25 +575,45 @@
   }
 
   function applyPerformanceTier(nextTier) {
-    const normalized = nextTier === 'efficiency' || nextTier === 'balanced' ? nextTier : 'high';
+    const normalized = normalizePerfTier(nextTier);
     if (normalized === perfTier && document.body.dataset.perfTier === normalized) return;
     perfTier = normalized;
     document.body.dataset.perfTier = normalized;
     measure();
   }
 
+  function sizeBackgroundCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const longEdge = Math.max(1, width, height);
+    const limits = resolvePerfLimits();
+    const baseScale = Math.min(dpr, limits.bgDpr, limits.bgEdge / longEdge);
+    const softDownscale = bgBlurPx > 0 && activeStage.engine !== 'sea'
+      ? (1 + bgBlurPx * (perfTier === 'minimal' || perfTier === 'efficiency' ? 0.28 : 0.22))
+      : 1;
+    const resized = sizeCanvas(bgCanvas, bgCtx, baseScale / softDownscale);
+    bgCtx.imageSmoothingEnabled = true;
+    bgCtx.imageSmoothingQuality = perfTier === 'minimal' || perfTier === 'efficiency' ? 'medium' : 'high';
+    if (resized) bgNeedsRepaint = true;
+    return resized;
+  }
+
   function measure() {
     width = Math.max(1, innerWidth);
     height = Math.max(1, innerHeight);
+    cachedDockHeight = dockEl?.offsetHeight || 48;
     lastBilingualLayoutKey = '';
     lastBilingualTopPx = -1;
     lastBilingualSizePx = -1;
     lastBilingualWidthPx = -1;
+    bgBlurPx = resolveBgBlurPx();
+    document.documentElement.style.setProperty('--bg-blur', `${bgBlurPx}px`);
+    document.body.dataset.bgBlur = bgBlurPx > 0 ? 'on' : 'off';
     const dpr = window.devicePixelRatio || 1;
-    const longEdge = Math.max(width, height);
+    const longEdge = Math.max(1, width, height);
     const limits = resolvePerfLimits();
-    sizeCanvas(bgCanvas, bgCtx, Math.min(dpr, limits.bgDpr, limits.bgEdge / longEdge));
+    sizeBackgroundCanvas();
     sizeCanvas(lyricCanvas, lyricCtx, Math.min(dpr, limits.lyricDpr, limits.lyricEdge / longEdge));
+    bgNeedsRepaint = true;
   }
 
   function prepareFocusLyrics(rawLines) {
@@ -877,19 +922,6 @@
       const maxMeasure = Math.min(width * 0.76, script === 'cjk' ? 880 : 940);
       let widthPx = Math.round(Math.min(maxMeasure, Math.max(Math.min(width * 0.72, 460), baseMeasure)));
 
-      const measureRenderedHeight = (sizePx, measurePx) => {
-        if (sizePx !== lastBilingualSizePx) {
-          bilingualBox.style.setProperty('--bilingual-font-size', `${sizePx}px`);
-          lastBilingualSizePx = sizePx;
-        }
-        if (measurePx !== lastBilingualWidthPx) {
-          bilingualBox.style.setProperty('--bilingual-width', `${measurePx}px`);
-          lastBilingualWidthPx = measurePx;
-        }
-        const measured = bilingualTextEl.offsetHeight;
-        return measured > 0 ? measured : estimateBilingualHeight(rawTrans, sizePx, measurePx, script, tone);
-      };
-
       // Measure real rendered height of primary + tight Gestalt spacing + translation block,
       // then lift the combined lockup so its visual center of gravity rests near optical center (48%).
       let minTop = plan.centerY - plan.size * 0.5;
@@ -901,14 +933,13 @@
         }
       }
       let gapPx = Math.round(Math.max(15, Math.min(26, plan.size * 0.24)));
+      const baseGapPx = gapPx;
       const topSafeMargin = isWindowedChromeVisible() ? 52 : Math.round(Math.max(20, height * 0.036));
       const maxHeadroomUpLift = Math.max(0, Math.floor(minTop - topSafeMargin));
-      const dockHeight = dockEl?.offsetHeight || 48;
+      const dockHeight = cachedDockHeight || 48;
       const dockTop = height - 20 - dockHeight;
       const clearance = Math.round(Math.max(18, Math.min(44, height * 0.042)));
       const bottomLimit = dockTop - clearance;
-
-      let measuredH = measureRenderedHeight(transSize, widthPx);
 
       const computeOpticalLift = (transH, gap) => {
         const lockupHeight = (maxBottom - minTop) + gap + transH;
@@ -919,42 +950,64 @@
         return -Math.round(Math.min(desiredLift, maxHeadroomUpLift));
       };
 
-      let liftPx = computeOpticalLift(measuredH, gapPx);
-      let rawTop = Math.round(maxBottom + liftPx + gapPx);
+      let liftPx = 0;
+      let rawTop = 0;
+      const fitWithHeadroom = (transH) => {
+        const maxExtraUpLift = Math.min(maxHeadroomUpLift, Math.max(Math.abs(liftPx), Math.round(height * 0.18)));
+        const minGapPx = Math.max(10, Math.round(baseGapPx * 0.72));
+        const neededOverflow = (Math.round(maxBottom + liftPx + gapPx) + transH) - bottomLimit;
+        if (neededOverflow > 0) {
+          const extraLift = Math.min(neededOverflow, Math.max(0, maxExtraUpLift - Math.abs(liftPx)));
+          liftPx -= extraLift;
+        }
+        rawTop = Math.round(maxBottom + liftPx + gapPx);
+        if (rawTop + transH > bottomLimit && gapPx > minGapPx) {
+          const gapShrink = Math.min(gapPx - minGapPx, (rawTop + transH) - bottomLimit);
+          gapPx -= gapShrink;
+          rawTop = Math.round(maxBottom + liftPx + gapPx);
+        }
+      };
 
-      // Protect 3–4 line bilingual lyrics on short viewports (e.g. 1366×768@125%) against primary or dock collision.
-      if (rawTop + measuredH > bottomLimit) {
+      // Pure-JS math fitting first so short viewports never trigger multi-pass layout thrashing.
+      let estH = estimateBilingualHeight(rawTrans, transSize, widthPx, script, tone);
+      liftPx = computeOpticalLift(estH, gapPx);
+      rawTop = Math.round(maxBottom + liftPx + gapPx);
+
+      if (rawTop + estH > bottomLimit) {
         const expandedMeasure = Math.round(Math.min(width * 0.80, script === 'cjk' ? 960 : 1020));
         if (expandedMeasure > widthPx + 16) {
           widthPx = expandedMeasure;
-          measuredH = measureRenderedHeight(transSize, widthPx);
+          estH = estimateBilingualHeight(rawTrans, transSize, widthPx, script, tone);
         }
-
-        const maxExtraUpLift = Math.min(maxHeadroomUpLift, Math.max(Math.abs(liftPx), Math.round(height * 0.18)));
-        const minGapPx = Math.max(10, Math.round(gapPx * 0.72));
-        const fitWithHeadroom = () => {
-          const neededOverflow = (Math.round(maxBottom + liftPx + gapPx) + measuredH) - bottomLimit;
-          if (neededOverflow > 0) {
-            const extraLift = Math.min(neededOverflow, Math.max(0, maxExtraUpLift - Math.abs(liftPx)));
-            liftPx -= extraLift;
-          }
-          rawTop = Math.round(maxBottom + liftPx + gapPx);
-          if (rawTop + measuredH > bottomLimit && gapPx > minGapPx) {
-            const gapShrink = Math.min(gapPx - minGapPx, (rawTop + measuredH) - bottomLimit);
-            gapPx -= gapShrink;
-            rawTop = Math.round(maxBottom + liftPx + gapPx);
-          }
-        };
-
-        fitWithHeadroom();
+        fitWithHeadroom(estH);
 
         const minFitPx = 12;
-        for (let step = 0; step < 10 && rawTop + measuredH > bottomLimit && transSize > minFitPx; step++) {
+        for (let step = 0; step < 10 && rawTop + estH > bottomLimit && transSize > minFitPx; step++) {
           transSize = Math.max(minFitPx, Math.round((transSize - 1.5) * 10) / 10);
-          measuredH = measureRenderedHeight(transSize, widthPx);
-          liftPx = computeOpticalLift(measuredH, gapPx);
-          fitWithHeadroom();
+          estH = estimateBilingualHeight(rawTrans, transSize, widthPx, script, tone);
+          gapPx = baseGapPx;
+          liftPx = computeOpticalLift(estH, gapPx);
+          fitWithHeadroom(estH);
         }
+      }
+
+      if (transSize !== lastBilingualSizePx) {
+        bilingualBox.style.setProperty('--bilingual-font-size', `${transSize}px`);
+        lastBilingualSizePx = transSize;
+      }
+      if (widthPx !== lastBilingualWidthPx) {
+        bilingualBox.style.setProperty('--bilingual-width', `${widthPx}px`);
+        lastBilingualWidthPx = widthPx;
+      }
+
+      // Single DOM height read after final CSS custom properties are committed.
+      const domH = bilingualTextEl.offsetHeight;
+      const measuredH = domH > 0 ? domH : estH;
+      gapPx = baseGapPx;
+      liftPx = computeOpticalLift(measuredH, gapPx);
+      rawTop = Math.round(maxBottom + liftPx + gapPx);
+      if (rawTop + measuredH > bottomLimit) {
+        fitWithHeadroom(measuredH);
       }
 
       const minNonCollidingTop = Math.round(maxBottom + liftPx + Math.max(8, Math.round(gapPx * 0.6)));
@@ -1012,11 +1065,31 @@
     return line && position < line.end ? { index, line, age: position - line.start } : null;
   }
 
+  function applyBackgroundSoftPass() {
+    if (bgBlurPx <= 0 || activeStage.engine === 'sea' || perfTier === 'minimal' || perfTier === 'efficiency') return;
+    const pw = bgCanvas.width;
+    const ph = bgCanvas.height;
+    if (pw < 2 || ph < 2) return;
+    if (!bgBlurCanvas) {
+      bgBlurCanvas = document.createElement('canvas');
+      bgBlurCtx = bgBlurCanvas.getContext('2d', { alpha: false });
+    }
+    if (bgBlurCanvas.width !== pw) bgBlurCanvas.width = pw;
+    if (bgBlurCanvas.height !== ph) bgBlurCanvas.height = ph;
+    bgBlurCtx.filter = 'blur(1.8px)';
+    bgBlurCtx.drawImage(bgCanvas, -2, -2, pw + 4, ph + 4);
+    bgBlurCtx.filter = 'none';
+    bgCtx.drawImage(bgBlurCanvas, 0, 0, width, height);
+  }
+
   function paintBackground(frame, dt) {
     bgCtx.save();
     try {
       if (activeStage.engine === 'gradflow') {
-        const src = window.focusGradFlow.render(width, height, dt, activeStage, couplingTelemetry, frame.reduced);
+        const targetMaxEdge = Math.max(bgCanvas.width, bgCanvas.height);
+        const src = window.focusGradFlow.render(
+          width, height, dt, activeStage, couplingTelemetry, frame.reduced, frame.paused, targetMaxEdge
+        );
         if (src) {
           if (gradflowUsedFallback && !frame.reduced) {
             gradflowUsedFallback = false;
@@ -1056,6 +1129,9 @@
       } else if (activeStage.engine === 'amll') {
         window.focusAlbum.drawBackground(bgCtx, frame, activeStage.id);
         window.focusCoverFields.drawBackground(bgCtx, frame, activeStage.id);
+      }
+      if (activeStage.engine !== 'sea') {
+        applyBackgroundSoftPass();
       }
     } finally {
       bgCtx.restore();
@@ -1127,7 +1203,21 @@
     };
 
     if (!line) couplingTelemetry = neutralCoupling;
-    paintBackground(frame, Math.min(0.08, dt));
+    bgDtAcc += dt;
+    const bgTargetFps = activeStage.engine === 'mist' ? 45 : 60;
+    const bgIntervalMs = 1000 / bgTargetFps;
+    const forceBgPaint = bgNeedsRepaint ||
+      frame.paused ||
+      frame.reduced ||
+      activeStage.engine === 'sea' ||
+      Boolean(backgroundDissolve || gradflowReveal);
+    if (forceBgPaint || !lastBgPaintStamp || (lastStamp - lastBgPaintStamp + 0.5 >= bgIntervalMs)) {
+      const effBgDt = Math.min(0.08, bgDtAcc || dt);
+      bgDtAcc = 0;
+      bgNeedsRepaint = false;
+      lastBgPaintStamp = lastStamp;
+      paintBackground(frame, effBgDt);
+    }
     if (activeStage.engine === 'sea') {
       if (backgroundDissolve) {
         if (motionQuery.matches) {
@@ -1213,15 +1303,29 @@
   function releaseBackground() {
     backgroundDissolve = null;
     lyricDissolve = null;
-    window.focusAlbum?.deactivate?.();
-    window.focusMist?.suspend?.();
-    window.focusSea.suspend();
+    gradflowReveal = null;
+    gradflowUsedFallback = false;
+    bgNeedsRepaint = true;
+    lastBgPaintStamp = 0;
+    bgDtAcc = 0;
+    if (bgBlurCanvas) {
+      bgBlurCanvas.width = bgBlurCanvas.height = 1;
+    }
+    window.focusKineticStage?.clear?.();
+    window.focusStageType?.dispose?.();
+    window.focusGradFlow?.deactivate?.();
+    window.focusMist?.deactivate?.();
+    window.focusSea?.deactivate?.();
+    window.focusGold?.deactivate?.();
+    window.focusPhoton?.deactivate?.();
+    window.focusCoverFields?.deactivate?.();
+    window.focusAlbum?.dispose?.();
   }
 
   let lastFrameErrorAt = 0;
 
   // Sample the media clock at presentation time. Adapt FPS cap by hardware performance tier
-  // (120 fps on High, 60 fps on Balanced/Efficiency) while keeping pacing deterministic.
+  // (120 fps on High, 60 fps on Balanced/Efficiency, 30 fps on Minimal) while keeping pacing deterministic.
   function onAnimationFrame(stamp) {
     const interval = 1000 / resolvePerfLimits().fps;
     if (stamp + 0.5 < nextPaintAt) {
@@ -1253,7 +1357,8 @@
     // Pause continuous background/canvas animation when playback is paused and no dissolve is active,
     // eliminating needless 120 FPS WebGL/4K video GPU drain while idle.
     const isActivelyPlaying = previewLine ? previewPausedAge === null : media.isPlaying;
-    const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve);
+    const gradflowTransitioning = activeStage.engine === 'gradflow' && Boolean(window.focusGradFlow?.isTransitioning?.());
+    const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve || gradflowReveal || gradflowTransitioning);
     if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && (activeStage.engine !== 'sea' || Boolean(phrase))))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
@@ -1384,6 +1489,8 @@
   function chooseBlur(nextBlur) {
     blurMode = ['smart', 'soft', 'crisp'].includes(nextBlur) ? nextBlur : 'smart';
     syncChrome();
+    bgNeedsRepaint = true;
+    if (!animationFrame) tick();
     wake();
   }
 
@@ -1885,21 +1992,32 @@
       stopFrames();
       clearTimeout(rotateTimer);
       clearSongWait();
+      cancelGradFlowWarm();
       releaseBackground();
     } else {
       lastStamp = 0;
+      bgNeedsRepaint = true;
+      if (activeStage.engine === 'gradflow') {
+        window.focusGradFlow?.setStage?.(activeStage, true);
+      } else if (activeStage.engine === 'sea') {
+        bgWrap.classList.add('is-sea-live');
+      }
       scheduleAutoRotate();
       selectSongScene();
       tick();
     }
   });
   motionQuery.addEventListener('change', () => {
+    bgNeedsRepaint = true;
     syncChrome();
     scheduleAutoRotate();
     tick();
   });
   document.addEventListener('focusbackgroundready', (event) => {
-    if (event.detail === activeStage.id && motionQuery.matches && !document.hidden) tick();
+    if (event.detail === activeStage.id && !document.hidden) {
+      bgNeedsRepaint = true;
+      if (!animationFrame) tick();
+    }
   });
   window.addEventListener('pagehide', releaseBackground);
 

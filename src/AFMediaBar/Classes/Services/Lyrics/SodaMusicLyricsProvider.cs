@@ -16,6 +16,12 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
     private readonly SodaMusicSearcher _searcher = new();
     private long _retrySearchAfter;
 
+    public SodaMusicLyricsProvider()
+    {
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_api);
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_searcher);
+    }
+
     public string SourceName => LyricsSourceCatalog.SodaMusic;
 
     public async Task<LyricsResult?> GetLyricsAsync(
@@ -29,7 +35,11 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
 
         var track = LyricsSearch.ToTrackMetadata(request);
         var minimumMatch = LyricsMatchPolicy.ToMinimumMatch(request.MatchStrictness);
-        var match = await LyricsSearch.FindAsync(track, SearchCatalogAsync, minimumMatch, cancellationToken,
+        var match = await LyricsSearch.FindAsync(
+            track,
+            query => SearchCatalogAsync(query, cancellationToken),
+            minimumMatch,
+            cancellationToken,
             request.ArtistSeparators);
         if (match is not SodaMusicSearchResult soda || string.IsNullOrWhiteSpace(soda.Id))
         {
@@ -40,7 +50,9 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
         TrackDetailResult? detail;
         try
         {
-            detail = await _api.GetDetail(soda.Id).WaitAsync(cancellationToken);
+            detail = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(_api.GetDetail(soda.Id), cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -74,18 +86,26 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
             : null;
     }
 
-    private async Task<List<ISearchResult>?> SearchCatalogAsync(string query)
+    private async Task<List<ISearchResult>?> SearchCatalogAsync(string query, CancellationToken cancellationToken)
     {
-        if (Environment.TickCount64 < Volatile.Read(ref _retrySearchAfter))
+        if (cancellationToken.IsCancellationRequested || Environment.TickCount64 < Volatile.Read(ref _retrySearchAfter))
             return null;
 
-        var candidates = await _searcher.SearchForResults(query).ConfigureAwait(false);
+        var candidates = await LyricifyHttpTimeoutConfig
+            .AwaitObservingFaultAsync(_searcher.SearchForResults(query), cancellationToken)
+            .ConfigureAwait(false);
+        if (cancellationToken.IsCancellationRequested)
+            return null;
+
         // A valid empty search returns an empty list. An empty HTTP body or a broken
         // catalog response returns null; changing the song or its spelling cannot repair that.
         if (candidates is null)
         {
             Volatile.Write(ref _retrySearchAfter, Environment.TickCount64 + 60_000);
-            AppLogService.Current?.Info("Lyrics", "汽水音乐搜索接口未返回有效数据，60 秒后重试。");
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogService.Current?.Info("Lyrics", "汽水音乐搜索接口未返回有效数据，60 秒后重试。");
+            }
         }
         return candidates;
     }

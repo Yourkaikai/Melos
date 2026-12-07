@@ -68,13 +68,18 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private readonly float[] _kineticBandEdges = SpectrumBandPolicy.CreateBandEdges(12);
     private static readonly float[] MelodyBandEdges = PanelMelodyPolicy.CreateMelodyBandEdges(PanelMelodyPolicy.MelodyBandCount);
     private static readonly double[] MelodyBandTilts = CreateMelodyBandTilts(MelodyBandEdges);
+    private static readonly FftPlan ShortFftPlan = CreateFftPlan(FftSize);
+    private static readonly FftPlan MelodyFftPlan = CreateFftPlan(MelodyFftSize);
     private bool _shortFftReady;
     private bool _melodyFftReady;
+    private int _consecutiveSilentFrames;
+    private bool _isStreamSilent;
     private double _melodyFrameRms;
     private float _melodyFramePeak;
     // 这些 COM 对象跨采样复用；切换设备或 Dispose 时必须按依赖逆序释放。
     // These COM objects span samples and must be released in reverse dependency order.
     private IMMDeviceEnumerator? _deviceEnumerator;
+    private EndpointNotificationClient? _endpointNotificationClient;
     private IMMDevice? _device;
     private IAudioClient? _audioClient;
     private IAudioCaptureClient? _captureClient;
@@ -130,9 +135,11 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             DrainCapturePackets();
-            if (_sampleCount < FftSize ||
+            if (_isStreamSilent ||
+                _sampleCount < FftSize ||
                 Environment.TickCount64 - _lastPacketTick > 180)
             {
+                _spectrumPeakHold = 0f;
                 Array.Clear(bands, 0, count);
                 return true;
             }
@@ -157,6 +164,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
         Interlocked.Exchange(ref _defaultRenderDeviceChanged, 0);
         ReleaseCapture();
+        UnregisterEndpointNotificationClient();
         ReleaseComObject(ref _deviceEnumerator);
         _captureFailureCount = 0;
         _nextCaptureAttemptTick = 0;
@@ -171,7 +179,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             DrainCapturePackets();
-            if (_sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
+            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
                 return true;
             MeasureMusicEnergy(out rms, out bass);
             return true;
@@ -194,7 +202,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             DrainCapturePackets();
-            if (_sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
+            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
                 return true;
 
             sample = MeasureMusicBands();
@@ -285,8 +293,9 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             DrainCapturePackets();
-            if (_sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
+            if (_isStreamSilent || _sampleCount < FftSize || Environment.TickCount64 - _lastPacketTick > 180)
             {
+                _kineticPeakHold = 0f;
                 bands[..count].Clear();
                 return true;
             }
@@ -325,8 +334,10 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         try
         {
             DrainCapturePackets();
-            if (_sampleCount < MelodyFftSize || Environment.TickCount64 - _lastPacketTick > 180)
+            if (_isStreamSilent || _sampleCount < MelodyFftSize || Environment.TickCount64 - _lastPacketTick > 180)
             {
+                _melodyPeakHold = 0f;
+                _melodyRmsSmooth = 0;
                 bands[..count].Clear();
                 return true;
             }
@@ -379,6 +390,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultAudioRenderDeviceChanged;
         }
         ReleaseCapture();
+        UnregisterEndpointNotificationClient();
         ReleaseComObject(ref _deviceEnumerator);
         GC.SuppressFinalize(this);
     }
@@ -386,8 +398,30 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private void OnDefaultAudioRenderDeviceChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs args)
     {
         // Reopen on the sampling dispatcher, which owns the capture COM objects.
-        if (args.Role == AudioDeviceRole.Default)
+        if (args.Role is AudioDeviceRole.Default or AudioDeviceRole.Communications)
             Interlocked.Exchange(ref _defaultRenderDeviceChanged, 1);
+    }
+
+    private void NotifyMultimediaEndpointChanged()
+    {
+        if (!_disposed)
+            Interlocked.Exchange(ref _defaultRenderDeviceChanged, 1);
+    }
+
+    private void UnregisterEndpointNotificationClient()
+    {
+        if (_endpointNotificationClient is not null && _deviceEnumerator is not null)
+        {
+            try
+            {
+                _ = _deviceEnumerator.UnregisterEndpointNotificationCallback(_endpointNotificationClient);
+            }
+            catch
+            {
+            }
+        }
+
+        _endpointNotificationClient = null;
     }
 
     private bool EnsureCapture()
@@ -415,10 +449,24 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultAudioRenderDeviceChanged;
                 _watchingDefaultRenderDevice = true;
             }
-            _deviceEnumerator ??= (IMMDeviceEnumerator)Activator.CreateInstance(
-                Type.GetTypeFromCLSID(
-                    new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),
-                    throwOnError: true)!)!;
+            if (_deviceEnumerator is null)
+            {
+                _deviceEnumerator = (IMMDeviceEnumerator)Activator.CreateInstance(
+                    Type.GetTypeFromCLSID(
+                        new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),
+                        throwOnError: true)!)!;
+                try
+                {
+                    var sink = new EndpointNotificationClient(this);
+                    if (_deviceEnumerator.RegisterEndpointNotificationCallback(sink) >= 0)
+                    {
+                        _endpointNotificationClient = sink;
+                    }
+                }
+                catch
+                {
+                }
+            }
 
             if (_deviceEnumerator.GetDefaultAudioEndpoint(
                     EDataFlow.Render,
@@ -448,8 +496,12 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 return FailCaptureInitialization();
             }
 
-            if (!TryInitializeLoopback(flags =>
+            if (!TryInitializeLoopback(
+                flags =>
                 {
+                    if (_audioClient is null)
+                        return unchecked((int)0x80004005);
+
                     var sessionId = Guid.Empty;
                     return _audioClient.Initialize(
                         AudioClientShareMode.Shared,
@@ -458,6 +510,19 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                         0,
                         mixFormatPointer,
                         ref sessionId);
+                },
+                onBeforeFallback: () =>
+                {
+                    // CoreAudio 规定同一个 IAudioClient 实例在 Initialize 失败后不可再次初始化，必须重新 Activate 新实例。
+                    // CoreAudio requires a fresh IAudioClient instance after a failed Initialize call before retrying with fallback flags.
+                    ReleaseComObject(ref _audioClient);
+                    var retryAudioClientId = AudioClientId;
+                    if (_device is not null &&
+                        _device.Activate(ref retryAudioClientId, ClsCtx.All, nint.Zero, out var freshObject) >= 0 &&
+                        freshObject is IAudioClient freshClient)
+                    {
+                        _audioClient = freshClient;
+                    }
                 }))
             {
                 return FailCaptureInitialization();
@@ -478,6 +543,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
             _sampleWriteIndex = 0;
             _sampleCount = 0;
+            _consecutiveSilentFrames = 0;
+            _isStreamSilent = false;
             _lastPacketTick = Environment.TickCount64;
             _captureFailureCount = 0;
             _nextCaptureAttemptTick = 0;
@@ -509,11 +576,12 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     /// 优先使用隐藏会话标志初始化 WASAPI 回环客户端；若特殊声卡驱动拒绝隐藏标志，立即回退到纯回环标志以保证采集兼容。
     /// Initializes WASAPI loopback with hidden-session flags first, falling back immediately to plain loopback if an exotic driver rejects them.
     /// </summary>
-    internal static bool TryInitializeLoopback(Func<uint, int> initialize)
+    internal static bool TryInitializeLoopback(Func<uint, int> initialize, Action? onBeforeFallback = null)
     {
         if (initialize(LoopbackHiddenSessionFlags) >= 0)
             return true;
 
+        onBeforeFallback?.Invoke();
         return initialize(AudioClientStreamFlagsLoopback) >= 0;
     }
 
@@ -583,21 +651,53 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             try
             {
                 var frameCountInt = checked((int)frameCount);
-                if ((flags & AudioCaptureBufferFlagsSilent) != 0 || data == nint.Zero)
+                var packetSilent = (flags & AudioCaptureBufferFlagsSilent) != 0 || data == nint.Zero;
+                if (packetSilent)
                 {
-                    for (var frame = 0; frame < frameCountInt; frame++)
+                    if (_consecutiveSilentFrames < SampleRingSize)
                     {
-                        PushSample(0);
+                        var zerosToPush = Math.Min(frameCountInt, SampleRingSize - _consecutiveSilentFrames);
+                        for (var frame = 0; frame < zerosToPush; frame++)
+                        {
+                            PushSample(0);
+                        }
+
+                        _shortFftReady = false;
+                        _melodyFftReady = false;
+                        _lastPacketTick = Environment.TickCount64;
+                    }
+
+                    _consecutiveSilentFrames = Math.Min(SampleRingSize, _consecutiveSilentFrames + frameCountInt);
+                    if (_consecutiveSilentFrames >= SampleRingSize)
+                    {
+                        _isStreamSilent = true;
                     }
                 }
                 else
                 {
-                    DecodeFrames(data, frameCountInt);
-                }
+                    var hasAudibleEnergy = DecodeFrames(data, frameCountInt);
+                    _shortFftReady = false;
+                    _melodyFftReady = false;
+                    if (hasAudibleEnergy)
+                    {
+                        _consecutiveSilentFrames = 0;
+                        _isStreamSilent = false;
+                        _lastPacketTick = Environment.TickCount64;
+                    }
+                    else
+                    {
+                        if (_consecutiveSilentFrames < SampleRingSize)
+                        {
+                            _lastPacketTick = Environment.TickCount64;
+                        }
 
-                _shortFftReady = false;
-                _melodyFftReady = false;
-                _lastPacketTick = Environment.TickCount64;
+                        _consecutiveSilentFrames = Math.Min(SampleRingSize, _consecutiveSilentFrames + frameCountInt);
+                        if (_consecutiveSilentFrames >= SampleRingSize)
+                        {
+                            _isStreamSilent = true;
+                        }
+                    }
+                }
             }
             finally
             {
@@ -606,8 +706,10 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         }
     }
 
-    private unsafe void DecodeFrames(nint data, int frameCount)
+    private unsafe bool DecodeFrames(nint data, int frameCount)
     {
+        const float DigitalSilenceEpsilon = 1e-5f;
+        var hasAudibleSample = false;
         // GetBuffer owns this memory until the enclosing finally releases the packet.
         var packet = new ReadOnlySpan<byte>((void*)data, checked(frameCount * _blockAlign));
         if (_formatTag == WaveFormatIeeeFloat && _channelCount == 2 && _blockAlign == 2 * sizeof(float))
@@ -616,12 +718,15 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             var write = _sampleWriteIndex;
             for (int i = 0; i < stereo.Length; i += 2)
             {
-                _sampleRing[write] = Math.Clamp((stereo[i] + stereo[i + 1]) * 0.5f, -1f, 1f);
+                var mixed = Math.Clamp((stereo[i] + stereo[i + 1]) * 0.5f, -1f, 1f);
+                if (MathF.Abs(mixed) > DigitalSilenceEpsilon)
+                    hasAudibleSample = true;
+                _sampleRing[write] = mixed;
                 write = (write + 1) % SampleRingSize;
             }
             _sampleWriteIndex = write;
             _sampleCount = Math.Min(_sampleCount + frameCount, SampleRingSize);
-            return;
+            return hasAudibleSample;
         }
 
         var bytesPerSample = _bitsPerSample / 8;
@@ -635,8 +740,13 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 sum += ReadSample(packet[offset..]);
             }
 
-            PushSample(Math.Clamp(sum / _channelCount, -1f, 1f));
+            var mono = Math.Clamp(sum / _channelCount, -1f, 1f);
+            if (MathF.Abs(mono) > DigitalSilenceEpsilon)
+                hasAudibleSample = true;
+            PushSample(mono);
         }
+
+        return hasAudibleSample;
     }
 
     private float ReadSample(ReadOnlySpan<byte> sample)
@@ -783,7 +893,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
             if (_melodyFrameRms >= 0.00012)
             {
-                TransformFftBuffer(_melodyFftReal, _melodyFftImaginary, MelodyFftSize);
+                TransformFftWithPlan(_melodyFftReal, _melodyFftImaginary, MelodyFftPlan);
                 double binWidth = _sampleRate / (double)MelodyFftSize;
                 int nyquistBin = MelodyFftSize / 2 - 1;
                 double scale = 2.0 / MelodyFftSize;
@@ -891,10 +1001,13 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         }
     }
 
-    private void TransformFft() => TransformFftBuffer(_fftReal, _fftImaginary, FftSize);
+    private void TransformFft() => TransformFftWithPlan(_fftReal, _fftImaginary, ShortFftPlan);
 
-    private static void TransformFftBuffer(double[] real, double[] imaginary, int size)
+    private sealed record FftPlan(int Size, int[] BitReversal, double[] CosTable, double[] SinTable);
+
+    private static FftPlan CreateFftPlan(int size)
     {
+        var bitReversal = new int[size];
         var target = 0;
         for (var source = 1; source < size; source++)
         {
@@ -906,6 +1019,37 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             }
 
             target ^= bit;
+            bitReversal[source] = target;
+        }
+
+        var cosTable = new double[size - 1];
+        var sinTable = new double[size - 1];
+        for (var length = 2; length <= size; length <<= 1)
+        {
+            var halfLength = length >> 1;
+            var baseOffset = halfLength - 1;
+            var scale = -2 * Math.PI / length;
+            for (var index = 0; index < halfLength; index++)
+            {
+                var angle = scale * index;
+                cosTable[baseOffset + index] = Math.Cos(angle);
+                sinTable[baseOffset + index] = Math.Sin(angle);
+            }
+        }
+
+        return new FftPlan(size, bitReversal, cosTable, sinTable);
+    }
+
+    private static void TransformFftWithPlan(double[] real, double[] imaginary, FftPlan plan)
+    {
+        var size = plan.Size;
+        var bitReversal = plan.BitReversal;
+        var cosTable = plan.CosTable;
+        var sinTable = plan.SinTable;
+
+        for (var source = 1; source < size; source++)
+        {
+            var target = bitReversal[source];
             if (source < target)
             {
                 (real[source], real[target]) = (real[target], real[source]);
@@ -915,16 +1059,14 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
 
         for (var length = 2; length <= size; length <<= 1)
         {
-            var angle = -2 * Math.PI / length;
-            var stepReal = Math.Cos(angle);
-            var stepImaginary = Math.Sin(angle);
+            var halfLength = length >> 1;
+            var twiddleBase = halfLength - 1;
             for (var offset = 0; offset < size; offset += length)
             {
-                var rotationReal = 1d;
-                var rotationImaginary = 0d;
-                var halfLength = length >> 1;
                 for (var index = 0; index < halfLength; index++)
                 {
+                    var rotationReal = cosTable[twiddleBase + index];
+                    var rotationImaginary = sinTable[twiddleBase + index];
                     var evenIndex = offset + index;
                     var oddIndex = evenIndex + halfLength;
                     var oddReal = real[oddIndex] * rotationReal -
@@ -937,12 +1079,6 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                     imaginary[evenIndex] = evenImaginary + oddImaginary;
                     real[oddIndex] = evenReal - oddReal;
                     imaginary[oddIndex] = evenImaginary - oddImaginary;
-
-                    var nextRotationReal = rotationReal * stepReal -
-                        rotationImaginary * stepImaginary;
-                    rotationImaginary = rotationReal * stepImaginary +
-                        rotationImaginary * stepReal;
-                    rotationReal = nextRotationReal;
                 }
             }
         }
@@ -974,6 +1110,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         ReleaseComObject(ref _device);
         _sampleWriteIndex = 0;
         _sampleCount = 0;
+        _consecutiveSilentFrames = 0;
+        _isStreamSilent = false;
         _shortFftReady = false;
         _melodyFftReady = false;
         _melodyFrameRms = 0;
@@ -1070,6 +1208,54 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         internal Guid SubFormat;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey
+    {
+        internal Guid FormatId;
+        internal int PropertyId;
+    }
+
+    private sealed class EndpointNotificationClient(AudioMonitorService owner) : IMMNotificationClient
+    {
+        public int OnDeviceStateChanged(string deviceId, int newState)
+        {
+            owner.NotifyMultimediaEndpointChanged();
+            return 0;
+        }
+
+        public int OnDeviceAdded(string pwstrDeviceId) => 0;
+
+        public int OnDeviceRemoved(string deviceId)
+        {
+            owner.NotifyMultimediaEndpointChanged();
+            return 0;
+        }
+
+        public int OnDefaultDeviceChanged(EDataFlow flow, ERole role, string? defaultDeviceId)
+        {
+            if (flow == EDataFlow.Render && role is ERole.Console or ERole.Multimedia)
+            {
+                owner.NotifyMultimediaEndpointChanged();
+            }
+
+            return 0;
+        }
+
+        public int OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) => 0;
+    }
+
+    [ComImport]
+    [Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMNotificationClient
+    {
+        [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int newState);
+        [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId);
+        [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string deviceId);
+        [PreserveSig] int OnDefaultDeviceChanged(EDataFlow flow, ERole role, [MarshalAs(UnmanagedType.LPWStr)] string? defaultDeviceId);
+        [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, PropertyKey key);
+    }
+
     // COM 声明来自 Windows Core Audio SDK；顺序和封送类型必须与 ABI 一致。
     // COM declarations mirror the Core Audio SDK; method order and marshaling are ABI-sensitive.
     [ComImport]
@@ -1080,8 +1266,8 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, int stateMask, out nint devices);
         [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice device);
         [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
-        [PreserveSig] int RegisterEndpointNotificationCallback(nint client);
-        [PreserveSig] int UnregisterEndpointNotificationCallback(nint client);
+        [PreserveSig] int RegisterEndpointNotificationCallback([MarshalAs(UnmanagedType.Interface)] IMMNotificationClient client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback([MarshalAs(UnmanagedType.Interface)] IMMNotificationClient client);
     }
 
     [ComImport]

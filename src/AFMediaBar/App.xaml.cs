@@ -492,14 +492,30 @@ namespace AFMediaBar
             Environment.Exit(e.ApplicationExitCode);
         }
 
+        private static readonly string[] BundledFontFileNames =
+        [
+            "Inter-400.ttf",
+            "Inter-500.ttf",
+            "Inter-600.ttf",
+            "Inter-700.ttf",
+            "NotoSansSC-Regular.otf",
+            "NotoSansSC-Medium.otf",
+            "NotoSansSC-Bold.otf"
+        ];
+
+        private static Uri? _diskMappedFontsBaseUri;
+        private static bool _diskMappedFontsAttempted;
+
         private void UpdateAppearanceResources(AppearanceSettings appearance, ApplicationTheme theme, AccentPalette accent)
         {
             var systemFontFamily = SystemFonts.MessageFontFamily.Source;
-            var fontFamily = AppearanceSettings.CreateFontFamily(appearance.ResolveFontFamilySource(systemFontFamily));
+            var fontFamily = CreateRuntimeFontFamily(appearance.ResolveFontFamilySource(systemFontFamily));
             var fontWeight = FontWeight.FromOpenTypeWeight(appearance.FontWeight);
             Resources["AppTextFontFamily"] = fontFamily;
-            Resources["AppPlayerTextFontFamily"] = AppearanceSettings.CreateFontFamily(appearance.ResolvePlayerFontFamilySource(systemFontFamily));
+            Resources["AppPlayerTextFontFamily"] = CreateRuntimeFontFamily(appearance.ResolvePlayerFontFamilySource(systemFontFamily));
             Resources["ContentControlThemeFontFamily"] = fontFamily;
+            Resources["AfSettingsTypeface"] = CreateRuntimeFontFamily(
+                $"{AppearanceSettings.BundledNotoSansScFamilySource}, Microsoft YaHei UI, Segoe UI");
             Resources["AppTextFontWeight"] = fontWeight;
             Resources["AppTextMediumFontWeight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(appearance.FontWeight + 100, 100, 999));
             Resources["AppTextStrongFontWeight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(appearance.FontWeight + 200, 100, 999));
@@ -542,6 +558,90 @@ namespace AFMediaBar
             if (_publishedPopup == current) return;
             _publishedPopup = current;
             SettingsGlassPalette.ApplyWorkspace(Resources, theme.Surface, theme.Accent, theme.IsDark, current.HighContrast);
+        }
+
+        /// <summary>
+        /// 将打包在单文件资源流中的 Inter / Noto Sans SC 字体一次性释放到 <c>%LOCALAPPDATA%\AFMediaBar\Fonts</c>，
+        /// 让 DirectWrite 以文件内存映射（共享页缓存）加载 19.3 MB CJK 字库，避免 <c>pack://</c> 流在私有堆中重复驻留 25–45 MB；
+        /// 若磁盘写入受阻则无缝回退到 <see cref="AppearanceSettings.CreateFontFamily"/>。
+        /// Extracts bundled Inter and Noto Sans SC font resources once to <c>%LOCALAPPDATA%\AFMediaBar\Fonts</c> so DirectWrite
+        /// memory-maps the 19.3 MB CJK font files instead of duplicating them in private heap, falling back safely to pack:// URIs.
+        /// </summary>
+        private static FontFamily CreateRuntimeFontFamily(string familySource)
+        {
+            if (string.IsNullOrWhiteSpace(familySource))
+                return SystemFonts.MessageFontFamily;
+
+            const string packFontPrefix = "pack://application:,,,/Resources/Fonts/";
+            if (!familySource.Contains(packFontPrefix, StringComparison.OrdinalIgnoreCase))
+                return AppearanceSettings.CreateFontFamily(familySource);
+
+            var diskBaseUri = EnsureBundledFontsExtracted();
+            if (diskBaseUri is null)
+                return AppearanceSettings.CreateFontFamily(familySource);
+
+            string rewritten = familySource.Replace(packFontPrefix, "./", StringComparison.OrdinalIgnoreCase);
+            return new FontFamily(diskBaseUri, rewritten);
+        }
+
+        private static Uri? EnsureBundledFontsExtracted()
+        {
+            if (_diskMappedFontsAttempted)
+                return _diskMappedFontsBaseUri;
+
+            _diskMappedFontsAttempted = true;
+            try
+            {
+                string fontsDir = System.IO.Path.Combine(SettingsPersistenceService.ResolveDefaultDataDirectory(), "Fonts");
+                System.IO.Directory.CreateDirectory(fontsDir);
+
+                foreach (string fileName in BundledFontFileNames)
+                {
+                    var resourceUri = new Uri($"pack://application:,,,/Resources/Fonts/{fileName}", UriKind.Absolute);
+                    var streamInfo = GetResourceStream(resourceUri);
+                    if (streamInfo?.Stream is null)
+                        return null;
+
+                    using var sourceStream = streamInfo.Stream;
+                    string targetPath = System.IO.Path.Combine(fontsDir, fileName);
+                    if (System.IO.File.Exists(targetPath))
+                    {
+                        var existingInfo = new System.IO.FileInfo(targetPath);
+                        if (existingInfo.Length == sourceStream.Length && existingInfo.Length > 0)
+                            continue;
+                    }
+
+                    string tempPath = System.IO.Path.Combine(fontsDir, $"{fileName}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+                    try
+                    {
+                        using (var outStream = new System.IO.FileStream(
+                            tempPath,
+                            System.IO.FileMode.Create,
+                            System.IO.FileAccess.Write,
+                            System.IO.FileShare.None))
+                        {
+                            sourceStream.CopyTo(outStream);
+                        }
+                        System.IO.File.Move(tempPath, targetPath, overwrite: true);
+                    }
+                    catch
+                    {
+                        try { if (System.IO.File.Exists(tempPath)) System.IO.File.Delete(tempPath); } catch { }
+                        if (!System.IO.File.Exists(targetPath))
+                            return null;
+                    }
+                }
+
+                string dirWithSlash = fontsDir.EndsWith(System.IO.Path.DirectorySeparatorChar)
+                    ? fontsDir
+                    : fontsDir + System.IO.Path.DirectorySeparatorChar;
+                _diskMappedFontsBaseUri = new Uri(dirWithSlash, UriKind.Absolute);
+                return _diskMappedFontsBaseUri;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static SolidColorBrush CreateFrozenBrush(Color color)

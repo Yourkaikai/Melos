@@ -104,6 +104,8 @@ public static class MotionPolicy
         return Resolve(
             SystemParameters.ClientAreaAnimation,
             SystemParameters.HighContrast,
-            renderingTier <= 0 || RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly);
+            renderingTier <= 0 ||
+            RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly ||
+            !HardwarePerformanceTierPolicy.CurrentBudget.AllowContinuousMotion);
     }
 }

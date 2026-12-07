@@ -757,22 +757,8 @@
                                         <!-- 高亮层同步加同样边距：其裁剪矩形位于元素自身坐标系，两层同步上移 M/2 才能保持擦亮与底层逐字对齐。
                                              The highlight layer mirrors the same margin: its clip rect lives in the element's own coordinate
                                              space, so both layers shifting up by M/2 keeps the reveal aligned with the base layer. -->
-                                        <!-- Legacy mirror for marquee registration. -->
+                                        <!-- Retired highlight/glow stub elements retained collapsed without active ElementName bindings. -->
                                         <TextBlock x:Name="SongLyricsHighlight"
-                                                   Text="{Binding ElementName=SongLyrics, Path=Text}"
-                                                   Width="{Binding ElementName=SongLyrics, Path=Width}"
-                                                   HorizontalAlignment="Stretch"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0"
-                                                   TextAlignment="{Binding ElementName=SongLyrics, Path=TextAlignment}"
-                                                   TextTrimming="{Binding ElementName=SongLyrics, Path=TextTrimming}"
-                                                   FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
-                                                   FontFamily="{Binding ElementName=SongLyrics, Path=FontFamily}"
-                                                   FontWeight="{Binding ElementName=SongLyrics, Path=FontWeight}"
-                                                   SnapsToDevicePixels="True"
-                                                   UseLayoutRounding="True"
-                                                   TextOptions.TextFormattingMode="Ideal"
-                                                   TextOptions.TextRenderingMode="Grayscale"
                                                    IsHitTestVisible="False"
                                                    Visibility="Collapsed">
                                             <TextBlock.Clip>
@@ -780,22 +766,7 @@
                                             </TextBlock.Clip>
                                         </TextBlock>
 
-                                        <!-- Retired glow scrub layer; kept for marquee registration only. -->
                                         <TextBlock x:Name="SongLyricsActiveGlow"
-                                                   Text="{Binding ElementName=SongLyrics, Path=Text}"
-                                                   Width="{Binding ElementName=SongLyrics, Path=Width}"
-                                                   HorizontalAlignment="Stretch"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0"
-                                                   TextAlignment="{Binding ElementName=SongLyrics, Path=TextAlignment}"
-                                                   TextTrimming="{Binding ElementName=SongLyrics, Path=TextTrimming}"
-                                                   FontSize="{Binding ElementName=SongLyrics, Path=FontSize}"
-                                                   FontFamily="{Binding ElementName=SongLyrics, Path=FontFamily}"
-                                                   FontWeight="{Binding ElementName=SongLyrics, Path=FontWeight}"
-                                                   SnapsToDevicePixels="True"
-                                                   UseLayoutRounding="True"
-                                                   TextOptions.TextFormattingMode="Ideal"
-                                                   TextOptions.TextRenderingMode="Grayscale"
                                                    IsHitTestVisible="False"
                                                    Visibility="Collapsed">
                                             <TextBlock.Clip>

@@ -1926,7 +1926,8 @@ public partial class TaskBarMediaControl
         return _capsuleFrostedFill;
     }
     private bool _artworkSpinning;
-    private bool _artworkSpinSubscribed;
+    private bool _artworkSpinActive;
+    private bool _capsuleContinuousRenderSubscribed;
     private double _artworkSpinVelocity, _artworkSpinDeceleration;
     private long _artworkSpinLastFrame;
 
@@ -1965,14 +1966,37 @@ public partial class TaskBarMediaControl
         if (_artworkSpinning == playing) return;
         _artworkSpinning = playing;
         if (!playing)
+        {
+            if (_artworkSpinVelocity <= 0.00001)
+            {
+                StopArtworkSpinForUnload();
+                return;
+            }
             _artworkSpinDeceleration = _artworkSpinVelocity / ArtworkSpinPolicy.SlowStopDuration.TotalSeconds;
+        }
 
         _artworkSpinLastFrame = Stopwatch.GetTimestamp();
-        if (!_artworkSpinSubscribed)
-        {
-            _artworkSpinSubscribed = true;
-            CompositionTarget.Rendering += ArtworkSpin_Frame;
-        }
+        _artworkSpinActive = true;
+        SyncCapsuleContinuousRenderSubscription();
+    }
+
+    /// <summary>
+    /// 统一管理胶囊流光与黑胶封面旋转共享的单一 <see cref="CompositionTarget.Rendering"/> 订阅，
+    /// 避免两条独立帧循环在 144–240 Hz 显示器上交错唤醒分层任务栏窗口的 DWM 上传；两者皆停稳时立即退订。
+    /// Synchronizes the single shared <see cref="CompositionTarget.Rendering"/> subscription for capsule music-light and
+    /// artwork spin so out-of-phase loops never double-wake layered taskbar DWM uploads and idle playback has zero VSync callbacks.
+    /// </summary>
+    internal void SyncCapsuleContinuousRenderSubscription()
+    {
+        bool shouldSubscribe = _auroraPulsing || _artworkSpinActive;
+        if (shouldSubscribe == _capsuleContinuousRenderSubscribed)
+            return;
+
+        _capsuleContinuousRenderSubscribed = shouldSubscribe;
+        if (shouldSubscribe)
+            CompositionTarget.Rendering += OnCapsuleContinuousRendering;
+        else
+            CompositionTarget.Rendering -= OnCapsuleContinuousRendering;
     }
 
     /// <summary>
@@ -1981,19 +2005,57 @@ public partial class TaskBarMediaControl
     /// Resolves the redraw cap for the 32px spinning disc so high-refresh monitors do not upload the layered taskbar surface at 240 FPS.
     /// </summary>
     internal static int ResolveArtworkSpinCapHz(int maxAnimationFrameRateHz) =>
-        maxAnimationFrameRateHz >= 120 ? 40 : 30;
+        maxAnimationFrameRateHz >= 120 ? 40 : maxAnimationFrameRateHz >= 60 ? 30 : 20;
 
-    private void ArtworkSpin_Frame(object? sender, EventArgs e)
+    private void OnCapsuleContinuousRendering(object? sender, EventArgs e)
     {
         long now = Stopwatch.GetTimestamp();
-        int capHz = ResolveArtworkSpinCapHz(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz);
-        double minFrameMs = (1000.0 / capHz) - 0.8;
-        double elapsedMs = Stopwatch.GetElapsedTime(_artworkSpinLastFrame, now).TotalMilliseconds;
-        if (elapsedMs < minFrameMs)
-            return;
-        double seconds = elapsedMs / 1000.0;
-        _artworkSpinLastFrame = now;
-        AdvanceArtworkSpin(seconds);
+        int maxHz = HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz;
+
+        if (_auroraPulsing)
+        {
+            if (!CanPresentCapsuleLight)
+            {
+                StopCapsuleMusicLight(animate: false);
+            }
+            else
+            {
+                int lightCapHz = ResolveCapsuleMusicLightCapHz(maxHz);
+                double lightMinFrameMs = (1000.0 / lightCapHz) - 0.8;
+                if (_capsuleLightLastFrame != 0 &&
+                    Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalMilliseconds < lightMinFrameMs)
+                {
+                    // 流光处于活动态时，封面旋转搭车在同一重绘节拍推进，绝不在中间 VSync 单独触发整窗分层上传。
+                    // While music-light is active, artwork spin piggybacks on the same redraw cadence so intermediate VSyncs stay clean.
+                    return;
+                }
+
+                double lightSeconds = _capsuleLightLastFrame == 0
+                    ? 1.0 / lightCapHz
+                    : Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalSeconds;
+                _capsuleLightLastFrame = now;
+                bool fresh = _capsuleLightLastSample != 0 &&
+                    (now - _capsuleLightLastSample) / (double)Stopwatch.Frequency < 0.25;
+                AdvanceCapsuleMusicLight(_capsuleLightRms, _capsuleLightBass, fresh && _capsuleLightAudioAvailable, lightSeconds);
+            }
+        }
+
+        if (_artworkSpinActive)
+        {
+            int spinCapHz = ResolveArtworkSpinCapHz(maxHz);
+            double spinMinFrameMs = (1000.0 / spinCapHz) - 0.8;
+            double spinElapsedMs = _artworkSpinLastFrame == 0
+                ? (1000.0 / spinCapHz)
+                : Stopwatch.GetElapsedTime(_artworkSpinLastFrame, now).TotalMilliseconds;
+            if (spinElapsedMs >= spinMinFrameMs)
+            {
+                _artworkSpinLastFrame = now;
+                AdvanceArtworkSpin(spinElapsedMs / 1000.0);
+            }
+        }
+
+        if (!_auroraPulsing && !_artworkSpinActive)
+            SyncCapsuleContinuousRenderSubscription();
     }
 
     private void AdvanceArtworkSpin(double seconds)
@@ -2015,10 +2077,10 @@ public partial class TaskBarMediaControl
     private void StopArtworkSpinForUnload()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(StopArtworkSpinForUnload); return; }
-        if (_artworkSpinSubscribed) CompositionTarget.Rendering -= ArtworkSpin_Frame;
-        _artworkSpinSubscribed = false;
+        _artworkSpinActive = false;
         _artworkSpinning = false;
         _artworkSpinVelocity = 0;
+        SyncCapsuleContinuousRenderSubscription();
     }
 
     /// <summary>微光流动动画的代际：慢停/入位的回调只处理自己那一代，暂停后 1.4 秒内恢复播放时
@@ -2079,6 +2141,8 @@ public partial class TaskBarMediaControl
         AmbientGlowDrift.BeginAnimation(TranslateTransform.XProperty, null);
         AmbientGlowDrift.BeginAnimation(TranslateTransform.YProperty, null);
 
+        int ambientGlowFps = Math.Min(30, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
+
         if (!want)
         {
             // 慢停：缓退回原点（= 流动区间的正中），带代际门闩，恢复播放时旧回调自动失效。
@@ -2095,6 +2159,8 @@ public partial class TaskBarMediaControl
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.HoldEnd,
             };
+            Timeline.SetDesiredFrameRate(settleX, ambientGlowFps);
+            Timeline.SetDesiredFrameRate(settleY, ambientGlowFps);
             settleX.Completed += (_, _) =>
             {
                 if (generation != _glowFlowGeneration || _glowFlowing)
@@ -2124,17 +2190,22 @@ public partial class TaskBarMediaControl
         {
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
         };
+        Timeline.SetDesiredFrameRate(glideX, ambientGlowFps);
+        Timeline.SetDesiredFrameRate(glideY, ambientGlowFps);
         void AttachLoop()
         {
             if (startGeneration != _glowFlowGeneration || !_glowFlowing)
                 return;
+            int loopFps = Math.Min(30, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
             var loopX = new DoubleAnimation(-drift, drift, new Duration(AmbientGlowFlowPolicy.DriftDuration))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
             };
+            Timeline.SetDesiredFrameRate(loopX, loopFps);
             var loopY = loopX.Clone();
+            Timeline.SetDesiredFrameRate(loopY, loopFps);
             AmbientGlowDrift.BeginAnimation(TranslateTransform.XProperty, loopX);
             AmbientGlowDrift.BeginAnimation(TranslateTransform.YProperty, loopY);
         }

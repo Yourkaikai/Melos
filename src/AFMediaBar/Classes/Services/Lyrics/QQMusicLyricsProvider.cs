@@ -20,6 +20,11 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
 {
     private readonly Api _api = new();
 
+    public QQMusicLyricsProvider()
+    {
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_api);
+    }
+
     public string SourceName => LyricsSourceCatalog.QQMusic;
 
     public async Task<LyricsResult?> GetLyricsAsync(
@@ -81,8 +86,9 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
                 // 限制在 1.5 秒内，若超时立即进入旧接口回退，避免吃光上层提供器预算。
                 // New endpoint (QRC syllable lyrics): on some tracks or server issues the internal HttpClient hangs for up to 100s.
                 // Bound to 1.5s so a timeout falls back to the legacy endpoint immediately without exhausting the provider budget.
-                var response = await _api.GetLyricsAsync(match.Id)
-                    .WaitAsync(TimeSpan.FromMilliseconds(1500), cancellationToken);
+                var response = await LyricifyHttpTimeoutConfig
+                    .AwaitObservingFaultAsync(_api.GetLyricsAsync(match.Id), TimeSpan.FromMilliseconds(1500), cancellationToken)
+                    .ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(response?.Lyrics))
                 {
                     return (response.Lyrics, response.Trans);
@@ -106,7 +112,9 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
 
         try
         {
-            var raw = await _api.GetLyric(match.Mid).WaitAsync(cancellationToken);
+            var raw = await LyricifyHttpTimeoutConfig
+                .AwaitObservingFaultAsync(_api.GetLyric(match.Mid), cancellationToken)
+                .ConfigureAwait(false);
             if (raw is not null)
             {
                 // 旧接口通常返回 Base64 编码，但某些曲目（外语歌、老歌等）直接返回未编码的明文 LRC。

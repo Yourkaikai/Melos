@@ -559,6 +559,7 @@ public partial class TaskBarMediaControl
         else
             AddStop(1, hasSung && brightEnd >= width ? bright : dim);
 
+        brush.Freeze();
         SongLyrics.Foreground = brush;
     }
 }

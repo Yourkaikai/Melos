@@ -9,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models.Updates;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
@@ -868,7 +869,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         _renderLoopSubscribed = true;
-        _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        _lastFrameTimestamp = 0;
         CompositionTarget.Rendering += OnRendering;
     }
 
@@ -880,6 +881,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         _renderLoopSubscribed = false;
+        _lastFrameTimestamp = 0;
         CompositionTarget.Rendering -= OnRendering;
     }
 
@@ -892,7 +894,21 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         var now = Stopwatch.GetTimestamp();
-        var dt = Math.Clamp((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency, 0.0, 0.05);
+        bool isActiveAct = _stage is CardStage.Act1Ignition or CardStage.Act2EnergyFlow or CardStage.Act3Convergence;
+        int capHz = Math.Clamp(
+            HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz,
+            24,
+            isActiveAct ? 60 : 30);
+        double minFrameMs = (1000.0 / capHz) - 0.8;
+        if (_lastFrameTimestamp != 0 &&
+            Stopwatch.GetElapsedTime(_lastFrameTimestamp, now).TotalMilliseconds < minFrameMs)
+        {
+            return;
+        }
+
+        var dt = _lastFrameTimestamp == 0
+            ? 1.0 / capHz
+            : Math.Clamp((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency, 0.0, 0.08);
         _lastFrameTimestamp = now;
         if (dt <= 0)
         {
@@ -948,12 +964,16 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         _haloSpeed += (targetHaloSpeed - _haloSpeed) * smooth;
         _rimSpeed += (targetRimSpeed - _rimSpeed) * smooth;
 
-        _haloAngle = (_haloAngle + _haloSpeed * dt) % 360.0;
+        bool rotateBlurredHalo = _stage is CardStage.Act1Ignition or CardStage.Act2EnergyFlow or CardStage.Act3Convergence;
+        if (rotateBlurredHalo)
+        {
+            _haloAngle = (_haloAngle + _haloSpeed * dt) % 360.0;
+            HaloBorderRotate.Angle = _haloAngle;
+        }
         _rimAngle = (_rimAngle + _rimSpeed * dt) % 360.0;
         _auroraPhase += dt * auroraTempo;
 
         CardAuroraHalo.Opacity = _haloOpacity;
-        HaloBorderRotate.Angle = _haloAngle;
         RimSheenRotate.Angle = _rimAngle;
 
         // 3 Lissajous GPU radial gradient light clouds (zero allocations)

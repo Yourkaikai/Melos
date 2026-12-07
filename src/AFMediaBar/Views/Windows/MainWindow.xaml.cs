@@ -287,6 +287,8 @@ namespace AFMediaBar.Views.Windows
         /// </summary>
         protected override void OnClosed(EventArgs e)
         {
+            _hwndSource?.RemoveHook(WndProc);
+            _hwndSource = null;
             base.OnClosed(e);
 
             _mediaSessionService.SnapshotChanged -= MediaSessionService_OnSnapshotChanged;
@@ -317,12 +319,17 @@ namespace AFMediaBar.Views.Windows
             Application.Current.Shutdown();
         }
 
+        private HwndSource? _hwndSource;
+
         /// <summary>初始化主窗口消息钩子和 TaskbarCreated 注册。/ Initializes the main-window hook and TaskbarCreated registration.</summary>
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
-            var source = (HwndSource)PresentationSource.FromDependencyObject(this);
-            source.AddHook(WndProc);
+            if (PresentationSource.FromDependencyObject(this) is HwndSource source)
+            {
+                _hwndSource = source;
+                source.AddHook(WndProc);
+            }
             _taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
         }
 
@@ -1305,7 +1312,7 @@ namespace AFMediaBar.Views.Windows
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
-                bool hasCaption = (style & 0x00C0_0000) != 0;
+                bool hasCaption = HasWindowCaptionStyle(style);
                 bool isToolWindow = (exStyle & 0x0000_0080) != 0;
 
                 if (!GetWindowRect(hwnd, out var windowRect))
@@ -1316,11 +1323,9 @@ namespace AFMediaBar.Views.Windows
                 if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo))
                     return false;
 
-                double windowWidth = Math.Max(0, windowRect.Right - windowRect.Left);
-                double windowHeight = Math.Max(0, windowRect.Bottom - windowRect.Top);
-                double monitorWidth = Math.Max(1, monitorInfo.rcMonitor.Right - monitorInfo.rcMonitor.Left);
-                double monitorHeight = Math.Max(1, monitorInfo.rcMonitor.Bottom - monitorInfo.rcMonitor.Top);
-                double coverage = windowWidth * windowHeight / (monitorWidth * monitorHeight);
+                double coverage = ComputeMonitorIntersectionCoverage(
+                    windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
+                    monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
                     isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
@@ -1608,7 +1613,7 @@ namespace AFMediaBar.Views.Windows
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
-                bool hasCaption = (style & 0x00C0_0000) == 0x00C0_0000;
+                bool hasCaption = HasWindowCaptionStyle(style);
                 bool isToolWindow = (exStyle & 0x0000_0080) != 0;
 
                 if (!GetWindowRect(hwnd, out var windowRect))
@@ -1622,13 +1627,9 @@ namespace AFMediaBar.Views.Windows
                 if ((monitorInfo.dwFlags & MONITORINFOF_PRIMARY) == 0)
                     return false;
 
-                double windowWidth = Math.Max(0, Math.Min(windowRect.Right, monitorInfo.rcMonitor.Right) -
-                    Math.Max(windowRect.Left, monitorInfo.rcMonitor.Left));
-                double windowHeight = Math.Max(0, Math.Min(windowRect.Bottom, monitorInfo.rcMonitor.Bottom) -
-                    Math.Max(windowRect.Top, monitorInfo.rcMonitor.Top));
-                double monitorWidth = Math.Max(1, monitorInfo.rcMonitor.Right - monitorInfo.rcMonitor.Left);
-                double monitorHeight = Math.Max(1, monitorInfo.rcMonitor.Bottom - monitorInfo.rcMonitor.Top);
-                double coverage = windowWidth * windowHeight / (monitorWidth * monitorHeight);
+                double coverage = ComputeMonitorIntersectionCoverage(
+                    windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
+                    monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
 
                 return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
                     isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
@@ -1637,6 +1638,35 @@ namespace AFMediaBar.Views.Windows
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 判定 Win32 窗口样式是否包含完整的 <c>WS_CAPTION</c>（<c>WS_BORDER | WS_DLGFRAME == 0x00C0_0000</c>），
+        /// 防止仅带 <c>WS_BORDER</c> 的无标题栏全屏窗口被误判为普通有标题栏窗口。
+        /// Checks whether a Win32 window style carries the full <c>WS_CAPTION</c> bitmask (<c>0x00C0_0000</c>).
+        /// </summary>
+        internal static bool HasWindowCaptionStyle(int style) =>
+            (style & 0x00C0_0000) == 0x00C0_0000;
+
+        /// <summary>
+        /// 计算窗口矩形与目标显示器矩形的交集面积覆盖率，避免跨屏或屏外大矩形未真正覆盖目标显示器却产生误判。
+        /// Computes the intersected area coverage ratio of a window rectangle over a monitor rectangle.
+        /// </summary>
+        internal static double ComputeMonitorIntersectionCoverage(
+            int windowLeft,
+            int windowTop,
+            int windowRight,
+            int windowBottom,
+            int monitorLeft,
+            int monitorTop,
+            int monitorRight,
+            int monitorBottom)
+        {
+            double intersectWidth = Math.Max(0, Math.Min(windowRight, monitorRight) - Math.Max(windowLeft, monitorLeft));
+            double intersectHeight = Math.Max(0, Math.Min(windowBottom, monitorBottom) - Math.Max(windowTop, monitorTop));
+            double monitorWidth = Math.Max(1, monitorRight - monitorLeft);
+            double monitorHeight = Math.Max(1, monitorBottom - monitorTop);
+            return (intersectWidth * intersectHeight) / (monitorWidth * monitorHeight);
         }
 
         private void ReloadTaskbarHostMenuItem_Click(object sender, RoutedEventArgs e) =>

@@ -1156,6 +1156,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
         if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
         DisposePanelLyrics();

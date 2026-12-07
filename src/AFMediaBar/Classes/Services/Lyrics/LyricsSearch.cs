@@ -158,7 +158,10 @@ public static class LyricsSearch
             {
                 // The SDK's keyword overload performs one catalog search. Its metadata
                 // overload reissues the same keyword on a low score, and has no cancellation API.
-                candidates = await search(query).WaitAsync(cancellationToken).ConfigureAwait(false);
+                LyricifyHttpTimeoutConfig.EnsureConfigured();
+                candidates = await LyricifyHttpTimeoutConfig
+                    .AwaitObservingFaultAsync(search(query), cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch (Exception)
             {

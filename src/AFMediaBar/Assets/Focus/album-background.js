@@ -40,7 +40,12 @@
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0';
     // AMLL reuses this context. Keep the latest GPU frame available for the lyric canvas.
-    const gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: true });
+    const tier = document.body?.dataset?.perfTier || 'high';
+    const gl = canvas.getContext('webgl', {
+      antialias: false,
+      preserveDrawingBuffer: true,
+      powerPreference: tier === 'high' ? 'high-performance' : 'low-power',
+    });
     if (!gl) {
       unavailable = true;
       return;
@@ -141,10 +146,15 @@
 
   function dispose() {
     deactivate();
+    const oldCanvas = canvas;
     if (mesh) {
-      const gl = canvas.getContext('webgl');
+      const gl = oldCanvas?.getContext('webgl');
       mesh.dispose();
       gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    if (oldCanvas) {
+      oldCanvas.remove();
+      oldCanvas.width = oldCanvas.height = 1;
     }
     canvas = mesh = pendingAlbum = lastSize = lastTheme = undefined;
     contextLost = false;
