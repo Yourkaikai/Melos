@@ -105,6 +105,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **QQ Music** | Windows SMTC | Settings -> General / Hotkeys -> enable *System Media Controls (SMTC)*, then switch tracks. | ✅ | ✅ | ✅ | QQ / Online synced |
 | **Kugou Music** | Windows SMTC + desktop bridge | Windows 20.1+ supports skip and 5 repeat modes; progress bar is view-only. | ✅ | ✅ | View-only | Kugou / Online synced |
 | **Soda Music** | Windows SMTC | Works automatically once playing; prioritizes Soda lyrics. | ✅ | ✅ | ✅ | Soda / Online synced |
+| **Bodian Music** | Native desktop adapter (no SMTC required) | Works automatically once playing, including minimized and tray-hidden states without stealing focus (keep Bodian's default media hotkeys enabled); progress bar is view-only. | ✅ | ✅ | View-only | QQ / Online synced |
 | **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and click Reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
 | **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
 | **AnyListen** | Windows SMTC | Ensure SMTC is enabled in app settings, then reconnect. | ✅ | ✅ | Varies | Online synced |

@@ -645,6 +645,7 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支援 AIMP 遠端介面，請先在 AIMP 中開始播放任意歌曲，無需額外外掛即可自動顯示歌名與進度。");
         table.Add("Media.Diagnostic.Guide.AnyListen", "請先在 AnyListen 中播放歌曲，並確認版本已啟用系統媒體控制（SMTC），隨後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "請先在 Apple Music 中開始播放歌曲，然後點擊「重新偵測」。");
+        table.Add("Media.Diagnostic.Guide.Bodian", "請先在波點音樂中開始播放歌曲（在波點設定中保持媒體快捷鍵開啟即可支援系統匣背景播控），確認未以系統管理員身分執行，再點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "請在上方「已偵測來源」中開啟該播放器的允許開關，或關閉「來源允許清單」。");
         table.Add("Media.Diagnostic.Guide.Foobar2000", "新版 foobar2000 已內建 Windows 媒體控制支援，請先直接播放歌曲並確認偏好設定中已啟用系統媒體控制；僅舊版本需額外安裝 foo_mediacontrol 元件。");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "請先在播放器中開始播放，並確認其設定中已開啟「系統媒體控制（SMTC）」，然後點擊「重新偵測」。");
@@ -945,6 +946,7 @@ internal static class StringsZhHant
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "曲目切換並開始播放時顯示目前曲目");
 
         // ---- Service ----
+        table.Add("Service.MediaSource.Bodian", "波點音樂");
         table.Add("Service.MediaSource.Kugou", "酷狗音樂");
         table.Add("Service.MediaSource.Kuwo", "酷我音樂");
         table.Add("Service.MediaSource.LxMusic", "洛雪音樂");

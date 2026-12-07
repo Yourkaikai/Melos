@@ -105,6 +105,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **QQ 音乐** | Windows SMTC | 打开「设置 → 常规设置 / 热键」开启「系统媒体控制（SMTC）」，切一首歌后点击重新连接。 | ✅ | ✅ | ✅ | QQ / 在线逐字 |
 | **酷狗音乐** | Windows SMTC + 桌面适配 | 使用 Windows 20.1+ 桌面版开始播放，支持切歌与 5 种循环模式；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | 酷狗 / 在线逐字 |
 | **汽水音乐** | Windows SMTC | 桌面端开始播放即可自动同步，优先匹配汽水词源。 | ✅ | ✅ | ✅ | 汽水 / 在线逐字 |
+| **波点音乐** | 桌面原生适配（免 SMTC） | 桌面端开始播放即可自动同步，最小化及隐藏至系统托盘仍可实时读取曲目并无抢焦点播控（需保持波点默认媒体快捷键开启）；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | QQ / 在线逐字 |
 | **Spotify** | Windows SMTC | 头像 →「设置 → 显示」开启「使用媒体键时显示桌面叠加层（Show desktop overlay when using media keys）」。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **Apple Music（Windows）** | Windows SMTC | Windows 商店版原生支持，开始播放即可自动同步。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **YouTube Music（PWA / 桌面端）** | Windows SMTC（一等音乐源） | 播放自动接管，自动清洗 `- YouTube` / `Official MV` / `- Topic` 后缀精准匹配歌词。 | ✅ | ✅ | ✅ | 在线逐字 |

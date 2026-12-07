@@ -1,0 +1,697 @@
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+
+namespace AFMediaBar.Classes.Services;
+
+internal sealed record BodianTrackInfo(
+    long SongId,
+    string Title,
+    string Artist,
+    string Album,
+    string AlbumPicUrl,
+    double DurationSeconds,
+    DateTimeOffset UpdatedAt);
+
+internal sealed record BodianPreferences(
+    bool HotkeyOpenMedium,
+    int SongMode);
+
+internal sealed record BodianLocalState(
+    BodianTrackInfo? Track,
+    bool? IsPlaying,
+    double PositionSeconds,
+    DateTimeOffset PositionSampledAt,
+    BodianPreferences Preferences);
+
+/// <summary>
+/// 读取波点音乐（<c>bodian_pc.exe</c>）本机实时状态：增量尾随 <c>bdlog\log_0.log</c>、只读快照读取
+/// <c>songDB.db</c>（<c>hist_song</c>），以及解析 <c>shared_preferences.json</c>。
+/// 全程使用 <see cref="FileShare.ReadWrite"/> 与私有只读副本，不锁占用客户端文件，在最小化与托盘隐藏状态下持续有效。
+/// Reads Bodian Music (<c>bodian_pc.exe</c>) local runtime state by incrementally tailing <c>bdlog\log_0.log</c>,
+/// querying a private read-only snapshot of <c>songDB.db</c> (<c>hist_song</c>), and parsing
+/// <c>shared_preferences.json</c>. Works identically across normal, minimized, and tray-hidden window states.
+/// </summary>
+internal sealed class BodianLocalStateReader
+{
+    private const int InitialLogTailBytes = 256 * 1024;
+    private const int MaxReadChunkBytes = 512 * 1024;
+    private const int SqliteOpenReadOnly = 0x00000001;
+    private const int SqliteOk = 0;
+    private const int SqliteRow = 100;
+
+    private readonly string _bdLogPath;
+    private readonly string _songDbPath;
+    private readonly string _sharedPrefsPath;
+
+    private int _trackedProcessId;
+    private DateTimeOffset _trackedProcessStartUtc;
+    private long _logOffset;
+    private string _partialLine = string.Empty;
+
+    private BodianTrackInfo? _logTrack;
+    private bool? _logIsPlaying;
+    private bool _hasPlayedCurrentTrack;
+    private double _anchorPositionSeconds;
+    private DateTimeOffset _anchorTimestamp;
+
+    private (long Length, DateTime LastWriteUtc, long WalLength, DateTime WalLastWriteUtc) _dbStamp;
+    private (long Ord, BodianTrackInfo Track)? _cachedDbTrack;
+
+    private (long Length, DateTime LastWriteUtc) _prefsStamp;
+    private BodianPreferences _cachedPrefs = new(HotkeyOpenMedium: true, SongMode: 0);
+
+    internal BodianLocalStateReader()
+        : this(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cn.wenyu.bodian", "bodian_pc", "bdlog", "log_0.log"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cn.wenyu.bodian", "bodian_pc", "database", "songDB.db"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "cn.wenyu.bodian", "bodian_pc", "shared_preferences.json"))
+    {
+    }
+
+    internal BodianLocalStateReader(string bdLogPath, string songDbPath, string sharedPrefsPath)
+    {
+        _bdLogPath = bdLogPath;
+        _songDbPath = songDbPath;
+        _sharedPrefsPath = sharedPrefsPath;
+    }
+
+    internal void Reset()
+    {
+        _trackedProcessId = 0;
+        _trackedProcessStartUtc = default;
+        _logOffset = 0;
+        _partialLine = string.Empty;
+        _logTrack = null;
+        _logIsPlaying = null;
+        _hasPlayedCurrentTrack = false;
+        _anchorPositionSeconds = 0;
+        _anchorTimestamp = default;
+    }
+
+    internal BodianLocalState Read(int processId, DateTimeOffset processStartUtc, bool hasActiveAudio, DateTimeOffset nowUtc)
+    {
+        if (processId != _trackedProcessId)
+        {
+            Reset();
+            _trackedProcessId = processId;
+            _trackedProcessStartUtc = processStartUtc;
+        }
+
+        ReadLogIncremental(processStartUtc);
+        var prefs = ReadPreferences();
+        var dbEntry = ReadLatestSongDbTrack();
+
+        BodianTrackInfo? activeTrack = _logTrack;
+        if (dbEntry is { } db)
+        {
+            bool dbFromCurrentSession = db.Track.UpdatedAt >= processStartUtc.AddSeconds(-5);
+            if (activeTrack is null)
+            {
+                if (dbFromCurrentSession || hasActiveAudio)
+                {
+                    activeTrack = db.Track;
+                }
+            }
+            else if (db.Track.SongId == activeTrack.SongId)
+            {
+                // Enrich with structured JSON fields if log line missed album/artwork/duration.
+                activeTrack = activeTrack with
+                {
+                    Artist = string.IsNullOrWhiteSpace(activeTrack.Artist) ? db.Track.Artist : activeTrack.Artist,
+                    Album = string.IsNullOrWhiteSpace(activeTrack.Album) ? db.Track.Album : activeTrack.Album,
+                    AlbumPicUrl = string.IsNullOrWhiteSpace(activeTrack.AlbumPicUrl) ? db.Track.AlbumPicUrl : activeTrack.AlbumPicUrl,
+                    DurationSeconds = activeTrack.DurationSeconds > 0 ? activeTrack.DurationSeconds : db.Track.DurationSeconds
+                };
+            }
+            else if (dbFromCurrentSession && db.Track.UpdatedAt > activeTrack.UpdatedAt.AddSeconds(1))
+            {
+                activeTrack = db.Track;
+                _logTrack = db.Track;
+                _hasPlayedCurrentTrack = hasActiveAudio;
+                _anchorPositionSeconds = 0;
+                _anchorTimestamp = db.Track.UpdatedAt;
+            }
+        }
+
+        bool? playing = _logIsPlaying;
+        if (playing is null && activeTrack is not null)
+        {
+            playing = hasActiveAudio;
+            if (hasActiveAudio && _anchorTimestamp == default)
+            {
+                _anchorTimestamp = activeTrack.UpdatedAt;
+            }
+        }
+
+        var position = ComputePositionSeconds(activeTrack, playing == true, nowUtc);
+        return new BodianLocalState(activeTrack, playing, position, nowUtc, prefs);
+    }
+
+    internal double ComputePositionSeconds(BodianTrackInfo? track, bool isPlaying, DateTimeOffset nowUtc)
+    {
+        if (track is null) return 0;
+        double position = _anchorPositionSeconds;
+        if (isPlaying && _anchorTimestamp != default)
+        {
+            var elapsed = (nowUtc - _anchorTimestamp).TotalSeconds;
+            if (double.IsFinite(elapsed) && elapsed > 0)
+            {
+                position += elapsed;
+            }
+        }
+
+        if (!double.IsFinite(position) || position < 0) return 0;
+        return track.DurationSeconds > 0 ? Math.Min(position, track.DurationSeconds) : position;
+    }
+
+    private void ReadLogIncremental(DateTimeOffset processStartUtc)
+    {
+        try
+        {
+            if (!File.Exists(_bdLogPath)) return;
+            using var stream = new FileStream(_bdLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var length = stream.Length;
+            if (length < _logOffset)
+            {
+                // Log rotated or truncated by mixin_logger.
+                _logOffset = 0;
+                _partialLine = string.Empty;
+            }
+
+            if (_logOffset == 0 && length > InitialLogTailBytes)
+            {
+                _logOffset = length - InitialLogTailBytes;
+                stream.Seek(_logOffset, SeekOrigin.Begin);
+                // Discard partial first line when seeking into the middle of an existing log.
+                DiscardLine(stream);
+                _logOffset = stream.Position;
+            }
+            else if (_logOffset > 0)
+            {
+                stream.Seek(_logOffset, SeekOrigin.Begin);
+            }
+
+            if (stream.Position >= length) return;
+
+            var remaining = (int)Math.Min(length - stream.Position, MaxReadChunkBytes);
+            var buffer = new byte[remaining];
+            var read = stream.Read(buffer, 0, remaining);
+            if (read <= 0) return;
+
+            _logOffset = stream.Position;
+            var chunk = Encoding.UTF8.GetString(buffer, 0, read);
+            var combined = _partialLine.Length > 0 ? _partialLine + chunk : chunk;
+            var lines = combined.Split('\n');
+            if (!combined.EndsWith('\n'))
+            {
+                _partialLine = lines[^1];
+                ProcessLogLines(lines.AsSpan(0, lines.Length - 1), processStartUtc);
+            }
+            else
+            {
+                _partialLine = string.Empty;
+                ProcessLogLines(lines, processStartUtc);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Transient file rotation/access races are tolerated; next poll retries cleanly.
+        }
+    }
+
+    private static void DiscardLine(Stream stream)
+    {
+        int b;
+        while ((b = stream.ReadByte()) != -1)
+        {
+            if (b == '\n') break;
+        }
+    }
+
+    private void ProcessLogLines(ReadOnlySpan<string> lines, DateTimeOffset processStartUtc)
+    {
+        var sessionFloor = processStartUtc.AddSeconds(-5);
+        foreach (var raw in lines)
+        {
+            var line = raw.TrimStart('\uFEFF').TrimEnd('\r');
+            if (line.Length < 24) continue;
+            if (!TryParseLogTimestamp(line, out var timestamp)) continue;
+            if (timestamp < sessionFloor) continue;
+
+            if (TryParseSongInfoLine(line, timestamp, out var track))
+            {
+                bool trackChanged = _logTrack is null ||
+                                    _logTrack.SongId != track.SongId ||
+                                    !string.Equals(_logTrack.Title, track.Title, StringComparison.Ordinal);
+                _logTrack = track;
+                if (trackChanged)
+                {
+                    _hasPlayedCurrentTrack = false;
+                    _anchorPositionSeconds = 0;
+                    _anchorTimestamp = timestamp;
+                }
+                continue;
+            }
+
+            if (TryParseMpvPlayingEvent(line, out var playing))
+            {
+                if (_hasPlayedCurrentTrack && _logIsPlaying == true && !playing && _anchorTimestamp != default)
+                {
+                    var elapsed = (timestamp - _anchorTimestamp).TotalSeconds;
+                    if (double.IsFinite(elapsed) && elapsed > 0)
+                    {
+                        _anchorPositionSeconds += elapsed;
+                        if (_logTrack is { DurationSeconds: > 0 } current)
+                        {
+                            _anchorPositionSeconds = Math.Min(_anchorPositionSeconds, current.DurationSeconds);
+                        }
+                    }
+                }
+
+                if (playing)
+                {
+                    _hasPlayedCurrentTrack = true;
+                }
+
+                _logIsPlaying = playing;
+                _anchorTimestamp = timestamp;
+                continue;
+            }
+
+            if (line.Contains("mpv completed event=true", StringComparison.Ordinal))
+            {
+                _hasPlayedCurrentTrack = false;
+                _logIsPlaying = false;
+                _anchorPositionSeconds = 0;
+                _anchorTimestamp = timestamp;
+            }
+        }
+    }
+
+    private BodianPreferences ReadPreferences()
+    {
+        try
+        {
+            var info = new FileInfo(_sharedPrefsPath);
+            if (!info.Exists) return _cachedPrefs;
+            var stamp = (info.Length, info.LastWriteTimeUtc);
+            if (stamp == _prefsStamp) return _cachedPrefs;
+
+            using var stream = new FileStream(_sharedPrefsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var json = reader.ReadToEnd();
+            if (TryParseSharedPreferences(json, out var parsed))
+            {
+                _cachedPrefs = parsed;
+                _prefsStamp = stamp;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+
+        return _cachedPrefs;
+    }
+
+    private (long Ord, BodianTrackInfo Track)? ReadLatestSongDbTrack()
+    {
+        try
+        {
+            var dbInfo = new FileInfo(_songDbPath);
+            if (!dbInfo.Exists || dbInfo.Length < 100) return null;
+
+            var walPath = _songDbPath + "-wal";
+            var walInfo = new FileInfo(walPath);
+            var stamp = (
+                dbInfo.Length,
+                dbInfo.LastWriteTimeUtc,
+                walInfo.Exists ? walInfo.Length : 0L,
+                walInfo.Exists ? walInfo.LastWriteTimeUtc : DateTime.MinValue);
+
+            if (stamp == _dbStamp) return _cachedDbTrack;
+
+            var snapshot = ReadSongDbSnapshot(_songDbPath, walPath);
+            _dbStamp = stamp;
+            if (snapshot is not null)
+            {
+                _cachedDbTrack = snapshot;
+            }
+            return _cachedDbTrack;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return _cachedDbTrack;
+        }
+    }
+
+    internal static (long Ord, BodianTrackInfo Track)? ReadSongDbSnapshot(string songDbPath, string? walPath = null)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "melos-bodian-db-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            var tempDb = Path.Combine(tempDir, "songDB.db");
+            CopySharedReadOnly(songDbPath, tempDb);
+
+            var actualWal = walPath ?? (songDbPath + "-wal");
+            if (File.Exists(actualWal))
+            {
+                try { CopySharedReadOnly(actualWal, tempDb + "-wal"); }
+                catch (IOException) { }
+            }
+
+            if (NativeSqlite.OpenReadOnly(tempDb, out var db) != SqliteOk || db == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                const string sql = "SELECT ord, id, json, time FROM hist_song ORDER BY ord DESC LIMIT 1";
+                if (NativeSqlite.Prepare(db, sql, out var stmt) != SqliteOk || stmt == 0)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    if (NativeSqlite.Step(stmt) != SqliteRow)
+                    {
+                        return null;
+                    }
+
+                    long ord = NativeSqlite.ColumnInt64(stmt, 0);
+                    long id = NativeSqlite.ColumnInt64(stmt, 1);
+                    string json = NativeSqlite.ColumnText(stmt, 2);
+                    string timeText = NativeSqlite.ColumnText(stmt, 3);
+                    var updatedAt = TryParseSqliteTimestamp(timeText, out var parsedTime)
+                        ? parsedTime
+                        : DateTimeOffset.UtcNow;
+
+                    if (TryParseHistSongJson(json, id, updatedAt, out var track))
+                    {
+                        return (ord, track);
+                    }
+                    return null;
+                }
+                finally
+                {
+                    NativeSqlite.Finalize(stmt);
+                }
+            }
+            finally
+            {
+                NativeSqlite.Close(db);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static void CopySharedReadOnly(string sourcePath, string destPath)
+    {
+        using var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        src.CopyTo(dst);
+    }
+
+    internal static bool TryParseLogTimestamp(string line, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        var span = line.AsSpan().TrimStart('\uFEFF');
+        if (span.Length < 23) return false;
+        if (!DateTime.TryParseExact(
+                span[..23],
+                "yyyy-MM-dd HH:mm:ss.fff",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeLocal,
+                out var localTime))
+        {
+            return false;
+        }
+
+        timestamp = new DateTimeOffset(localTime);
+        return true;
+    }
+
+    internal static bool TryParseSqliteTimestamp(string? text, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var trimmed = text.Trim();
+        string[] formats =
+        [
+            "yyyy-MM-dd HH:mm:ss.ffffff",
+            "yyyy-MM-dd HH:mm:ss.fff",
+            "yyyy-MM-dd HH:mm:ss"
+        ];
+        if (DateTime.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+        {
+            timestamp = new DateTimeOffset(dt);
+            return true;
+        }
+        return DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out timestamp);
+    }
+
+    internal static bool TryParseMpvPlayingEvent(string line, out bool isPlaying)
+    {
+        isPlaying = false;
+        const string marker = "mpv playing event=";
+        var idx = line.IndexOf(marker, StringComparison.Ordinal);
+        if (idx < 0) return false;
+        var value = line.AsSpan(idx + marker.Length).Trim();
+        if (value.StartsWith("true", StringComparison.OrdinalIgnoreCase))
+        {
+            isPlaying = true;
+            return true;
+        }
+        if (value.StartsWith("false", StringComparison.OrdinalIgnoreCase))
+        {
+            isPlaying = false;
+            return true;
+        }
+        return false;
+    }
+
+    internal static bool TryParseSongInfoLine(string line, DateTimeOffset timestamp, out BodianTrackInfo track)
+    {
+        track = null!;
+        const string marker = "歌曲的完整参数信息:{";
+        var start = line.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return false;
+
+        var body = line[(start + marker.Length)..];
+        var idStr = ExtractBetween(body, "id: ", ", name: ");
+        var name = ExtractBetween(body, ", name: ", ", albumId: ")?.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        long.TryParse(idStr?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var songId);
+        var album = ExtractBetween(body, ", album: ", ", albumPic: ")?.Trim() ?? string.Empty;
+        var albumPic = ExtractBetween(body, ", albumPic: ", ", albumPic120: ")?.Trim() ?? string.Empty;
+        var artist = ExtractBetween(body, ", artist: ", ", artistId: ")?.Trim() ?? string.Empty;
+        var durationStr = ExtractBetween(body, ", duration: ", ", releaseDate: ")
+                          ?? ExtractBetween(body, ", duration: ", ", ");
+        double.TryParse(durationStr?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var duration);
+        if (!double.IsFinite(duration) || duration < 0) duration = 0;
+
+        track = new BodianTrackInfo(
+            SongId: songId,
+            Title: name,
+            Artist: artist,
+            Album: album,
+            AlbumPicUrl: albumPic,
+            DurationSeconds: duration,
+            UpdatedAt: timestamp);
+        return true;
+    }
+
+    internal static bool TryParseHistSongJson(string json, long fallbackSongId, DateTimeOffset updatedAt, out BodianTrackInfo track)
+    {
+        track = null!;
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var root = doc.RootElement;
+
+            var name = TryReadString(root, "name");
+            if (string.IsNullOrWhiteSpace(name)) name = TryReadString(root, "songName");
+            if (string.IsNullOrWhiteSpace(name)) return false;
+
+            long songId = fallbackSongId;
+            if (root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt64(out var parsedId))
+            {
+                songId = parsedId;
+            }
+
+            var artist = TryReadString(root, "artist") ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(artist) && root.TryGetProperty("artists", out var artistsProp) && artistsProp.ValueKind == JsonValueKind.Array)
+            {
+                var names = new List<string>();
+                foreach (var item in artistsProp.EnumerateArray())
+                {
+                    var n = TryReadString(item, "name");
+                    if (!string.IsNullOrWhiteSpace(n)) names.Add(n);
+                }
+                artist = string.Join(" / ", names);
+            }
+
+            var album = TryReadString(root, "album") ?? string.Empty;
+            var albumPic = TryReadString(root, "albumPic") ?? TryReadString(root, "albumPic120") ?? string.Empty;
+            double duration = 0;
+            if (root.TryGetProperty("duration", out var durProp))
+            {
+                if (durProp.ValueKind == JsonValueKind.Number && durProp.TryGetDouble(out var d) && double.IsFinite(d) && d > 0)
+                    duration = d;
+                else if (durProp.ValueKind == JsonValueKind.String &&
+                         double.TryParse(durProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ds) &&
+                         double.IsFinite(ds) && ds > 0)
+                    duration = ds;
+            }
+
+            track = new BodianTrackInfo(
+                SongId: songId,
+                Title: name.Trim(),
+                Artist: artist.Trim(),
+                Album: album.Trim(),
+                AlbumPicUrl: albumPic.Trim(),
+                DurationSeconds: duration,
+                UpdatedAt: updatedAt);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryParseSharedPreferences(string json, out BodianPreferences prefs)
+    {
+        prefs = new BodianPreferences(HotkeyOpenMedium: true, SongMode: 0);
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var root = doc.RootElement;
+
+            bool hotkeyOpenMedium = true;
+            if (root.TryGetProperty("flutter.hotkey_open_medium", out var hkProp))
+            {
+                if (hkProp.ValueKind == JsonValueKind.False) hotkeyOpenMedium = false;
+                else if (hkProp.ValueKind == JsonValueKind.True) hotkeyOpenMedium = true;
+            }
+
+            int songMode = 0;
+            if (root.TryGetProperty("flutter.song_mode", out var modeProp) && modeProp.ValueKind == JsonValueKind.Number && modeProp.TryGetInt32(out var parsedMode))
+            {
+                songMode = parsedMode;
+            }
+
+            prefs = new BodianPreferences(hotkeyOpenMedium, songMode);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string? ExtractBetween(string text, string startMarker, string endMarker)
+    {
+        var startIdx = text.IndexOf(startMarker, StringComparison.Ordinal);
+        if (startIdx < 0) return null;
+        var valueStart = startIdx + startMarker.Length;
+        var endIdx = text.IndexOf(endMarker, valueStart, StringComparison.Ordinal);
+        if (endIdx < valueStart) return null;
+        return text[valueStart..endIdx];
+    }
+
+    private static string? TryReadString(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()?.Trim()
+            : null;
+
+    private static class NativeSqlite
+    {
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_open_v2")]
+        private static extern int sqlite3_open_v2(byte[] filenameUtf8, out nint ppDb, int flags, nint zVfs);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_close_v2")]
+        private static extern int sqlite3_close_v2(nint db);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_prepare_v2")]
+        private static extern int sqlite3_prepare_v2(nint db, byte[] sqlUtf8, int nByte, out nint ppStmt, out nint pzTail);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_step")]
+        private static extern int sqlite3_step(nint stmt);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_finalize")]
+        private static extern int sqlite3_finalize(nint stmt);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_column_int64")]
+        private static extern long sqlite3_column_int64(nint stmt, int iCol);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_column_text")]
+        private static extern nint sqlite3_column_text(nint stmt, int iCol);
+
+        [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_column_bytes")]
+        private static extern int sqlite3_column_bytes(nint stmt, int iCol);
+
+        internal static int OpenReadOnly(string path, out nint db)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(path + "\0");
+            return sqlite3_open_v2(utf8, out db, SqliteOpenReadOnly, 0);
+        }
+
+        internal static void Close(nint db)
+        {
+            if (db != 0) sqlite3_close_v2(db);
+        }
+
+        internal static int Prepare(nint db, string sql, out nint stmt)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(sql + "\0");
+            return sqlite3_prepare_v2(db, utf8, -1, out stmt, out _);
+        }
+
+        internal static int Step(nint stmt) => sqlite3_step(stmt);
+
+        internal static void Finalize(nint stmt)
+        {
+            if (stmt != 0) sqlite3_finalize(stmt);
+        }
+
+        internal static long ColumnInt64(nint stmt, int col) => sqlite3_column_int64(stmt, col);
+
+        internal static string ColumnText(nint stmt, int col)
+        {
+            var ptr = sqlite3_column_text(stmt, col);
+            if (ptr == 0) return string.Empty;
+            var len = sqlite3_column_bytes(stmt, col);
+            if (len <= 0) return string.Empty;
+            var bytes = new byte[len];
+            Marshal.Copy(ptr, bytes, 0, len);
+            return Encoding.UTF8.GetString(bytes);
+        }
+    }
+}

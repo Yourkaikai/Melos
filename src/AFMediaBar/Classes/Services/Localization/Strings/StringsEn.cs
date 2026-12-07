@@ -645,6 +645,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos supports AIMP natively via its Remote API — start playing any track in AIMP and it will connect automatically without plugins.");
         table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Bodian", "Start playback in Bodian Music (keep media hotkeys enabled in Bodian Settings for tray-safe playback controls), avoid running it as Administrator, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player under Detected sources above, or turn off the source allow-list.");
         table.Add("Media.Diagnostic.Guide.Foobar2000", "Modern foobar2000 includes built-in Windows media controls—play a track and ensure SMTC is enabled in Preferences; install foo_mediacontrol only on older builds.");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "Start playback in the player and ensure System Media Transport Controls (SMTC) are enabled in its settings, then click Re-scan.");
@@ -945,6 +946,7 @@ internal static class StringsEn
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "Showing the current track when a new track starts playing");
 
         // ---- Service ----
+        table.Add("Service.MediaSource.Bodian", "Bodian Music");
         table.Add("Service.MediaSource.Kugou", "Kugou Music");
         table.Add("Service.MediaSource.Kuwo", "Kuwo Music");
         table.Add("Service.MediaSource.LxMusic", "LX Music");
