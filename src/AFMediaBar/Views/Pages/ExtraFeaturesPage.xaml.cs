@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.NetEaseMusic;
 using AFMediaBar.Classes.Services.QQMusic;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
@@ -12,15 +13,24 @@ namespace AFMediaBar.Views.Pages;
 public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
 {
     private readonly QQMusicQrLoginService _qqMusicQrLogin;
+    private readonly NetEaseQrLoginService _netEaseQrLogin;
 
     public ExtraFeaturesViewModel ViewModel { get; }
     public IAsyncRelayCommand OpenQQMusicQrLoginCommand { get; }
+    public IAsyncRelayCommand OpenQQMusicWeChatQrLoginCommand { get; }
+    public IAsyncRelayCommand OpenNetEaseQrLoginCommand { get; }
 
-    public ExtraFeaturesPage(ExtraFeaturesViewModel viewModel, QQMusicQrLoginService qqMusicQrLogin)
+    public ExtraFeaturesPage(
+        ExtraFeaturesViewModel viewModel,
+        QQMusicQrLoginService qqMusicQrLogin,
+        NetEaseQrLoginService netEaseQrLogin)
     {
         _qqMusicQrLogin = qqMusicQrLogin;
+        _netEaseQrLogin = netEaseQrLogin;
         ViewModel = viewModel;
-        OpenQQMusicQrLoginCommand = new AsyncRelayCommand(OpenQQMusicQrLoginAsync);
+        OpenQQMusicQrLoginCommand = new AsyncRelayCommand(ct => OpenQQMusicQrLoginAsync(QQMusicQrLoginMethod.QQ, ct));
+        OpenQQMusicWeChatQrLoginCommand = new AsyncRelayCommand(ct => OpenQQMusicQrLoginAsync(QQMusicQrLoginMethod.WeChat, ct));
+        OpenNetEaseQrLoginCommand = new AsyncRelayCommand(OpenNetEaseQrLoginAsync);
         DataContext = this;
         InitializeComponent();
     }
@@ -32,17 +42,31 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         SettingsRevealAnimator.Play(sender as System.Windows.Controls.Panel);
     }
 
-    private async Task OpenQQMusicQrLoginAsync(CancellationToken cancellationToken)
+    private async Task OpenQQMusicQrLoginAsync(QQMusicQrLoginMethod method, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await QQMusicQrLoginDialog.ShowAsync(this, _qqMusicQrLogin, cancellationToken);
+            var result = await QQMusicQrLoginDialog.ShowAsync(this, _qqMusicQrLogin, method, cancellationToken);
             if (result is not null)
                 ViewModel.SaveQQMusicQrLogin(result);
         }
         catch (Exception ex)
         {
             AppLogService.Current?.Info("QQMusicQr", $"扫码登录异常 / qr login error: {ex.Message}");
+        }
+    }
+
+    private async Task OpenNetEaseQrLoginAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await NetEaseQrLoginDialog.ShowAsync(this, _netEaseQrLogin, cancellationToken);
+            if (result is not null)
+                ViewModel.SaveNetEaseQrLogin(result);
+        }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("NetEaseQr", $"网易云扫码登录异常 / netease qr login error: {ex.Message}");
         }
     }
 

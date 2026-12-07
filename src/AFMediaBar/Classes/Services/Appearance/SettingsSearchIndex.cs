@@ -87,6 +87,7 @@ public static class SettingsSearchIndex
         SettingsPageKey.Appearance => "Common.Page.Appearance",
         SettingsPageKey.Application => "Common.Page.Application",
         SettingsPageKey.About => "Common.Page.About",
+        SettingsPageKey.Sponsor => "Common.Page.Sponsor",
         _ => string.Empty,
     };
 
@@ -407,5 +408,21 @@ public static class SettingsSearchIndex
             "Search.About.Licenses.Description",
             language,
             ["开源", "開源", "许可", "授權", "license", "licence", "许可证", "第三方", "依赖", "package", "apache", "mit", "gpl", "ofl"]),
+
+        // ---- 请喝奶茶 / Tip Jar (Sponsor) ----
+        Create(
+            SettingsPageKey.Sponsor,
+            0,
+            "Sponsor.Qr.Group",
+            "Search.Sponsor.Qr.Description",
+            language,
+            ["打赏", "打賞", "赞助", "贊助", "投喂", "投餵", "请喝奶茶", "請喝奶茶", "奶茶", "咖啡", "冰美式", "要饭", "要飯", "微信", "支付宝", "支付寶", "收款码", "收款碼", "二维码", "二維碼", "sponsor", "tip", "tip jar", "donate", "coffee", "milk tea", "wechat", "alipay"]),
+        Create(
+            SettingsPageKey.Sponsor,
+            1,
+            "Sponsor.More.Group",
+            "Search.Sponsor.More.Description",
+            language,
+            ["爱发电", "愛發電", "afdian", "ifdian", "留名", "包养", "包養", "证书", "證書", "免费", "免費", "support", "monthly"]),
     ];
 }

@@ -65,15 +65,36 @@ public partial class TaskBarMediaControl
         if (!animate && !CapsuleLyricShift.HasAnimatedProperties && !CapsuleLyricInk.HasAnimatedProperties)
             return;
         CapsuleLyricShift.BeginAnimation(TranslateTransform.XProperty, null);
+        CapsuleLyricShift.BeginAnimation(TranslateTransform.YProperty, null);
         CapsuleLyricInk.BeginAnimation(OpacityProperty, null);
-        // The first voiced syllable supplies its own arrival at full line opacity.
+        // 换行时让新歌词带轻盈弹力从下方柔和浮入，替代原先几乎不可察的 6px 水平微移。
+        // Lift incoming taskbar capsule lyrics upward with a soft buoyant spring settle and opacity bloom.
         double strength = CapsuleLyricMotionStrength;
         animate &= _capsuleGlyphKey is null && strength > 0 && motion.UseTransitions && !SystemParameters.HighContrast;
-        double travel = animate && motion.UseContinuousMotion ? Math.Min(6, SongLyrics.FontSize * 0.4) * strength : 0;
-        CapsuleLyricShift.X = SongLyrics.TextAlignment == TextAlignment.Right ? -travel : travel;
-        CapsuleLyricInk.Opacity = animate ? 1 - 0.22 * strength : 1;
-        GlassControlMotion.Animate(CapsuleLyricShift, TranslateTransform.XProperty, 0, motion.StandardDuration, travel > 0);
-        GlassControlMotion.Animate(CapsuleLyricInk, OpacityProperty, 1, motion.FastDuration, animate);
+        double verticalTravel = animate && motion.UseContinuousMotion
+            ? Math.Min(10, SongLyrics.FontSize * 0.62) * strength
+            : 0;
+        CapsuleLyricShift.X = 0;
+        CapsuleLyricShift.Y = verticalTravel;
+        CapsuleLyricInk.Opacity = animate ? 1 - 0.82 * strength : 1;
+        if (verticalTravel > 0)
+        {
+            var rise = new System.Windows.Media.Animation.DoubleAnimation
+            {
+                From = verticalTravel,
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(320),
+                EasingFunction = new System.Windows.Media.Animation.BackEase
+                {
+                    Amplitude = 0.24,
+                    EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+                },
+                FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+            };
+            CapsuleLyricShift.Y = 0;
+            CapsuleLyricShift.BeginAnimation(TranslateTransform.YProperty, rise, System.Windows.Media.Animation.HandoffBehavior.SnapshotAndReplace);
+        }
+        GlassControlMotion.Animate(CapsuleLyricInk, OpacityProperty, 1, TimeSpan.FromMilliseconds(220), animate);
     }
 
     private double? ResolveInlinePreviewStartDip(double leftInset) =>

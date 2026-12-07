@@ -13,37 +13,75 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public static class MediaSourceKindPolicy
 {
-    internal static readonly string[] NetEaseIdFragments = ["cloudmusic", "netease", "163music"];
-    internal static readonly string[] QQMusicIdFragments = ["qqmusic"];
+    internal static readonly string[] NetEaseIdFragments = ["cloudmusic", "netease", "163music", "music.163"];
+    internal static readonly string[] QQMusicIdFragments = ["qqmusic", "y.qq.com", "music.qq.com"];
     internal static readonly string[] KugouIdFragments = ["kugou", "kgmusic"];
+    internal static readonly string[] KuwoIdFragments = ["kwmusic", "kuwo"];
     internal static readonly string[] SodaMusicIdFragments = ["sodamusic", "qishui"];
     internal static readonly string[] LxMusicIdFragments = ["lx-music", "cn.toside.music"];
     internal static readonly string[] AnyListenIdFragments = ["any-listen", "anylisten"];
     internal static readonly string[] AimpIdFragments = ["aimp"];
     internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
     internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
-    internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic"];
+    internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic", "music.apple"];
     internal static readonly string[] YesPlayMusicIdFragments = ["yesplaymusic"];
+    internal static readonly string[] CiderIdFragments = ["cider"];
+    internal static readonly string[] TidalIdFragments = ["tidal"];
+    internal static readonly string[] QobuzIdFragments = ["qobuz"];
+    internal static readonly string[] DeezerIdFragments = ["deezer"];
+    internal static readonly string[] SoundCloudIdFragments = ["soundcloud"];
+    internal static readonly string[] SpotifyWebIdFragments = ["open.spotify", "spotify-web"];
     internal static readonly string[] YouTubeMusicIdFragments =
     [
         "cinhimbnkkaeohfgghhklpknlkffjgod",
         "youtube-music",
         "youtubemusic",
+        "music.youtube",
         "ytmdesktop",
         "pear-desktop"
     ];
+
+    internal static readonly string[] DedicatedMusicWebAppIdFragments =
+    [
+        "music.apple",
+        "open.spotify",
+        "spotify-web",
+        "music.163",
+        "y.qq.com",
+        "music.qq.com",
+        "cider",
+        "tidal",
+        "qobuz",
+        "deezer",
+        "soundcloud"
+    ];
+
+    internal static readonly string[] QuarkCloudDriveQualifierFragments = ["clouddrive", "drive", "pan", "disk", "cloud"];
 
     internal static bool MatchesSourceId(string? sourceId, string[] fragments) =>
         sourceId is not null && fragments.Any(fragment => sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// 判断来源是否为专用音乐 Web 应用或 PWA（如 YouTube Music PWA / YouTube Music Desktop）。
+    /// 判断来源是否为夸克网盘等非浏览器夸克客户端（如 <c>QuarkCloudDrive</c>），避免其因包含 <c>quark</c> 片段而被误判为夸克浏览器。
+    /// Determines whether a source is a non-browser Quark desktop client such as Quark Cloud Drive (<c>QuarkCloudDrive</c>),
+    /// preventing it from matching the generic <c>quark</c> browser fragment.
+    /// </summary>
+    internal static bool IsQuarkCloudDrive(string? sourceId) =>
+        !string.IsNullOrWhiteSpace(sourceId) &&
+        sourceId.Contains("quark", StringComparison.OrdinalIgnoreCase) &&
+        !sourceId.Contains("quarkbrowser", StringComparison.OrdinalIgnoreCase) &&
+        MatchesSourceId(sourceId, QuarkCloudDriveQualifierFragments);
+
+    /// <summary>
+    /// 判断来源是否为专用音乐 Web 应用或 PWA（如 YouTube Music / Apple Music / Spotify / 网易云 / QQ 音乐 PWA 或独立封装客户端）。
     /// 这类应用即使借用 Chrome/Edge 的代理 AUMId，也按独立音乐播放器对待，不归类为普通浏览器页面音频。
-    /// Determines whether a source is a dedicated music web app or PWA (such as YouTube Music PWA or desktop wrapper).
-    /// Even when hosted through a Chromium proxy AUMId, these count as music players rather than generic browser audio.
+    /// Determines whether a source is a dedicated music web app or PWA (such as YouTube Music, Apple Music, Spotify,
+    /// NetEase, or QQ Music PWAs and desktop wrappers). Even when hosted through a Chromium proxy AUMId, these count
+    /// as music players rather than generic browser audio.
     /// </summary>
     public static bool IsDedicatedMusicWebApp(string? sourceId) =>
-        !string.IsNullOrWhiteSpace(sourceId) && MatchesSourceId(sourceId, YouTubeMusicIdFragments);
+        !string.IsNullOrWhiteSpace(sourceId) &&
+        (MatchesSourceId(sourceId, YouTubeMusicIdFragments) || MatchesSourceId(sourceId, DedicatedMusicWebAppIdFragments));
 
     /// <summary>
     /// 将已知播放器的多个 AUMId 变体归一化到同一家族名（例如 <c>cloudmusic</c> 与 <c>cloudmusic.exe</c>、
@@ -62,6 +100,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, NetEaseIdFragments)) return "netease";
         if (MatchesSourceId(sourceId, QQMusicIdFragments)) return "qqmusic";
         if (MatchesSourceId(sourceId, KugouIdFragments)) return "kugou";
+        if (MatchesSourceId(sourceId, KuwoIdFragments)) return "kuwo";
         if (MatchesSourceId(sourceId, SodaMusicIdFragments)) return "sodamusic";
         if (MatchesSourceId(sourceId, LxMusicIdFragments)) return "lxmusic";
         if (MatchesSourceId(sourceId, AnyListenIdFragments)) return "anylisten";
@@ -70,36 +109,27 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
         if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";
+        if (MatchesSourceId(sourceId, SpotifyWebIdFragments)) return "spotify";
+        if (MatchesSourceId(sourceId, CiderIdFragments)) return "cider";
+        if (MatchesSourceId(sourceId, TidalIdFragments)) return "tidal";
+        if (MatchesSourceId(sourceId, QobuzIdFragments)) return "qobuz";
+        if (MatchesSourceId(sourceId, DeezerIdFragments)) return "deezer";
+        if (MatchesSourceId(sourceId, SoundCloudIdFragments)) return "soundcloud";
         return null;
     }
 
-    /// <summary>浏览器 AUMId/来源 Id 的识别片段（大小写不敏感的包含匹配）。Chromium 派生浏览器
-    /// （Comet、Arc、Brave、Vivaldi、Opera）使用自有 AUMId，单认 chrome/msedge 会漏。
-    /// Browser identification fragments (case-insensitive contains). Chromium-derived browsers
-    /// (Comet, Arc, Brave, Vivaldi, Opera) carry their own AUMIds — matching only chrome/msedge misses them.</summary>
+    /// <summary>浏览器 AUMId/来源 Id 的识别片段（大小写不敏感的包含匹配）。Chromium/Gecko 派生浏览器
+    /// （Comet、Arc、Brave、Vivaldi、Opera、QQ 浏览器、360、夸克、Ego 等）使用自有 AUMId，单认 chrome/msedge 会漏。
+    /// Browser identification fragments (case-insensitive contains). Chromium and Gecko derivatives
+    /// (Comet, Arc, Brave, Vivaldi, Opera, QQBrowser, 360, Quark, Ego, etc.) carry their own AUMIds.</summary>
     public static readonly string[] BrowserIdFragments =
     {
-        "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet", "zen", "floorp"
+        "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet", "zen", "floorp",
+        "chromium", "qqbrowser", "360chrome", "360se", "sogouexplorer", "quark", "librewolf", "waterfox", "ego"
     };
 
-    /// <summary>来源是否为浏览器（专用音乐 PWA/客户端除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps).</summary>
-    public static bool IsBrowser(string sourceId)
-    {
-        if (string.IsNullOrEmpty(sourceId) || IsDedicatedMusicWebApp(sourceId))
-        {
-            return false;
-        }
-
-        foreach (var fragment in BrowserIdFragments)
-        {
-            if (sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    /// <summary>来源是否为浏览器（专用音乐 PWA/客户端与夸克网盘等非浏览器应用除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps and non-browser clients such as Quark Cloud Drive).</summary>
+    public static bool IsBrowser(string sourceId) => GetBrowserFamily(sourceId) is not null;
 
     /// <summary>浏览器的家族名（用于会话重建宽限期里的"同一浏览器"判定）；非浏览器返回 null。
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>
@@ -114,6 +144,11 @@ public static class MediaSourceKindPolicy
         {
             if (sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase))
             {
+                if (string.Equals(fragment, "quark", StringComparison.OrdinalIgnoreCase) && IsQuarkCloudDrive(sourceId))
+                {
+                    continue;
+                }
+
                 return fragment;
             }
         }

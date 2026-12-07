@@ -395,9 +395,9 @@ public static class CapsuleGlowPolicy
             return (Colors.Transparent, Colors.Transparent, Colors.Transparent);
 
         Color neutral = isDarkTheme ? Color.FromRgb(244, 244, 244) : Color.FromRgb(43, 43, 43);
-        byte top = (byte)(isHovered ? 0x72 : isPlaying ? 0x60 : 0x4E);
-        byte mid = (byte)(isHovered ? 0x56 : isPlaying ? 0x47 : 0x3D);
-        byte bottom = (byte)(isHovered ? 0x4B : isPlaying ? 0x3F : 0x35);
+        byte top = (byte)(isHovered ? 0x4E : isPlaying ? 0x3A : 0x2A);
+        byte mid = (byte)(isHovered ? 0x22 : isPlaying ? 0x17 : 0x11);
+        byte bottom = (byte)(isHovered ? 0x0E : isPlaying ? 0x08 : 0x05);
         return (WithAlpha(top), WithAlpha(mid), WithAlpha(bottom));
 
         Color WithAlpha(byte alpha) => Color.FromArgb(alpha, neutral.R, neutral.G, neutral.B);

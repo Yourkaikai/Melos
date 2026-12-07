@@ -566,6 +566,72 @@ public static partial class NativeMethods
     [LibraryImport("gdi32.dll")]
     public static partial uint GetPixel(IntPtr hdc, int x, int y);
 
+    /// <summary>创建与目标设备上下文兼容的内存 DC，用于单次位块传输采样。/ Creates a memory device context compatible with the target DC for single-shot bit-block sampling.</summary>
+    [LibraryImport("gdi32.dll")]
+    public static partial IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    /// <summary>销毁内存设备上下文。/ Deletes a memory device context.</summary>
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DeleteDC(IntPtr hdc);
+
+    /// <summary>将 GDI 对象选入设备上下文并返回旧对象句柄。/ Selects a GDI object into a device context and returns the previous object handle.</summary>
+    [LibraryImport("gdi32.dll")]
+    public static partial IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+    /// <summary>从源设备上下文一次性拷贝矩形像素到目标内存 DC。/ Copies a pixel rectangle in one operation from a source DC into a target memory DC.</summary>
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool BitBlt(
+        IntPtr hdcDest,
+        int xDest,
+        int yDest,
+        int width,
+        int height,
+        IntPtr hdcSrc,
+        int xSrc,
+        int ySrc,
+        uint rop);
+
+    /// <summary>创建可直接由 CPU 读取像素缓冲的设备无关位图（DIB Section）。/ Creates a device-independent bitmap section whose pixel buffer can be read directly on the CPU.</summary>
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateDIBSection(
+        IntPtr hdc,
+        ref BITMAPINFO pbmi,
+        uint usage,
+        out IntPtr ppvBits,
+        IntPtr hSection,
+        uint offset);
+
+    /// <summary>GDI 位图头结构，用于 32 位 BGRA DIB 采样缓冲。/ GDI bitmap header used for a 32-bit BGRA DIB sampling buffer.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    /// <summary>GDI 位图描述结构。/ GDI bitmap info wrapper.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors;
+    }
+
+    public const uint SRCCOPY = 0x00CC0020;
+    public const uint BI_RGB = 0;
+    public const uint DIB_RGB_COLORS = 0;
+
     [LibraryImport("gdi32.dll")]
     public static partial int CombineRgn(IntPtr dest, IntPtr src1, IntPtr src2, int mode);
 

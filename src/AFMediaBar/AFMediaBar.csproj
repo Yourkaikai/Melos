@@ -44,7 +44,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AFMediaBar.Layout.Tests" />
-    <InternalsVisibleTo Include="Nocturne.Preview" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(SpotifyClientId)' != ''">
@@ -96,8 +95,7 @@
     <Resource Include="Assets\Sponsor\*.png" />
     <Resource Include="Assets\Sponsor\*.jpg" />
     <Resource Include="Assets\Sponsor\*.jpeg" />
-    <Resource Include="Assets\Nocturne\*.png"
-              Exclude="Assets\Nocturne\vinyl-backdrop.png" />
+    <Resource Include="Assets\Nocturne\*.png" />
   </ItemGroup>
 
   <ItemGroup>

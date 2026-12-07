@@ -1,5 +1,6 @@
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 using System.ComponentModel;
@@ -28,7 +29,8 @@ public partial class TaskbarFullPanelWindow
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
     private MotionProfile ResolvePanelMotion() => FullPanelPresentationPolicy.ResolveMotion(MotionPolicy.ResolveCurrent(), PanelPreferences);
 
-    internal IReadOnlyList<MediaSessionOption> PanelSessionOptions => _mediaSessionService.CurrentSessionOptions;
+    internal IReadOnlyList<MediaSessionOption> PanelSessionOptions =>
+        _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: true);
     internal event Action<IReadOnlyList<MediaSessionOption>> PanelSessionOptionsChanged
     {
         add => _mediaSessionService.SessionsChanged += value;
@@ -262,12 +264,20 @@ public partial class TaskbarFullPanelWindow
         });
     }
 
-    internal void OpenFocusLyricsFromPreferences()
+    internal void OpenFocusLyricsFromPreferences(FocusDisplayTarget target = FocusDisplayTarget.Auto)
     {
         if (_isClosing || _preferencesDisposed) return;
 
         CloseOwnedPanelPreferences();
-        FocusLyricsWindow.Open(_mediaSessionService);
+        FocusFlightTransitionWindow.FlyAndOpen(
+            this,
+            HeroDeck,
+            _mediaSessionService,
+            _activeColorField.FieldStart,
+            _activeColorField.FieldMid,
+            _activeColorField.FieldEnd,
+            _activeColorField.OuterAura,
+            target);
     }
 
     private void ReleasePanelPin()
@@ -289,8 +299,11 @@ public partial class TaskbarFullPanelWindow
         if (TryReactivatePanelPreferences() || _preferencesDisposed || _surfaceDisposed || !IsVisible) return;
         if (_isClosing) ReversePanelClose();
 
-        var settings = new FullPanelPreferencesWindow(this);
+        var settings = new FullPanelPreferencesWindow(this, _updateService);
         _panelPreferencesWindow = settings;
+        settings.NavigateToAboutUpdateRequested += PreferencesWindow_NavigateToAboutUpdateRequested;
+        settings.OpenAllSettingsRequested += PreferencesWindow_OpenAllSettingsRequested;
+        settings.FocusLyricsRequested += OpenFocusLyricsFromPreferences;
         settings.Closing += PreferencesWindow_Closing;
         settings.Closed += PreferencesWindow_Closed;
         AudioFlyoutPopup.IsOpen = false;
@@ -298,11 +311,30 @@ public partial class TaskbarFullPanelWindow
         settings.Show();
     }
 
+    private void PreferencesWindow_NavigateToAboutUpdateRequested(object? sender, EventArgs e)
+    {
+        if (_isClosing || _preferencesDisposed) return;
+
+        CloseOwnedPanelPreferences();
+        Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenAboutUpdateSettings();
+    }
+
+    private void PreferencesWindow_OpenAllSettingsRequested(object? sender, EventArgs e)
+    {
+        if (_isClosing || _preferencesDisposed) return;
+
+        CloseOwnedPanelPreferences();
+        Application.Current.Windows.OfType<MainWindow>().FirstOrDefault()?.OpenAllSettings();
+    }
+
     private void CloseOwnedPanelPreferences()
     {
         if (_panelPreferencesWindow is not { } settings || !ReferenceEquals(settings.Owner, this)) return;
 
         _panelPreferencesWindow = null;
+        settings.NavigateToAboutUpdateRequested -= PreferencesWindow_NavigateToAboutUpdateRequested;
+        settings.OpenAllSettingsRequested -= PreferencesWindow_OpenAllSettingsRequested;
+        settings.FocusLyricsRequested -= OpenFocusLyricsFromPreferences;
         settings.Closing -= PreferencesWindow_Closing;
         settings.Closed -= PreferencesWindow_Closed;
         settings.Close();
@@ -315,6 +347,9 @@ public partial class TaskbarFullPanelWindow
     {
         if (sender is not FullPanelPreferencesWindow settings) return;
 
+        settings.NavigateToAboutUpdateRequested -= PreferencesWindow_NavigateToAboutUpdateRequested;
+        settings.OpenAllSettingsRequested -= PreferencesWindow_OpenAllSettingsRequested;
+        settings.FocusLyricsRequested -= OpenFocusLyricsFromPreferences;
         settings.Closing -= PreferencesWindow_Closing;
         settings.Closed -= PreferencesWindow_Closed;
         if (ReferenceEquals(_panelPreferencesWindow, settings)) _panelPreferencesWindow = null;

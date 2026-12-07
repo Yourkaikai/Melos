@@ -46,8 +46,15 @@
   const nextLineBtn = document.querySelector('#next-line');
   const transport = document.querySelector('.dock__transport');
   const sceneModeButtons = [...document.querySelectorAll('[data-scene-mode]')];
+  const switchMonitorBtn = document.querySelector('#switch-monitor');
   const fullBtn = document.querySelector('#full');
   const closeBtn = document.querySelector('#close');
+  const windowChromeEl = document.querySelector('#window-chrome');
+  const windowDragEl = document.querySelector('#window-drag');
+  const windowChromeActions = document.querySelector('#window-chrome-actions');
+  const winMinimizeBtn = document.querySelector('#win-minimize');
+  const winMaximizeBtn = document.querySelector('#win-maximize');
+  const winCloseBtn = document.querySelector('#win-close');
   const stageStatus = document.querySelector('#stage-status') || document.createElement('div');
   if (!stageStatus.isConnected) {
     stageStatus.id = 'stage-status';
@@ -65,7 +72,8 @@
 
   const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
   let media = { isConnected: false, isPlaying: false, canPlayPause: false, canSeek: false,
-    title: '', artist: '', position: 0, duration: 0, playbackRate: 1, receivedAt: 0 };
+    title: '', artist: '', position: 0, duration: 0, playbackRate: 1, receivedAt: 0,
+    isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false };
   let lyrics = [];
   let previewLine = null;
   let previewStartedAt = 0;
@@ -120,6 +128,8 @@
   let lyricCanvasHasInk = false;
 
   let dockHovered = false;
+  let chromeHovered = false;
+  let pendingWindowDrag = null;
   let stagePressWakes = false;
   let lastPtrX = -999;
   let lastPtrY = -999;
@@ -181,6 +191,44 @@
 
   const tileButtons = new Map();
   const inkButtons = new Map();
+  let scenePreviewsWarmed = false;
+  let gradflowWarmTimer = 0;
+  let galleryScrolled = false;
+  let gradflowUsedFallback = false;
+  let gradflowReveal = null;
+
+  function warmScenePreviews() {
+    if (scenePreviewsWarmed) return;
+    scenePreviewsWarmed = true;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = 'scene-previews.webp';
+    img.decode?.().catch(() => {});
+  }
+
+  function scheduleIdleWork(fn, delayMs = 180) {
+    setTimeout(() => {
+      if (document.hidden) return;
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => { if (!document.hidden) fn(); }, { timeout: 500 });
+      } else {
+        fn();
+      }
+    }, delayMs);
+  }
+
+  function cancelGradFlowWarm() {
+    clearTimeout(gradflowWarmTimer);
+    gradflowWarmTimer = 0;
+  }
+
+  function scheduleGradFlowPrewarm(stage, delayMs = 80) {
+    cancelGradFlowWarm();
+    gradflowWarmTimer = setTimeout(() => {
+      gradflowWarmTimer = 0;
+      if (!document.hidden) window.focusGradFlow?.prewarm?.(stage);
+    }, delayMs);
+  }
 
   function buildMenus() {
     const assistantHost = document.querySelector('#gallery-assistant');
@@ -213,9 +261,14 @@
       info.append(title, sub);
       btn.append(sw, info);
       btn.addEventListener('click', () => {
-        selectManualStage(stage.id);
+        cancelGradFlowWarm();
         closePopovers();
+        selectManualStage(stage.id);
       });
+      if (stage.engine === 'gradflow') {
+        btn.addEventListener('pointerenter', () => scheduleGradFlowPrewarm(stage, 80), { passive: true });
+        btn.addEventListener('pointerleave', cancelGradFlowWarm, { passive: true });
+      }
 
       if (stage.group === 'assistant') {
         assistantHost.append(btn);
@@ -486,8 +539,33 @@
     try {
       if (activeStage.engine === 'gradflow') {
         const src = window.focusGradFlow.render(width, height, dt, activeStage, couplingTelemetry, frame.reduced);
-        if (src) bgCtx.drawImage(src, 0, 0, width, height);
-        else window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage);
+        if (src) {
+          if (gradflowUsedFallback && !frame.reduced) {
+            gradflowUsedFallback = false;
+            gradflowReveal = { elapsed: 0, duration: 0.18 };
+          } else {
+            gradflowUsedFallback = false;
+          }
+          if (gradflowReveal) {
+            gradflowReveal.elapsed += dt;
+            const p = gradflowReveal.elapsed / gradflowReveal.duration;
+            if (p >= 1) {
+              gradflowReveal = null;
+              bgCtx.drawImage(src, 0, 0, width, height);
+            } else {
+              window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage);
+              bgCtx.globalAlpha = smoothOpacity(p);
+              bgCtx.drawImage(src, 0, 0, width, height);
+              bgCtx.globalAlpha = 1;
+            }
+          } else {
+            bgCtx.drawImage(src, 0, 0, width, height);
+          }
+        } else {
+          gradflowUsedFallback = true;
+          gradflowReveal = null;
+          window.focusGradFlow.drawFallback(bgCtx, width, height, activeStage);
+        }
       } else if (activeStage.engine === 'mist') {
         window.focusMist?.setCoupling?.(couplingTelemetry.focusX, couplingTelemetry.focusY, couplingTelemetry.focusPulse);
         window.focusMist?.drawBackground?.(bgCtx, frame);
@@ -680,7 +758,7 @@
       const position = timeline.positionAt(media, stamp);
       const nextLine = lyrics[timeline.precedingLine(lyrics, position) + 1];
       const boundary = Math.min(phrase?.line.end ?? Infinity, nextLine?.start ?? Infinity);
-      if (Number.isFinite(boundary) && (!media.duration || boundary <= media.duration)) {
+      if (Number.isFinite(boundary) && boundary <= (media.positionLimit ?? (media.duration || Infinity))) {
         phraseTimer = setTimeout(tick, Math.max(16, Math.ceil((boundary - position) * 1000 / media.playbackRate)));
       }
     }
@@ -746,7 +824,12 @@
     semanticMode = semanticChoice || next.semanticMode || 'cute';
 
     if (next.engine === 'gradflow') {
+      gradflowUsedFallback = false;
+      gradflowReveal = null;
       window.focusGradFlow.setStage(next, !sameGradflow || motionQuery.matches);
+    } else {
+      gradflowUsedFallback = false;
+      gradflowReveal = null;
     }
 
     if (!fromUrl) {
@@ -863,16 +946,21 @@
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
     const changedSong = changedTrack || isConnected !== media.isConnected;
     const fullscreenChanged = Boolean(state.isFullScreen) !== Boolean(media.isFullScreen);
+    const maximizedChanged = Boolean(state.isMaximized) !== Boolean(media.isMaximized);
+    const monitorsChanged = Boolean(state.hasMultipleMonitors) !== Boolean(media.hasMultipleMonitors);
     const lastMedia = media;
     const receivedAt = performance.now();
     media = {
       title, artist, trackId, isConnected, isPlaying: isConnected && isPlaying, receivedAt,
       position: Number.isFinite(state.position) ? state.position : 0,
+      positionLimit: Number.isFinite(state.positionLimit) ? state.positionLimit : undefined,
       duration: Number.isFinite(state.duration) ? state.duration : 0,
       playbackRate: Number.isFinite(state.playbackRate) ? state.playbackRate : 1,
       canSeek: Boolean(isConnected && state.canSeek),
       canPlayPause: Boolean(isConnected && (state.canPlayPause ?? true)),
       isFullScreen: Boolean(state.isFullScreen),
+      isMaximized: Boolean(state.isMaximized),
+      hasMultipleMonitors: Boolean(state.hasMultipleMonitors),
     };
     if (!isConnected || changedTrack) lyrics = [];
     if (isConnected && Array.isArray(state.lyrics)) lyrics = timeline.prepareLyrics(state.lyrics);
@@ -887,6 +975,7 @@
     if (changedSong || Array.isArray(state.lyrics) || media.isPlaying !== lastMedia.isPlaying ||
         media.canSeek !== lastMedia.canSeek || media.canPlayPause !== lastMedia.canPlayPause) syncMediaChrome();
     if (fullscreenChanged) handleFullscreenChange();
+    else if (maximizedChanged || monitorsChanged) syncWindowChrome();
     if (!animationFrame) tick(receivedAt);
   }
 
@@ -967,28 +1056,75 @@
     syncFullscreenButton();
   }
 
+  function isWindowedChromeVisible() {
+    return Boolean(host) && !media.isFullScreen;
+  }
+
+  function cancelPendingWindowDrag() {
+    if (!pendingWindowDrag) return;
+    window.removeEventListener('pointermove', onWindowDragMove, true);
+    window.removeEventListener('pointerup', cancelPendingWindowDrag, true);
+    window.removeEventListener('pointercancel', cancelPendingWindowDrag, true);
+    window.removeEventListener('blur', cancelPendingWindowDrag);
+    pendingWindowDrag = null;
+  }
+
+  function onWindowDragMove(e) {
+    if (!pendingWindowDrag || e.pointerId !== pendingWindowDrag.pointerId) return;
+    if ((e.buttons & 1) === 0) {
+      cancelPendingWindowDrag();
+      return;
+    }
+    if (Math.hypot(e.clientX - pendingWindowDrag.x, e.clientY - pendingWindowDrag.y) < 3) return;
+    cancelPendingWindowDrag();
+    host?.postMessage({ type: 'window-drag' });
+  }
+
+  function syncWindowChrome() {
+    const showChrome = isWindowedChromeVisible();
+    if (windowChromeEl) windowChromeEl.hidden = !showChrome;
+    if (!showChrome) {
+      chromeHovered = false;
+      cancelPendingWindowDrag();
+    }
+    if (windowChromeActions) windowChromeActions.inert = !showChrome || dockEl.inert;
+    if (winMaximizeBtn) {
+      const maximized = Boolean(media.isMaximized);
+      const label = maximized ? '向下还原' : '最大化';
+      winMaximizeBtn.classList.toggle('is-maximized', maximized);
+      winMaximizeBtn.setAttribute('aria-label', label);
+      winMaximizeBtn.title = label;
+    }
+    if (switchMonitorBtn) {
+      switchMonitorBtn.hidden = !host || !media.hasMultipleMonitors;
+    }
+  }
+
   function closeFocus() {
     host?.postMessage({ type: 'close' });
   }
 
   function enterCinemaQuiet() {
-    if (dockHovered || isAnyPopoverOpen() || dockEl.querySelector(':focus-visible')) return;
+    if (dockHovered || chromeHovered || isAnyPopoverOpen() ||
+        dockEl.querySelector(':focus-visible') || windowChromeActions?.querySelector(':focus-visible')) return;
     clearTimeout(hiddenTimer);
     quietEnteredAt = performance.now();
     dockEl.inert = true;
+    if (windowChromeActions) windowChromeActions.inert = true;
     document.body.classList.add('is-quiet');
     window.focusGradFlow?.setPointer?.(0.5, 0.5, false);
   }
 
   function scheduleAutoHide(delayMs = 2200) {
     clearTimeout(hiddenTimer);
-    if (dockEl.inert || dockHovered || isAnyPopoverOpen()) return;
+    if (dockEl.inert || dockHovered || chromeHovered || isAnyPopoverOpen()) return;
     hiddenTimer = setTimeout(enterCinemaQuiet, delayMs);
   }
 
   function wake(delayMs = 2200) {
     const wasQuiet = dockEl.inert;
     dockEl.inert = false;
+    if (windowChromeActions) windowChromeActions.inert = !isWindowedChromeVisible();
     document.body.classList.remove('is-quiet');
     if (wasQuiet && !animationFrame) tick();
     scheduleAutoHide(delayMs);
@@ -1005,6 +1141,44 @@
   });
   dockEl.addEventListener('focusin', () => wake());
   dockEl.addEventListener('focusout', () => scheduleAutoHide());
+  windowChromeActions?.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'touch' || windowChromeActions.inert) return;
+    chromeHovered = true;
+    wake();
+  });
+  windowChromeActions?.addEventListener('pointerleave', () => {
+    chromeHovered = false;
+    scheduleAutoHide(1800);
+  });
+  windowChromeActions?.addEventListener('focusin', () => wake());
+  windowChromeActions?.addEventListener('focusout', () => scheduleAutoHide());
+  windowDragEl?.addEventListener('pointerdown', (e) => {
+    if (!isWindowedChromeVisible() || e.button !== 0) return;
+    if (e.detail >= 2) {
+      cancelPendingWindowDrag();
+      return;
+    }
+    e.preventDefault();
+    wake();
+    cancelPendingWindowDrag();
+    pendingWindowDrag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+    window.addEventListener('pointermove', onWindowDragMove, true);
+    window.addEventListener('pointerup', cancelPendingWindowDrag, true);
+    window.addEventListener('pointercancel', cancelPendingWindowDrag, true);
+    window.addEventListener('blur', cancelPendingWindowDrag);
+  });
+  windowDragEl?.addEventListener('dblclick', (e) => {
+    if (!isWindowedChromeVisible() || e.button !== 0) return;
+    e.preventDefault();
+    cancelPendingWindowDrag();
+    host?.postMessage({ type: 'window-toggle-maximize' });
+  });
+  winMinimizeBtn?.addEventListener('click', () => host?.postMessage({ type: 'window-minimize' }));
+  winMaximizeBtn?.addEventListener('click', () => {
+    host?.postMessage({ type: 'window-toggle-maximize' });
+    wake();
+  });
+  winCloseBtn?.addEventListener('click', () => host?.postMessage({ type: 'window-close' }));
   stageStatus.addEventListener('pointerleave', scheduleStatusDismiss);
   stageStatus.addEventListener('focusout', scheduleStatusDismiss);
 
@@ -1020,6 +1194,7 @@
       wake();
     } else {
       dockHovered = false;
+      chromeHovered = false;
       enterCinemaQuiet();
     }
   });
@@ -1033,6 +1208,10 @@
   sceneModeButtons.forEach(btn => btn.addEventListener('click', () => {
     if (sceneMode !== btn.dataset.sceneMode) setSceneMode(btn.dataset.sceneMode);
   }));
+  switchMonitorBtn?.addEventListener('click', () => {
+    host?.postMessage({ type: 'window-switch-monitor' });
+    wake();
+  });
   fullBtn.addEventListener('click', toggleFullscreen);
   closeBtn.hidden = !host;
   closeBtn.addEventListener('click', closeFocus);
@@ -1084,12 +1263,30 @@
     closePopovers();
   });
 
+  galleryScroll?.addEventListener('scroll', () => {
+    galleryScrolled = galleryScroll.scrollTop > 0;
+  }, { passive: true });
   galleryPopover.addEventListener('toggle', (event) => {
-    if (event.newState === 'open') syncGalleryTab();
+    if (event.newState === 'open') {
+      warmScenePreviews();
+      syncGalleryTab();
+      if (document.getElementById('gallery-tab-assistant')?.checked) {
+        scheduleIdleWork(() => window.focusGradFlow?.prewarm?.(activeStage.engine === 'gradflow' ? activeStage : 'silk'), 220);
+      }
+    } else {
+      cancelGradFlowWarm();
+    }
     wake();
   });
   galleryPopover.addEventListener('change', (event) => {
-    if (galleryScroll && event.target.matches('input[name="gallery-library"]')) galleryScroll.scrollTop = 0;
+    if (!event.target.matches('input[name="gallery-library"]')) return;
+    if (galleryScroll && galleryScrolled) {
+      galleryScroll.scrollTop = 0;
+      galleryScrolled = false;
+    }
+    if (event.target.id === 'gallery-tab-assistant') {
+      scheduleIdleWork(() => window.focusGradFlow?.prewarm?.('silk'), 220);
+    }
   });
   studioPopover.addEventListener('toggle', () => {
     // Collapse advanced drawer back cleanly whenever mood picker closes
@@ -1109,9 +1306,11 @@
   function handleFullscreenChange() {
     scheduleMeasure();
     syncFullscreenButton();
+    syncWindowChrome();
     dismissStatus();
     if ((host ? media.isFullScreen : document.fullscreenElement) && !isAnyPopoverOpen()) {
       dockHovered = false;
+      chromeHovered = false;
       stageViewport.focus({ preventScroll: true });
       enterCinemaQuiet();
     } else {
@@ -1129,7 +1328,7 @@
     lastPtrX = e.clientX;
     lastPtrY = e.clientY;
     const revealDepth = Math.min(112, Math.max(64, height * 0.10));
-    if (e.clientY >= height - revealDepth) wake();
+    if (isWindowedChromeVisible() || e.clientY >= height - revealDepth) wake();
     if (dockEl.inert) return;
     const u = Math.max(0, Math.min(1, e.clientX / Math.max(width, 1)));
     const v = Math.max(0, Math.min(1, 1 - e.clientY / Math.max(height, 1)));
@@ -1138,6 +1337,7 @@
 
   document.addEventListener('pointerleave', () => {
     dockHovered = false;
+    chromeHovered = false;
     window.focusGradFlow?.setPointer?.(0.5, 0.5, false);
     scheduleAutoHide(1400);
   });
@@ -1246,9 +1446,11 @@
   buildMenus();
   syncMediaChrome();
   syncFullscreenButton();
+  syncWindowChrome();
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;
   chooseStage(location.hash.slice(1) || initialStage, true);
   wake(2400);
+  scheduleIdleWork(warmScenePreviews, 180);
   host?.addEventListener('message', receiveMediaState);
   host?.postMessage({ type: 'ready' });
 })();

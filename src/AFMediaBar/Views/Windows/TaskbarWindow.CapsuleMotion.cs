@@ -268,6 +268,10 @@ public partial class TaskbarWindow
     {
         if (rect.Right <= rect.Left || rect.Bottom <= rect.Top)
         {
+            var emptyKey = (handle, false, 0, 0, 0, 0);
+            if (_lastAppliedPaintRegion == emptyKey)
+                return;
+            _lastAppliedPaintRegion = emptyKey;
             _taskBarService.ApplyInputRegion(handle, []);
             return;
         }
@@ -276,6 +280,10 @@ public partial class TaskbarWindow
         rect.Top -= padding;
         rect.Right += padding;
         rect.Bottom += padding;
+        var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
+        if (_lastAppliedPaintRegion == regionKey)
+            return;
+        _lastAppliedPaintRegion = regionKey;
         _taskBarService.ApplyInputRegion(handle, [rect]);
     }
 }

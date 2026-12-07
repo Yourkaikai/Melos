@@ -25,6 +25,7 @@ namespace AFMediaBar.Classes.Models;
 /// <param name="IsSelected">是否为当前选中会话 Whether this is the currently selected session</param>
 /// <param name="TrackTitle">当前会话报告的曲目或媒体标题（可为空）Track or media title reported by the session, if available</param>
 /// <param name="IsBrowser">该来源是否属于浏览器标签页会话 Whether this source represents a web browser session</param>
+/// <param name="IsClaimedPlaying">底层 SMTC 是否宣称正在播放（即使网页未持续刷新时间轴，也可用于待机接管提示）Whether raw SMTC reports Playing (useful for standby takeover prompts even when a web page does not tick its timeline)</param>
 public sealed record MediaSessionOption(
     string Key,
     string SourceId,
@@ -32,4 +33,5 @@ public sealed record MediaSessionOption(
     bool IsPlaying,
     bool IsSelected,
     string TrackTitle = "",
-    bool IsBrowser = false);
+    bool IsBrowser = false,
+    bool IsClaimedPlaying = false);

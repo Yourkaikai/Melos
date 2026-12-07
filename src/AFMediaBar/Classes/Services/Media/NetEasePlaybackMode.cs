@@ -63,38 +63,53 @@ internal static class NetEasePlaybackMode
             var iid = typeof(IAccessible).GUID;
             foreach (var hwnd in Renderers(host, pid))
             {
-                var acquired = new List<IAccessible>();
-                IAccessible? preserved = null;
-                try
+                for (var wakeAttempt = 0; wakeAttempt < 2; wakeAttempt++)
                 {
-                    if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                        document is null)
-                        continue;
-                    acquired.Add(document);
-
-                    // The mode button is in the footer's transport strip next to 'pre'.
-                    // Search from the end of the tree to avoid traversing the playlist.
-                    var previous = Descendants(document, 18, CancellationToken.None, acquired).Take(420)
-                        .FirstOrDefault(node => Role(node) == 43 && Name(node) == "pre");
-                    if (previous?.accParent is not IAccessible transport)
-                        continue;
-                    acquired.Add(transport);
-                    foreach (var button in Descendants(transport, 2, CancellationToken.None, acquired).Where(node => Role(node) == 43))
+                    var acquired = new List<IAccessible>();
+                    IAccessible? preserved = null;
+                    var needsColdStartRetry = false;
+                    try
                     {
-                        var mode = ModeFromIcon(Name(button));
-                        if (mode == MediaRepeatMode.Unavailable)
-                            continue;
-                        var image = Descendants(button, 3, CancellationToken.None, acquired).FirstOrDefault(node => Role(node) == 40);
-                        if (image is not null && ModeFromIcon(Name(image)) == mode)
+                        if (AccessibleObjectFromWindow(hwnd, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                            document is null)
+                            break;
+                        acquired.Add(document);
+
+                        if (wakeAttempt == 0 && document.accChildCount <= 0)
                         {
-                            preserved = keepButton ? button : null;
-                            return new ModeButton(host, preserved, mode);
+                            needsColdStartRetry = true;
+                            continue;
+                        }
+
+                        // The mode button is in the footer's transport strip next to 'pre'.
+                        // Search from the end of the tree to avoid traversing the playlist.
+                        var previous = Descendants(document, 18, CancellationToken.None, acquired).Take(420)
+                            .FirstOrDefault(node => Role(node) == 43 && Name(node) == "pre");
+                        if (previous?.accParent is not IAccessible transport)
+                            break;
+                        acquired.Add(transport);
+                        foreach (var button in Descendants(transport, 2, CancellationToken.None, acquired).Where(node => Role(node) == 43))
+                        {
+                            var mode = ModeFromIcon(Name(button));
+                            if (mode == MediaRepeatMode.Unavailable)
+                                continue;
+                            var image = Descendants(button, 3, CancellationToken.None, acquired).FirstOrDefault(node => Role(node) == 40);
+                            if (image is not null && ModeFromIcon(Name(image)) == mode)
+                            {
+                                preserved = keepButton ? button : null;
+                                return new ModeButton(host, preserved, mode);
+                            }
+                        }
+                        break;
+                    }
+                    finally
+                    {
+                        ReleaseAccessibles(acquired, preserved);
+                        if (needsColdStartRetry)
+                        {
+                            Thread.Sleep(350);
                         }
                     }
-                }
-                finally
-                {
-                    ReleaseAccessibles(acquired, preserved);
                 }
             }
         }

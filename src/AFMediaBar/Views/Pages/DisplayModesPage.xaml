@@ -128,7 +128,7 @@
                                 <Grid x:Name="WidthPreviewTrack" Margin="16,0" MaxWidth="536">
                                     <Border x:Name="WidthPreview" Width="{Binding ViewModel.TaskbarWidthPreviewDip}"
                                             MaxWidth="{Binding ActualWidth, ElementName=WidthPreviewTrack}"
-                                            Height="70" Padding="8,0,18,0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Height="70" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             CornerRadius="35" Background="{DynamicResource AfSettingsCapsuleBrush}"
                                             BorderBrush="{DynamicResource AfSettingsSelectionStrokeBrush}" BorderThickness="1">
                                         <Border.Style>
@@ -142,6 +142,11 @@
                                             </Style>
                                         </Border.Style>
                                         <Grid>
+                                            <Border x:Name="WidthPreviewAlbumBackdrop"
+                                                    CornerRadius="34"
+                                                    Opacity="0"
+                                                    IsHitTestVisible="False" />
+                                            <Grid Margin="8,0,18,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -188,7 +193,7 @@
                                                     </TextBlock.Style>
                                                 </TextBlock>
                                             </StackPanel>
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <StackPanel x:Name="PreviewSpectrumBars" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <StackPanel.Resources>
                                                     <Style TargetType="Border">
                                                         <Setter Property="Width" Value="3" />
@@ -203,6 +208,7 @@
                                                 <Border Height="14" />
                                                 <Border Height="7" />
                                             </StackPanel>
+                                            </Grid>
                                         </Grid>
                                     </Border>
                                 </Grid>
@@ -393,6 +399,28 @@
                                             <ComboBoxItem Content="{DynamicResource Loc.Common.AlignCenter}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Center}" />
                                             <ComboBoxItem Content="{DynamicResource Loc.Common.AlignRight}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Right}" />
                                         </ComboBox>
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}"
+                                        Icon="{ui:SymbolIcon Color24}"
+                                        Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
+                                        <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                                            <UniformGrid Columns="2" MinWidth="176">
+                                                <RadioButton
+                                                    x:Name="CapsuleBackgroundTransparentOption"
+                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}"
+                                                    GroupName="CapsuleBackgroundMode"
+                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}"
+                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                                <RadioButton
+                                                    x:Name="CapsuleBackgroundAlbumColorOption"
+                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}"
+                                                    GroupName="CapsuleBackgroundMode"
+                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}"
+                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                            </UniformGrid>
+                                        </Border>
                                     </components:SettingsRow>
 
                                     <components:SettingsRow
@@ -724,15 +752,54 @@
                     </components:SettingsGroup>
                 </StackPanel>
 
-                <!--  ============ 桌面卡片 / 悬浮球：未实现 ============  -->
+                <!--  ============ 独立桌面音乐卡片 ============  -->
                 <StackPanel
                     x:Name="DesktopCardModeSection"
                     Visibility="{Binding ViewModel.IsDesktopCardMode, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <components:SettingsCallout
-                        Margin="0,0,0,4"
-                        IsAccent="False"
-                        Symbol="WindowConsole20"
-                        Text="{DynamicResource Loc.DisplayModes.Unimplemented.DesktopCard}" />
+                    <components:SettingsGroup
+                        Description="{DynamicResource Loc.DesktopCard.Settings.GroupDescription}"
+                        Header="{DynamicResource Loc.DesktopCard.Settings.GroupTitle}"
+                        Icon="{ui:SymbolIcon Window20}">
+                        <StackPanel>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DesktopCard.Settings.Open.Description}"
+                                Icon="{ui:SymbolIcon PlayCircle20}"
+                                Title="{DynamicResource Loc.DesktopCard.Settings.Open.Title}">
+                                <ui:ToggleSwitch
+                                    x:Name="DesktopCardOpenToggle"
+                                    Checked="DesktopCardToggle_Changed"
+                                    Unchecked="DesktopCardToggle_Changed" />
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DesktopCard.Settings.Topmost.Description}"
+                                Icon="{ui:SymbolIcon Pin20}"
+                                Title="{DynamicResource Loc.DesktopCard.Settings.Topmost.Title}">
+                                <ui:ToggleSwitch
+                                    x:Name="DesktopCardTopmostToggle"
+                                    Checked="DesktopCardToggle_Changed"
+                                    Unchecked="DesktopCardToggle_Changed" />
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Description}"
+                                Icon="{ui:SymbolIcon TextQuote24}"
+                                Title="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}">
+                                <ui:ToggleSwitch
+                                    x:Name="DesktopCardLyricsToggle"
+                                    Checked="DesktopCardToggle_Changed"
+                                    Unchecked="DesktopCardToggle_Changed" />
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DesktopCard.Settings.ResetPosition.Description}"
+                                Icon="{ui:SymbolIcon ArrowClockwise24}"
+                                Title="{DynamicResource Loc.DesktopCard.Settings.ResetPosition.Title}">
+                                <ui:Button
+                                    x:Name="DesktopCardResetPosButton"
+                                    Click="DesktopCardResetPosButton_Click"
+                                    Content="{DynamicResource Loc.DesktopCard.Settings.ResetPosition.Action}"
+                                    Style="{StaticResource AfSettingsButtonStyle}" />
+                            </components:SettingsRow>
+                        </StackPanel>
+                    </components:SettingsGroup>
                 </StackPanel>
 
                 <StackPanel
@@ -806,8 +873,9 @@
                                             Style="{StaticResource ModeTitleStyle}"
                                             Text="{DynamicResource Loc.DisplayModes.Mode.DesktopCard}" />
                                         <ContentControl
-                                            Content="{DynamicResource Loc.Common.NotImplemented}"
-                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
+                                            x:Name="DesktopCardModeBadge"
+                                            Content="{DynamicResource Loc.DesktopCard.Badge.Available}"
+                                            Style="{StaticResource AfSettingsBadgeAccentStyle}" />
                                     </WrapPanel>
                                     <TextBlock
                                         Margin="0,8,0,0"

@@ -25,6 +25,7 @@ public static class MediaSourceNameFormatter
         ("Service.MediaSource.NetEaseCloudMusic", string.Empty, MediaSourceKindPolicy.NetEaseIdFragments),
         ("Service.MediaSource.QQMusic", string.Empty, MediaSourceKindPolicy.QQMusicIdFragments),
         ("Service.MediaSource.Kugou", string.Empty, MediaSourceKindPolicy.KugouIdFragments),
+        ("Service.MediaSource.Kuwo", string.Empty, MediaSourceKindPolicy.KuwoIdFragments),
         ("Service.MediaSource.SodaMusic", string.Empty, MediaSourceKindPolicy.SodaMusicIdFragments),
         ("Service.MediaSource.LxMusic", string.Empty, MediaSourceKindPolicy.LxMusicIdFragments),
         (null, "AnyListen", MediaSourceKindPolicy.AnyListenIdFragments),
@@ -33,15 +34,30 @@ public static class MediaSourceNameFormatter
         ("Service.MediaSource.SaltPlayer", string.Empty, MediaSourceKindPolicy.SaltPlayerIdFragments),
         (null, "Apple Music", MediaSourceKindPolicy.AppleMusicIdFragments),
         (null, "YesPlayMusic", MediaSourceKindPolicy.YesPlayMusicIdFragments),
-        (null, "Spotify", ["spotify"]),
+        (null, "Cider", MediaSourceKindPolicy.CiderIdFragments),
+        (null, "TIDAL", MediaSourceKindPolicy.TidalIdFragments),
+        (null, "Qobuz", MediaSourceKindPolicy.QobuzIdFragments),
+        (null, "Deezer", MediaSourceKindPolicy.DeezerIdFragments),
+        (null, "SoundCloud", MediaSourceKindPolicy.SoundCloudIdFragments),
+        (null, "Spotify", ["spotify", "open.spotify", "spotify-web"]),
         (null, "Google Chrome", ["chrome"]),
         (null, "Microsoft Edge", ["msedge", "microsoftedge"]),
+        (null, "Chromium", ["chromium"]),
         (null, "Firefox", ["firefox"]),
         (null, "Brave", ["brave"]),
         (null, "Arc", ["arc"]),
         (null, "Opera", ["opera"]),
         (null, "Vivaldi", ["vivaldi"]),
         (null, "Comet", ["comet"]),
+        (null, "Zen Browser", ["zen"]),
+        (null, "Floorp", ["floorp"]),
+        (null, "LibreWolf", ["librewolf"]),
+        (null, "Waterfox", ["waterfox"]),
+        (null, "QQ 浏览器", ["qqbrowser"]),
+        (null, "360 浏览器", ["360chrome", "360se"]),
+        (null, "搜狗浏览器", ["sogouexplorer"]),
+        (null, "夸克浏览器", ["quarkbrowser", "quark"]),
+        (null, "Ego Browser", ["ego"]),
         (null, "VLC", ["vlc"]),
         (null, "PotPlayer", ["potplayer", "daum"]),
         (null, "Windows Media Player", ["zunemusic", "media.player", "wmplayer"]),
@@ -62,6 +78,13 @@ public static class MediaSourceNameFormatter
         {
             if (MediaSourceKindPolicy.MatchesSourceId(value, mapping.Tokens))
             {
+                if (mapping.Key is null &&
+                    string.Equals(mapping.Name, "夸克浏览器", StringComparison.Ordinal) &&
+                    MediaSourceKindPolicy.IsQuarkCloudDrive(value))
+                {
+                    return "夸克网盘";
+                }
+
                 return mapping.Key is null ? mapping.Name : Translations.Get(mapping.Key);
             }
         }

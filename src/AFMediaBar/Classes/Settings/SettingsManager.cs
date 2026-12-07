@@ -64,6 +64,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _dynamicIslandEdgeDocked = true;
     private TaskbarExperienceSettings _taskbarExperience = TaskbarExperienceSettings.Default;
     private FullPanelPresentationSettings _fullPanelPresentation = FullPanelPresentationSettings.Default;
+    private DesktopCardSettings _desktopCard = DesktopCardSettings.Default;
     private GlobalInteractionSettings _interaction = GlobalInteractionSettings.Default;
     private ModeSurfaceSettings _taskbarSurface = ModeSurfaceSettings.TaskbarDefault;
     private ModeSurfaceSettings _dynamicIslandSurface = ModeSurfaceSettings.DynamicIslandDefault;
@@ -82,6 +83,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private PerformanceComponentSettings _performanceComponent = PerformanceComponentSettings.Default;
     private UpdateSettings _update = UpdateSettings.Default;
     private QQMusicFavoriteSettings _qqMusicFavorite = QQMusicFavoriteSettings.Default;
+    private NetEaseFavoriteSettings _netEaseFavorite = NetEaseFavoriteSettings.Default;
     private bool _launchAtStartup = true;
     private InterfaceLanguage _interfaceLanguage = InterfaceLanguage.System;
 
@@ -128,6 +130,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     public bool DynamicIslandEdgeDocked { get => _dynamicIslandEdgeDocked; set => Set(ref _dynamicIslandEdgeDocked, value); }
     public TaskbarExperienceSettings TaskbarExperience { get => _taskbarExperience; set => Set(ref _taskbarExperience, value.Normalize()); }
     public FullPanelPresentationSettings FullPanelPresentation { get => _fullPanelPresentation; set => Set(ref _fullPanelPresentation, value.Normalize()); }
+    /// <summary>独立桌面音乐卡片设置（开关状态、置顶、停放坐标与歌词显隐）。 / Standalone desktop music card settings (open state, topmost pinning, saved position, and lyrics visibility).</summary>
+    public DesktopCardSettings DesktopCard { get => _desktopCard; set => Set(ref _desktopCard, (value ?? DesktopCardSettings.Default).Normalize()); }
     public GlobalInteractionSettings Interaction { get => _interaction; set => Set(ref _interaction, value.Normalize()); }
     public ModeSurfaceSettings TaskbarSurface { get => _taskbarSurface; set => Set(ref _taskbarSurface, value.Normalize()); }
     public ModeSurfaceSettings DynamicIslandSurface { get => _dynamicIslandSurface; set => Set(ref _dynamicIslandSurface, value.Normalize()); }
@@ -204,6 +208,12 @@ public sealed class AppSettings : INotifyPropertyChanged
     public QQMusicFavoriteSettings QQMusicFavorite { get => _qqMusicFavorite; set => Set(ref _qqMusicFavorite, value.Normalize()); }
 
     /// <summary>
+    /// 网易云音乐「我喜欢」设置：功能开关与账号凭据（DPAPI 密文）。未扫码时自动使用免登录客户端模式。
+    /// NetEase Cloud Music "I like" settings: feature toggle and DPAPI-encrypted account credential; falls back to client mode when unsigned.
+    /// </summary>
+    public NetEaseFavoriteSettings NetEaseFavorite { get => _netEaseFavorite; set => Set(ref _netEaseFavorite, value.Normalize()); }
+
+    /// <summary>
     /// 是否随 Windows 登录自动启动。默认开启：设置里存的是用户意图，注册表里的 Run 项是它的执行结果，
     /// 因此启动时会按该值核对一次登记状态。
     /// Whether the application starts with the Windows session. On by default: the settings file stores the intent while the
@@ -241,6 +251,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         result.LyricsArtistSeparators = result.LyricsArtistSeparators.Normalize();
         result.TaskbarExperience = result.TaskbarExperience.Normalize();
         result.FullPanelPresentation = result.FullPanelPresentation.Normalize();
+        result.DesktopCard = (result.DesktopCard ?? DesktopCardSettings.Default).Normalize();
         result.Interaction = result.Interaction.Normalize();
         result.TaskbarSurface = result.TaskbarSurface.Normalize();
         result.DynamicIslandSurface = result.DynamicIslandSurface.Normalize();
@@ -300,6 +311,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         DynamicIslandEdgeDocked = DynamicIslandEdgeDocked,
         TaskbarExperience = TaskbarExperience,
         FullPanelPresentation = FullPanelPresentation,
+        DesktopCard = DesktopCard,
         Interaction = Interaction,
         TaskbarSurface = TaskbarSurface,
         DynamicIslandSurface = DynamicIslandSurface,
@@ -318,6 +330,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         PerformanceComponent = PerformanceComponent,
         Update = Update,
         QQMusicFavorite = QQMusicFavorite,
+        NetEaseFavorite = NetEaseFavorite,
         LaunchAtStartup = LaunchAtStartup,
         InterfaceLanguage = InterfaceLanguage
     };
@@ -401,6 +414,9 @@ public static class SettingsManager
     /// <summary>更新设置变化（开关、跳过版本或上次检查结果）。/ Update settings changed: toggles, skipped version, or the last check result.</summary>
     public static event EventHandler? UpdateSettingsChanged;
 
+    /// <summary>独立桌面音乐卡片设置变化（开关状态、置顶、停放坐标或歌词显隐）。 / Desktop music card settings changed (open state, topmost pinning, saved position, or lyrics visibility).</summary>
+    public static event EventHandler? DesktopCardSettingsChanged;
+
     public static void Replace(AppSettings settings, SettingsResetScope? scope = null)
     {
         var normalized = settings.Normalize();
@@ -426,6 +442,8 @@ public static class SettingsManager
     public static void SetAppearanceSettings(AppearanceSettings appearance) => Current.Appearance = appearance;
     public static void SetTaskbarExperienceSettings(TaskbarExperienceSettings settings) => Current.TaskbarExperience = settings;
     public static void SetFullPanelPresentationSettings(FullPanelPresentationSettings settings) => Current.FullPanelPresentation = settings;
+    /// <summary>更新独立桌面音乐卡片设置。 / Updates the standalone desktop music card settings.</summary>
+    public static void SetDesktopCardSettings(DesktopCardSettings settings) => Current.DesktopCard = settings;
     public static void SetInteractionSettings(GlobalInteractionSettings settings) => Current.Interaction = settings;
     public static void SetTrackChangeNotificationSettings(TrackChangeNotificationSettings settings) => Current.TrackChangeNotification = settings;
     public static void SetSmtcSourceFilterSettings(SmtcSourceFilterSettings settings) => Current.SmtcSourceFilter = settings;
@@ -434,6 +452,7 @@ public static class SettingsManager
     public static void SetPerformanceComponentSettings(PerformanceComponentSettings settings) => Current.PerformanceComponent = settings;
     public static void SetUpdateSettings(UpdateSettings settings) => Current.Update = settings;
     public static void SetQQMusicFavoriteSettings(QQMusicFavoriteSettings settings) => Current.QQMusicFavorite = settings;
+    public static void SetNetEaseFavoriteSettings(NetEaseFavoriteSettings settings) => Current.NetEaseFavorite = settings;
     public static void RaiseLayoutSettingsChanged(WindowMode windowMode, LayoutOrientationMode orientationMode) => LayoutSettingsChanged?.Invoke(null, new LayoutSettingsChangedEventArgs(windowMode, orientationMode));
 
     public static void ResetGeneral()
@@ -464,6 +483,7 @@ public static class SettingsManager
         var next = Current.Clone(); var defaults = Defaults;
         next.TaskbarExperience = defaults.TaskbarExperience;
         next.FullPanelPresentation = defaults.FullPanelPresentation;
+        next.DesktopCard = defaults.DesktopCard;
         next.WindowMode = defaults.WindowMode; next.LayoutOrientationMode = defaults.LayoutOrientationMode;
         next.TaskbarBarEnabled = defaults.TaskbarBarEnabled;
         next.TaskbarTargetMonitorDeviceIds = defaults.TaskbarTargetMonitorDeviceIds;
@@ -492,6 +512,7 @@ public static class SettingsManager
         next.SpectrumComponent = defaults.SpectrumComponent;
         next.PerformanceComponent = defaults.PerformanceComponent;
         next.QQMusicFavorite = defaults.QQMusicFavorite;
+        next.NetEaseFavorite = defaults.NetEaseFavorite;
         Replace(next, SettingsResetScope.ExtraFeatures);
     }
     public static void ResetInteraction()
@@ -560,6 +581,7 @@ public static class SettingsManager
             case nameof(AppSettings.SpectrumComponent):
             case nameof(AppSettings.PerformanceComponent): ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.Update): UpdateSettingsChanged?.Invoke(null, EventArgs.Empty); break;
+            case nameof(AppSettings.DesktopCard): DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.Position):
             case nameof(AppSettings.TaskbarBarManualPadding): RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode); break;
             case nameof(AppSettings.TaskbarTargetMonitorDeviceIds):
@@ -577,6 +599,7 @@ public static class SettingsManager
         TrackChangeNotificationSettingsChanged?.Invoke(null, EventArgs.Empty); TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty);
         ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty);
         UpdateSettingsChanged?.Invoke(null, EventArgs.Empty);
+        DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty);
         RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode);
     }
 }

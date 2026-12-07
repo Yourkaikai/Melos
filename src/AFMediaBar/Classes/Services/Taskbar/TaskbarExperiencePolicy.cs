@@ -249,13 +249,13 @@ public static class TaskbarExperiencePolicy
         if (snapshot.Duration <= 0)
             return 0;
 
-        var position = snapshot.Position;
+        var position = snapshot.AppleMusicClock?.Position ?? snapshot.Position;
         if (snapshot.IsPlaying && snapshot.TimelineUpdatedAt != DateTimeOffset.MinValue)
         {
             var elapsed = Math.Max(0, (now - snapshot.TimelineUpdatedAt).TotalSeconds);
             position += elapsed * (snapshot.PlaybackRate <= 0 ? 1 : snapshot.PlaybackRate);
         }
 
-        return Math.Clamp(position, 0, snapshot.Duration);
+        return Math.Clamp(position, 0, snapshot.AppleMusicClock?.Limit ?? snapshot.Duration);
     }
 }

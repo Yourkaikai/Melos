@@ -5,6 +5,7 @@
     xmlns:components="clr-namespace:AFMediaBar.Components"
     xmlns:pages="clr-namespace:AFMediaBar.Views.Pages"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:windows="clr-namespace:AFMediaBar.Views.Windows"
     Title="{Binding ViewModel.ApplicationTitle, Mode=OneWay}"
     Width="840"
     Height="640"
@@ -274,8 +275,15 @@
                                               HorizontalAlignment="Left" VerticalAlignment="Center"
                                               TextElement.Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
                                               IsHitTestVisible="False" />
-                            <ContentPresenter ContentSource="Content" Margin="35,0,10,0"
+                            <ContentPresenter x:Name="NavContent" ContentSource="Content" Margin="35,0,10,0"
                                               VerticalAlignment="Center" RecognizesAccessKey="True" />
+                            <Ellipse x:Name="UpdateBadgeDot"
+                                     Width="6.5" Height="6.5"
+                                     Margin="0,0,10,0"
+                                     HorizontalAlignment="Right" VerticalAlignment="Center"
+                                     Fill="{DynamicResource AfSettingsUpdateDotBrush}"
+                                     IsHitTestVisible="False"
+                                     Visibility="Collapsed" />
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -309,6 +317,24 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Tab" Property="Opacity" Value="0.88" />
                         </Trigger>
+                        <Trigger Property="windows:SettingsWindow.HasUpdateBadge" Value="True">
+                            <Setter TargetName="UpdateBadgeDot" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="NavContent" Property="Margin" Value="35,0,22,0" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="windows:SettingsWindow.IsWarmAccent" Value="True" />
+                                <Condition Property="IsMouseOver" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSponsorAccentBrush}" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="windows:SettingsWindow.IsWarmAccent" Value="True" />
+                                <Condition Property="IsActive" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="NavIcon" Property="TextElement.Foreground" Value="{DynamicResource AfSettingsSponsorAccentBrush}" />
+                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </ui:NavigationView.ItemTemplate>
@@ -338,10 +364,17 @@
                     Icon="{ui:SymbolIcon Settings20, FontSize=15}"
                     Content="{DynamicResource Loc.Common.Page.Application}"
                     TargetPageType="{x:Type pages:ApplicationPage}" />
-                <ui:NavigationViewItem Style="{StaticResource SettingsCategory}"
+                <ui:NavigationViewItem x:Name="AboutNavigationItem"
+                    Style="{StaticResource SettingsCategory}"
                     Icon="{ui:SymbolIcon Info20, FontSize=15}"
                     Content="{DynamicResource Loc.Common.Page.About}"
                     TargetPageType="{x:Type pages:AboutPage}" />
+                <ui:NavigationViewItem x:Name="SponsorNavigationItem"
+                    Style="{StaticResource SettingsCategory}"
+                    windows:SettingsWindow.IsWarmAccent="True"
+                    Icon="{ui:SymbolIcon DrinkToGo20, FontSize=15}"
+                    Content="{DynamicResource Loc.Common.Page.Sponsor}"
+                    TargetPageType="{x:Type pages:SponsorPage}" />
             </ui:NavigationView.MenuItems>
 
             <ui:NavigationView.ContentOverlay>

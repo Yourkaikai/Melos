@@ -15,13 +15,15 @@
         mc:Ignorable="d">
     <Window.ContextMenu>
         <ContextMenu x:Name="TrayMenu"
-                     Width="240"
+                     MinWidth="240"
                      Padding="5"
                      StaysOpen="False">
             <ui:MenuItem x:Name="TraySessionsMenuItem" Header="{DynamicResource Loc.Common.SwitchMediaSource}"
                          Icon="{ui:SymbolIcon MusicNote216}" />
             <ui:MenuItem x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
                          Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
+            <ui:MenuItem x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
+                         Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
             <ui:MenuItem x:Name="TrayQuickOpenMenuItem"
                          Header="{DynamicResource Loc.Common.QuickOpen}"
                          Icon="{ui:SymbolIcon Open24}"
@@ -35,6 +37,23 @@
                          Click="ReloadTaskbarHostMenuItem_Click" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24}"
                          Command="{Binding ViewModel.OpenSettingsCommand}" />
+            <ui:MenuItem x:Name="TrayUpdateMenuItem"
+                         Header="{DynamicResource Loc.Update.Tray.Check}"
+                         Click="TrayUpdateMenuItem_Click">
+                <ui:MenuItem.Style>
+                    <Style BasedOn="{StaticResource AfMenuItemStyle}" TargetType="{x:Type ui:MenuItem}">
+                        <Style.Triggers>
+                            <Trigger Property="Tag" Value="Highlight">
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </ui:MenuItem.Style>
+                <ui:MenuItem.Icon>
+                    <ui:SymbolIcon x:Name="TrayUpdateMenuIcon" Symbol="ArrowSync24" />
+                </ui:MenuItem.Icon>
+            </ui:MenuItem>
             <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon ArrowExit20}"
                          Command="{Binding ViewModel.ExitApplicationCommand}" />

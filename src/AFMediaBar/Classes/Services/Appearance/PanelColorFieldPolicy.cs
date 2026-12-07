@@ -46,8 +46,14 @@ public static partial class PanelColorFieldPolicy
         Color ProgressGlow,
         Color HeartActive)
     {
+        /// <summary>次要色彩在封面中的归一化质心位置。 / Normalized focal position of the secondary pigment within the cover.</summary>
         public Point? AccentCenter { get; init; }
+        /// <summary>反射/暗部色彩在封面中的归一化质心位置。 / Normalized focal position of the reflected or shadow pigment within the cover.</summary>
         public Point? ReflectionCenter { get; init; }
+        /// <summary>从封面提取的真实次要高亮色，用于多色素冷暖光晕层次。 / Genuine secondary artwork highlight color for nuanced multi-pigment atmospheric lighting.</summary>
+        public Color? AccentHighlight { get; init; }
+        /// <summary>从封面提取的深部暗影底色，用于暗部景深与冷暖反差。 / Genuine deep shadow undertone extracted from the artwork for atmospheric depth.</summary>
+        public Color? ShadowUndertone { get; init; }
     }
 
     public static ColorFieldPalette Resolve(ImageSource? artwork, Color fallbackAccent, Color? secondaryHint = null, bool followArtwork = true,
@@ -129,7 +135,7 @@ public static partial class PanelColorFieldPolicy
     // FieldMid lightness ceilings across the 360-degree OKLCH wheel so bright azure/cerulean/coral/emerald
     // covers open into airy clarity matching their sleeve while yellow/chartreuse stay burnished without glare.
     private static readonly double[] StageHueAnchors = [15, 48, 82, 118, 152, 195, 238, 268, 305, 345];
-    private static readonly double[] StageChromaRatios = [0.38, 0.32, 0.30, 0.26, 0.32, 0.32, 0.34, 0.33, 0.34, 0.37];
+    private static readonly double[] StageChromaRatios = [0.38, 0.32, 0.27, 0.24, 0.31, 0.32, 0.34, 0.33, 0.34, 0.37];
     private static readonly double[] StageLuminousChromaRatios = [0.29, 0.26, 0.24, 0.22, 0.26, 0.26, 0.30, 0.28, 0.28, 0.29];
     private static readonly double[] StageLuminousMidCeilings = [0.430, 0.412, 0.396, 0.384, 0.422, 0.436, 0.456, 0.448, 0.436, 0.432];
 
@@ -163,22 +169,24 @@ public static partial class PanelColorFieldPolicy
     private static double SampleLuminousMidCeiling(double hue) =>
         SampleHueTable(hue, StageLuminousMidCeilings);
 
-    private static double RefineDarkStageHue(double hue)
+    private static double RefineDarkStageHue(double hue, double stageLift = 0.0)
     {
         double h = ((hue % 360.0) + 360.0) % 360.0;
-        // Keep dark chartreuse/yellow-green (92°-126°) out of muddy olive by nudging <= 4° toward
-        // burnished champagne gold (< 108°) or clean forest moss (>= 108°), preserving hue fidelity.
-        if (h >= 92.0 && h < 108.0)
+        double darkWeight = 1.0 - 0.55 * Math.Clamp(stageLift, 0.0, 1.0);
+        // Keep dark khaki-yellow and olive (72°-128°) out of murky mud by nudging gently toward
+        // burnished antique amber (< 106°) or clean twilight forest moss (>= 106°), while relaxing
+        // the nudge on bright daylight covers so sunlit golds retain full hue fidelity.
+        if (h >= 72.0 && h < 106.0)
         {
-            double phase = (h - 92.0) / 16.0;
+            double phase = (h - 72.0) / 34.0;
             double window = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * phase);
-            return (h - 4.0 * window + 360.0) % 360.0;
+            return (h - 4.0 * window * darkWeight + 360.0) % 360.0;
         }
-        if (h >= 108.0 && h <= 126.0)
+        if (h >= 106.0 && h <= 128.0)
         {
-            double phase = (h - 108.0) / 18.0;
+            double phase = (h - 106.0) / 22.0;
             double window = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * phase);
-            return (h + 4.2 * window) % 360.0;
+            return (h + 4.2 * window * darkWeight) % 360.0;
         }
         return h;
     }
@@ -209,6 +217,10 @@ public static partial class PanelColorFieldPolicy
             }
         }
 
+        var orb3Paper = chroma >= 0.012
+            ? new OklchColor(0.752, chroma * 1.06, (tone.H + 7.0) % 360.0).ToColor()
+            : Shade(0.752, 1.06);
+
         var palette = BuildFromColor(tint, validAccent, isLightCover: true, isChromatic: false);
         return palette with
         {
@@ -216,9 +228,9 @@ public static partial class PanelColorFieldPolicy
             FieldMid = Shade(0.822, 0.94),
             FieldEnd = Shade(0.794, 1.00),
             SeamColor = Shade(0.885, 0.74),
-            Orb1Core = Shade(0.980, 0.16),
+            Orb1Core = Shade(0.982, 0.14),
             Orb2Core = orb2,
-            Orb3Core = Shade(0.752, 1.06),
+            Orb3Core = orb3Paper,
             OuterAura = Alpha(Shade(0.84, 0.88), 0x44),
             LyricSung = ink,
             LyricPeak = peakInk,
@@ -272,9 +284,16 @@ public static partial class PanelColorFieldPolicy
         {
             if (pigment is not { } sample) return source.H;
             double distance = (sample.Hue - source.H + 540) % 360 - 180;
-            // Neighbouring pigments warm or cool the dye. Opposing pigments contribute depth.
-            double proximity = Math.Max(0, 1 - Math.Abs(distance) / 105);
-            return (source.H + 0.49 * distance * proximity + 360.0) % 360.0;
+            double absDistance = Math.Abs(distance);
+            // Neighbouring pigments warm or cool the dye. Dampen wide amber-on-moss averaging
+            // so a warm lamp on dark foliage stays crisp forest + golden highlight instead of khaki mud.
+            double proximity = Math.Max(0, 1 - absDistance / 105);
+            double mudDamp = source.H is >= 105.0 and <= 155.0 &&
+                             sample.Hue is >= 55.0 and <= 98.0 &&
+                             absDistance > 34.0
+                ? 0.65
+                : 1.0;
+            return (source.H + 0.49 * distance * proximity * mudDamp + 360.0) % 360.0;
         }
 
         // Balance stage chroma across the full 360-degree wheel and keep ~8-12% inside raw sRGB walls
@@ -296,16 +315,23 @@ public static partial class PanelColorFieldPolicy
         double h = source.H;
         double bodyHue = RelatedHue(neighbour);
         double shade = RelatedHue(reflected);
-        double stageH = RefineDarkStageHue(h);
-        double stageBodyHue = RefineDarkStageHue(bodyHue);
-        double stageShade = RefineDarkStageHue(shade);
+        double stageH = RefineDarkStageHue(h, stageLift);
+        double stageBodyHue = RefineDarkStageHue(bodyHue, stageLift);
+        double stageShade = RefineDarkStageHue(shade, stageLift);
+        double bodyRefinementDelta = OklchColor.HueDistance(bodyHue, stageBodyHue);
+        // Add whisper-subtle cool/deep atmospheric separation at the far right edge without exceeding
+        // single-pigment hue fidelity bounds.
+        double endShift = presence >= 0.10 && bodyRefinementDelta < 1.8
+            ? (stageBodyHue is >= 100.0 and <= 250.0 ? 1.5 : -1.5)
+            : 0.0;
+        double stageEndHue = (stageBodyHue + endShift + 360.0) % 360.0;
 
         double midCeiling = SampleLuminousMidCeiling(stageBodyHue);
         double deltaL = Math.Max(0.0, midCeiling - 0.260) * stageLift;
 
-        double startL = 0.186 + deltaL * 0.92;
+        double startL = 0.184 + deltaL * 0.92;
         double midL = 0.260 + deltaL;
-        double endL = 0.222 + deltaL * 0.78;
+        double endL = 0.208 + deltaL * 0.78;
         double orb1L = 0.246 + deltaL * 1.06;
         double orb2L = 0.306 + deltaL * 0.91;
         double orb3L = 0.260 + deltaL * 0.84;
@@ -315,10 +341,77 @@ public static partial class PanelColorFieldPolicy
 
         var fieldStart = Tone(stageH, startL, startSat);
         var fieldMid = Tone(stageBodyHue, midL, 0.98 * dye);
-        var fieldEnd = Tone(stageBodyHue, endL, 0.95 * dye);
+        var fieldEnd = Tone(stageEndHue, endL, 0.94 * dye);
         var keyLight = Tone(stageH, orb1L, (0.78 + 0.14 * stageLift) * dye);
         var colorLight = Tone(stageBodyHue, orb2L, 0.98 * dye);
         var reflectedLight = Tone(stageShade, orb3L, 0.92 * dye);
+
+        // Preserve genuine secondary luminous highlights (e.g. tungsten floor lamp, amber window slit,
+        // sunset glint, or cool moonlight) and darker shadow undertones for multi-pigment gallery lighting.
+        Color? accentHighlight = null;
+        Color? shadowUndertone = null;
+        if (pigments.Count > 1 && presence >= 0.08)
+        {
+            int bestAccentIndex = -1;
+            double bestAccentScore = 0.0;
+            for (int i = 1; i < pigments.Count; i++)
+            {
+                var candidateOk = OklchColor.FromColor(pigments[i].Color);
+                if (candidateOk.C < 0.032) continue;
+                double hueGap = OklchColor.HueDistance(source.H, candidateOk.H);
+                if (hueGap < 20.0) continue;
+                double luminousBonus = 0.65 + 0.85 * Math.Clamp((candidateOk.L - 0.32) / 0.45, 0.0, 1.0);
+                double score = Math.Pow(pigments[i].Weight, 0.65)
+                             * Math.Min(1.0, hueGap / 65.0)
+                             * luminousBonus
+                             * Math.Min(1.2, candidateOk.C / 0.075);
+                if (score > bestAccentScore)
+                {
+                    bestAccentScore = score;
+                    bestAccentIndex = i;
+                }
+            }
+
+            if (bestAccentIndex >= 0)
+            {
+                var accentOk = OklchColor.FromColor(pigments[bestAccentIndex].Color);
+                double accentHue = RefineDarkStageHue(accentOk.H, stageLift * 0.45);
+                double accentL = Math.Clamp(0.34 + deltaL * 0.65 + Math.Max(0.0, accentOk.L - 0.50) * 0.14, 0.32, 0.46);
+                double accentC = Math.Min(
+                    OklchColor.MaxSrgbChroma(accentL, accentHue) * 0.84,
+                    Math.Clamp(accentOk.C * 0.82, 0.040, 0.105));
+                accentHighlight = new OklchColor(accentL, accentC, accentHue).ToColor();
+            }
+
+            int bestShadowIndex = -1;
+            double bestShadowScore = 0.0;
+            for (int i = 1; i < pigments.Count; i++)
+            {
+                if (i == bestAccentIndex) continue;
+                var candidateOk = OklchColor.FromColor(pigments[i].Color);
+                if (candidateOk.C < 0.022 || candidateOk.L > 0.62) continue;
+                double hueGap = OklchColor.HueDistance(source.H, candidateOk.H);
+                if (hueGap < 18.0) continue;
+                double darkBonus = 0.70 + 0.60 * Math.Clamp((0.58 - candidateOk.L) / 0.38, 0.0, 1.0);
+                double score = Math.Pow(pigments[i].Weight, 0.70) * darkBonus;
+                if (score > bestShadowScore)
+                {
+                    bestShadowScore = score;
+                    bestShadowIndex = i;
+                }
+            }
+
+            if (bestShadowIndex >= 0)
+            {
+                var shadowOk = OklchColor.FromColor(pigments[bestShadowIndex].Color);
+                double shadowHue = RefineDarkStageHue(shadowOk.H, 0.0);
+                double shadowL = Math.Clamp(0.165 + deltaL * 0.45, 0.135, 0.240);
+                double shadowC = Math.Min(
+                    OklchColor.MaxSrgbChroma(shadowL, shadowHue) * 0.82,
+                    Math.Min(0.068, shadowOk.C * 0.72));
+                shadowUndertone = new OklchColor(shadowL, shadowC, shadowHue).ToColor();
+            }
+        }
 
         // Adaptive foreground ink hierarchy:
         // Deep stages carry jewel-saturated album ink; bright luminous stages purify smoothly toward
@@ -401,6 +494,8 @@ public static partial class PanelColorFieldPolicy
             Orb3Core = reflectedLight,
             AccentCenter = accent?.Center ?? (pigments.Count > 0 && coverage < 1 ? pigments[0].Center : null),
             ReflectionCenter = reflected?.Center,
+            AccentHighlight = accentHighlight,
+            ShadowUndertone = shadowUndertone,
             OuterAura = Alpha(Tone(stageH, Math.Min(0.56, 0.40 + deltaL * 0.78), 0.74 * dye), 0x34),
             CardBorder = Alpha(Tone(stageH, Math.Min(0.68, 0.50 + deltaL * 0.80), 0.52 * dye), 0x28),
             CardTopSheen = Alpha(Tone(stageH, Math.Min(0.56, 0.36 + deltaL * 0.92), 0.72 * dye), 0x2C),

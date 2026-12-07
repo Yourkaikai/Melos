@@ -2,6 +2,8 @@ using System.Windows.Media;
 
 namespace AFMediaBar.Classes.Models;
 
+internal readonly record struct AppleMusicDisplayClock(double Position, double Limit);
+
 /// <summary>媒体来源报告的循环状态。 / Repeat state reported by the media source.</summary>
 public enum MediaRepeatMode
 {
@@ -59,6 +61,9 @@ public sealed record MediaSnapshot(
 
     /// <summary>Positive tenths move the displayed lyrics earlier on the unchanged audio timeline.</summary>
     public int LyricTimingOffsetTenths { get; init; }
+
+    // Keep the original SMTC position and publication time for transport acknowledgements.
+    internal AppleMusicDisplayClock? AppleMusicClock { get; init; }
 
     /// <summary>
     /// 断开状态的快照：表示没有可用的媒体会话。

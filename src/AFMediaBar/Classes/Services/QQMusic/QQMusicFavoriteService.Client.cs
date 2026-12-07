@@ -5,6 +5,8 @@ namespace AFMediaBar.Classes.Services.QQMusic;
 public sealed partial class QQMusicFavoriteService
 {
     private MediaSnapshot? _clientTrack;
+    private ApplyPlayerFavorite? _applyPlayerFavorite;
+    private System.Windows.Automation.AutomationElement? _webDocument;
     private SpotifyTrackState? _clientSpotifyTrack;
     private long _clientOperation;
     private long _nextClientRead;
@@ -19,19 +21,27 @@ public sealed partial class QQMusicFavoriteService
     private bool EvaluateClientFavoriteUnlocked(MediaSnapshot snapshot)
     {
         bool spotify = SpotifyTransport.IsDesktopSource(snapshot.SourceId);
-        if (!spotify && !NetEaseTransport.IsSource(snapshot.SourceId))
+        bool netEase = NetEaseTransport.IsSource(snapshot.SourceId);
+        bool youtube = YouTubeMusicFavorite.Supports(snapshot);
+        var applyFavorite = PlayerFavorites.For(snapshot);
+        if (!spotify && !netEase && !youtube && applyFavorite is null)
             return false;
 
         // NetEase can report the same recording through SMTC and its desktop player.
-        var key = QQMusicFavoriteResolveKey.Build(spotify ? "Spotify" : "CloudMusic", snapshot.Title, snapshot.Artist,
-            spotify ? snapshot.Duration : 0);
-        if (_resolvedTrackKey == key)
+        var key = QQMusicFavoriteResolveKey.Build(spotify ? "Spotify" : netEase ? "CloudMusic" : snapshot.SourceId, snapshot.Title, snapshot.Artist,
+            netEase ? 0 : snapshot.Duration);
+        var webPage = youtube ? _mediaSessions.SelectedYouTubePage : null;
+        if (webPage is not null) key += "\u001f" + webPage.VideoId;
+        if (_resolvedTrackKey == key && ReferenceEquals(_webDocument, webPage?.Document))
             return true;
 
         InvalidateResolutionUnlocked();
         _resolvedTrackKey = key;
         _resolveCts = new CancellationTokenSource();
         _clientTrack = snapshot;
+        _webDocument = webPage?.Document;
+        _applyPlayerFavorite = youtube
+            ? new YouTubeMusicFavorite(webPage).ApplyAsync : applyFavorite;
         if (spotify && SpotifyTransport.Current.Connection is not { DeviceId.Length: > 0, HasLibraryScopes: true })
         {
             PublishUnlocked(new(QQMusicFavoritePhase.SpotifySetup) { ClientName = snapshot.SourceName });
@@ -57,6 +67,7 @@ public sealed partial class QQMusicFavoriteService
     {
         var operation = ++_clientOperation;
         var expectedSpotifyTrack = _clientSpotifyTrack;
+        var applyFavorite = _applyPlayerFavorite;
         var token = _resolveCts!.Token;
         _clientReading = !target.HasValue;
         if (target.HasValue)
@@ -81,6 +92,8 @@ public sealed partial class QQMusicFavoriteService
                                 : await SpotifyTransport.Current.ReadFavoriteAsync(track, spotifyTrack);
                     }
                 }
+                else if (applyFavorite is not null)
+                    actual = await applyFavorite(track, target, token);
                 else actual = target is bool liked
                     ? await NetEaseClientFavorite.SetAsync(track, liked, token)
                     : await NetEaseClientFavorite.ReadAsync(track, token);
@@ -101,7 +114,7 @@ public sealed partial class QQMusicFavoriteService
                 var state = new QQMusicFavoriteState(
                     actual.HasValue ? QQMusicFavoritePhase.Ready : QQMusicFavoritePhase.ClientUnavailable,
                     Liked: actual, MatchedTitle: track.Title, MatchedArtist: track.Artist)
-                    { ClientName = track.SourceName };
+                    { ClientName = YouTubeMusicFavorite.Supports(track) ? "YouTube Music" : track.SourceName };
                 if (target.HasValue || state != _state)
                     AppLogService.Current?.Info("ClientFavorite",
                         $"{track.SourceName} \"{track.Title}\" target={target?.ToString() ?? "read"} observed={actual?.ToString() ?? "unknown"}");

@@ -1,7 +1,9 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Audio;
 using AFMediaBar.Classes.Utils;
@@ -49,6 +51,7 @@ namespace AFMediaBar.Views.Windows
         private readonly TrackChangeNotificationCoordinator _trackChangeNotificationCoordinator;
         private readonly Func<TrackChangeNotificationWindow> _trackChangeNotificationFactory;
         private readonly ShellTrayIconService _trayIconService;
+        private readonly UpdateService _updateService;
         private readonly DispatcherTimer _taskbarTopologyTimer;
 
         /// <summary>后台剪枝协调器：任务栏宿主订阅它的档位变化，因此这里只做转交，不在宿主里查询电源状态。
@@ -60,6 +63,7 @@ namespace AFMediaBar.Views.Windows
         private SettingsWindow? _settingsWindow;
         private readonly Dictionary<string, TaskbarFullPanelWindow> _fullPanelWindows = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, long> _fullPanelDismissalPresses = new(StringComparer.OrdinalIgnoreCase);
+        private DesktopMusicCardWindow? _desktopMusicCardWindow;
         private TrackChangeNotificationWindow? _trackChangeNotificationWindow;
         private string? _effectiveTaskbarTargetSignature;
         private int _taskbarCreatedMessage;
@@ -67,6 +71,10 @@ namespace AFMediaBar.Views.Windows
         private bool _isClosing;
         private bool _fullPanelWarmupQueued;
         private bool _firstRunOnboardingShown;
+        private bool _pendingPostUpdateBanner;
+        private bool _postUpdateBannerShown;
+        private string? _pendingPostUpdateVersion;
+        private bool _updateCardPresentedThisSession;
         private DispatcherTimer? _firstRunOnboardingTimer;
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
@@ -104,7 +112,8 @@ namespace AFMediaBar.Views.Windows
             TrackChangeNotificationCoordinator trackChangeNotificationCoordinator,
             Func<TrackChangeNotificationWindow> trackChangeNotificationFactory,
             ShellTrayIconService trayIconService,
-            MemoryPruneCoordinator memoryPruneCoordinator)
+            MemoryPruneCoordinator memoryPruneCoordinator,
+            UpdateService updateService)
         {
             ViewModel = viewModel;
             DataContext = this;
@@ -130,6 +139,7 @@ namespace AFMediaBar.Views.Windows
             _trackChangeNotificationFactory = trackChangeNotificationFactory;
             _trayIconService = trayIconService;
             _memoryPruneCoordinator = memoryPruneCoordinator;
+            _updateService = updateService;
 
             // Shell 可能在 TaskbarCreated 之后才稍晚创建副任务栏，而且切换 Windows 的“在所有显示器上显示任务栏”不会改变显示器列表。
             // 这个低成本监视只比较句柄、不观察任务栏矩形，因此能补齐拓扑，又不会让自动隐藏动画触发宿主重建。
@@ -167,6 +177,7 @@ namespace AFMediaBar.Views.Windows
             SettingsManager.TaskbarExperienceSettingsChanged += SettingsManager_OnTaskbarExperienceSettingsChanged;
             SettingsManager.InteractionSettingsChanged += SettingsManager_OnTaskbarExperienceSettingsChanged;
             SettingsManager.TaskbarTargetMonitorChanged += SettingsManager_OnTaskbarTargetMonitorChanged;
+            SettingsManager.DesktopCardSettingsChanged += SettingsManager_OnDesktopCardSettingsChanged;
             _displayMonitorService.MonitorsChanged += DisplayMonitorService_OnMonitorsChanged;
             _trackChangeNotificationCoordinator.NotificationRequested += TrackChangeNotificationCoordinator_OnNotificationRequested;
             _trackChangeNotificationCoordinator.NotificationContentUpdated += TrackChangeNotificationCoordinator_OnNotificationContentUpdated;
@@ -178,6 +189,9 @@ namespace AFMediaBar.Views.Windows
             _audioControlViewModel.SettingsOpenRequested += ViewModel_OpenSettingsRequested;
             _mouseInputMonitor.LeftButtonPressed += MouseInputMonitor_OnLeftButtonPressed;
             ViewModel.OpenSettingsRequested += ViewModel_OpenSettingsRequested;
+            _updateService.UpdateStateChanged += UpdateService_OnStateChanged;
+            Translations.LanguageChanged += Translations_OnLanguageChanged;
+            ApplyTrayUpdateMenuItem(_updateService.CurrentState);
 
             // evaluate the initial state once the window is loaded
             Loaded += MainWindow_Loaded;
@@ -253,6 +267,7 @@ namespace AFMediaBar.Views.Windows
             dynamicIslandWindow?.Close();
             if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Close();
             CloseFullPanelWindows();
+            CloseDesktopMusicCardWindow();
             var notificationWindow = _trackChangeNotificationWindow;
             _trackChangeNotificationWindow = null;
             notificationWindow?.HideImmediately();
@@ -275,6 +290,7 @@ namespace AFMediaBar.Views.Windows
             SettingsManager.TaskbarExperienceSettingsChanged -= SettingsManager_OnTaskbarExperienceSettingsChanged;
             SettingsManager.InteractionSettingsChanged -= SettingsManager_OnTaskbarExperienceSettingsChanged;
             SettingsManager.TaskbarTargetMonitorChanged -= SettingsManager_OnTaskbarTargetMonitorChanged;
+            SettingsManager.DesktopCardSettingsChanged -= SettingsManager_OnDesktopCardSettingsChanged;
             _displayMonitorService.MonitorsChanged -= DisplayMonitorService_OnMonitorsChanged;
             _trackChangeNotificationCoordinator.NotificationRequested -= TrackChangeNotificationCoordinator_OnNotificationRequested;
             _trackChangeNotificationCoordinator.NotificationContentUpdated -= TrackChangeNotificationCoordinator_OnNotificationContentUpdated;
@@ -286,6 +302,8 @@ namespace AFMediaBar.Views.Windows
             _audioControlViewModel.SettingsOpenRequested -= ViewModel_OpenSettingsRequested;
             _mouseInputMonitor.LeftButtonPressed -= MouseInputMonitor_OnLeftButtonPressed;
             ViewModel.OpenSettingsRequested -= ViewModel_OpenSettingsRequested;
+            _updateService.UpdateStateChanged -= UpdateService_OnStateChanged;
+            Translations.LanguageChanged -= Translations_OnLanguageChanged;
             // Make sure that closing this window will begin the process of closing the application.
             Application.Current.Shutdown();
         }
@@ -707,26 +725,41 @@ namespace AFMediaBar.Views.Windows
             _displayMonitorService.Refresh();
             _effectiveTaskbarTargetSignature = ResolveEffectiveTaskbarTargetSignature();
             ActivateWindowMode(SettingsManager.Current.WindowMode);
+            SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard);
             _taskbarTopologyTimer.Start();
             var isFirstRun = App.Services.GetService<SettingsPersistenceService>() is { IsFirstRun: true };
+            var currentVersion = _updateService.CurrentVersion;
             if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
             {
                 _firstRunOnboardingShown = true;
                 _fullPanelWarmupQueued = true;
                 ScheduleFirstRunOnboardingCard();
             }
-            else if (!_fullPanelWarmupQueued)
+            else
             {
-                _fullPanelWarmupQueued = true;
-                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                if (ConnectionPanelStatePolicy.ShouldShowPostUpdateBanner(
+                        isFirstRun,
+                        SettingsManager.Current.Update.LastSeenVersion,
+                        currentVersion,
+                        _postUpdateBannerShown))
                 {
-                    if (_isClosing || _fullPanelWindows.Count > 0) return;
-                    try { _fullPanelFactory().WarmPresentation(); }
-                    catch (Exception exception)
+                    _pendingPostUpdateBanner = true;
+                    _pendingPostUpdateVersion = currentVersion;
+                }
+
+                if (!_fullPanelWarmupQueued)
+                {
+                    _fullPanelWarmupQueued = true;
+                    Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
                     {
-                        AppLogService.Current?.Warn("FullPanel", $"卡片预热失败 / presentation warmup failed: {exception.Message}");
-                    }
-                }));
+                        if (_isClosing || _fullPanelWindows.Count > 0) return;
+                        try { _fullPanelFactory().WarmPresentation(); }
+                        catch (Exception exception)
+                        {
+                            AppLogService.Current?.Warn("FullPanel", $"卡片预热失败 / presentation warmup failed: {exception.Message}");
+                        }
+                    }));
+                }
             }
         }
 
@@ -920,7 +953,15 @@ namespace AFMediaBar.Views.Windows
             if (ConsumeFullPanelDismissalPress(_fullPanelDismissalPresses, targetDeviceId, mousePressId))
                 return;
 
-            GetOrCreateFullPanel(targetDeviceId).ToggleNearTaskbar(taskbarWindow, targetDeviceId);
+            var panel = GetOrCreateFullPanel(targetDeviceId);
+            if (_pendingPostUpdateBanner && !panel.IsVisible)
+            {
+                _pendingPostUpdateBanner = false;
+                _postUpdateBannerShown = true;
+                panel.ShowPostUpdateBanner(_pendingPostUpdateVersion);
+            }
+
+            panel.ToggleNearTaskbar(taskbarWindow, targetDeviceId);
         }
 
         internal void OpenPanelPreferencesFromSettings(Window settings)
@@ -1085,6 +1126,12 @@ namespace AFMediaBar.Views.Windows
         internal void OpenFavoriteSetupSettings() =>
             OpenSettingsWindow(typeof(Pages.ExtraFeaturesPage));
 
+        internal void OpenAboutUpdateSettings() =>
+            OpenSettingsWindow(typeof(Pages.AboutPage));
+
+        internal void OpenAllSettings() =>
+            OpenSettingsWindow();
+
         private void ViewModel_OpenSettingsRequested(object? sender, EventArgs e) =>
             OpenSettingsWindow();
 
@@ -1096,7 +1143,9 @@ namespace AFMediaBar.Views.Windows
             _settingsWindow ??= _settingsWindowFactory();
             _settingsWindow.Closed -= SettingsWindow_Closed;
             _settingsWindow.Closed += SettingsWindow_Closed;
-            if (targetPage is not null)
+            if (targetPage == typeof(Pages.AboutPage))
+                _settingsWindow.NavigateToAboutPage();
+            else if (targetPage is not null)
                 _settingsWindow.OpenPage(targetPage);
             if (_settingsWindow.WindowState == WindowState.Minimized)
                 _settingsWindow.WindowState = WindowState.Normal;
@@ -1129,6 +1178,9 @@ namespace AFMediaBar.Views.Windows
             if (_audioControlFlyout.IsValueCreated) _audioControlFlyout.Value.Hide();
             ApplyTraySessions(_mediaSessionService.CurrentSessionOptions, _mediaSessionService.GetUnconnectedPlayerDiagnostics());
             RebuildTrayQuickOpenMenuItems();
+            ApplyTrayUpdateMenuItem(_updateService.CurrentState);
+            if (TrayDesktopCardMenuItem is not null)
+                TrayDesktopCardMenuItem.IsChecked = SettingsManager.Current.DesktopCard.IsOpen;
             ReloadTaskbarHostMenuItem.IsEnabled =
                 SettingsManager.Current.WindowMode == WindowMode.Taskbar;
             TrayMenu.DataContext = this;
@@ -1137,8 +1189,187 @@ namespace AFMediaBar.Views.Windows
             TrayMenu.IsOpen = true;
         }
 
+        private void UpdateService_OnStateChanged(UpdateState state)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() => UpdateService_OnStateChanged(state));
+                return;
+            }
+
+            ApplyTrayUpdateMenuItem(state);
+            TryPresentUpdateCeremonyCard(state);
+        }
+
+        private void TryPresentUpdateCeremonyCard(UpdateState state)
+        {
+            if (_isClosing || UpdateCeremonyCardWindow.IsCurrentlyOpen)
+                return;
+
+            if (!UpdateCardSnoozePolicy.ShouldPresentUpdateCard(
+                    state,
+                    SettingsManager.Current.Update,
+                    DateTimeOffset.UtcNow,
+                    IsForegroundFullscreenAppActive(),
+                    _updateCardPresentedThisSession))
+            {
+                return;
+            }
+
+            _updateCardPresentedThisSession = true;
+            UpdateCeremonyCardWindow.ShowForUpdate(_updateService);
+        }
+
+        private static bool IsForegroundFullscreenAppActive()
+        {
+            try
+            {
+                bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
+                    state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
+                if (exclusive)
+                    return true;
+
+                var hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero)
+                    return false;
+
+                GetWindowThreadProcessId(hwnd, out var processId);
+                bool isOwnProcess = processId == Environment.ProcessId;
+                var classNameBuilder = new System.Text.StringBuilder(256);
+                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                int style = GetWindowLong(hwnd, -16);
+                int exStyle = GetWindowLong(hwnd, -20);
+                bool hasCaption = (style & 0x00C0_0000) != 0;
+                bool isToolWindow = (exStyle & 0x0000_0080) != 0;
+
+                if (!GetWindowRect(hwnd, out var windowRect))
+                    return false;
+
+                var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                var monitorInfo = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo))
+                    return false;
+
+                double windowWidth = Math.Max(0, windowRect.Right - windowRect.Left);
+                double windowHeight = Math.Max(0, windowRect.Bottom - windowRect.Top);
+                double monitorWidth = Math.Max(1, monitorInfo.rcMonitor.Right - monitorInfo.rcMonitor.Left);
+                double monitorHeight = Math.Max(1, monitorInfo.rcMonitor.Bottom - monitorInfo.rcMonitor.Top);
+                double coverage = windowWidth * windowHeight / (monitorWidth * monitorHeight);
+
+                return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
+                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void Translations_OnLanguageChanged(object? sender, EventArgs e) =>
+            Dispatcher.BeginInvoke(() => ApplyTrayUpdateMenuItem(_updateService.CurrentState));
+
+        private void ApplyTrayUpdateMenuItem(UpdateState state)
+        {
+            if (_isClosing || TrayUpdateMenuItem is null)
+                return;
+
+            TrayUpdateMenuItem.Header = UpdatePresentationPolicy.ResolveTrayHeader(state);
+            TrayUpdateMenuItem.IsEnabled = UpdatePresentationPolicy.IsTrayHeaderEnabled(state);
+            bool highlight = state.Phase is UpdatePhase.Available or UpdatePhase.Ready or UpdatePhase.ManualOnly;
+            TrayUpdateMenuItem.Tag = highlight ? "Highlight" : null;
+            TrayUpdateMenuIcon.Symbol = state.Phase switch
+            {
+                UpdatePhase.Ready => SymbolRegular.ArrowClockwise24,
+                UpdatePhase.Available or UpdatePhase.Downloading or UpdatePhase.ManualOnly => SymbolRegular.ArrowDownload24,
+                UpdatePhase.Failed => SymbolRegular.Warning24,
+                _ => SymbolRegular.ArrowSync24
+            };
+        }
+
+        private void TrayUpdateMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isClosing)
+                return;
+
+            switch (UpdatePresentationPolicy.ResolveTrayAction(_updateService.CurrentState))
+            {
+                case UpdateTrayAction.Check:
+                    OpenAboutUpdateSettings();
+                    _ = _updateService.CheckAsync(manual: true);
+                    break;
+                case UpdateTrayAction.OpenUpdatePage:
+                    OpenAboutUpdateSettings();
+                    break;
+                case UpdateTrayAction.InstallAndRestart:
+                    _updateService.RequestInstallAndExit();
+                    break;
+                case UpdateTrayAction.Cancel:
+                    _updateService.CancelDownload();
+                    break;
+            }
+        }
+
         private void TrayFocusLyricsItem_Click(object sender, RoutedEventArgs e) =>
             FocusLyricsWindow.Open(_mediaSessionService);
+
+        private void TrayDesktopCardMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var current = SettingsManager.Current.DesktopCard;
+            SettingsManager.SetDesktopCardSettings(current with { IsOpen = !current.IsOpen });
+        }
+
+        private void SettingsManager_OnDesktopCardSettingsChanged(object? sender, EventArgs e)
+        {
+            if (_isClosing) return;
+            Dispatcher.BeginInvoke(() => SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard));
+        }
+
+        private void SyncDesktopMusicCardWindow(DesktopCardSettings settings)
+        {
+            if (_isClosing) return;
+            if (!settings.IsOpen)
+            {
+                CloseDesktopMusicCardWindow();
+                return;
+            }
+
+            if (_desktopMusicCardWindow is { IsLoaded: true } existing)
+            {
+                existing.ApplyDesktopCardSettings(settings, reposition: settings.Left is null && settings.Top is null);
+                if (!existing.IsVisible)
+                    existing.Show();
+                existing.Activate();
+                return;
+            }
+
+            var factory = App.Services.GetService<Func<DesktopMusicCardWindow>>();
+            var card = factory is not null
+                ? factory()
+                : App.Services.GetRequiredService<DesktopMusicCardWindow>();
+            card.Closed += DesktopMusicCardWindow_Closed;
+            _desktopMusicCardWindow = card;
+            card.Show();
+        }
+
+        private void DesktopMusicCardWindow_Closed(object? sender, EventArgs e)
+        {
+            if (sender is DesktopMusicCardWindow card)
+            {
+                card.Closed -= DesktopMusicCardWindow_Closed;
+                if (ReferenceEquals(_desktopMusicCardWindow, card))
+                    _desktopMusicCardWindow = null;
+            }
+        }
+
+        private void CloseDesktopMusicCardWindow()
+        {
+            var card = _desktopMusicCardWindow;
+            _desktopMusicCardWindow = null;
+            if (card is null) return;
+            card.Closed -= DesktopMusicCardWindow_Closed;
+            try { card.Close(); }
+            catch (InvalidOperationException) { }
+        }
 
         private void ReloadTaskbarHostMenuItem_Click(object sender, RoutedEventArgs e) =>
             RequestTaskbarHostReload();

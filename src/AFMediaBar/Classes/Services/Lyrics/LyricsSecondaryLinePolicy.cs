@@ -64,8 +64,8 @@ public static class LyricsSecondaryLinePolicy
     {
         var value = mode switch
         {
-            LyricsSecondaryLineMode.Translation => translation,
-            LyricsSecondaryLineMode.Romanization => romanization,
+            LyricsSecondaryLineMode.Translation => LyricsTextParser.CleanSecondaryLyricText(translation),
+            LyricsSecondaryLineMode.Romanization => LyricsTextParser.CleanSecondaryLyricText(romanization),
             _ => nextLine
         };
 

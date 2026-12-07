@@ -59,6 +59,122 @@ body[data-polarity="light"] { color-scheme: light; }
   color: var(--accent-fg);
 }
 
+/* ── Fused Transparent Window Chrome (Windowed Mode Only) ────────────────── */
+.window-chrome {
+  --chrome-fg: color-mix(in srgb, var(--stage-accent) 16%, rgba(255, 255, 255, 0.72));
+  --chrome-fg-hover: rgba(255, 255, 255, 0.96);
+  --chrome-pill-hover: rgba(255, 255, 255, 0.13);
+  --chrome-pill-border: rgba(255, 255, 255, 0.11);
+  --chrome-shadow: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.30));
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 46px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  background: transparent;
+  pointer-events: none;
+}
+
+.window-chrome[hidden] {
+  display: none;
+}
+
+body:is([data-polarity="light"], [data-polarity="bright"]) .window-chrome {
+  --chrome-fg: color-mix(in srgb, var(--stage-accent) 12%, rgba(20, 25, 38, 0.72));
+  --chrome-fg-hover: rgba(16, 21, 33, 0.96);
+  --chrome-pill-hover: rgba(18, 24, 38, 0.09);
+  --chrome-pill-border: rgba(18, 24, 38, 0.08);
+  --chrome-shadow: drop-shadow(0 1px 3px rgba(255, 255, 255, 0.45));
+}
+
+body[data-polarity="bright"] .window-chrome {
+  --chrome-fg: color-mix(in srgb, var(--stage-accent) 8%, rgba(20, 23, 28, 0.76));
+  --chrome-fg-hover: rgba(9, 11, 14, 0.96);
+}
+
+.window-chrome__drag {
+  flex: 1 1 auto;
+  height: 36px;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.window-chrome__actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 0 8px;
+  pointer-events: auto;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 180ms var(--control-ease),
+    translate 180ms var(--control-ease);
+}
+
+.window-chrome__btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--chrome-fg);
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 120ms ease;
+}
+
+.window-chrome__btn svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: var(--chrome-shadow);
+}
+
+@media (hover: hover) {
+  .window-chrome__btn:hover {
+    color: var(--chrome-fg-hover);
+    background: var(--chrome-pill-hover);
+    border-color: var(--chrome-pill-border);
+  }
+  .window-chrome__btn--close:hover {
+    color: #ffffff;
+    background: rgba(232, 65, 72, 0.86);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+}
+
+.window-chrome__btn:active {
+  transform: scale(0.94);
+}
+
+.window-chrome__btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -1px;
+  color: var(--chrome-fg-hover);
+}
+
+#win-maximize .win-icon-restore { display: none; }
+#win-maximize.is-maximized .win-icon-max { display: none; }
+#win-maximize.is-maximized .win-icon-restore { display: inline; }
+
 /* ── Two-Layer GPU Stage (100% Pure Cinema Immersion) ────────────────────── */
 .stage-viewport {
   position: fixed;
@@ -384,6 +500,7 @@ body[data-scene-poster] .dock__stage-swatch {
 .swatch-chip, .stage-tile__swatch, .mood-card__preview {
   position: relative;
   overflow: hidden;
+  contain: layout style paint;
 }
 
 .swatch-chip::before, .stage-tile__swatch::before, .mood-card__preview::before {
@@ -405,6 +522,12 @@ body.is-quiet {
 body.is-quiet .dock {
   opacity: 0;
   translate: -50% 4px;
+  pointer-events: none;
+}
+
+body.is-quiet .window-chrome__actions {
+  opacity: 0;
+  translate: 0 -4px;
   pointer-events: none;
 }
 
@@ -674,6 +797,7 @@ body.is-quiet .phrase-thread {
   display: grid;
   align-content: start;
   gap: 5px;
+  contain: layout style;
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.14s ease;
 }
 
@@ -1471,6 +1595,7 @@ body[data-polarity="light"] .mini-curl {
 
 @media (pointer: coarse) {
   body { --panel-bottom: calc(var(--dock-bottom) + 66px); }
+  .window-chrome__btn { width: 38px; height: 34px; }
   .dock button, .banner-step { min-height: 42px; }
   .dock button.is-icon { width: 40px; }
   .lab-form button, .lab-form input { min-height: 42px; }
@@ -1497,6 +1622,7 @@ body[data-polarity="light"] .mini-curl {
 /* ── Accessibility: Reduced Motion & Forced Colors ───────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .dock,
+  .window-chrome__actions,
   .stage-popover,
   #bg-canvas,
   .sea-stage-video {
@@ -1511,11 +1637,14 @@ body[data-polarity="light"] .mini-curl {
       scale: 1;
     }
   }
-  .dock button, .stage-tile, .mood-card, .lab-submit, .lab-random {
+  .dock button, .window-chrome__btn, .stage-tile, .mood-card, .lab-submit, .lab-random {
     transform: none !important;
   }
   body.is-quiet .dock {
     translate: -50% 0;
+  }
+  body.is-quiet .window-chrome__actions {
+    translate: 0 0;
   }
 }
 
@@ -1523,6 +1652,12 @@ body[data-polarity="light"] .mini-curl {
   .dock::before { display: none; }
   .dock button { color: ButtonText; }
   .dock button:focus-visible { outline-color: Highlight; }
+  .window-chrome__btn {
+    color: ButtonText;
+    background: Canvas;
+    border-color: ButtonBorder;
+  }
+  .window-chrome__btn:focus-visible { outline-color: Highlight; }
   .stage-bg-wrap,
   .swatch-chip,
   .stage-tile__swatch {

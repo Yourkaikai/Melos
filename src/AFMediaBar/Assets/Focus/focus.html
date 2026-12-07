@@ -6,9 +6,30 @@
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="data:,">
   <title>Melos 专注歌词</title>
-  <link rel="stylesheet" href="stage.css?v=20261204-controls">
+  <link rel="preload" as="image" href="scene-previews.webp">
+  <link rel="stylesheet" href="stage.css?v=20261207-frameless">
 </head>
 <body data-polarity="dark">
+  <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制">
+    <div class="window-chrome__drag" id="window-drag" aria-hidden="true"></div>
+    <div class="window-chrome__actions" id="window-chrome-actions" role="group" aria-label="窗口操作">
+      <button type="button" id="win-minimize" class="window-chrome__btn" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+      </button>
+      <button type="button" id="win-maximize" class="window-chrome__btn" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect class="win-icon-max" x="3.5" y="3.5" width="9" height="9" rx="1.5"/>
+          <g class="win-icon-restore">
+            <path d="M5.75 5.5V4.25a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1.25"/>
+            <rect x="3.25" y="5.5" width="7.25" height="7.25" rx="1.2"/>
+          </g>
+        </svg>
+      </button>
+      <button type="button" id="win-close" class="window-chrome__btn window-chrome__btn--close" title="关闭窗口" aria-label="关闭窗口">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.25 4.25 7.5 7.5m0-7.5-7.5 7.5"/></svg>
+      </button>
+    </div>
+  </header>
   <main class="stage-viewport" id="stage-viewport" tabindex="-1" aria-label="歌词舞台" aria-description="移到画面底边、点一下画面或按 Tab 可显示播放控件。">
     <div class="stage-bg-wrap" aria-hidden="true">
       <canvas id="bg-canvas"></canvas>
@@ -190,6 +211,13 @@
       <button id="studio-trigger" class="is-icon" popovertarget="studio-popover" title="切换视觉氛围 (A)" aria-label="切换视觉氛围">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
       </button>
+      <button id="switch-monitor" class="is-icon" title="切换主/副屏" aria-label="切换主/副屏" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 6.5V5a1.5 1.5 0 0 0-1.5-1.5h-9A1.5 1.5 0 0 0 3 5v6.5A1.5 1.5 0 0 0 4.5 13H7"/>
+          <rect x="9.5" y="9" width="11.5" height="8.5" rx="1.6"/>
+          <path d="M15.25 17.5v3m-3 0h6"/>
+        </svg>
+      </button>
       <button id="full" class="is-icon" title="切换全屏 (F)" aria-label="全屏">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path class="full-enter" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="full-exit" d="M9 4v5H4m11-5v5h5M4 15h5v5m11-5h-5v5"/></svg>
       </button>
@@ -231,7 +259,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261204-controls';
+          script.src = name + '?v=20261207-frameless';
           script.onload = resolve;
           script.onerror = () => reject(new Error(name));
           document.head.append(script);

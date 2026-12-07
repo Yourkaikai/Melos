@@ -22,10 +22,15 @@
             <ui:MenuItem Header="{DynamicResource Loc.Common.OpenFullPanel}"
                          Icon="{ui:SymbolIcon ProjectionScreen24}"
                          Click="OpenFullPanelMenuItem_Click" />
+            <ui:MenuItem x:Name="DesktopCardMenuItem"
+                         Header="{DynamicResource Loc.Common.DesktopMusicCard}"
+                         Icon="{ui:SymbolIcon Window24}"
+                         IsCheckable="True"
+                         Click="DesktopCardMenuItem_Click" />
             <ui:MenuItem x:Name="SessionsMenuItem"
                          IsEnabled="{Binding HasItems, RelativeSource={RelativeSource Self}}"
                          Header="{DynamicResource Loc.Common.SwitchMediaSource}"
-                         Icon="{ui:SymbolIcon MusicNote216}" />
+                         Icon="{ui:SymbolIcon MusicNote224}" />
             <!--
                 快速打开：列出快速启动绑定项，条目在菜单打开时代码重建（设置可随时增删）。
                 Quick open: lists quick-launch entries, rebuilt in code each time the menu opens (entries can
@@ -35,11 +40,17 @@
                          Header="{DynamicResource Loc.Common.QuickOpen}"
                          Icon="{ui:SymbolIcon Open24}"
                          Visibility="Collapsed" />
+            <Separator />
             <ui:MenuItem x:Name="CapsuleStageMenuItem"
                          Header="{DynamicResource Loc.Common.CapsuleKineticStage}"
                          Icon="{ui:SymbolIcon Sparkle24}"
                          IsCheckable="True"
                          Click="CapsuleStageMenuItem_Click" />
+            <ui:MenuItem x:Name="CapsuleAlbumBgMenuItem"
+                         Header="{DynamicResource Loc.Common.CapsuleAlbumBackground}"
+                         Icon="{ui:SymbolIcon Color24}"
+                         IsCheckable="True"
+                         Click="CapsuleAlbumBgMenuItem_Click" />
             <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}"
                          Icon="{ui:SymbolIcon ArrowSync24}"
@@ -52,7 +63,7 @@
                          Command="{Binding OpenSettingsCommand}" />
             <Separator />
             <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}"
-                         Icon="{ui:SymbolIcon ArrowExit20}"
+                         Icon="{ui:SymbolIcon ArrowExit24}"
                          Command="{Binding ExitApplicationCommand}" />
         </ContextMenu>
     </Window.ContextMenu>

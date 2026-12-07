@@ -4,10 +4,14 @@
   'use strict';
   const {settings,seed}=window.focusMistPreset;
   const target=document.getElementById('scene')||document.querySelector('.stage-viewport')||document.body;
-  let renderer, renderCanvas, video, poster, playRequested=false;
+  let renderer, renderCanvas, video, poster, playRequested=false, readyWatchId=0;
   const pointer={x:.5,y:.54,presence:0};
   const aim={...pointer};
   let pointerIdle=true;
+
+  function stopReadyWatch() {
+    if (readyWatchId) { cancelAnimationFrame(readyWatchId); readyWatchId = 0; }
+  }
 
   function initWebGL() {
     const canvas=document.createElement('canvas');
@@ -15,6 +19,7 @@
     const gl=canvas.getContext('webgl',{alpha:false,antialias:false,depth:false,
       stencil:false,preserveDrawingBuffer:true,failIfMajorPerformanceCaveat:true});
     if(!gl)return null;
+    const parallelExt=gl.getExtension('KHR_parallel_shader_compile');
     const program=gl.createProgram();
     function attach(type,source) {
       const shader=gl.createShader(type);
@@ -24,24 +29,32 @@
     attach(gl.VERTEX_SHADER,window.focusMistShader.vertex);
     attach(gl.FRAGMENT_SHADER,window.focusMistShader.fragment);
     gl.linkProgram(program);
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
-      console.warn('薄雾切换到原版雾场录像',gl.getProgramInfoLog(program));
-      gl.deleteProgram(program);return null;
-    }
-    gl.useProgram(program);
-    const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
-    const a=gl.getAttribLocation(program,'a_position');
-    gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
-    const uniforms={};
-    for(let i=0;i<gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS);i++){
-      const {name}=gl.getActiveUniform(program,i);
-      uniforms[name]=gl.getUniformLocation(program,name);
-    }
-    const setColor=(name,color)=>{
-      const rgb=parseInt(color.slice(1),16);
-      gl.uniform3f(uniforms[name],((rgb>>16)&255)/255,((rgb>>8)&255)/255,(rgb&255)/255);
-    };
+
+    let status='compiling';
+    let uniforms=null;
+    let lastT, lastStatic=false;
+
+    function finalize() {
+      if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+        console.warn('薄雾切换到原版雾场录像',gl.getProgramInfoLog(program));
+        gl.deleteProgram(program);
+        status='failed';
+        return false;
+      }
+      gl.useProgram(program);
+      const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
+      const a=gl.getAttribLocation(program,'a_position');
+      gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+      uniforms={};
+      for(let i=0;i<gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS);i++){
+        const {name}=gl.getActiveUniform(program,i);
+        uniforms[name]=gl.getUniformLocation(program,name);
+      }
+      const setColor=(name,color)=>{
+        const rgb=parseInt(color.slice(1),16);
+        gl.uniform3f(uniforms[name],((rgb>>16)&255)/255,((rgb>>8)&255)/255,(rgb&255)/255);
+      };
     gl.uniform1f(uniforms.u_scroll, settings.scrollSim);
     gl.uniform2f(uniforms.u_seed, seed[0], seed[1]);
     gl.uniform1f(uniforms.u_view_mode, 0);
@@ -96,11 +109,38 @@
     gl.uniform1f(uniforms.u_quiet_range, settings.quietRange);
     gl.uniform1f(uniforms.u_pointer_inner, settings.pointerInner);
     gl.uniform1f(uniforms.u_pointer_outer, settings.pointerOuter);
-    canvas.addEventListener('webglcontextlost',event=>event.preventDefault());
+      status='ready';
+      return true;
+    }
+
+    function watchReducedReady() {
+      if (readyWatchId || status !== 'compiling') return;
+      const poll = () => {
+        readyWatchId = 0;
+        if (gl.isContextLost() || status !== 'compiling') return;
+        if (parallelExt && !gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR)) {
+          readyWatchId = requestAnimationFrame(poll);
+          return;
+        }
+        if (finalize()) {
+          document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
+        }
+      };
+      readyWatchId = requestAnimationFrame(poll);
+    }
+
+    canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();stopReadyWatch();});
     canvas.addEventListener('webglcontextrestored',()=>{renderer=undefined});
-    let lastT, lastStatic=false;
     return function draw(ctx,frame){
-      if(gl.isContextLost())return false;
+      if(gl.isContextLost())return 'failed';
+      if(status==='compiling'){
+        if(parallelExt && !gl.getProgramParameter(program,parallelExt.COMPLETION_STATUS_KHR)){
+          if(frame.reduced)watchReducedReady();
+          return 'pending';
+        }
+        if(!finalize())return 'failed';
+      }
+      if(status!=='ready')return 'failed';
       // The background is composited into this canvas before it reaches the display.
       const scale=Math.min(devicePixelRatio||1,settings.dprCap,
         ctx.canvas.width/frame.w,ctx.canvas.height/frame.h);
@@ -120,7 +160,7 @@
         gl.uniform1f(uniforms.u_pointer_presence,enabled?pointer.presence:0);
         gl.drawArrays(gl.TRIANGLES,0,6);lastStatic=!moving;lastT=t;
       }
-      ctx.drawImage(canvas,0,0,frame.w,frame.h);return true;
+      ctx.drawImage(canvas,0,0,frame.w,frame.h);return 'ready';
     };
   }
 
@@ -128,6 +168,7 @@
     if(video){playRequested=false;video.pause()}
   }
   function deactivate() {
+    stopReadyWatch();
     pauseVideo();
     if (video) {
       video.removeAttribute('src');
@@ -136,6 +177,17 @@
     }
     poster = undefined;
     if (renderCanvas) renderCanvas.width = renderCanvas.height = 1;
+  }
+  function drawPosterFrame(ctx,frame){
+    if (!poster) {
+      poster = new Image();
+      poster.onload = () => document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
+      poster.src = 'atmosphere/first-frame.jpg';
+    }
+    if(!poster.naturalWidth){ctx.fillStyle=settings.colorBase;ctx.fillRect(0,0,frame.w,frame.h);return}
+    const sw=poster.naturalWidth,sh=poster.naturalHeight;
+    const factor=Math.max(frame.w/sw,frame.h/sh),dw=sw*factor,dh=sh*factor;
+    ctx.drawImage(poster,(frame.w-dw)/2,(frame.h-dh)/2,dw,dh);
   }
   function drawRecording(ctx,frame){
     if (!poster) {
@@ -166,7 +218,9 @@
   }
   function drawBackground(ctx,frame){
     if(renderer===undefined)renderer=initWebGL();
-    if(renderer && renderer(ctx,frame)){if(playRequested)pauseVideo();return}
+    const state=renderer?renderer(ctx,frame):'failed';
+    if(state==='ready'){if(playRequested)pauseVideo();return}
+    if(state==='pending'){drawPosterFrame(ctx,frame);return}
     drawRecording(ctx,frame);
   }
   function pointerMove(event){

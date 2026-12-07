@@ -4,9 +4,62 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:components="clr-namespace:AFMediaBar.Components"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:updates="clr-namespace:AFMediaBar.Classes.Services.Updates"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
     FontFamily="{DynamicResource AfSettingsTypeface}"
     ScrollViewer.CanContentScroll="False">
+
+    <Page.Resources>
+        <Style x:Key="AboutUpdateProgressBarStyle" BasedOn="{StaticResource AfAccentProgressBarStyle}" TargetType="{x:Type ProgressBar}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ProgressBar}">
+                        <Grid Background="Transparent" ClipToBounds="True">
+                            <Border x:Name="PART_Track" CornerRadius="2"
+                                    Background="{DynamicResource AfSettingsSliderTrackBrush}" />
+                            <Border x:Name="PART_Indicator" CornerRadius="2" HorizontalAlignment="Left"
+                                    Background="{DynamicResource AfAccentBrush}" />
+                            <Border x:Name="IndeterminateBar"
+                                    Width="120"
+                                    CornerRadius="2"
+                                    HorizontalAlignment="Left"
+                                    Background="{DynamicResource AfAccentBrush}"
+                                    Visibility="Collapsed">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="IndeterminateOffset" X="-120" />
+                                </Border.RenderTransform>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsIndeterminate" Value="True">
+                                <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="IndeterminateBar" Property="Visibility" Value="Visible" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard x:Name="IndeterminateSweep">
+                                        <Storyboard RepeatBehavior="Forever">
+                                            <DoubleAnimation
+                                                Storyboard.TargetName="IndeterminateOffset"
+                                                Storyboard.TargetProperty="X"
+                                                From="-120"
+                                                To="860"
+                                                Duration="0:0:1.4">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="IndeterminateSweep" />
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
@@ -102,20 +155,159 @@
                     Icon="{ui:SymbolIcon ArrowSync24}">
                     <StackPanel>
                         <components:SettingsRow
+                            Badge="{Binding ViewModel.UpdateBadgeText}"
                             Description="{Binding ViewModel.UpdateStatus}"
+                            Icon="{ui:SymbolIcon ArrowSync24}"
                             Title="{DynamicResource Loc.Update.Status.Title}">
-                            <ui:Button
-                                Command="{Binding ViewModel.RunUpdateActionCommand}"
-                                Content="{Binding ViewModel.UpdateActionText}"
-                                Style="{StaticResource AfSettingsButtonStyle}" />
+                            <components:SettingsRow.Style>
+                                <Style BasedOn="{StaticResource {x:Type components:SettingsRow}}" TargetType="{x:Type components:SettingsRow}">
+                                    <Setter Property="BadgeTone" Value="Accent" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ViewModel.IsUpdateAttention}" Value="True">
+                                            <Setter Property="BadgeTone" Value="Attention" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </components:SettingsRow.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <ui:Button
+                                    Margin="0,0,8,0"
+                                    Command="{Binding ViewModel.SkipVersionCommand}"
+                                    Content="{DynamicResource Loc.Update.Action.Skip}"
+                                    Style="{StaticResource AfSettingsButtonStyle}"
+                                    Visibility="{Binding ViewModel.CanSkipVersion, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                                <ui:Button
+                                    Command="{Binding ViewModel.RunUpdateActionCommand}"
+                                    Content="{Binding ViewModel.UpdateActionText}">
+                                    <ui:Button.Style>
+                                        <Style BasedOn="{StaticResource AfSettingsButtonStyle}" TargetType="{x:Type ui:Button}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.Download}">
+                                                    <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                                    <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsPopupAccentHoverBrush}" />
+                                                    <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupAccentPressedBrush}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Setter Property="MouseOverBorderBrush" Value="Transparent" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.InstallAndRestart}">
+                                                    <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                                    <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsPopupAccentHoverBrush}" />
+                                                    <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupAccentPressedBrush}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Setter Property="MouseOverBorderBrush" Value="Transparent" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.OpenInstallWizard}">
+                                                    <Setter Property="Background" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
+                                                    <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsPopupAccentHoverBrush}" />
+                                                    <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupAccentPressedBrush}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Setter Property="MouseOverBorderBrush" Value="Transparent" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupOnAccentBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:Button.Style>
+                                    <ui:Button.Icon>
+                                        <ui:SymbolIcon FontSize="15">
+                                            <ui:SymbolIcon.Style>
+                                                <Style TargetType="{x:Type ui:SymbolIcon}">
+                                                    <Setter Property="Symbol" Value="ArrowSync24" />
+                                                    <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.Download}">
+                                                            <Setter Property="Symbol" Value="ArrowDownload24" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.InstallAndRestart}">
+                                                            <Setter Property="Symbol" Value="ArrowClockwise24" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.OpenInstallWizard}">
+                                                            <Setter Property="Symbol" Value="Open24" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.OpenDownloadPage}">
+                                                            <Setter Property="Symbol" Value="Open24" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ViewModel.PrimaryAction}" Value="{x:Static updates:UpdatePrimaryAction.Cancel}">
+                                                            <Setter Property="Symbol" Value="Dismiss24" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:SymbolIcon.Style>
+                                        </ui:SymbolIcon>
+                                    </ui:Button.Icon>
+                                </ui:Button>
+                            </StackPanel>
                         </components:SettingsRow>
                         <ProgressBar
                             Margin="0,4,0,8"
                             Height="4"
                             AutomationProperties.Name="{DynamicResource Loc.Update.Status.Title}"
-                            Minimum="0" Maximum="100"
+                            IsIndeterminate="{Binding ViewModel.IsUpdateProgressIndeterminate, Mode=OneWay}"
+                            Minimum="0"
+                            Maximum="100"
+                            Style="{StaticResource AboutUpdateProgressBarStyle}"
                             Value="{Binding ViewModel.ProgressPercent, Mode=OneWay}"
                             Visibility="{Binding ViewModel.ShowUpdateProgress, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
+                        <Border
+                            Margin="0,2,0,8"
+                            Padding="14,10"
+                            Background="{DynamicResource AfSettingsWellBrush}"
+                            BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Visibility="{Binding ViewModel.ShowUpdateHighlights, Converter={StaticResource AfBooleanToVisibilityConverter}}">
+                            <StackPanel>
+                                <TextBlock
+                                    FontSize="12.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                    Text="{Binding ViewModel.UpdateHighlightsHeader}"
+                                    TextWrapping="Wrap" />
+                                <ItemsControl
+                                    Margin="0,6,0,0"
+                                    ItemsSource="{Binding ViewModel.UpdateHighlights}">
+                                    <ItemsControl.Style>
+                                        <Style TargetType="{x:Type ItemsControl}">
+                                            <Style.Triggers>
+                                                <Trigger Property="HasItems" Value="False">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ItemsControl.Style>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    Margin="0,0,7,0"
+                                                    FontSize="12.5"
+                                                    Foreground="{DynamicResource AfAccentBrush}"
+                                                    Text="•" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    FontSize="12.5"
+                                                    LineHeight="18"
+                                                    LineStackingStrategy="BlockLineHeight"
+                                                    Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                                                    Text="{Binding}"
+                                                    TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Update.AutoCheck.Description}"
                             Title="{DynamicResource Loc.Update.AutoCheck.Title}">
@@ -125,12 +317,23 @@
                                 Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
                         <components:SettingsRow
+                            Description="{DynamicResource Loc.Update.PreviewCard.Description}"
+                            Title="{DynamicResource Loc.Update.PreviewCard.Title}">
+                            <ui:Button
+                                x:Name="PreviewUpdateCardButton"
+                                Click="OnPreviewUpdateCardClick"
+                                Content="{DynamicResource Loc.Update.Action.PreviewCard}"
+                                Icon="{ui:SymbolIcon Sparkle24}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
+                        <components:SettingsRow
                             Description="{DynamicResource Loc.Update.Portable.Description}"
                             Title="{DynamicResource Loc.Update.Portable.Title}"
                             Visibility="{Binding ViewModel.IsPortable, Converter={StaticResource AfBooleanToVisibilityConverter}}">
                             <ui:Button
                                 Command="{Binding ViewModel.OpenDownloadPageCommand}"
                                 Content="{DynamicResource Loc.Update.Action.OpenDownloadPage}"
+                                Icon="{ui:SymbolIcon Open24}"
                                 Style="{StaticResource AfSettingsButtonStyle}" />
                         </components:SettingsRow>
                         <TextBlock

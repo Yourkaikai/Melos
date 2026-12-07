@@ -126,10 +126,13 @@ public enum LyricsTextAlignment
     Right = 2
 }
 
-/// <summary>SMTC 应用来源允许列表。 / Allow-list for SMTC application sources.</summary>
-public readonly record struct SmtcSourceFilterSettings(bool Enabled, IReadOnlyList<string>? AllowedSourceIds)
+/// <summary>SMTC 应用来源允许列表与浏览器自动跟随设置。 / Allow-list for SMTC application sources and browser auto-follow option.</summary>
+public readonly record struct SmtcSourceFilterSettings(
+    bool Enabled,
+    IReadOnlyList<string>? AllowedSourceIds,
+    bool AutoFollowBrowserMedia = false)
 {
-    public static SmtcSourceFilterSettings Default { get; } = new(false, []);
+    public static SmtcSourceFilterSettings Default { get; } = new(false, [], false);
 
     public SmtcSourceFilterSettings Normalize() => this with
     {
@@ -456,6 +459,16 @@ public readonly record struct TaskbarHoverControlsSettings(
     public static TaskbarHoverControlsSettings Default { get; } = new(false, false, true, true, true);
 }
 
+/// <summary>任务栏胶囊的背景填充模式。 / Background fill mode for the taskbar capsule.</summary>
+public enum CapsuleBackgroundMode
+{
+    /// <summary>透明（默认，兼容 TranslucentTB 等透明任务栏工具）：不铺底色，仅保留描边与微光。 / Transparent (default, TranslucentTB-friendly): no pill fill, keeping outline and subtle glow.</summary>
+    Transparent = 0,
+
+    /// <summary>跟随封面取色：胶囊底色随当前歌曲专辑封面主色动态渐变，切歌平滑过渡。 / Album-color adaptive: fills the capsule with a smooth gradient tinted by the active artwork palette.</summary>
+    AlbumColor = 1
+}
+
 /// <summary>任务栏胶囊的动效引擎模式。 / Motion engine mode for the taskbar capsule.</summary>
 public enum CapsuleMotionMode
 {
@@ -500,6 +513,9 @@ public readonly record struct TaskbarExperienceSettings(
     public bool RestProgressVisible { get; init; } = true;
 
     public bool RhythmModeEnabled { get; init; }
+
+    /// <summary>任务栏胶囊的背景填充模式（透明或跟随歌曲封面动态换色）。 / Background fill mode for the taskbar capsule (transparent or album-color adaptive).</summary>
+    public CapsuleBackgroundMode CapsuleBackgroundMode { get; init; } = CapsuleBackgroundMode.Transparent;
 
     /// <summary>胶囊动效引擎模式（原版静谧或高动感多频声光剧场）。 / Motion engine mode for the taskbar capsule (original Quiet or high-energy Kinetic Stage).</summary>
     public CapsuleMotionMode CapsuleMotionMode { get; init; } = CapsuleMotionMode.Quiet;
@@ -643,6 +659,7 @@ public readonly record struct TaskbarExperienceSettings(
                 : Math.Clamp(MediaFontSizePercent, MinimumMediaFontSizePercent, MaximumMediaFontSizePercent),
             RestComponentOrder = NormalizeComponentList(RestComponentOrder),
             IdleComponents = NormalizeComponentList(IdleComponents),
+            CapsuleBackgroundMode = Enum.IsDefined(CapsuleBackgroundMode) ? CapsuleBackgroundMode : defaults.CapsuleBackgroundMode,
             CapsuleMotionMode = Enum.IsDefined(CapsuleMotionMode) ? CapsuleMotionMode : defaults.CapsuleMotionMode,
             CapsuleMotionIntensityPercent = NormalizeCapsuleMotionIntensityPercent(CapsuleMotionIntensityPercent)
         };

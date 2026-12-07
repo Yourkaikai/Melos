@@ -31,8 +31,28 @@ public static class QQMusicFavoriteRequestBuilder
     /// Builds one musicu gateway body. comm carries the uin and the qm_keyst ticket (the web player's own fields); the business
     /// call rides under the req key.
     /// </summary>
-    public static string Build(QQMusicCookieCredentials credentials, string module, string method, object param) =>
-        JsonSerializer.Serialize(new
+    public static string Build(QQMusicCookieCredentials credentials, string module, string method, object param)
+    {
+        if (credentials.IsWeChatLogin)
+        {
+            return JsonSerializer.Serialize(new
+            {
+                comm = new
+                {
+                    ct = 24,
+                    cv = 4747474,
+                    uin = ToUinLong(credentials.Uin),
+                    format = "json",
+                    qm_keyst = credentials.MusicTicket,
+                    authst = credentials.MusicTicket,
+                    tmeAppID = "qqmusic",
+                    tmeLoginType = 1
+                },
+                req = new { module, method, @param }
+            });
+        }
+
+        return JsonSerializer.Serialize(new
         {
             comm = new
             {
@@ -45,6 +65,7 @@ public static class QQMusicFavoriteRequestBuilder
             },
             req = new { module, method, @param }
         });
+    }
 
     /// <summary>
     /// 读取「我喜欢」歌单详情与歌曲列表（CgiGetDiss）：dirid=201 即「我喜欢」。

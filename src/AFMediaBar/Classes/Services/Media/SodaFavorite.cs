@@ -1,0 +1,73 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Interop;
+using System.Drawing;
+using System.Runtime.InteropServices;
+
+namespace AFMediaBar.Classes.Services;
+
+internal static class SodaFavorite
+{
+    internal static bool Supports(MediaSnapshot track) => track.IsConnected &&
+        !string.IsNullOrWhiteSpace(track.Title) &&
+        MediaSourceKindPolicy.MatchesSourceId(track.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments);
+
+    internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
+    {
+        if (!Supports(track)) return null;
+        var before = (await Task.Run(() => SodaClientControls.Favorite(track, target, token), token).ConfigureAwait(false))?.Liked;
+        if (!before.HasValue || !target.HasValue || before == target) return before;
+        // Soda starts the heart animation optimistically. Its own success message appears
+        // only after the request finishes; a sign-in prompt or network error cannot confirm it.
+        bool confirmed = false;
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.Delay(250, token).ConfigureAwait(false);
+            var current = await Task.Run(() => SodaClientControls.Favorite(track, null, token,
+                confirmed ? null : target), token).ConfigureAwait(false);
+            if (current is null) return null;
+            confirmed |= current.Confirmed;
+            if (confirmed && current.Liked == target) return target;
+        }
+        return null;
+    }
+
+    // The expanded 3.9 player draws this particular button from a sprite. Read only
+    // the named current-song button in the player's own window, even when it is covered.
+    internal static bool? ReadPlayerIcon(nint host, int x, int y, int width, int height)
+    {
+        if (width < 12 || height < 12 || !NativeMethods.IsWindowVisible(host) || NativeMethods.IsIconic(host) ||
+            !NativeMethods.GetWindowRect(host, out var bounds)) return null;
+        x -= bounds.Left;
+        y -= bounds.Top;
+        if (x < 0 || y < 0 || x + width > bounds.Right - bounds.Left || y + height > bounds.Bottom - bounds.Top ||
+            (long)(x + width) * (y + height) > 12_000_000) return null;
+        using var bitmap = new Bitmap(x + width, y + height);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            var dc = graphics.GetHdc();
+            try
+            {
+                if (!PrintWindow(host, dc, 2)) return null;
+            }
+            finally { graphics.ReleaseHdc(dc); }
+        }
+
+        bool? Pixel(int horizontal, int vertical)
+        {
+            var color = bitmap.GetPixel(x + width * horizontal / 100, y + height * vertical / 100);
+            if (color.R > 245 && color.G > 245 && color.B > 245) return false;
+            if (color.R > 245 && color.G < 12 && color.B is >= 88 and <= 112) return true;
+            return null;
+        }
+
+        // Both lobes and the center must agree, with the surrounding corners outside
+        // that color. Dialogs, missing renders and intermediate animation frames do not match.
+        var center = Pixel(50, 50);
+        return center.HasValue && Pixel(31, 37) == center && Pixel(69, 37) == center &&
+            Pixel(10, 88) != center && Pixel(90, 88) != center ? center : null;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PrintWindow(nint hwnd, nint hdc, uint flags);
+}

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.ViewModels.Pages;
+using AFMediaBar.Views.Windows;
 using Wpf.Ui.Abstractions.Controls;
 
 namespace AFMediaBar.Views.Pages
@@ -26,5 +27,8 @@ namespace AFMediaBar.Views.Pages
         }
 
         private void OnPageUnloaded(object sender, RoutedEventArgs e) => ViewModel.Deactivate();
+
+        private void OnPreviewUpdateCardClick(object sender, RoutedEventArgs e) =>
+            UpdateCeremonyCardWindow.ShowPreviewDemo(ViewModel.VersionText);
     }
 }

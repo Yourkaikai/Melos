@@ -75,7 +75,7 @@
   function positionAt(state, stamp) {
     const elapsed = state.isPlaying ? Math.max(0, stamp - state.receivedAt) / 1000 : 0;
     const position = state.position + elapsed * state.playbackRate;
-    return Math.max(0, Math.min(position, state.duration || Infinity));
+    return Math.max(0, Math.min(position, state.duration || Infinity, state.positionLimit ?? Infinity));
   }
 
   window.focusMediaTimeline = { prepareLyrics, precedingLine, adjacentLines, positionAt };

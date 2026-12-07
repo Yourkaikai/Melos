@@ -3,7 +3,10 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.ViewModels.Windows;
@@ -14,13 +17,21 @@ namespace AFMediaBar.Views.Pages;
 /// <summary>显示模式设置页面。 / Display-mode settings page.</summary>
 public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 {
+    private static readonly Duration CapsulePreviewFadeDuration = TimeSpan.FromMilliseconds(200);
+
     private readonly StackPanel[] _modeSections;
     private string _currentSectionName = string.Empty;
+    private bool _isSubscribed;
+    private bool _syncingDesktopCardControls;
+    private bool? _lastPreviewLightSurface;
 
+    /// <summary>显示模式页视图模型。 / View model for the display-mode settings page.</summary>
     public DisplayModesViewModel ViewModel { get; }
 
+    /// <summary>当前媒体与封面预览数据源。 / Live media and artwork preview source.</summary>
     public SettingsWindowViewModel Preview { get; }
 
+    /// <summary>创建显示模式设置页面并绑定预览状态。 / Creates the display-mode settings page and binds the live preview state.</summary>
     public DisplayModesPage(DisplayModesViewModel viewModel, SettingsWindowViewModel preview)
     {
         ViewModel = viewModel;
@@ -50,7 +61,18 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     {
         SettingsRevealAnimator.Play(sender as Panel);
         ApplyModeSection();
-        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        if (!_isSubscribed)
+        {
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            Preview.PropertyChanged += OnPreviewPropertyChanged;
+            SettingsManager.TaskbarExperienceSettingsChanged += OnTaskbarExperienceSettingsChanged;
+            SettingsManager.DesktopCardSettingsChanged += OnDesktopCardSettingsChanged;
+            SettingsManager.SettingsChanged += OnSettingsChanged;
+            _isSubscribed = true;
+        }
+
+        SyncDesktopCardControls();
+        UpdateCapsuleBackgroundPreview(animate: false);
     }
 
     private void OpenPanelPreferences_Click(object sender, RoutedEventArgs e)
@@ -59,8 +81,18 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             Application.Current.Windows.OfType<Windows.MainWindow>().FirstOrDefault()?.OpenPanelPreferencesFromSettings(settings);
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) =>
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (!_isSubscribed)
+            return;
+
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Preview.PropertyChanged -= OnPreviewPropertyChanged;
+        SettingsManager.TaskbarExperienceSettingsChanged -= OnTaskbarExperienceSettingsChanged;
+        SettingsManager.DesktopCardSettingsChanged -= OnDesktopCardSettingsChanged;
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        _isSubscribed = false;
+    }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -72,6 +104,229 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         {
             ApplyModeSection();
         }
+
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode))
+        {
+            UpdateCapsuleBackgroundPreview(animate: true);
+        }
+    }
+
+    private void OnPreviewPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            e.PropertyName is nameof(SettingsWindowViewModel.PreviewArtwork))
+        {
+            UpdateCapsuleBackgroundPreview(animate: true);
+        }
+    }
+
+    private void OnTaskbarExperienceSettingsChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => RefreshCapsuleBackgroundFromExternalChange());
+            return;
+        }
+
+        RefreshCapsuleBackgroundFromExternalChange();
+    }
+
+    private void RefreshCapsuleBackgroundFromExternalChange()
+    {
+        CapsuleBackgroundTransparentOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        CapsuleBackgroundAlbumColorOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        UpdateCapsuleBackgroundPreview(animate: true);
+    }
+
+    private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (e.ResetScope is null &&
+            e.PropertyName is not (nameof(AppSettings.Appearance) or nameof(AppSettings.TaskbarExperience) or nameof(AppSettings.FullPanelPresentation)))
+        {
+            return;
+        }
+
+        bool animate = e.PropertyName is nameof(AppSettings.TaskbarExperience);
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => UpdateCapsuleBackgroundPreview(animate));
+            return;
+        }
+
+        UpdateCapsuleBackgroundPreview(animate);
+    }
+
+    /// <summary>
+    /// 根据当前胶囊背景模式与实时封面更新顶部预览胶囊的底色、描边、文字对比度与频谱色。
+    /// Updates the live preview capsule's backdrop, border, ink contrast, and spectrum tint from the active background mode and artwork.
+    /// </summary>
+    private void UpdateCapsuleBackgroundPreview(bool animate)
+    {
+        if (WidthPreviewAlbumBackdrop is null || WidthPreview is null ||
+            PreviewTrackTitle is null || PreviewTrackArtist is null || PreviewSpectrumBars is null)
+        {
+            return;
+        }
+
+        bool useAlbumColor = ViewModel.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && !SystemParameters.HighContrast;
+        bool appIsDark = SettingsGlassPalette.ResolveAppDarkMode();
+
+        if (!useAlbumColor)
+        {
+            bool targetLightSurface = !appIsDark;
+            bool allowFade = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
+                             (_lastPreviewLightSurface is null || _lastPreviewLightSurface == targetLightSurface);
+            _lastPreviewLightSurface = targetLightSurface;
+
+            AnimatePreviewBackdropOpacity(0.0, allowFade);
+            WidthPreview.SetResourceReference(Border.BorderBrushProperty, "AfSettingsSelectionStrokeBrush");
+            PreviewTrackTitle.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
+            PreviewTrackArtist.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
+            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
+            {
+                bar.ClearValue(Border.BackgroundProperty);
+            }
+            return;
+        }
+
+        var (backdrop, border, ink, barBrush, isLightSurface) = BuildAlbumPreviewPalette(Preview.PreviewArtwork, appIsDark);
+        bool canFade = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
+                       (_lastPreviewLightSurface is null || _lastPreviewLightSurface == isLightSurface);
+        _lastPreviewLightSurface = isLightSurface;
+
+        WidthPreviewAlbumBackdrop.Background = backdrop;
+        WidthPreview.BorderBrush = border;
+        PreviewTrackTitle.Foreground = ink;
+        PreviewTrackArtist.Foreground = ink;
+        foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
+        {
+            bar.Background = barBrush;
+        }
+
+        AnimatePreviewBackdropOpacity(1.0, canFade);
+    }
+
+    private void AnimatePreviewBackdropOpacity(double targetOpacity, bool animate)
+    {
+        if (!animate)
+        {
+            WidthPreviewAlbumBackdrop.BeginAnimation(UIElement.OpacityProperty, null);
+            WidthPreviewAlbumBackdrop.Opacity = targetOpacity;
+            return;
+        }
+
+        var animation = new DoubleAnimation(targetOpacity, CapsulePreviewFadeDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        WidthPreviewAlbumBackdrop.BeginAnimation(UIElement.OpacityProperty, animation);
+    }
+
+    private static (Brush Backdrop, Brush Border, Brush Ink, Brush Bar, bool IsLightSurface) BuildAlbumPreviewPalette(
+        ImageSource? artwork,
+        bool appIsDark)
+    {
+        bool focus = SettingsManager.Current.FullPanelPresentation.UseFocusPalette;
+        bool lightSurface;
+        Color start;
+        Color mid;
+        Color end;
+        Color glow;
+        Color borderBase;
+        Color barColor;
+
+        if (artwork is not null)
+        {
+            var accent = PanelArtworkPalettePolicy.Resolve(artwork).Accent;
+            Color? secondary = ArtworkColorSampler.TrySample(artwork, out var sample) ? sample.RawSecondary : null;
+            var field = PanelColorFieldPolicy.Resolve(artwork, accent, secondary, followArtwork: true, useAlbumLights: true);
+            lightSurface = field.IsLightSurface;
+
+            var pigment = OklchColor.FromColor(field.FieldMid);
+            var accentOk = OklchColor.FromColor(accent);
+            var secondaryOk = OklchColor.FromColor(secondary ?? accent);
+            double richChroma = focus ? accentOk.C * 0.55 : Math.Max(pigment.C, accentOk.C * 0.82);
+
+            Color RichTint(double lightness, double strength, double limit, double hue) =>
+                new OklchColor(lightness, Math.Min(richChroma * strength, limit), hue).ToColor();
+
+            start = RichTint(lightSurface ? 0.84 : 0.42, 1.0, lightSurface ? 0.12 : 0.15, accentOk.H);
+            mid = RichTint(lightSurface ? 0.88 : 0.31, 0.78, lightSurface ? 0.085 : 0.11, pigment.H);
+            end = RichTint(lightSurface ? 0.92 : 0.23, 0.60, lightSurface ? 0.06 : 0.08, secondaryOk.H);
+            glow = RichTint(lightSurface ? 0.95 : 0.56, 1.0, lightSurface ? 0.10 : 0.15, accentOk.H);
+            borderBase = RichTint(lightSurface ? 0.58 : 0.74, 0.72, 0.10, accentOk.H);
+            barColor = RichTint(lightSurface ? 0.40 : 0.84, 0.95, 0.14, accentOk.H);
+        }
+        else
+        {
+            // 无封面待机预览：柔和海洋青灰渐变，直观体现封面取色胶囊与透明玻璃的差异。
+            // Standby preview without live artwork: curated ocean-teal/slate gradient showing the tinted pill cleanly.
+            lightSurface = !appIsDark;
+            double chromaScale = focus ? 0.65 : 1.0;
+            start = new OklchColor(lightSurface ? 0.83 : 0.41, (lightSurface ? 0.072 : 0.095) * chromaScale, 204.0).ToColor();
+            mid = new OklchColor(lightSurface ? 0.88 : 0.31, (lightSurface ? 0.052 : 0.072) * chromaScale, 212.0).ToColor();
+            end = new OklchColor(lightSurface ? 0.92 : 0.23, (lightSurface ? 0.036 : 0.050) * chromaScale, 222.0).ToColor();
+            glow = new OklchColor(lightSurface ? 0.95 : 0.56, (lightSurface ? 0.045 : 0.105) * chromaScale, 200.0).ToColor();
+            borderBase = new OklchColor(lightSurface ? 0.54 : 0.74, 0.075 * chromaScale, 206.0).ToColor();
+            barColor = new OklchColor(lightSurface ? 0.42 : 0.84, 0.095 * chromaScale, 202.0).ToColor();
+        }
+
+        var gradient = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(start, 0.0),
+                new(mid, 0.52),
+                new(end, 1.0)
+            },
+            new Point(0.0, 0.15),
+            new Point(1.0, 0.85));
+        gradient.Freeze();
+
+        var coverGlow = new RadialGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(lightSurface ? (byte)0x54 : (byte)0x48, glow.R, glow.G, glow.B), 0.0),
+                new(Color.FromArgb(0x00, glow.R, glow.G, glow.B), 1.0)
+            })
+        {
+            Center = new Point(0.12, 0.22),
+            GradientOrigin = new Point(0.12, 0.22),
+            RadiusX = 0.65,
+            RadiusY = 1.2
+        };
+        coverGlow.Freeze();
+
+        var bounds = new RectangleGeometry(new Rect(0, 0, 1, 1));
+        var drawing = new DrawingGroup();
+        drawing.Children.Add(new GeometryDrawing(gradient, null, bounds));
+        drawing.Children.Add(new GeometryDrawing(coverGlow, null, bounds));
+        var backdrop = new DrawingBrush(drawing);
+        backdrop.Freeze();
+
+        var borderBrush = new SolidColorBrush(Color.FromArgb(lightSurface ? (byte)0x5C : (byte)0x70, borderBase.R, borderBase.G, borderBase.B));
+        borderBrush.Freeze();
+
+        var lightInk = Color.FromRgb(0xFA, 0xFC, 0xFF);
+        var darkInk = Color.FromRgb(0x16, 0x1C, 0x22);
+        var preferredInk = lightSurface ? darkInk : lightInk;
+        var alternateInk = lightSurface ? lightInk : darkInk;
+        double preferredContrast = Math.Min(
+            PanelArtworkPalettePolicy.ContrastRatio(preferredInk, start),
+            PanelArtworkPalettePolicy.ContrastRatio(preferredInk, mid));
+        double alternateContrast = Math.Min(
+            PanelArtworkPalettePolicy.ContrastRatio(alternateInk, start),
+            PanelArtworkPalettePolicy.ContrastRatio(alternateInk, mid));
+        var chosenInk = preferredContrast >= 4.5 || preferredContrast >= alternateContrast
+            ? preferredInk
+            : alternateInk;
+        var inkBrush = new SolidColorBrush(chosenInk);
+        inkBrush.Freeze();
+
+        var barBrush = new SolidColorBrush(barColor);
+        barBrush.Freeze();
+
+        return (backdrop, borderBrush, inkBrush, barBrush, lightSurface);
     }
 
     /// <summary>重建标签条、重放揭示并回到顶部，让页面与当前选择的模式一致。/ Rebuilds the tabs, replays the reveal, and returns to the top so the page matches the selected mode.</summary>
@@ -115,6 +370,48 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                 ViewModel.SwitchToTaskbarModeCommand.Execute(null);
                 break;
         }
+    }
+
+    private void OnDesktopCardSettingsChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(SyncDesktopCardControls);
+
+    private void SyncDesktopCardControls()
+    {
+        if (DesktopCardOpenToggle is null || DesktopCardTopmostToggle is null || DesktopCardLyricsToggle is null)
+            return;
+
+        _syncingDesktopCardControls = true;
+        try
+        {
+            var card = SettingsManager.Current.DesktopCard;
+            DesktopCardOpenToggle.IsChecked = card.IsOpen;
+            DesktopCardTopmostToggle.IsChecked = card.Topmost;
+            DesktopCardLyricsToggle.IsChecked = card.LyricsVisible;
+        }
+        finally
+        {
+            _syncingDesktopCardControls = false;
+        }
+    }
+
+    private void DesktopCardToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingDesktopCardControls)
+            return;
+
+        var current = SettingsManager.Current.DesktopCard;
+        SettingsManager.SetDesktopCardSettings(current with
+        {
+            IsOpen = DesktopCardOpenToggle.IsChecked == true,
+            Topmost = DesktopCardTopmostToggle.IsChecked == true,
+            LyricsVisible = DesktopCardLyricsToggle.IsChecked == true
+        });
+    }
+
+    private void DesktopCardResetPosButton_Click(object sender, RoutedEventArgs e)
+    {
+        var current = SettingsManager.Current.DesktopCard;
+        SettingsManager.SetDesktopCardSettings(current with { Left = null, Top = null, IsOpen = true });
     }
 
     private async void ResetButton_Click(object sender, RoutedEventArgs e)

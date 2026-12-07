@@ -352,6 +352,71 @@
             </Setter>
         </Style>
 
+        <Style x:Key="FocusSplitAccentButton" BasedOn="{StaticResource AccentActionButton}" TargetType="Button">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="10" SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelPrimaryButtonPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.42" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FocusSplitSecondaryButton" BasedOn="{StaticResource ActionButton}" TargetType="Button">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.52" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="QuietAction" BasedOn="{StaticResource ActionButton}" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
@@ -666,6 +731,52 @@
                                    Text="{DynamicResource Loc.Panel.Utility.Settings}" />
                     </DockPanel>
                     <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
+                    <Border x:Name="UpdateNoticeStrip"
+                            Margin="16,8,16,2"
+                            CornerRadius="11"
+                            Background="{DynamicResource AfSettingsWellBrush}"
+                            BorderBrush="{DynamicResource AfPanelAccentRimBrush}"
+                            BorderThickness="1"
+                            Visibility="Collapsed"
+                            SnapsToDevicePixels="False">
+                        <Grid>
+                            <Border x:Name="UpdateNoticeTint"
+                                    CornerRadius="10"
+                                    Background="{DynamicResource AfAccentTintBrush}"
+                                    IsHitTestVisible="False" />
+                            <Grid Margin="10,7,8,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse Width="6"
+                                         Height="6"
+                                         Margin="0,0,8,0"
+                                         VerticalAlignment="Center"
+                                         Fill="{DynamicResource AfAccentBrush}"
+                                         IsHitTestVisible="False" />
+                                <TextBlock x:Name="UpdateNoticeText"
+                                           Grid.Column="1"
+                                           Margin="0,0,8,0"
+                                           FontSize="12"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+                                <Button x:Name="OpenUpdateSettingsButton"
+                                        Grid.Column="2"
+                                        MinHeight="24"
+                                        Padding="10,2"
+                                        FontSize="11.5"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource AccentActionButton}"
+                                        Content="{DynamicResource Loc.Update.Action.View}"
+                                        AutomationProperties.Name="{DynamicResource Loc.Update.Action.View}"
+                                        Click="OpenUpdateSettings_Click" />
+                            </Grid>
+                        </Grid>
+                    </Border>
                 </StackPanel>
 
                 <ScrollViewer
@@ -678,6 +789,79 @@
                     CanContentScroll="False"
                     Focusable="False">
                     <StackPanel>
+                        <StackPanel x:Name="MultiMonitorFocusSection" Margin="0,1,0,9" Visibility="Collapsed">
+                            <TextBlock Margin="2,0,0,5" Style="{StaticResource SectionEyebrow}" Text="{DynamicResource Loc.Panel.Preferences.FullscreenFocus}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="FlyToSecondaryFocusButton"
+                                        Grid.Column="0"
+                                        Style="{StaticResource FocusSplitAccentButton}"
+                                        Click="FlyToSecondaryFocus_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:SymbolIcon x:Name="FlyToSecondaryFocusIcon"
+                                                       Grid.Column="0"
+                                                       FontSize="14"
+                                                       Symbol="ArrowLeft16"
+                                                       Margin="0,0,7,0"
+                                                       VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock x:Name="FlyToSecondaryFocusTitle"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       LineHeight="15"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="FlyToSecondaryFocusSubtitle"
+                                                       Margin="0,1,0,0"
+                                                       FontSize="10.5"
+                                                       Opacity="0.78"
+                                                       LineHeight="13"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="StayOnPrimaryFocusButton"
+                                        Grid.Column="2"
+                                        Style="{StaticResource FocusSplitSecondaryButton}"
+                                        Click="StayOnPrimaryFocus_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:SymbolIcon Grid.Column="0"
+                                                       FontSize="14"
+                                                       Symbol="FullScreenMaximize16"
+                                                       Margin="0,0,7,0"
+                                                       VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock x:Name="StayOnPrimaryFocusTitle"
+                                                       FontSize="12"
+                                                       FontWeight="Medium"
+                                                       LineHeight="15"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="StayOnPrimaryFocusSubtitle"
+                                                       Margin="0,1,0,0"
+                                                       FontSize="10.5"
+                                                       Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                                                       LineHeight="13"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
                         <DockPanel Margin="0,1,0,5">
                             <Button x:Name="OpenFocusButton" DockPanel.Dock="Right" Style="{StaticResource GhostPillAction}"
                                     Click="OpenFocus_Click"
@@ -686,7 +870,7 @@
                                     <TextBlock Text="{DynamicResource Loc.Panel.Preferences.FullscreenFocus}" VerticalAlignment="Center" />
                                     <Path Margin="5,0,0,0" VerticalAlignment="Center" Data="M 1,7 L 7,1 M 2,1 L 7,1 7,6"
                                           Opacity="0.88"
-                                          Stroke="{DynamicResource AfSettingsPrimaryTextBrush}" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" StrokeLineJoin="Round"
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </StackPanel>
                             </Button>
@@ -1068,13 +1252,26 @@
 
                 <StackPanel Grid.Row="2">
                     <Border Margin="16,0" Style="{StaticResource SheetDivider}" />
-                    <Grid Margin="16,6,10,7">
+                    <Grid Margin="10,6,10,7">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="60*" />
-                            <ColumnDefinition Width="40*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource Note}" VerticalAlignment="Center"
-                                   Text="{DynamicResource Loc.Panel.Preferences.SavedAutomatically}" />
+                        <Button x:Name="OpenAllSettingsButton"
+                                HorizontalAlignment="Left"
+                                Style="{StaticResource FooterAction}"
+                                ContentTemplate="{x:Null}"
+                                AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.AllSettings}"
+                                ToolTip="{DynamicResource Loc.Panel.Preferences.SavedAutomatically}"
+                                Click="OpenAllSettings_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{DynamicResource Loc.Panel.Preferences.AllSettings}" VerticalAlignment="Center" />
+                                <Path Margin="5,0,0,0" VerticalAlignment="Center" Data="M 1,7 L 7,1 M 2,1 L 7,1 7,6"
+                                      Opacity="0.88"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="ResetPreferencesButton" Grid.Column="1" Margin="5,0,0,0"
                                 HorizontalAlignment="Right" Content="{DynamicResource Loc.Panel.Preferences.Reset}"
                                 Style="{StaticResource FooterAction}" Click="Reset_Click" />

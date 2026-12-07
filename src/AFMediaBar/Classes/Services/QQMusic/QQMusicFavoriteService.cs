@@ -110,6 +110,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         _mediaSessions.SnapshotChanged += OnSnapshotChanged;
         SpotifyTransport.Current.ConnectionChanged += OnSpotifyAuthorizationChanged;
         SettingsManager.SettingsChanged += OnSettingsChanged;
+        if (_mediaSessions.CurrentSnapshot is { IsConnected: true }) EvaluateNow();
     }
 
     /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
@@ -136,6 +137,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             _lastCacheRefreshUtc = DateTime.MinValue;
             _lastKnownSongNum = -1;
             _lastKnownMTime = -1;
+            ClearNetEaseCloudCacheUnlocked();
         }
     }
 
@@ -181,6 +183,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             _lastCacheRefreshUtc = DateTime.MinValue;
             _lastKnownSongNum = -1;
             _lastKnownMTime = -1;
+            ClearNetEaseCloudCacheUnlocked();
         }
 
         EvaluateNow();
@@ -216,6 +219,12 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             if (_clientTrack is { } nativeTrack)
             {
                 StartClientFavoriteUnlocked(nativeTrack, !before.Liked!.Value);
+                return;
+            }
+
+            if (_resolvedNetEaseSongId is { } netEaseSongId)
+            {
+                StartNetEaseCloudToggleUnlocked(netEaseSongId, before.Liked == true, before);
                 return;
             }
 
@@ -343,12 +352,12 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (Volatile.Read(ref _suppressCredentialSettingsChanged) != 0
-            && e.PropertyName is nameof(AppSettings.QQMusicFavorite))
+            && e.PropertyName is nameof(AppSettings.QQMusicFavorite) or nameof(AppSettings.NetEaseFavorite))
         {
             return;
         }
 
-        if (e.PropertyName is nameof(AppSettings.QQMusicFavorite) or null ||
+        if (e.PropertyName is nameof(AppSettings.QQMusicFavorite) or nameof(AppSettings.NetEaseFavorite) or null ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
             lock (_gate)
@@ -385,6 +394,9 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                 SetInactiveUnlocked(QQMusicFavoritePhase.Disabled);
                 return;
             }
+
+            if (EvaluateNetEaseCloudFavoriteUnlocked(snapshot, settings))
+                return;
 
             if (EvaluateClientFavoriteUnlocked(snapshot))
                 return;
@@ -924,9 +936,13 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     private void InvalidateResolutionUnlocked()
     {
         _clientTrack = null;
+        _applyPlayerFavorite = null;
+        _webDocument = null;
+        _nextClientRead = 0;
         _clientSpotifyTrack = null;
         _clientReading = false;
         _qqClientTrack = null;
+        _resolvedNetEaseSongId = null;
         _resolvedTrackKey = null;
         _resolvedMid = null;
         _resolvedId = null;

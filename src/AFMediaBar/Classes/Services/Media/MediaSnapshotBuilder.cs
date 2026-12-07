@@ -41,6 +41,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     private readonly HashSet<(string Key, int Generation)> _scheduledDelayedLyrics = [];
     private string? _selectedLyricsKey;
     internal QQMusicTrackTimeline QQTimeline { get; } = new();
+    private readonly AppleMusicTimeline _appleMusicTimeline = new();
 
     /// <summary>
     /// 缓存代次：设置变化清空缓存时自增，让仍在飞行中的取词结果写不回来（否则它会把按旧设置取到的歌词塞进新缓存）。
@@ -133,6 +134,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             CancelLyricsLookup();
             CancelOnlineArtworkLookup();
             QQTimeline.Select(null, string.Empty, string.Empty);
+            _appleMusicTimeline.Reset();
             return MediaSnapshot.Disconnected;
         }
 
@@ -214,7 +216,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
         var lyrics = GetLyrics(session.Id, sourceId, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle ?? string.Empty,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
-        return new MediaSnapshot(
+        var snapshot = new MediaSnapshot(
             true,
             playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
             playbackInfo.Controls?.IsPlayPauseToggleEnabled == true ||
@@ -237,6 +239,8 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
             SystemPlaybackModePolicy.From(playbackInfo.AutoRepeatMode, playbackInfo.IsShuffleActive),
             playbackInfo.PlaybackRate is > 0 ? playbackInfo.PlaybackRate.Value : 1,
             updatedAt);
+        return _appleMusicTimeline.Apply(snapshot, session, songInfo.AlbumTitle ?? string.Empty, songInfo.TrackNumber,
+            DateTimeOffset.UtcNow);
     }
 
     private static string BuildArtworkKey(string sessionId, string title, string artist) =>

@@ -368,7 +368,7 @@ namespace AFMediaBar.Components
         /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
         /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
         /// on the stale state inverts the action.</summary>
-        public event EventHandler<bool>? PlayPauseRequested;
+        public Func<bool, Task<bool>>? RequestPlaybackAsync { get; set; }
         public event EventHandler? SkipPreviousRequested;
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
@@ -1195,6 +1195,10 @@ namespace AFMediaBar.Components
         {
             var isHorizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
             ApplyCapsuleTypography();
+            if (RefreshCapsuleAlbumField())
+                ApplyAppearanceSettings();
+            else
+                UpdateCapsuleAppearance(InteractionSurface.IsMouseOver, immediate: false);
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var metrics = TaskbarDensityMetrics.From(experience.Density);
             // 频谱的柱数与样式决定它占用的宽度，因此必须在任何宽度计算之前先重建视觉树。
@@ -2271,8 +2275,10 @@ namespace AFMediaBar.Components
 
         // Keep the clicked playback state and clock together until a source snapshot takes over.
         private readonly MediaPlaybackExpectation _transportPlayback = new();
+        private int _playbackRequest;
         private MediaSnapshot EffectiveSnapshot => _transportPlayback.Present(_snapshot);
-        private bool BelievedPlaying => _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
+        private bool BelievedPlaying => NativeMediaTransport.IsAppleMusic(_snapshot.SourceId)
+            ? _snapshot.IsPlaying : _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
 
         /// <summary>
         /// 按宿主传达的后台剪枝档位停止或恢复本控件自己的计时器。
@@ -2374,7 +2380,9 @@ namespace AFMediaBar.Components
                 TaskbarRestProgress.BeginAnimation(OpacityProperty, null);
                 if (Resources["TaskbarRestProgressGlowBrush"] is Brush glowBrush && !glowBrush.IsFrozen)
                     glowBrush.BeginAnimation(Brush.OpacityProperty, null);
+                ResetSpectrumPresentation();
             }
+            NotifyAudioPresentationChanged();
             if (!_isHostVisibilitySuspended && _backgroundPruneLevel == MemoryPruneLevel.None)
             {
                 ResumeBackgroundTimers();
@@ -2537,7 +2545,11 @@ namespace AFMediaBar.Components
                 isDark,
                 _adaptiveForegroundDecision);
             if (_capsuleField is { } field)
-                presentation = new(false, !field.IsLightSurface, presentation.NeedsContrastShadow);
+            {
+                bool hasOpaqueAlbumPill = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+                    _snapshot.Artwork is not null;
+                presentation = new(false, !field.IsLightSurface, hasOpaqueAlbumPill ? false : presentation.NeedsContrastShadow);
+            }
 
             Brush foreground;
             if (presentation.UsesSystemColors)
@@ -2584,6 +2596,9 @@ namespace AFMediaBar.Components
             TaskbarOutputDeviceGlyph.Foreground = foreground;
             TaskbarVolumeGlyph.Foreground = foreground;
             _isDarkAppearance = presentation.UsesLightText;
+            CapsuleRimGlow.IsDarkTheme = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null
+                ? _taskbarBackdropIsDark
+                : _isDarkAppearance;
             // 频谱与文字取同一支自动前景：两者铺在同一块任务栏表面上，分开判断只会在同一背景上给出两种颜色。
             // The spectrum takes the same automatic foreground as the text: both sit on the same taskbar surface, and judging
             // them separately would only produce two colours over one background.
@@ -2664,10 +2679,16 @@ namespace AFMediaBar.Components
         {
             if (PlaceholderDiscSurface is null ||
                 PlaceholderVinylGroove is null ||
-                PlaceholderInnerRim is null ||
-                PlaceholderMelosCrescent is null ||
-                PlaceholderMelosSlitGlow is null ||
-                PlaceholderMelosSlit is null)
+                PlaceholderVinylGrooveMid is null ||
+                PlaceholderVinylGrooveInner is null ||
+                PlaceholderVinylLusterTopLeft is null ||
+                PlaceholderVinylLusterBottomRight is null ||
+                PlaceholderCenterLabel is null ||
+                PlaceholderLabelAccentRing is null ||
+                PlaceholderLabelIndexTick is null ||
+                PlaceholderSpindleCollar is null ||
+                PlaceholderSpindlePin is null ||
+                PlaceholderInnerRim is null)
             {
                 return;
             }
@@ -2675,11 +2696,19 @@ namespace AFMediaBar.Components
             if (SystemParameters.HighContrast)
             {
                 PlaceholderDiscSurface.Fill = SystemColors.WindowBrush;
-                PlaceholderVinylGroove.Stroke = SystemColors.WindowTextBrush;
+                PlaceholderVinylLusterTopLeft.Opacity = 0;
+                PlaceholderVinylLusterBottomRight.Opacity = 0;
+                PlaceholderVinylGroove.Stroke = SystemColors.GrayTextBrush;
+                PlaceholderVinylGrooveMid.Stroke = SystemColors.GrayTextBrush;
+                PlaceholderVinylGrooveInner.Stroke = SystemColors.GrayTextBrush;
+                PlaceholderCenterLabel.Fill = SystemColors.WindowBrush;
+                PlaceholderCenterLabel.Stroke = SystemColors.WindowTextBrush;
+                PlaceholderLabelAccentRing.Stroke = SystemColors.HighlightBrush;
+                PlaceholderLabelIndexTick.Stroke = SystemColors.HighlightBrush;
+                PlaceholderSpindleCollar.Fill = SystemColors.WindowTextBrush;
+                PlaceholderSpindleCollar.Stroke = SystemColors.WindowTextBrush;
+                PlaceholderSpindlePin.Fill = SystemColors.WindowBrush;
                 PlaceholderInnerRim.Stroke = SystemColors.WindowTextBrush;
-                PlaceholderMelosCrescent.Fill = SystemColors.WindowTextBrush;
-                PlaceholderMelosSlitGlow.Opacity = 0;
-                PlaceholderMelosSlit.Fill = SystemColors.HighlightBrush;
                 SongImageBorder.BorderBrush = SystemColors.WindowTextBrush;
                 return;
             }
@@ -2688,20 +2717,80 @@ namespace AFMediaBar.Components
             {
                 var disc = new RadialGradientBrush
                 {
-                    GradientOrigin = new Point(0.28, 0.22),
+                    GradientOrigin = new Point(0.30, 0.24),
                     Center = new Point(0.5, 0.5),
-                    RadiusX = 0.74,
-                    RadiusY = 0.74
+                    RadiusX = 0.72,
+                    RadiusY = 0.72
                 };
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x22, 0x27, 0x33), 0.0));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x11, 0x14, 0x1C), 0.58));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x08, 0x0A, 0x0F), 1.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x24, 0x28, 0x32), 0.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x1A), 0.56));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0x07, 0x08, 0x0C), 1.0));
                 disc.Freeze();
                 PlaceholderDiscSurface.Fill = disc;
 
-                var groove = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-                groove.Freeze();
-                PlaceholderVinylGroove.Stroke = groove;
+                PlaceholderVinylLusterTopLeft.Opacity = 0.24;
+                PlaceholderVinylLusterBottomRight.Opacity = 0.20;
+
+                var grooveOuter = new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+                grooveOuter.Freeze();
+                var grooveMid = new SolidColorBrush(Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF));
+                grooveMid.Freeze();
+                var grooveInner = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+                grooveInner.Freeze();
+                PlaceholderVinylGroove.Stroke = grooveOuter;
+                PlaceholderVinylGrooveMid.Stroke = grooveMid;
+                PlaceholderVinylGrooveInner.Stroke = grooveInner;
+
+                var labelFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.34, 0.30),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0x2D, 0x31, 0x3B), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x19, 0x1C, 0x24), 0.74),
+                        new GradientStop(Color.FromArgb(0xFF, 0x11, 0x13, 0x19), 1.0)
+                    }
+                };
+                labelFill.Freeze();
+                PlaceholderCenterLabel.Fill = labelFill;
+
+                var labelStroke = new SolidColorBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+                labelStroke.Freeze();
+                PlaceholderCenterLabel.Stroke = labelStroke;
+
+                var accentRing = new SolidColorBrush(Color.FromArgb(0x7C, 0xE6, 0xC6, 0x8A));
+                accentRing.Freeze();
+                PlaceholderLabelAccentRing.Stroke = accentRing;
+
+                var indexTick = new SolidColorBrush(Color.FromArgb(0x90, 0xE6, 0xC6, 0x8A));
+                indexTick.Freeze();
+                PlaceholderLabelIndexTick.Stroke = indexTick;
+
+                var collarFill = new SolidColorBrush(Color.FromArgb(0xFF, 0x08, 0x0A, 0x0F));
+                collarFill.Freeze();
+                var collarStroke = new SolidColorBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+                collarStroke.Freeze();
+                PlaceholderSpindleCollar.Fill = collarFill;
+                PlaceholderSpindleCollar.Stroke = collarStroke;
+
+                var pinFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.32, 0.28),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.65,
+                    RadiusY = 0.65,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFC), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xAA, 0xB4, 0xC4), 0.55),
+                        new GradientStop(Color.FromArgb(0xFF, 0x5A, 0x63, 0x72), 1.0)
+                    }
+                };
+                pinFill.Freeze();
+                PlaceholderSpindlePin.Fill = pinFill;
 
                 var innerRim = new LinearGradientBrush
                 {
@@ -2709,61 +2798,16 @@ namespace AFMediaBar.Components
                     EndPoint = new Point(0.82, 1),
                     GradientStops =
                     {
-                        new GradientStop(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF), 0.0),
-                        new GradientStop(Color.FromArgb(0x0B, 0xFF, 0xFF, 0xFF), 1.0)
+                        new GradientStop(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x14, 0xE6, 0xC6, 0x8A), 0.55),
+                        new GradientStop(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 1.0)
                     }
                 };
                 innerRim.Freeze();
                 PlaceholderInnerRim.Stroke = innerRim;
 
-                var crescent = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.12, 0.08),
-                    EndPoint = new Point(0.48, 0.96),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0xF5, 0xF2, 0xEC), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0xC6, 0xCC, 0xD8), 0.56),
-                        new GradientStop(Color.FromArgb(0xFF, 0xE3, 0xC5, 0x90), 1.0)
-                    }
-                };
-                crescent.Freeze();
-                PlaceholderMelosCrescent.Fill = crescent;
-
-                var slitGlow = new RadialGradientBrush
-                {
-                    Center = new Point(0.5, 0.5),
-                    GradientOrigin = new Point(0.5, 0.5),
-                    RadiusX = 0.5,
-                    RadiusY = 0.5,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xD8, 0xF3, 0xD3, 0x96), 0.0),
-                        new GradientStop(Color.FromArgb(0x44, 0xE0, 0xB5, 0x6D), 0.55),
-                        new GradientStop(Color.FromArgb(0x00, 0xE0, 0xB5, 0x6D), 1.0)
-                    }
-                };
-                slitGlow.Freeze();
-                PlaceholderMelosSlitGlow.Fill = slitGlow;
-                PlaceholderMelosSlitGlow.Opacity = 0.52;
-
-                var slit = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0.5),
-                    EndPoint = new Point(1, 0.5),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0x90, 0xE4, 0xBC, 0x74), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xF7, 0xE2), 0.48),
-                        new GradientStop(Color.FromArgb(0xFF, 0xE8, 0xC8, 0x89), 0.82),
-                        new GradientStop(Color.FromArgb(0x70, 0xD9, 0xAE, 0x62), 1.0)
-                    }
-                };
-                slit.Freeze();
-                PlaceholderMelosSlit.Fill = slit;
-
                 var outerBorder = new SolidColorBrush(Color.FromArgb(
-                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x12 : 0x2C), 0xFF, 0xFF, 0xFF));
+                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x12 : 0x26), 0xFF, 0xFF, 0xFF));
                 outerBorder.Freeze();
                 SongImageBorder.BorderBrush = outerBorder;
             }
@@ -2771,20 +2815,80 @@ namespace AFMediaBar.Components
             {
                 var disc = new RadialGradientBrush
                 {
-                    GradientOrigin = new Point(0.28, 0.22),
+                    GradientOrigin = new Point(0.30, 0.24),
                     Center = new Point(0.5, 0.5),
-                    RadiusX = 0.74,
-                    RadiusY = 0.74
+                    RadiusX = 0.72,
+                    RadiusY = 0.72
                 };
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xF9, 0xFB, 0xFE), 0.0));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xEB, 0xEE, 0xF5), 0.60));
-                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xDD, 0xE3, 0xED), 1.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFD), 0.0));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xE7, 0xEB, 0xF3), 0.58));
+                disc.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0xD6, 0xDC, 0xE8), 1.0));
                 disc.Freeze();
                 PlaceholderDiscSurface.Fill = disc;
 
-                var groove = new SolidColorBrush(Color.FromArgb(0x16, 0x1A, 0x22, 0x33));
-                groove.Freeze();
-                PlaceholderVinylGroove.Stroke = groove;
+                PlaceholderVinylLusterTopLeft.Opacity = 0.42;
+                PlaceholderVinylLusterBottomRight.Opacity = 0.30;
+
+                var grooveOuter = new SolidColorBrush(Color.FromArgb(0x20, 0x1B, 0x22, 0x33));
+                grooveOuter.Freeze();
+                var grooveMid = new SolidColorBrush(Color.FromArgb(0x16, 0x1B, 0x22, 0x33));
+                grooveMid.Freeze();
+                var grooveInner = new SolidColorBrush(Color.FromArgb(0x22, 0x1B, 0x22, 0x33));
+                grooveInner.Freeze();
+                PlaceholderVinylGroove.Stroke = grooveOuter;
+                PlaceholderVinylGrooveMid.Stroke = grooveMid;
+                PlaceholderVinylGrooveInner.Stroke = grooveInner;
+
+                var labelFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.34, 0.30),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.72,
+                    RadiusY = 0.72,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFE, 0xFB), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0xF0, 0xEC, 0xE4), 0.76),
+                        new GradientStop(Color.FromArgb(0xFF, 0xE2, 0xDC, 0xD2), 1.0)
+                    }
+                };
+                labelFill.Freeze();
+                PlaceholderCenterLabel.Fill = labelFill;
+
+                var labelStroke = new SolidColorBrush(Color.FromArgb(0x28, 0x1B, 0x22, 0x33));
+                labelStroke.Freeze();
+                PlaceholderCenterLabel.Stroke = labelStroke;
+
+                var accentRing = new SolidColorBrush(Color.FromArgb(0x68, 0xB4, 0x86, 0x3C));
+                accentRing.Freeze();
+                PlaceholderLabelAccentRing.Stroke = accentRing;
+
+                var indexTick = new SolidColorBrush(Color.FromArgb(0x82, 0xA8, 0x7A, 0x34));
+                indexTick.Freeze();
+                PlaceholderLabelIndexTick.Stroke = indexTick;
+
+                var collarFill = new SolidColorBrush(Color.FromArgb(0xFF, 0xB8, 0xC0, 0xCE));
+                collarFill.Freeze();
+                var collarStroke = new SolidColorBrush(Color.FromArgb(0x36, 0x1B, 0x22, 0x33));
+                collarStroke.Freeze();
+                PlaceholderSpindleCollar.Fill = collarFill;
+                PlaceholderSpindleCollar.Stroke = collarStroke;
+
+                var pinFill = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.32, 0.28),
+                    Center = new Point(0.5, 0.5),
+                    RadiusX = 0.65,
+                    RadiusY = 0.65,
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0xFF, 0x7B, 0x85, 0x98), 0.58),
+                        new GradientStop(Color.FromArgb(0xFF, 0x3B, 0x43, 0x52), 1.0)
+                    }
+                };
+                pinFill.Freeze();
+                PlaceholderSpindlePin.Fill = pinFill;
 
                 var innerRim = new LinearGradientBrush
                 {
@@ -2792,60 +2896,15 @@ namespace AFMediaBar.Components
                     EndPoint = new Point(0.82, 1),
                     GradientStops =
                     {
-                        new GradientStop(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF), 0.0),
-                        new GradientStop(Color.FromArgb(0x22, 0x18, 0x22, 0x34), 1.0)
+                        new GradientStop(Color.FromArgb(0xB4, 0xFF, 0xFF, 0xFF), 0.0),
+                        new GradientStop(Color.FromArgb(0x26, 0x18, 0x22, 0x34), 1.0)
                     }
                 };
                 innerRim.Freeze();
                 PlaceholderInnerRim.Stroke = innerRim;
 
-                var crescent = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0.12, 0.08),
-                    EndPoint = new Point(0.48, 0.96),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0xFF, 0x1F, 0x26, 0x35), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0x38, 0x43, 0x57), 0.62),
-                        new GradientStop(Color.FromArgb(0xFF, 0x62, 0x4F, 0x34), 1.0)
-                    }
-                };
-                crescent.Freeze();
-                PlaceholderMelosCrescent.Fill = crescent;
-
-                var slitGlow = new RadialGradientBrush
-                {
-                    Center = new Point(0.5, 0.5),
-                    GradientOrigin = new Point(0.5, 0.5),
-                    RadiusX = 0.5,
-                    RadiusY = 0.5,
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0x7A, 0xD2, 0x9C, 0x46), 0.0),
-                        new GradientStop(Color.FromArgb(0x00, 0xD2, 0x9C, 0x46), 1.0)
-                    }
-                };
-                slitGlow.Freeze();
-                PlaceholderMelosSlitGlow.Fill = slitGlow;
-                PlaceholderMelosSlitGlow.Opacity = 0.35;
-
-                var slit = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0.5),
-                    EndPoint = new Point(1, 0.5),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(0x88, 0xB4, 0x80, 0x34), 0.0),
-                        new GradientStop(Color.FromArgb(0xFF, 0xD0, 0x9B, 0x45), 0.48),
-                        new GradientStop(Color.FromArgb(0xFF, 0x9E, 0x6E, 0x28), 0.85),
-                        new GradientStop(Color.FromArgb(0x66, 0x8E, 0x62, 0x22), 1.0)
-                    }
-                };
-                slit.Freeze();
-                PlaceholderMelosSlit.Fill = slit;
-
                 var outerBorder = new SolidColorBrush(Color.FromArgb(
-                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x14 : 0x26), 0x18, 0x22, 0x34));
+                    (byte)(_currentMode == WindowMode.Taskbar && _snapshot.Artwork is not null ? 0x14 : 0x24), 0x18, 0x22, 0x34));
                 outerBorder.Freeze();
                 SongImageBorder.BorderBrush = outerBorder;
             }
@@ -2952,7 +3011,7 @@ namespace AFMediaBar.Components
             {
                 // An older reply must neither settle a newer click nor become its timeout fallback.
                 snapshot = snapshot with { IsPlaying = _snapshot.IsPlaying, Position = _snapshot.Position,
-                    TimelineUpdatedAt = _snapshot.TimelineUpdatedAt };
+                    TimelineUpdatedAt = _snapshot.TimelineUpdatedAt, AppleMusicClock = _snapshot.AppleMusicClock };
             }
             var displayed = _transportPlayback.Apply(snapshot, _transportPlayback.CanConfirm(snapshot.TimelineUpdatedAt), now);
             bool seekOrResume = sameTrack && (!previouslyDisplayed.IsPlaying || IsTimelineJump(previouslyDisplayed, displayed, now));
@@ -3178,7 +3237,8 @@ namespace AFMediaBar.Components
             var previous = _snapshot;
             if (_currentMode != WindowMode.Taskbar || !previous.IsConnected || _transportPlayback.IsActive ||
                 (previous.Position == snapshot.Position && previous.TimelineUpdatedAt == snapshot.TimelineUpdatedAt) ||
-                snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt } != previous)
+                snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt,
+                    AppleMusicClock = previous.AppleMusicClock } != previous)
                 return false;
 
             // Paused seeks must realign the held lyric window. Playing seeks and late reports
@@ -3473,8 +3533,10 @@ namespace AFMediaBar.Components
         private void SyncProgressRailColors(Color accent, bool focus, bool allowTransition)
         {
             var preferences = SettingsManager.Current.FullPanelPresentation;
-            bool useArtwork = BitmapHelper.UseAlbumArtAsAccentColor &&
-                (preferences.VisualTheme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork);
+            bool albumCapsuleBg = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+                _snapshot.Artwork is not null;
+            bool useArtwork = albumCapsuleBg || (BitmapHelper.UseAlbumArtAsAccentColor &&
+                (preferences.VisualTheme == PlayerVisualTheme.Default || preferences.GetMaterial().FollowArtwork));
             var palette = useArtwork && _displayArtworkProgressColors is { } artwork
                 ? CapsuleGlowPolicy.ResolveProgressRailPalette(artwork.Primary, artwork.Secondary, _isDarkAppearance, artwork.IsChromatic, focus)
                 : CapsuleGlowPolicy.ResolveProgressRailPalette(accent, null, _isDarkAppearance,
@@ -3726,10 +3788,10 @@ namespace AFMediaBar.Components
                         return;
                     var now = DateTimeOffset.UtcNow;
                     var displayed = EffectiveSnapshot;
-                    var targetPlaying = !displayed.IsPlaying;
+                    var targetPlaying = !(_transportPlayback.PendingPlaying ?? displayed.IsPlaying);
                     _transportPlayback.Arm(displayed, targetPlaying, now);
-                    TaskbarPlayPauseMorph.IsPlaying = targetPlaying;
-                    TaskbarRestPlayPauseMorph.IsPlaying = targetPlaying;
+                    TaskbarPlayPauseMorph.IsPlaying = BelievedPlaying;
+                    TaskbarRestPlayPauseMorph.IsPlaying = BelievedPlaying;
                     if (_snapshot.Lyrics is not null)
                     {
                         _skipCapsuleLineEntrance = true;
@@ -3739,7 +3801,7 @@ namespace AFMediaBar.Components
                     }
                     UpdateTaskbarProgress();
                     UpdateProgressTimerState();
-                    PlayPauseRequested?.Invoke(this, targetPlaying);
+                    _ = RequestPlaybackAndSettleAsync(targetPlaying);
                     UpdateArtworkSpin();
                     UpdateVerticalPauseBadge();
                     UpdateAmbientGlowFlow();
@@ -3757,6 +3819,18 @@ namespace AFMediaBar.Components
                     ActivateSourceRequested?.Invoke(this, EventArgs.Empty);
                     break;
             }
+        }
+
+        private async Task RequestPlaybackAndSettleAsync(bool target)
+        {
+            var request = ++_playbackRequest;
+            var source = _snapshot.SourceId;
+            bool accepted = RequestPlaybackAsync is { } send && await send(target);
+            if (request != _playbackRequest || source != _snapshot.SourceId) return;
+            // A host may still have the confirmed native snapshot queued on its dispatcher.
+            if (accepted && (!NativeMediaTransport.IsAppleMusic(source) || _snapshot.IsPlaying != target)) return;
+            _transportPlayback.Clear();
+            UpdateSongInfo(_snapshot);
         }
 
         /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>

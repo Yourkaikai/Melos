@@ -174,7 +174,10 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             return Task.FromResult(false);
         }
 
-        return Task.FromResult(TrySendAimpMessage(hwnd, WmAimpCommand, (nint)aimpCommand, nint.Zero, out _));
+        var sent = TrySendAimpMessage(hwnd, WmAimpCommand, (nint)aimpCommand, nint.Zero, out _);
+        if (sent)
+            SignalWake();
+        return Task.FromResult(sent);
     }
 
     /// <inheritdoc />

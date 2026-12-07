@@ -87,18 +87,19 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     internal const double OrbitSpeed = 64; // Mean DIPs per second over a full lap.
     private const double PhraseEntranceSeconds = 0.50;
     private const double PhraseExitSeconds = 0.56;
-    private const double RestingHaloOpacity = 0.22;
-    // Full pen widths in DIPs. Only the portion outside the 1-DIP glass edge is visible.
+    private const double RestingHaloOpacity = 0.20;
+    // Full pen widths in DIPs. Only the portion outside the 1-DIP glass edge is visible;
+    // wider, gentler stops feather outward into atmospheric mist instead of hugging a sharp rim.
     private static readonly (double Width, double Alpha)[] HaloFalloff =
     [
-        (9.0, 0.008), (7.4, 0.014), (6.2, 0.028), (5.2, 0.050),
-        (4.2, 0.076), (3.3, 0.102), (2.5, 0.123), (1.7, 0.105)
+        (11.0, 0.010), (8.8, 0.018), (6.8, 0.030), (5.2, 0.046),
+        (3.8, 0.062), (2.6, 0.068), (1.6, 0.048)
     ];
     private const double KineticIdleSpeedMultiplier = 1.12;
     private static readonly Brush GlintFeather = CreateGlintFeather();
-    private static readonly Brush WireframePearlCoreBrush = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF));
-    private static readonly Brush WireframeFlowHighlightBrush = CreateFrozenBrush(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
-    private static readonly Brush WireframeCounterHighlightBrush = CreateFrozenBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush WireframePearlCoreBrush = CreateFrozenBrush(Color.FromArgb(0x54, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush WireframeFlowHighlightBrush = CreateFrozenBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush WireframeCounterHighlightBrush = CreateFrozenBrush(Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF));
     private readonly EllipseGeometry _headFootprint = new();
     private readonly DrawingGroup _headSpot = new();
     private double _pointBeat;
@@ -245,27 +246,43 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             }
         }
 
-        // The soft light occupies the desktop side of the keyline. Its falloff is
-        // built on layout changes and stays in place throughout the breath.
+        var shellBounds = new Rect(RenderSize);
+        var haloFalloffMask = CreateSourceFalloffMask(shellBounds, vertical, SourcePosition, farAlpha: 0.22, reachFactor: 0.96);
+        var rimFalloffMask = CreateSourceFalloffMask(shellBounds, vertical, SourcePosition, farAlpha: 0.05, reachFactor: 0.86);
+        var catchlightFalloffMask = CreateSourceFalloffMask(shellBounds, vertical, SourcePosition, farAlpha: 0.00, reachFactor: 0.52);
+
+        // The soft light occupies the desktop side of the keyline. Its falloff radiates
+        // outward from the album cover and feathers softly toward the far end.
         using (var halo = _instrumentalHalo.Open())
         {
             var outside = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(paintRect),
                 new RectangleGeometry(new Rect(RenderSize), radius, radius));
             outside.Freeze();
             halo.PushClip(outside);
+            halo.PushOpacityMask(haloFalloffMask);
             foreach (var (width, alpha) in HaloFalloff)
             {
                 halo.PushOpacity(alpha * alphaScale);
-                halo.DrawGeometry(null, new Pen(_tint, width), ShellGeometry);
+                halo.DrawGeometry(null, new Pen(_tint, width) { LineJoin = PenLineJoin.Round }, ShellGeometry);
                 halo.Pop();
             }
+            halo.Pop();
             halo.Pop();
         }
         drawing.DrawDrawing(_instrumentalHalo);
 
-        // The narrow line underneath the breath keeps its own contour luminance.
+        // Soft feathered directional rim glow instead of a uniform hard 360-degree stroke.
         using (var fixedLight = _instrumentalLight.Open())
-            fixedLight.DrawGeometry(null, new Pen(_tint, 1.1), ShellGeometry);
+        {
+            fixedLight.PushOpacityMask(rimFalloffMask);
+            foreach (var (width, alpha) in new[] { (3.2, 0.08), (1.9, 0.14), (1.0, 0.18) })
+            {
+                fixedLight.PushOpacity(alpha * alphaScale);
+                fixedLight.DrawGeometry(null, new Pen(_tint, width) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+                fixedLight.Pop();
+            }
+            fixedLight.Pop();
+        }
         drawing.DrawDrawing(_instrumentalLight);
 
         // A fixed viewbox keeps the travelling highlights in shell coordinates.
@@ -395,34 +412,62 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         drawing.Pop();
         drawing.Pop();
 
-        var shellBounds = new Rect(RenderSize);
         WireframeLightBrush.Viewbox = shellBounds;
         using (var wire = _wireframeOverlay.Open())
         {
             wire.DrawRectangle(Brushes.Transparent, null, shellBounds);
 
+            // Feathered album-anchored rim sheen that fades gracefully across the capsule instead of a stiff uniform outline.
             using (var tintBreath = _wireframeBreathTint.Open())
-                tintBreath.DrawGeometry(null, new Pen(_tint, 1.35) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+            {
+                tintBreath.PushOpacityMask(rimFalloffMask);
+                foreach (var (width, alpha) in new[] { (2.6, 0.11), (1.5, 0.19), (0.85, 0.24) })
+                {
+                    tintBreath.PushOpacity(alpha);
+                    tintBreath.DrawGeometry(null, new Pen(_tint, width) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+                    tintBreath.Pop();
+                }
+                tintBreath.Pop();
+            }
             wire.DrawDrawing(_wireframeBreathTint);
 
+            // Delicate liquid-glass specular catch-light strictly hugging the album shoulder and dissolving to zero along the body.
             using (var coreBreath = _wireframeBreathCore.Open())
             {
-                var corePen = new Pen(IsDarkTheme ? WireframePearlCoreBrush : _tint, IsDarkTheme ? 0.72 : 0.85)
+                coreBreath.PushOpacityMask(catchlightFalloffMask);
+                var coreOuterPen = new Pen(IsDarkTheme ? WireframePearlCoreBrush : _tint, IsDarkTheme ? 1.25 : 1.15)
                 {
                     LineJoin = PenLineJoin.Round
                 };
-                if (corePen.Brush.IsFrozen) corePen.Freeze();
-                coreBreath.DrawGeometry(null, corePen, ShellGeometry);
+                if (coreOuterPen.Brush.IsFrozen) coreOuterPen.Freeze();
+                coreBreath.PushOpacity(0.28);
+                coreBreath.DrawGeometry(null, coreOuterPen, ShellGeometry);
+                coreBreath.Pop();
+
+                var coreInnerPen = new Pen(IsDarkTheme ? WireframePearlCoreBrush : _tint, IsDarkTheme ? 0.65 : 0.72)
+                {
+                    LineJoin = PenLineJoin.Round
+                };
+                if (coreInnerPen.Brush.IsFrozen) coreInnerPen.Freeze();
+                coreBreath.PushOpacity(0.42);
+                coreBreath.DrawGeometry(null, coreInnerPen, ShellGeometry);
+                coreBreath.Pop();
+                coreBreath.Pop();
             }
             wire.DrawDrawing(_wireframeBreathCore);
 
             var flowGroup = new DrawingGroup { OpacityMask = spotsMask };
             using (var flowDc = flowGroup.Open())
             {
-                flowDc.DrawGeometry(null, new Pen(_tint, 1.40) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+                flowDc.PushOpacity(0.28);
+                flowDc.DrawGeometry(null, new Pen(_tint, 2.20) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+                flowDc.Pop();
+                flowDc.PushOpacity(0.62);
+                flowDc.DrawGeometry(null, new Pen(_tint, 1.05) { LineJoin = PenLineJoin.Round }, ShellGeometry);
+                flowDc.Pop();
                 if (IsDarkTheme)
                 {
-                    var hiPen = new Pen(WireframeFlowHighlightBrush, 0.72) { LineJoin = PenLineJoin.Round };
+                    var hiPen = new Pen(WireframeFlowHighlightBrush, 0.62) { LineJoin = PenLineJoin.Round };
                     hiPen.Freeze();
                     flowDc.DrawGeometry(null, hiPen, ShellGeometry);
                 }
@@ -554,12 +599,12 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double breathCurve = Math.Pow(breath, 0.85);
         MelodyBreathLevel = haloSmooth * breath;
 
-        _instrumentalHalo.Opacity = haloSmooth * (RestingHaloOpacity + 0.57 * breath);
-        _instrumentalLight.Opacity = instrumental * (0.34 + 0.56 * breathCurve);
-        _wireframeBreathTint.Opacity = (IsDarkTheme ? 0.10 : 0.08) * VocalFlow +
-            instrumental * (IsDarkTheme ? 0.20 + 0.78 * breathCurve : 0.18 + 0.72 * breathCurve);
-        _wireframeBreathCore.Opacity = instrumental * (IsDarkTheme ? 0.02 + 0.56 * breath * breath : 0);
-        _innerBreathOverlay.Opacity = haloSmooth * (IsDarkTheme ? 0.06 + 0.66 * breathCurve : 0.04 + 0.40 * breathCurve);
+        _instrumentalHalo.Opacity = haloSmooth * (RestingHaloOpacity + 0.48 * breath);
+        _instrumentalLight.Opacity = instrumental * (0.20 + 0.36 * breathCurve);
+        _wireframeBreathTint.Opacity = (IsDarkTheme ? 0.08 : 0.06) * VocalFlow +
+            instrumental * (IsDarkTheme ? 0.16 + 0.72 * breathCurve : 0.14 + 0.66 * breathCurve);
+        _wireframeBreathCore.Opacity = instrumental * (IsDarkTheme ? 0.02 + 0.52 * breath * breath : 0);
+        _innerBreathOverlay.Opacity = haloSmooth * (IsDarkTheme ? 0.06 + 0.62 * breathCurve : 0.04 + 0.38 * breathCurve);
 
         if (VocalFlow == 0) _wakeLength = 0;
         double radius = Math.Min(ActualWidth, ActualHeight) / 2;
@@ -845,6 +890,41 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         return new Point(radius * (1 + tangent.Y), radius * (1 - tangent.X));
     }
 
+
+    private static Brush CreateSourceFalloffMask(
+        Rect shellBounds,
+        bool vertical,
+        double sourcePosition,
+        double farAlpha,
+        double reachFactor)
+    {
+        double along = double.IsFinite(sourcePosition) ? Math.Clamp(sourcePosition, 0.04, 0.96) : 0.14;
+        double cx = vertical ? shellBounds.Width * 0.28 : shellBounds.Width * along;
+        double cy = vertical ? shellBounds.Height * along : shellBounds.Height * 0.28;
+        double span = Math.Max(shellBounds.Width, shellBounds.Height);
+        double rx = Math.Max(28, (vertical ? shellBounds.Width * 1.45 : span * reachFactor));
+        double ry = Math.Max(28, (vertical ? span * reachFactor : shellBounds.Height * 1.65));
+
+        byte midA = (byte)Math.Clamp(Math.Round((0.68 + 0.32 * farAlpha) * 255), 0, 255);
+        byte softA = (byte)Math.Clamp(Math.Round((0.24 + 0.76 * farAlpha) * 255), 0, 255);
+        byte farA = (byte)Math.Clamp(Math.Round(farAlpha * 255), 0, 255);
+
+        var mask = new RadialGradientBrush
+        {
+            MappingMode = BrushMappingMode.Absolute,
+            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation,
+            Center = new Point(cx, cy),
+            GradientOrigin = new Point(cx, cy),
+            RadiusX = rx,
+            RadiusY = ry
+        };
+        mask.GradientStops.Add(new GradientStop(Colors.White, 0.00));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(midA, 255, 255, 255), 0.30));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(softA, 255, 255, 255), 0.66));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(farA, 255, 255, 255), 1.00));
+        mask.Freeze();
+        return mask;
+    }
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
     {

@@ -34,11 +34,11 @@ public static class QQMusicSessionRefresh
         CancellationToken cancellationToken)
     {
         var fields = ParseFields(credentials.RawCookie);
-        var openid = First(fields, "openid", "psrf_qqopenid");
+        var openid = First(fields, "openid", "wxopenid", "psrf_qqopenid");
         var accessToken = First(fields, "access_token", "psrf_qqaccess_token");
-        var refreshToken = First(fields, "refresh_token", "psrf_qqrefresh_token");
+        var refreshToken = First(fields, "refresh_token", "wxrefresh_token", "psrf_qqrefresh_token");
         var refreshKey = First(fields, "refresh_key") ?? string.Empty;
-        if (string.IsNullOrEmpty(openid) || string.IsNullOrEmpty(refreshToken) || string.IsNullOrEmpty(credentials.MusicTicket))
+        if (string.IsNullOrEmpty(openid) || (string.IsNullOrEmpty(refreshToken) && string.IsNullOrEmpty(refreshKey)) || string.IsNullOrEmpty(credentials.MusicTicket))
         {
             return null;
         }
@@ -49,7 +49,8 @@ public static class QQMusicSessionRefresh
         }
 
         _ = long.TryParse(fields.GetValueOrDefault("psrf_access_token_expiresAt"), out var expiredAt);
-        var tmeLoginType = First(fields, "tmeLoginType", "login_type") ?? "2";
+        var resolvedLoginType = QQMusicCookiePolicy.ResolveTmeLoginType(fields);
+        var tmeLoginType = string.IsNullOrEmpty(resolvedLoginType) ? "2" : resolvedLoginType;
         var gtk = QQMusicCookiePolicy.ComputeGtk(credentials.Skey);
 
         var body = BuildLoginBody(
@@ -59,7 +60,7 @@ public static class QQMusicSessionRefresh
             tmeLoginType,
             openid,
             accessToken ?? string.Empty,
-            refreshToken,
+            refreshToken ?? string.Empty,
             refreshKey,
             musicid,
             expiredAt);
@@ -156,6 +157,7 @@ public static class QQMusicSessionRefresh
                 format = "json",
                 qm_keyst = musickey,
                 authst = musickey,
+                tmeAppID = "qqmusic",
                 tmeLoginType = tme
             },
             req = new

@@ -107,15 +107,15 @@ public static class LyricsTextParser
                 continue;
             }
 
-            var translation = ResolveInlineTranslation(line);
-            var romanization = ResolveInlineRomanization(line);
+            var translation = CleanSecondaryLyricText(ResolveInlineTranslation(line) ?? FindNearbyText(translations, start));
+            var romanization = CleanSecondaryLyricText(ResolveInlineRomanization(line) ?? FindNearbyText(romanizations, start));
             drafts.Add(new LyricLineDraft(
                 start,
                 line.EndTime is { } endMilliseconds ? endMilliseconds / 1000d : null,
                 text,
                 ResolveWords(line),
-                translation ?? FindNearbyText(translations, start),
-                romanization ?? FindNearbyText(romanizations, start),
+                translation,
+                romanization,
                 line.SubLine is not null));
         }
 
@@ -246,6 +246,20 @@ public static class LyricsTextParser
         line is IFullLineInfo { Pronunciation: { } pronunciation } && !string.IsNullOrWhiteSpace(pronunciation)
             ? pronunciation.Trim()
             : null;
+
+    /// <summary>
+    /// 清理译文/音译里的纯斜杠或纯标点空占位符（例如 QQ 音乐在无译文行填入的 <c>//</c>）。
+    /// Drops slash-only or punctuation-only placeholder secondary lines (such as QQ Music's <c>//</c> on untranslated lines).
+    /// </summary>
+    internal static string? CleanSecondaryLyricText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        var stripped = trimmed.Trim('/', '／', '\\', '-', '—', '–', '·', '•', '~', '～', '_', ' ', '\u3000');
+        return stripped.Length == 0 ? null : trimmed;
+    }
 
     private static bool[] ResolveDropMask(List<ILineInfo> lines, ITrackMetadata track)
     {

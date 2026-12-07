@@ -37,11 +37,12 @@ public static partial class PanelColorFieldPolicy
 
             int p = i * 4;
             double chromaWeight = 0.28 + 0.72 * Math.Min(1, tone.C / 0.12);
-            // Gently attenuate extreme shadow/highlight JPEG tint noise while keeping midtones authoritative.
+            // Gently attenuate extreme shadow/highlight JPEG tint noise while keeping midtones
+            // and luminous chromatic accents (such as warm lamps or sunset glints) authoritative.
             double lightnessQuality = tone.L < 0.18
                 ? 0.55 + 0.45 * Math.Clamp((tone.L - 0.11) / 0.07, 0, 1)
                 : tone.L > 0.90
-                    ? 0.55 + 0.45 * Math.Clamp((0.98 - tone.L) / 0.08, 0, 1)
+                    ? (tone.C >= 0.055 ? 0.68 : 0.55) + (tone.C >= 0.055 ? 0.32 : 0.45) * Math.Clamp((0.98 - tone.L) / 0.08, 0, 1)
                     : 1.0;
 
             // Favor the right seam gently so the adjacent color field flows naturally from the sleeve
@@ -73,33 +74,48 @@ public static partial class PanelColorFieldPolicy
 
         // Join neighboring bins across the hue circle with matching neighbor attenuation so a
         // boundary between bins neither halves coverage nor double-counts pixels beyond 100%.
-        var candidates = new List<Pigment>();
-        double minArea = Math.Max(3.0, Math.Ceiling(visible * 0.018));
+        // Keep the broad area gate for dominant backdrop selection while allowing coherent,
+        // neighbor-verified chromatic highlights (e.g. a glowing lamp or window slit) into
+        // the secondary accent pool.
+        var dominantCandidates = new List<Pigment>();
+        var accentCandidates = new List<Pigment>();
+        double minMainArea = Math.Max(3.0, Math.Ceiling(visible * 0.018));
+        double minAccentArea = Math.Max(3.0, Math.Ceiling(visible * 0.008));
         for (int i = 0; i < bins.Length; i++)
         {
             var region = bins[i];
             if (region.Count <= 0 || region.Weight <= 0) continue;
             region.Include(bins[(i + binCount - 1) % binCount]);
             region.Include(bins[(i + 1) % binCount]);
-            if (region.Count < minArea) continue;
+            if (region.Count < minAccentArea) continue;
             var color = Color.FromRgb((byte)Math.Round(region.R / region.Weight),
                 (byte)Math.Round(region.G / region.Weight), (byte)Math.Round(region.B / region.Weight));
-            candidates.Add(new Pigment(color, OklchColor.FromColor(color).H,
+            var tone = OklchColor.FromColor(color);
+            var pigment = new Pigment(color, tone.H,
                 new Point(region.X / region.Weight, region.Y / region.Weight), region.Weight,
-                Math.Min(1.0, region.Count / visible)));
+                Math.Min(1.0, region.Count / visible));
+            if (region.Count >= minMainArea)
+            {
+                dominantCandidates.Add(pigment);
+                accentCandidates.Add(pigment);
+            }
+            else if (tone.C >= 0.048)
+            {
+                accentCandidates.Add(pigment);
+            }
         }
 
-        if (candidates.Count == 0) return [];
+        if (dominantCandidates.Count == 0) return [];
 
         // A coherent region gets a base vote for every pixel it covers. Keep the
         // chroma-weighted vote so a vivid color can still win between similar areas.
-        var main = candidates.MaxBy(candidate => candidate.Coverage * visible + candidate.Weight);
+        var main = dominantCandidates.MaxBy(candidate => candidate.Coverage * visible + candidate.Weight);
         var palette = new List<Pigment>(4) { main };
         while (palette.Count < 4)
         {
             double bestScore = 0;
             Pigment best = default;
-            foreach (var candidate in candidates)
+            foreach (var candidate in accentCandidates)
             {
                 double separation = 180;
                 foreach (var selected in palette)
@@ -114,7 +130,12 @@ public static partial class PanelColorFieldPolicy
                     }
                     separation = Math.Min(separation, distance);
                 }
-                double score = Math.Pow(candidate.Weight, 0.78) * Math.Pow(Math.Min(1, separation / 85), 1.65);
+                if (separation <= 0) continue;
+                var candidateTone = OklchColor.FromColor(candidate.Color);
+                double luminousAccentBoost = 1.0 + 0.35 *
+                    Math.Clamp((candidateTone.L - 0.52) / 0.32, 0.0, 1.0) *
+                    Math.Clamp((candidateTone.C - 0.05) / 0.08, 0.0, 1.0);
+                double score = Math.Pow(candidate.Weight, 0.78) * Math.Pow(Math.Min(1, separation / 85), 1.65) * luminousAccentBoost;
                 if (score <= bestScore) continue;
                 best = candidate;
                 bestScore = score;

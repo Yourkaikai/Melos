@@ -11,7 +11,7 @@ namespace AFMediaBar.Classes.Services;
 
 internal sealed record KugouClientState(double Position, double Duration, DateTimeOffset UpdatedAt, MediaRepeatMode RepeatMode);
 
-internal static class KugouClientControls
+internal static partial class KugouClientControls
 {
     private const string WindowClass = "kugou_ui";
     private const string WindowSuffix = " - 酷狗音乐";
@@ -389,14 +389,24 @@ internal static class KugouClientControls
 
         var trimmedCaption = caption.Trim();
         var trimmedTitle = title.Trim();
-        if (string.Equals(trimmedCaption, trimmedTitle + WindowSuffix, StringComparison.OrdinalIgnoreCase))
+        if (IsCurrentCaption(trimmedTitle + WindowSuffix))
             return true;
         if (string.IsNullOrWhiteSpace(artist))
             return false;
 
         var trimmedArtist = artist.Trim();
-        return string.Equals(trimmedCaption, trimmedTitle + " - " + trimmedArtist + WindowSuffix, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(trimmedCaption, trimmedArtist + " - " + trimmedTitle + WindowSuffix, StringComparison.OrdinalIgnoreCase);
+        return IsCurrentCaption(trimmedTitle + " - " + trimmedArtist + WindowSuffix) ||
+               IsCurrentCaption(trimmedArtist + " - " + trimmedTitle + WindowSuffix);
+
+        bool IsCurrentCaption(string expected)
+        {
+            if (string.Equals(trimmedCaption, expected, StringComparison.OrdinalIgnoreCase)) return true;
+            // KuGou scrolls its window caption one character at a time, including a separator
+            // space between repetitions. Require a full rotation of the expected track caption.
+            var marquee = expected + " ";
+            return caption.Length == marquee.Length &&
+                string.Concat(marquee, marquee).Contains(caption, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     internal static bool TryReadClock(string clock, out double position, out double duration)

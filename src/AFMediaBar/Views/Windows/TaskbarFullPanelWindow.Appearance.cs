@@ -268,15 +268,13 @@ public partial class TaskbarFullPanelWindow
             var targetEndPt = tonal ? new Point(0.61, 1) : new Point(1, 1);
             AnimatePoint(ColorFieldBaseBrush, LinearGradientBrush.StartPointProperty, targetStartPt, fieldDuration, animate);
             AnimatePoint(ColorFieldBaseBrush, LinearGradientBrush.EndPointProperty, targetEndPt, fieldDuration, animate);
-            AnimateColor(ColorFieldGradStart, GradientStop.ColorProperty, field.FieldStart, animate, fieldDuration);
-            AnimateColor(ColorFieldGradMid, GradientStop.ColorProperty, field.FieldMid, animate, fieldDuration);
-            AnimateColor(ColorFieldGradEnd, GradientStop.ColorProperty, field.FieldEnd, animate, fieldDuration);
+            AnimateColorFieldBaseGradient(field, animate, fieldDuration);
 
             var orb1Color = field.Orb1Core;
             var colorLight = field.Orb2Core;
             var reflectedShade = field.Orb3Core;
             var silkColor = field.IsLightSurface ? Colors.White : Mix(field.Orb1Core, field.LyricPeak, focus ? 0.16 : tonal ? 0.22 : 0.24);
-            var reflectedLight = Mix(field.Orb1Core, field.CardTopSheen, 0.42);
+            var reflectedLight = Mix(field.AccentHighlight ?? field.Orb1Core, field.CardTopSheen, 0.42);
             bool richAlbumLight = (tonal || paperCaptions) && !focus && _snapshot.Artwork is not null && !SystemParameters.HighContrast;
 
             double orb1BaseOpacity = field.IsLightSurface ? 0.86 : (tonal && !focus ? 0.78 : 0.74);
@@ -294,19 +292,11 @@ public partial class TaskbarFullPanelWindow
             {
                 if (tonal)
                 {
-                    var shadeTone = OklchColor.FromColor(reflectedShade);
-                    double shadeDip = shadeTone.L >= 0.36 ? 0.078 : 0.110;
-                    reflectedShade = (shadeTone with
-                    {
-                        L = Math.Max(0.115, shadeTone.L - shadeDip),
-                        C = shadeTone.C * (shadeTone.L >= 0.36 ? 0.92 : 0.88),
-                        H = shadeTone.C >= 0.015 ? (shadeTone.H - 6.0 + 360.0) % 360.0 : shadeTone.H
-                    }).ToColor();
                     // Evaluate legibility at peak breath+bass opacity modulation so lyrics never lose contrast mid-orbit.
                     double o1PeakOp = Math.Min(1.0, orb1BaseOpacity * 1.24 * orb1Alpha / 255.0);
                     double o2PeakOp = Math.Min(1.0, orb2BaseOpacity * 1.24 * colorLightAlpha / 255.0);
                     double silkPeakOp = Math.Min(1.0, silkBaseOpacity * 1.30 * silkAlpha / 255.0);
-                    (orb1Color, colorLight, silkColor) = GradeDarkAlbumWashes(field, o1PeakOp, o2PeakOp, silkPeakOp);
+                    (orb1Color, colorLight, reflectedShade, silkColor) = GradeDarkAlbumWashes(field, o1PeakOp, o2PeakOp, silkPeakOp);
                     broadWash = colorLight != field.Orb2Core || orb1Color != field.Orb1Core;
                 }
                 else
@@ -351,26 +341,31 @@ public partial class TaskbarFullPanelWindow
                 Components.GlassControlMotion.Animate(ColorOrbSilk, UIElement.OpacityProperty, _colorOrbSilkBaseOpacity, fieldDuration, animate);
             }
 
-            // 5-stop cosine ScRGB washes with perceptual OKLCH track crossfade (zero banding, zero gray mud).
-            double[] orb1Falloff = field.IsLightSurface ? [1.0, 0.78, 0.42, 0.13, 0.0] : [1.0, 0.80, 0.44, 0.14, 0.0];
-            double[] orb2Falloff = field.IsLightSurface ? [1.0, 0.76, 0.40, 0.12, 0.0]
-                : broadWash ? [1.0, 0.84, 0.50, 0.16, 0.0] : [1.0, 0.80, 0.45, 0.14, 0.0];
-            double[] orb3Falloff = field.IsLightSurface ? [1.0, 0.76, 0.40, 0.12, 0.0] : [1.0, 0.82, 0.46, 0.15, 0.0];
-            double[] silkFalloff = [1.0, 0.72, 0.34, 0.09, 0.0];
+            // 9-stop smootherstep-squared cosine ScRGB washes paired with the blue-noise dither veil
+            // eliminate Mach-band stop creases and 8-bit radial contour rings across dark & light surfaces.
+            double[] orb1Falloff = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
+            double[] orb2Falloff = field.IsLightSurface
+                ? [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00]
+                : broadWash
+                    ? [1.00, 0.95, 0.84, 0.67, 0.48, 0.29, 0.14, 0.04, 0.00]
+                    : [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
+            double[] orb3Falloff = [1.00, 0.94, 0.82, 0.64, 0.44, 0.26, 0.12, 0.03, 0.00];
+            double[] silkFalloff = [1.00, 0.92, 0.76, 0.55, 0.35, 0.18, 0.08, 0.02, 0.00];
 
             AnimateOrbStops(_orb1Stops, orb1Color, orb1Alpha, orb1Falloff, animate, fieldDuration);
             AnimateOrbStops(_orb2Stops, colorLight, colorLightAlpha, orb2Falloff, animate, fieldDuration);
             AnimateOrbStops(_orb3Stops, reflectedShade, shadeAlpha, orb3Falloff, animate, fieldDuration);
             AnimateOrbStops(_orbSilkStops, silkColor, silkAlpha, silkFalloff, animate, fieldDuration);
 
-            if (_topSheenStops is { Length: 3 })
-                AnimateOrbStops(_topSheenStops, reflectedLight, sheenAlpha, [1.0, 0.38, 0.0], animate, fieldDuration);
+            if (_topSheenStops is { Length: 5 })
+                AnimateOrbStops(_topSheenStops, reflectedLight, sheenAlpha, [1.00, 0.76, 0.42, 0.14, 0.00], animate, fieldDuration);
             else
                 AnimateColor(CardTopSheenStop, GradientStop.ColorProperty, Alpha(reflectedLight, sheenAlpha), animate, fieldDuration);
 
-            // Sync kinetic lyric stage & melody stage palettes along the same perceptual OKLCH curve.
+            // Sync kinetic lyric stage, 3D optical lyric drum accents, & melody stage palettes along the same perceptual OKLCH curve.
             KineticLyricStage?.ConfigurePalette(field.LyricSung, field.LyricPeak, field.LyricUnsung, field.LyricHalo,
                 focus, animate, detailDuration);
+            SyncLyricDrumAccentsTheme(field, animate, detailDuration);
             bool animateMelodyPalette = animate && ResolvePanelMotion().UseContinuousMotion &&
                 !SystemParameters.HighContrast && ShowsMelody && (playing || !EmphasizesNextLyric);
             MelodyStage?.ConfigurePalette(field, animateMelodyPalette);
@@ -404,6 +399,7 @@ public partial class TaskbarFullPanelWindow
 
         if (ColorFieldOrbCanvas is not null)
             ColorFieldOrbCanvas.Visibility = PanelPreferences.VisualTheme == PlayerVisualTheme.Default ? Visibility.Visible : Visibility.Collapsed;
+        SyncColorFieldDitherVeil(_activeColorField, animate, coverChanged ? fieldDuration : TimeSpan.FromMilliseconds(260));
         PanelGradFlow.Configure(PanelPreferences.VisualTheme, HasActivePlayerPalette ? _coverAccent : null, false,
             animate, PanelPreferences.GetMaterial(), focus);
         UpdateRepeatButtonVisual(_snapshot.RepeatMode, animate, detailDuration);
@@ -430,12 +426,14 @@ public partial class TaskbarFullPanelWindow
         {
             if (brush is null) return [];
             brush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
-            double[] offsets = [0.00, 0.24, 0.50, 0.76, 1.00];
+            double[] offsets = [0.00, 0.125, 0.25, 0.375, 0.50, 0.625, 0.75, 0.875, 1.00];
+            double[] seedWeights = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
             var stops = new GradientStop[offsets.Length];
             brush.GradientStops.Clear();
             for (int i = 0; i < offsets.Length; i++)
             {
-                var stop = new GradientStop(Alpha(seed, i == offsets.Length - 1 ? (byte)0 : seed.A), offsets[i]);
+                byte a = (byte)Math.Clamp(Math.Round(seed.A * seedWeights[i]), 0, 255);
+                var stop = new GradientStop(Alpha(seed, a), offsets[i]);
                 stops[i] = stop;
                 brush.GradientStops.Add(stop);
             }
@@ -473,13 +471,17 @@ public partial class TaskbarFullPanelWindow
                     sheenBrush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
                     Color seed = CardTopSheenStop.Color;
                     CardTopSheenStop.Offset = 0.0;
-                    var midStop = new GradientStop(Alpha(seed, (byte)(seed.A * 0.38)), 0.48);
-                    var outerStop = new GradientStop(Alpha(seed, 0), 1.0);
+                    var s1 = new GradientStop(Alpha(seed, (byte)Math.Round(seed.A * 0.76)), 0.25);
+                    var s2 = new GradientStop(Alpha(seed, (byte)Math.Round(seed.A * 0.42)), 0.50);
+                    var s3 = new GradientStop(Alpha(seed, (byte)Math.Round(seed.A * 0.14)), 0.75);
+                    var s4 = new GradientStop(Alpha(seed, 0), 1.0);
                     sheenBrush.GradientStops.Clear();
                     sheenBrush.GradientStops.Add(CardTopSheenStop);
-                    sheenBrush.GradientStops.Add(midStop);
-                    sheenBrush.GradientStops.Add(outerStop);
-                    _topSheenStops = [CardTopSheenStop, midStop, outerStop];
+                    sheenBrush.GradientStops.Add(s1);
+                    sheenBrush.GradientStops.Add(s2);
+                    sheenBrush.GradientStops.Add(s3);
+                    sheenBrush.GradientStops.Add(s4);
+                    _topSheenStops = [CardTopSheenStop, s1, s2, s3, s4];
                     break;
                 }
             }
@@ -591,7 +593,7 @@ public partial class TaskbarFullPanelWindow
 
     private static Color Alpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
 
-    private static (Color Secondary, Color Primary, Color Silk) GradeDarkAlbumWashes(
+    private static (Color Secondary, Color Primary, Color Shadow, Color Silk) GradeDarkAlbumWashes(
         PanelColorFieldPolicy.ColorFieldPalette field,
         double orb1PeakOpacity,
         double orb2PeakOpacity,
@@ -600,9 +602,9 @@ public partial class TaskbarFullPanelWindow
         static double RelativeLuminance(Color c) => PanelArtworkPalettePolicy.ContrastRatio(c, Colors.Black);
         static Color CompositeOver(Color fg, Color bg) => Mix(bg, fg, fg.A / 255.0);
 
-        bool IsLegible(Color surface, double minContrast) =>
-            PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, surface) >= minContrast &&
-            PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, surface), surface) >= minContrast;
+        bool IsLegible(Color surface, double minSungContrast, double minUnsungContrast) =>
+            PanelArtworkPalettePolicy.ContrastRatio(field.LyricSung, surface) >= minSungContrast &&
+            PanelArtworkPalettePolicy.ContrastRatio(CompositeOver(field.LyricUnsung, surface), surface) >= minUnsungContrast;
 
         Color ground = field.FieldMid;
         if (RelativeLuminance(field.FieldStart) > RelativeLuminance(ground)) ground = field.FieldStart;
@@ -610,58 +612,150 @@ public partial class TaskbarFullPanelWindow
 
         var baseTone = OklchColor.FromColor(field.Orb2Core);
         var orb1Tone = OklchColor.FromColor(field.Orb1Core);
+        var shadeTone = OklchColor.FromColor(field.Orb3Core);
         bool chromatic = baseTone.C >= 0.015;
-        // Preserve genuine multi-hue cover temperature gradients when present; for single-hue sleeves
-        // introduce a whisper-soft neighbour scatter so orbital blooms breathe naturally inside the album family.
+        bool hasAccentHighlight = field.AccentHighlight.HasValue;
+        var accentTone = hasAccentHighlight ? OklchColor.FromColor(field.AccentHighlight!.Value) : default;
+
+        // Preserve genuine multi-pigment temperature harmony from the artwork (such as a warm
+        // tungsten lamp against deep twilight moss, or moonlight against warm amber). For
+        // single-hue covers, apply painterly chiaroscuro warm-key / cool-shadow separation tailored
+        // to each hue family so dark olive/green covers never collapse into flat murky khaki.
         bool hasNaturalDualHue = chromatic && orb1Tone.C >= 0.015 && OklchColor.HueDistance(orb1Tone.H, baseTone.H) >= 6.0;
         bool coolBlueViolet = chromatic && baseTone.H >= 215 && baseTone.H <= 300;
-        double primaryHue = !chromatic
-            ? baseTone.H
-            : hasNaturalDualHue
-                ? baseTone.H
-                : ((coolBlueViolet ? baseTone.H - 12.0 : baseTone.H + 10.0) + 360.0) % 360.0;
-        double secondaryHue = !chromatic
-            ? orb1Tone.H
-            : hasNaturalDualHue
-                ? orb1Tone.H
-                : ((coolBlueViolet ? baseTone.H + 12.0 : baseTone.H - 11.0) + 360.0) % 360.0;
+        bool mossOliveZone = chromatic && baseTone.H >= 75 && baseTone.H <= 135;
 
-        double primaryTargetL = Math.Min(0.60, baseTone.L + 0.132);
-        double secondaryTargetL = Math.Min(0.56, baseTone.L + 0.105);
+        double primaryHue;
+        if (!chromatic || hasNaturalDualHue || hasAccentHighlight)
+        {
+            primaryHue = baseTone.H;
+        }
+        else if (baseTone.H is >= 105 and <= 165)
+        {
+            primaryHue = (baseTone.H + 3.0) % 360.0;
+        }
+        else if (coolBlueViolet)
+        {
+            primaryHue = (baseTone.H - 9.0 + 360.0) % 360.0;
+        }
+        else
+        {
+            primaryHue = (baseTone.H + 7.0) % 360.0;
+        }
+
+        double secondaryHue;
+        if (hasAccentHighlight)
+        {
+            double gap = OklchColor.HueDistance(baseTone.H, accentTone.H);
+            double pull = gap >= 75.0 ? 0.88 : 0.94;
+            secondaryHue = OklchColor.LerpHue(baseTone.H, accentTone.H, pull);
+        }
+        else if (!chromatic)
+        {
+            secondaryHue = orb1Tone.H;
+        }
+        else if (hasNaturalDualHue)
+        {
+            secondaryHue = orb1Tone.H;
+        }
+        else if (baseTone.H is >= 105 and <= 165)
+        {
+            secondaryHue = (baseTone.H - 14.0 + 360.0) % 360.0;
+        }
+        else if (baseTone.H is >= 45 and < 105)
+        {
+            secondaryHue = (baseTone.H - 11.0 + 360.0) % 360.0;
+        }
+        else if (baseTone.H is > 165 and <= 320)
+        {
+            secondaryHue = (baseTone.H + (baseTone.H is >= 255 and <= 300 ? 12.0 : -13.0) + 360.0) % 360.0;
+        }
+        else
+        {
+            secondaryHue = (baseTone.H + 11.0) % 360.0;
+        }
+
+        double primaryTargetL = Math.Min(0.59, baseTone.L + 0.128);
+        double secondaryTargetL = hasAccentHighlight
+            ? Math.Clamp(Math.Max(baseTone.L + 0.115, accentTone.L + 0.075), 0.36, 0.57)
+            : Math.Min(0.56, baseTone.L + 0.105);
         double silkTargetL = Math.Min(0.68, baseTone.L + 0.195);
 
+        double primaryWallScale = mossOliveZone ? 0.82 : (coolBlueViolet ? 0.86 : 0.92);
         double primaryChroma = chromatic
-            ? Math.Min(baseTone.C * 1.08, OklchColor.MaxSrgbChroma(primaryTargetL, primaryHue) * (coolBlueViolet ? 0.86 : 0.92))
+            ? Math.Min(baseTone.C * (mossOliveZone ? 1.02 : 1.08), OklchColor.MaxSrgbChroma(primaryTargetL, primaryHue) * primaryWallScale)
             : 0;
-        double secondaryChroma = chromatic
-            ? Math.Min(Math.Max(orb1Tone.C, baseTone.C * 0.90), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * (coolBlueViolet ? 0.80 : 0.86))
-            : 0;
-        double silkChroma = chromatic
-            ? Math.Min(baseTone.C * 0.92, OklchColor.MaxSrgbChroma(silkTargetL, primaryHue) * 0.68)
-            : 0;
+        double secondaryChroma = hasAccentHighlight
+            ? Math.Min(Math.Clamp(accentTone.C * 1.08, 0.052, 0.112), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * 0.84)
+            : chromatic
+                ? Math.Min(Math.Max(orb1Tone.C, baseTone.C * 0.88), OklchColor.MaxSrgbChroma(secondaryTargetL, secondaryHue) * (coolBlueViolet || mossOliveZone ? 0.80 : 0.86))
+                : 0;
+
+        double silkHue = hasAccentHighlight
+            ? OklchColor.LerpHue(primaryHue, accentTone.H, 0.78)
+            : chromatic
+                ? OklchColor.LerpHue(primaryHue, secondaryHue, 0.65)
+                : baseTone.H;
+        double silkChroma = hasAccentHighlight
+            ? Math.Min(Math.Min(accentTone.C * 0.78, 0.068), OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.62)
+            : chromatic
+                ? Math.Min(baseTone.C * 0.82, OklchColor.MaxSrgbChroma(silkTargetL, silkHue) * 0.60)
+                : 0;
 
         Color fullPrimary = new OklchColor(primaryTargetL, primaryChroma, primaryHue).ToColor();
-        Color fullSecondary = new OklchColor(secondaryTargetL, secondaryChroma, secondaryHue).ToColor();
-        Color fullSilk = new OklchColor(silkTargetL, silkChroma, primaryHue).ToColor();
+
+        // Deep shadow pocket (ColorOrb3): use genuine artwork shadow undertone when available,
+        // otherwise apply a subtle atmospheric cool-shadow rotation for painterly three-dimensional depth.
+        Color shadow;
+        if (field.ShadowUndertone is { } shadowUndertone)
+        {
+            var shadowOk = OklchColor.FromColor(shadowUndertone);
+            double shadowL = Math.Clamp(Math.Min(shadowOk.L, shadeTone.L - 0.085), 0.115, 0.28);
+            double shadowC = Math.Min(shadowOk.C * 0.92, OklchColor.MaxSrgbChroma(shadowL, shadowOk.H) * 0.80);
+            shadow = new OklchColor(shadowL, shadowC, shadowOk.H).ToColor();
+        }
+        else
+        {
+            double shadeDip = shadeTone.L >= 0.36 ? 0.080 : 0.112;
+            double shadowL = Math.Max(0.115, shadeTone.L - shadeDip);
+            double shadowShift = shadeTone.C < 0.015 ? 0.0
+                : shadeTone.H is >= 75 and <= 165 ? 16.0
+                : shadeTone.H is >= 45 and < 75 ? -14.0
+                : shadeTone.H is > 165 and <= 320 ? 12.0
+                : -13.0;
+            double shadowHue = (shadeTone.H + shadowShift + 360.0) % 360.0;
+            double shadowC = Math.Min(
+                shadeTone.C * (shadeTone.L >= 0.36 ? 0.92 : 0.86),
+                OklchColor.MaxSrgbChroma(shadowL, shadowHue) * 0.84);
+            shadow = new OklchColor(shadowL, shadowC, shadowHue).ToColor();
+        }
 
         Color primary = field.Orb2Core;
         for (int step = 12; step > 0; step--)
         {
             Color candidate = Mix(field.Orb2Core, fullPrimary, step / 12.0);
-            if (IsLegible(Mix(ground, candidate, orb2PeakOpacity), 4.60))
+            if (IsLegible(Mix(ground, candidate, orb2PeakOpacity), 5.20, 4.60))
             {
                 primary = candidate;
                 break;
             }
         }
 
+        // Step lightness in OKLCH rather than RGB-blending back to Orb1Core so contrast-gating
+        // preserves the genuine secondary highlight hue (e.g. warm tungsten amber over twilight moss).
+        double minSecondaryL = Math.Max(0.24, baseTone.L - 0.02);
         Color secondary = field.Orb1Core;
-        for (int step = 12; step > 0; step--)
+        for (int step = 12; step >= 0; step--)
         {
-            Color candidate = Mix(field.Orb1Core, fullSecondary, step / 12.0);
+            double t = step / 12.0;
+            double candL = minSecondaryL + (secondaryTargetL - minSecondaryL) * t;
+            double candC = (chromatic || hasAccentHighlight)
+                ? Math.Min(secondaryChroma * (0.78 + 0.22 * t), OklchColor.MaxSrgbChroma(candL, secondaryHue) * 0.84)
+                : 0.0;
+            Color candidate = new OklchColor(candL, candC, secondaryHue).ToColor();
             Color single = Mix(ground, candidate, orb1PeakOpacity);
             Color overlap = Mix(Mix(ground, primary, orb2PeakOpacity * 0.65), candidate, orb1PeakOpacity * 0.65);
-            if (IsLegible(single, 4.55) && IsLegible(overlap, 4.50))
+            if (IsLegible(single, 5.00, 4.55) && IsLegible(overlap, 4.85, 4.50))
             {
                 secondary = candidate;
                 break;
@@ -669,19 +763,25 @@ public partial class TaskbarFullPanelWindow
         }
 
         Color underSilk = Mix(Mix(ground, primary, orb2PeakOpacity * 0.65), secondary, orb1PeakOpacity * 0.55);
+        double minSilkL = Math.Max(0.28, baseTone.L + 0.02);
         Color silk = Mix(field.Orb1Core, primary, 0.50);
-        for (int step = 12; step > 0; step--)
+        for (int step = 12; step >= 0; step--)
         {
-            Color candidate = Mix(primary, fullSilk, step / 12.0);
+            double t = step / 12.0;
+            double candL = minSilkL + (silkTargetL - minSilkL) * t;
+            double candC = (chromatic || hasAccentHighlight)
+                ? Math.Min(silkChroma * (0.75 + 0.25 * t), OklchColor.MaxSrgbChroma(candL, silkHue) * 0.62)
+                : 0.0;
+            Color candidate = new OklchColor(candL, candC, silkHue).ToColor();
             Color peak = Mix(underSilk, candidate, silkPeakOpacity);
-            if (IsLegible(peak, 4.50))
+            if (IsLegible(peak, 4.85, 4.50))
             {
                 silk = candidate;
                 break;
             }
         }
 
-        return (secondary, primary, silk);
+        return (secondary, primary, shadow, silk);
     }
 
     private static Color Mix(Color first, Color second, double amount) => Color.FromRgb(

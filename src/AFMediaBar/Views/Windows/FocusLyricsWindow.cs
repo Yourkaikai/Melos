@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
@@ -19,7 +21,10 @@ using Microsoft.Win32;
 
 namespace AFMediaBar.Views.Windows;
 
-/// <summary>Hosts the local focus stage on a secondary display and follows the active media session.</summary>
+/// <summary>
+/// 承载本地专注歌词舞台窗口，跟随活动媒体会话并支持无白边全屏/窗口化无缝切换与多屏迁移。
+/// Hosts the local focus lyrics stage window, follows the active media session, and supports seamless chromeless fullscreen/windowed transitions and multi-monitor switching.
+/// </summary>
 public sealed class FocusLyricsWindow : Window
 {
     private const string HostName = "focus.melos.example";
@@ -27,6 +32,29 @@ public sealed class FocusLyricsWindow : Window
     // Focus mode only serves local virtual-host assets and cancels all external navigations,
     // so disable Chromium component downloads and background network traffic.
     private const string BrowserArguments = "--disable-component-update --disable-background-networking";
+    private const uint SwpFrameChanged = 0x0020;
+    private const int WmSettingChange = 0x001A;
+    private const int WmNcLButtonDown = 0x00A1;
+    private const int WmThemeChanged = 0x031A;
+    private const int WmDwmCompositionChanged = 0x031E;
+    private const int HtCaption = 2;
+    private const int SmSwapButton = 23;
+    private const int SmCxSizeFrame = 32;
+    private const int SmCySizeFrame = 33;
+    private const int SmCxPaddedBorder = 92;
+    private const int VkLButton = 0x01;
+    private const int VkRButton = 0x02;
+    private const int DwmUseImmersiveDarkMode = 20;
+    private const int DwmUseImmersiveDarkModeLegacy = 19;
+    private const int DwmWindowCornerPreference = 33;
+    private const int DwmBorderColor = 34;
+    private const int DwmCaptionColor = 35;
+    private const int DwmCornerDoNotRound = 1;
+    private const int DwmCornerRound = 2;
+    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
+    // Subtle dark charcoal hairline (#1E2024 in BGR) for windowed mode so Windows never paints a bright edge.
+    private const int WindowedBorderColorBgr = 0x0024201E;
+    private static readonly SolidColorBrush StageBackdropBrush = CreateStageBackdropBrush();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -36,12 +64,17 @@ public sealed class FocusLyricsWindow : Window
     private readonly MediaSessionService _media;
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
+    private HwndSource? _hwndSource;
     private CoreWebView2? _core;
     private FocusState? _lastState;
     private LyricDocument? _lastDocument;
     private string? _lastSource;
     private long _lastSentAt;
+    private int _immersiveDarkModeAttribute = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18985)
+        ? DwmUseImmersiveDarkMode
+        : DwmUseImmersiveDarkModeLegacy;
     private bool _fullScreen = true;
+    private bool _hasMultipleMonitors;
     private bool _placementQueued;
     private bool _backgroundPruned;
     private int _suspendVersion;
@@ -50,20 +83,30 @@ public sealed class FocusLyricsWindow : Window
 
     private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned;
 
+    private static SolidColorBrush CreateStageBackdropBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(0x0B, 0x0C, 0x10));
+        brush.Freeze();
+        return brush;
+    }
+
     private FocusLyricsWindow(MediaSessionService media)
     {
         _media = media;
         _pruneCoordinator = MemoryPruneCoordinator.Current;
+        RefreshMonitorCount();
         SetResourceReference(TitleProperty, "Loc.Panel.Utility.FocusLyrics");
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        Background = Brushes.Black;
+        Background = StageBackdropBrush;
         Width = 960;
         Height = 600;
+        MinWidth = 420;
+        MinHeight = 280;
         _browser = new WebView2
         {
-            DefaultBackgroundColor = System.Drawing.Color.Black,
+            DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xFF, 0x0B, 0x0C, 0x10),
             CreationProperties = new CoreWebView2CreationProperties
             {
                 UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -79,22 +122,42 @@ public sealed class FocusLyricsWindow : Window
             _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
         }
         Loaded += InitializePage;
-        DpiChanged += (_, _) => QueueFullScreenPlacement();
+        DpiChanged += (_, _) =>
+        {
+            QueueFullScreenPlacement();
+            UpdateMaximizedContentInset();
+        };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
-    public static void Open(MediaSessionService media)
+    /// <summary>
+    /// 打开或激活专注歌词窗口，可选指定目标显示器；未指定时按默认规则选择副屏或当前活动显示器。
+    /// Opens or activates the focus lyrics window, optionally targeting a specific display; falls back to the startup monitor policy when omitted.
+    /// </summary>
+    /// <param name="media">当前媒体会话服务。/ Active media session service.</param>
+    /// <param name="targetMonitor">可选目标显示器信息。/ Optional destination monitor.</param>
+    public static void Open(MediaSessionService media, MonitorUtil.MonitorInfo? targetMonitor = null)
     {
         if (_current is { } existing)
         {
-            if (existing.WindowState == WindowState.Minimized)
+            existing.RefreshMonitorCount();
+            if (targetMonitor is { monitorArea: { Width: > 0, Height: > 0 } } explicitTarget)
+            {
+                existing.MoveToMonitor(explicitTarget);
+            }
+            else if (existing.WindowState == WindowState.Minimized)
+            {
                 existing.WindowState = WindowState.Normal;
+            }
             existing.Activate();
+            existing.PublishState();
             if (existing._ready) existing._browser.Focus();
             return;
         }
 
-        var monitor = SelectStartupMonitor();
+        var monitor = targetMonitor is { monitorArea: { Width: > 0, Height: > 0 } } requested
+            ? requested
+            : SelectStartupMonitor();
         var window = new FocusLyricsWindow(media);
         _current = window;
         // Move the HWND first so WPF initializes the child browser at the target display's DPI.
@@ -105,10 +168,43 @@ public sealed class FocusLyricsWindow : Window
         window.Activate();
     }
 
+    /// <summary>
+    /// 关闭当前已打开的专注歌词窗口（若存在）。
+    /// Closes the currently open focus lyrics window if one exists.
+    /// </summary>
     public static void CloseCurrent() => _current?.Close();
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (_closed) return;
+        if (_hwndSource is null && PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            _hwndSource = source;
+            _hwndSource.AddHook(WndProc);
+        }
+        ApplyWindowChromeForMode();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (!_closed && msg is WmDwmCompositionChanged or WmThemeChanged or WmSettingChange)
+            ApplyDwmAttributes();
+        return IntPtr.Zero;
+    }
+
+    private void RefreshMonitorCount() =>
+        _hasMultipleMonitors = MonitorUtil.GetMonitors().Count > 1;
+
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
-        Dispatcher.InvokeAsync(QueueFullScreenPlacement);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed) return;
+            RefreshMonitorCount();
+            QueueFullScreenPlacement();
+            UpdateMaximizedContentInset();
+            PublishState();
+        });
 
     private void QueueFullScreenPlacement()
     {
@@ -131,7 +227,7 @@ public sealed class FocusLyricsWindow : Window
         return secondary.monitorArea.Width > 0 ? secondary : foreground;
     }
 
-    private void PlaceOnMonitor(MonitorUtil.MonitorInfo monitor)
+    private void PlaceOnMonitor(MonitorUtil.MonitorInfo monitor, bool frameChanged = false)
     {
         var area = _fullScreen ? monitor.monitorArea : monitor.workArea;
         if (area.Width <= 0 || area.Height <= 0)
@@ -142,9 +238,165 @@ public sealed class FocusLyricsWindow : Window
 
         int width = (int)(_fullScreen ? area.Width : area.Width * 0.82);
         int height = (int)(_fullScreen ? area.Height : area.Height * 0.82);
+        uint flags = NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | (frameChanged ? SwpFrameChanged : 0);
         NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, 0,
             (int)(area.Left + (area.Width - width) / 2), (int)(area.Top + (area.Height - height) / 2),
-            width, height, NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            width, height, flags);
+    }
+
+    private void MoveToMonitor(MonitorUtil.MonitorInfo monitor)
+    {
+        if (_closed || monitor.monitorArea.Width <= 0 || monitor.monitorArea.Height <= 0)
+            return;
+
+        bool restoreMaximized = !_fullScreen && WindowState == WindowState.Maximized;
+        if (WindowState == WindowState.Minimized || restoreMaximized)
+            WindowState = WindowState.Normal;
+
+        // Place twice when crossing mixed-DPI displays so any synchronous WM_DPICHANGED
+        // resize is immediately aligned to the destination monitor's exact bounds.
+        PlaceOnMonitor(monitor);
+        PlaceOnMonitor(monitor);
+
+        if (restoreMaximized)
+            WindowState = WindowState.Maximized;
+
+        ApplyDwmAttributes();
+        UpdateMaximizedContentInset();
+    }
+
+    private void SwitchToNextMonitor()
+    {
+        if (_closed) return;
+        var monitors = MonitorUtil.GetMonitors()
+            .Where(m => m.monitorArea.Width > 0 && m.monitorArea.Height > 0)
+            .ToList();
+        _hasMultipleMonitors = monitors.Count > 1;
+        if (monitors.Count <= 1)
+        {
+            PublishState();
+            return;
+        }
+
+        var current = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
+        int currentIndex = monitors.FindIndex(m => IsSameMonitor(m, current));
+        var next = monitors[(currentIndex + 1) % monitors.Count];
+        MoveToMonitor(next);
+        PublishState();
+    }
+
+    private static bool IsSameMonitor(MonitorUtil.MonitorInfo a, MonitorUtil.MonitorInfo b) =>
+        (!string.IsNullOrEmpty(a.deviceId) && string.Equals(a.deviceId, b.deviceId, StringComparison.OrdinalIgnoreCase)) ||
+        a.monitorArea == b.monitorArea;
+
+    private static WindowChrome CreateWindowedChrome() => new()
+    {
+        CaptionHeight = 0,
+        CornerRadius = new CornerRadius(0),
+        // Bottom 1px glass extension avoids WPF's SetWindowRgn fallback (preserving Win11 DWM rounded corners & shadow)
+        // while keeping top=0 so Windows 10 never draws a 1px bright top caption border.
+        GlassFrameThickness = new Thickness(0, 0, 0, 1),
+        ResizeBorderThickness = new Thickness(6),
+        UseAeroCaptionButtons = false,
+        NonClientFrameEdges = NonClientFrameEdges.None
+    };
+
+    private void ApplyWindowChromeForMode()
+    {
+        if (_closed) return;
+
+        if (_fullScreen)
+        {
+            ClearValue(WindowChrome.WindowChromeProperty);
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+        }
+        else
+        {
+            // Apply dark DWM attributes and chromeless WindowChrome before switching WindowStyle so
+            // Windows never flashes a white standard title bar during the frame transition.
+            ApplyDwmAttributes();
+            WindowChrome.SetWindowChrome(this, CreateWindowedChrome());
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            ResizeMode = ResizeMode.CanResize;
+        }
+
+        ApplyDwmAttributes();
+        UpdateMaximizedContentInset();
+    }
+
+    private void ApplyDwmAttributes()
+    {
+        if (_closed) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        SetImmersiveDarkMode(hwnd, dark: true);
+
+        bool edgeToEdge = _fullScreen || WindowState == WindowState.Maximized;
+        _ = SetDwmAttribute(hwnd, DwmWindowCornerPreference, edgeToEdge ? DwmCornerDoNotRound : DwmCornerRound);
+        _ = SetDwmAttribute(hwnd, DwmCaptionColor, DwmColorNone);
+        _ = SetDwmAttribute(hwnd, DwmBorderColor, edgeToEdge ? DwmColorNone : WindowedBorderColorBgr);
+
+        if (_fullScreen)
+        {
+            var zeroMargins = default(DwmMargins);
+            _ = DwmExtendFrameIntoClientArea(hwnd, ref zeroMargins);
+            _ = NativeMethods.SetWindowRgn(hwnd, IntPtr.Zero, true);
+        }
+    }
+
+    private void SetImmersiveDarkMode(IntPtr hwnd, bool dark)
+    {
+        int value = dark ? 1 : 0;
+        if (SetDwmAttribute(hwnd, _immersiveDarkModeAttribute, value))
+            return;
+
+        int fallback = _immersiveDarkModeAttribute == DwmUseImmersiveDarkModeLegacy
+            ? DwmUseImmersiveDarkMode
+            : DwmUseImmersiveDarkModeLegacy;
+        if (SetDwmAttribute(hwnd, fallback, value))
+            _immersiveDarkModeAttribute = fallback;
+    }
+
+    private void UpdateMaximizedContentInset()
+    {
+        if (_closed || _browser is null) return;
+        if (_fullScreen || WindowState != WindowState.Maximized)
+        {
+            if (_browser.Margin != default)
+                _browser.Margin = new Thickness(0);
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        uint dpi = NativeMethods.GetDpiForWindow(hwnd);
+        if (dpi == 0) dpi = 96;
+        double scale = dpi / 96.0;
+        int paddedBorder = NativeMethods.GetSystemMetricsForDpi(SmCxPaddedBorder, dpi);
+        int frameX = NativeMethods.GetSystemMetricsForDpi(SmCxSizeFrame, dpi) + paddedBorder;
+        int frameY = NativeMethods.GetSystemMetricsForDpi(SmCySizeFrame, dpi) + paddedBorder;
+        var inset = new Thickness(frameX / scale, frameY / scale, frameX / scale, frameY / scale);
+        if (_browser.Margin != inset)
+            _browser.Margin = inset;
+    }
+
+    private void BeginNativeWindowDrag()
+    {
+        if (_closed || _fullScreen) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        int primaryButton = NativeMethods.GetSystemMetrics(SmSwapButton) != 0 ? VkRButton : VkLButton;
+        if ((NativeMethods.GetAsyncKeyState(primaryButton) & 0x8000) == 0) return;
+
+        _ = ReleaseCapture();
+        IntPtr lParam = NativeMethods.GetCursorPos(out var pt)
+            ? new IntPtr(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF))
+            : IntPtr.Zero;
+        _ = SendMessage(hwnd, WmNcLButtonDown, (IntPtr)HtCaption, lParam);
     }
 
     private void ToggleFullScreen()
@@ -152,9 +404,8 @@ public sealed class FocusLyricsWindow : Window
         var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
         _fullScreen = !_fullScreen;
         WindowState = WindowState.Normal;
-        WindowStyle = _fullScreen ? WindowStyle.None : WindowStyle.SingleBorderWindow;
-        ResizeMode = _fullScreen ? ResizeMode.NoResize : ResizeMode.CanResize;
-        PlaceOnMonitor(monitor);
+        ApplyWindowChromeForMode();
+        PlaceOnMonitor(monitor, frameChanged: true);
         PublishState();
     }
 
@@ -254,10 +505,33 @@ public sealed class FocusLyricsWindow : Window
                     }
                     break;
                 case "close":
+                case "window-close":
                     _ = Dispatcher.BeginInvoke(new Action(() => { if (!_closed) Close(); }));
                     break;
                 case "toggleFullscreen":
-                    ToggleFullScreen();
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (!_closed) ToggleFullScreen(); }));
+                    break;
+                case "window-drag":
+                    if (!_fullScreen)
+                        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(BeginNativeWindowDrag));
+                    break;
+                case "window-minimize":
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!_closed) WindowState = WindowState.Minimized;
+                    }));
+                    break;
+                case "window-toggle-maximize":
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_closed || _fullScreen) return;
+                        WindowState = WindowState == WindowState.Maximized
+                            ? WindowState.Normal
+                            : WindowState.Maximized;
+                    }));
+                    break;
+                case "window-switch-monitor":
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SwitchToNextMonitor));
                     break;
                 case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true }:
                     await _media.SetPlaybackAsync(!snapshot.IsPlaying);
@@ -293,6 +567,9 @@ public sealed class FocusLyricsWindow : Window
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        if (_closed) return;
+        ApplyDwmAttributes();
+        UpdateMaximizedContentInset();
         SyncBrowserSuspension();
     }
 
@@ -353,7 +630,8 @@ public sealed class FocusLyricsWindow : Window
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
         var state = new FocusState(snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
-            snapshot.Duration, rate, _fullScreen);
+            snapshot.Duration, rate, _fullScreen, !_fullScreen && WindowState == WindowState.Maximized, _hasMultipleMonitors)
+        { PositionLimit = snapshot.AppleMusicClock?.Limit };
         var lyrics = snapshot.Lyrics?.Document;
         bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
             _lastSource != snapshot.SourceId || _lastState.Title != state.Title || _lastState.Artist != state.Artist;
@@ -362,7 +640,7 @@ public sealed class FocusLyricsWindow : Window
             // The page extrapolates its own clock. Send seeks, rate changes and drift greater than
             // one 120 Hz frame. Paused positions are authoritative down to the original precision.
             var projected = last.IsPlaying
-                ? Math.Min(last.Duration, last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
+                ? Math.Min(last.PositionLimit ?? last.Duration, last.Position + Stopwatch.GetElapsedTime(_lastSentAt, now).TotalSeconds * last.PlaybackRate)
                 : last.Position;
             if (Math.Abs(state.Position - projected) <= (last.IsPlaying ? 1.0 / 120 : 0)) return;
         }
@@ -409,6 +687,8 @@ public sealed class FocusLyricsWindow : Window
             _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         Loaded -= InitializePage;
+        _hwndSource?.RemoveHook(WndProc);
+        _hwndSource = null;
         if (_core is not null)
         {
             _core.NavigationStarting -= OnNavigationStarting;
@@ -422,10 +702,37 @@ public sealed class FocusLyricsWindow : Window
         base.OnClosed(e);
     }
 
+    private static bool SetDwmAttribute(IntPtr hwnd, int attribute, int value) =>
+        DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int)) == 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DwmMargins
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref DwmMargins margins);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
     private sealed record FocusState(string Title, string Artist, bool IsConnected, bool IsPlaying,
-        bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate, bool IsFullScreen)
+        bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate,
+        bool IsFullScreen, bool IsMaximized, bool HasMultipleMonitors)
     {
         public string Type => "state";
+        public double? PositionLimit { get; init; }
         public IEnumerable<object>? Lyrics { get; init; }
     }
 }

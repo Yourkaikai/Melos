@@ -1,9 +1,11 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.ViewModels.Windows;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Components;
 using AFMediaBar.Resources;
 using System.Collections.Generic;
@@ -34,12 +36,43 @@ namespace AFMediaBar.Views.Windows
         public static bool GetIsCaptionPressed(DependencyObject target) => (bool)target.GetValue(IsCaptionPressedProperty);
         public static void SetIsCaptionPressed(DependencyObject target, bool value) => target.SetValue(IsCaptionPressedProperty, value);
 
+        /// <summary>
+        /// 标记导航项是否显示可用或就绪更新状态点。
+        /// Marks whether a navigation item displays the available or ready update indicator dot.
+        /// </summary>
+        public static readonly DependencyProperty HasUpdateBadgeProperty =
+            DependencyProperty.RegisterAttached("HasUpdateBadge", typeof(bool), typeof(SettingsWindow), new PropertyMetadata(false));
+
+        /// <summary>获取导航项是否显示更新状态点。 / Gets whether a navigation item displays the update status dot.</summary>
+        public static bool GetHasUpdateBadge(DependencyObject target) => (bool)target.GetValue(HasUpdateBadgeProperty);
+
+        /// <summary>设置导航项是否显示更新状态点。 / Sets whether a navigation item displays the update status dot.</summary>
+        public static void SetHasUpdateBadge(DependencyObject target, bool value) => target.SetValue(HasUpdateBadgeProperty, value);
+
+        /// <summary>
+        /// 标记导航项在悬停与激活时是否使用柔和的暖色调图标点缀（用于赞赏页入口）。
+        /// Marks whether a navigation item uses a subtle warm icon accent on hover and active states (for the Sponsor entry).
+        /// </summary>
+        public static readonly DependencyProperty IsWarmAccentProperty =
+            DependencyProperty.RegisterAttached("IsWarmAccent", typeof(bool), typeof(SettingsWindow), new PropertyMetadata(false));
+
+        /// <summary>获取导航项是否启用暖色调点缀。 / Gets whether a navigation item uses the warm accent tint.</summary>
+        public static bool GetIsWarmAccent(DependencyObject target) => (bool)target.GetValue(IsWarmAccentProperty);
+
+        /// <summary>设置导航项是否启用暖色调点缀。 / Sets whether a navigation item uses the warm accent tint.</summary>
+        public static void SetIsWarmAccent(DependencyObject target, bool value) => target.SetValue(IsWarmAccentProperty, value);
+
+        private static readonly SolidColorBrush UpdateBadgeDotBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x4D, 0x4F));
+        private static readonly SolidColorBrush SponsorDarkAccentBrush = CreateFrozenBrush(Color.FromRgb(0xF5, 0xA2, 0x5D));
+        private static readonly SolidColorBrush SponsorLightAccentBrush = CreateFrozenBrush(Color.FromRgb(0xC9, 0x57, 0x2A));
+
         private HwndSource? _captionSource;
         private readonly Size _normalMinimum;
         private IntPtr _sizingMonitor;
         private TitleBarButton? _pressedCaption;
         private readonly AppIconService _appIconService;
         private readonly MediaSessionService _media;
+        private readonly UpdateService _updates;
         private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _lastPalette;
         private bool _closed;
         private readonly IServiceScope _pageScope;
@@ -59,6 +92,7 @@ namespace AFMediaBar.Views.Windows
                 [SettingsPageKey.Appearance] = typeof(AppearancePage),
                 [SettingsPageKey.Application] = typeof(ApplicationPage),
                 [SettingsPageKey.About] = typeof(AboutPage),
+                [SettingsPageKey.Sponsor] = typeof(SponsorPage),
             };
 
         internal static ContentDialogHost? FindDialogHost(FrameworkElement owner) =>
@@ -84,15 +118,18 @@ namespace AFMediaBar.Views.Windows
             IServiceScopeFactory pageScopeFactory,
             WindowAppearanceService appearanceService,
             AppIconService appIconService,
-            MediaSessionService media
+            MediaSessionService media,
+            UpdateService updates
         )
         {
             ViewModel = viewModel;
             _appIconService = appIconService;
             _media = media;
+            _updates = updates;
             DataContext = this;
 
             InitializeComponent();
+            ApplyUpdateNavBadge(_updates.CurrentState);
             _normalMinimum = new Size(MinWidth, MinHeight);
             SourceInitialized += (_, _) => FitToMonitor();
             LocationChanged += (_, _) => FitToMonitor();
@@ -134,12 +171,26 @@ namespace AFMediaBar.Views.Windows
             IsVisibleChanged += OnVisibilityChangedForLandingPage;
 
             _appIconService.IconChanged += OnApplicationIconChanged;
+            _updates.UpdateStateChanged += OnUpdateStateChanged;
+            Translations.LanguageChanged += OnLanguageChanged;
             Closed += OnSettingsClosed;
         }
 
         #region Landing page
 
         private Type? _pendingLandingPage;
+
+        /// <summary>
+        /// 导航到「关于与更新」页面；若窗口尚未显示，则将其设为本次打开的落地页。
+        /// Navigates to the "About and updates" page, or sets it as the landing page when the window is not visible yet.
+        /// </summary>
+        public void NavigateToAboutPage() => OpenPage(typeof(AboutPage));
+
+        /// <summary>
+        /// 导航到「请喝奶茶」赞赏页面；若窗口尚未显示，则将其设为本次打开的落地页。
+        /// Navigates to the "Tip Jar" sponsor page, or sets it as the landing page when the window is not visible yet.
+        /// </summary>
+        public void NavigateToSponsorPage() => OpenPage(typeof(SponsorPage));
 
         /// <summary>
         /// 请求设置窗口导航到指定页面；若窗口尚未显现则作为本次落地页，避免与默认落地页竞态。
@@ -149,7 +200,11 @@ namespace AFMediaBar.Views.Windows
         {
             if (IsVisible)
             {
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Navigate(pageType)));
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (RootNavigation.SelectedItem?.TargetPageType != pageType)
+                        Navigate(pageType);
+                }));
             }
             else
             {
@@ -410,8 +465,48 @@ namespace AFMediaBar.Views.Windows
             ApplicationThemeManager.Changed -= OnThemeChanged;
             SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
             _appIconService.IconChanged -= OnApplicationIconChanged;
+            _updates.UpdateStateChanged -= OnUpdateStateChanged;
+            Translations.LanguageChanged -= OnLanguageChanged;
             ViewModel.UpdatePreview(null);
             _pageScope.Dispose();
+        }
+
+        private void OnUpdateStateChanged(UpdateState state)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() => OnUpdateStateChanged(state));
+                return;
+            }
+
+            if (_closed) return;
+            ApplyUpdateNavBadge(state);
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            if (_closed) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_closed) ApplyUpdateNavBadge(_updates.CurrentState);
+            });
+        }
+
+        private void ApplyUpdateNavBadge(UpdateState state)
+        {
+            if (_closed || AboutNavigationItem is null) return;
+
+            bool showBadge = state.Phase is UpdatePhase.Available or UpdatePhase.Ready;
+            SetHasUpdateBadge(AboutNavigationItem, showBadge);
+            var notice = showBadge ? UpdatePresentationPolicy.ResolveNavigationNoticeText(state) : null;
+            AboutNavigationItem.ToolTip = string.IsNullOrWhiteSpace(notice) ? null : notice;
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
         }
 
         private void OnPreviewChanged(object? sender, MediaSnapshot snapshot)
@@ -448,6 +543,10 @@ namespace AFMediaBar.Views.Windows
             if (_closed) return;
             var theme = SettingsGlassPalette.ResolveSurfaceTheme(ViewModel.PreviewArtwork, followCardPolarity: false);
             var highContrast = SystemParameters.HighContrast;
+            Resources["AfSettingsUpdateDotBrush"] = highContrast ? SystemColors.HighlightBrush : UpdateBadgeDotBrush;
+            Resources["AfSettingsSponsorAccentBrush"] = highContrast
+                ? SystemColors.HighlightBrush
+                : (theme.IsDark ? SponsorDarkAccentBrush : SponsorLightAccentBrush);
             if (_lastPalette == (theme.Surface, theme.Accent, theme.IsDark, highContrast)) return;
 
             _lastPalette = (theme.Surface, theme.Accent, theme.IsDark, highContrast);

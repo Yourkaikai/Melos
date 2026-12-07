@@ -250,6 +250,7 @@ public partial class TaskbarFullPanelWindow
         if (request == 0)
             return;
         UpdateProgress();
+        UpdateLyrics();
         try
         {
             // Most players report the new clock asynchronously. QQ can also return the

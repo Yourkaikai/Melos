@@ -76,8 +76,14 @@ public sealed class PanelSeekConfirmation
         // Metadata / artwork refreshes can carry the exact same old timeline. They must never release the hold.
         var fresh = snapshot.TimelineUpdatedAt > pending.Snapshot.TimelineUpdatedAt &&
             snapshot.TimelineUpdatedAt >= pending.RequestedAt - TimeSpan.FromMilliseconds(200);
-        if (fresh && double.IsFinite(actual) && Math.Abs(actual - held) <= ConfirmationToleranceSeconds)
-            return Finish(actual, PanelSeekOutcome.Confirmed);
+        if (fresh)
+        {
+            var reported = snapshot.AppleMusicClock.HasValue
+                ? TaskbarExperiencePolicy.GetPosition(snapshot with { AppleMusicClock = null }, now)
+                : actual;
+            if (double.IsFinite(reported) && Math.Abs(reported - held) <= ConfirmationToleranceSeconds)
+                return Finish(actual, PanelSeekOutcome.Confirmed);
+        }
 
         return new(held, true, PanelSeekOutcome.Waiting);
     }

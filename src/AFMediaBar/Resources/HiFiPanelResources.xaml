@@ -2,7 +2,6 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                     xmlns:components="clr-namespace:AFMediaBar.Components">
-    <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="NocturnePanelResources.xaml" /></ResourceDictionary.MergedDictionaries>
     <components:HiFiDeviceLabelConverter x:Key="HiFiDeviceLabel" />
     <SolidColorBrush x:Key="HiFiPrimary" Color="#F7F9FD" />
     <SolidColorBrush x:Key="HiFiSecondary" Color="#C4CEDE" />
@@ -299,12 +298,60 @@
         </ControlTemplate></Setter.Value></Setter>
     </Style>
 
-    <Style x:Key="HiFiDeviceOption" TargetType="ComboBoxItem" BasedOn="{StaticResource NocturneDeviceItem}">
-        <Setter Property="MinHeight" Value="32" /><Setter Property="Padding" Value="10,6" /><Setter Property="FontSize" Value="12" />
+    <Style x:Key="HiFiDeviceOption" TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="Margin" Value="0,1.5" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="ToolTip" Value="{Binding DisplayName}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="ItemSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="0" CornerRadius="8" SnapsToDevicePixels="False">
+                <Grid Margin="{TemplateBinding Padding}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}" />
+                    <ui:SymbolIcon x:Name="CheckMark" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                   FontSize="12" Foreground="{DynamicResource AfSettingsPopupHoverTextBrush}" Opacity="0.90"
+                                   Symbol="Checkmark24" Visibility="Collapsed" />
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedBrush}" />
+                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                    <Setter Property="FontWeight" Value="Medium" />
+                </Trigger>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
+                </Trigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition Property="IsSelected" Value="True" />
+                        <Condition Property="IsHighlighted" Value="True" />
+                    </MultiTrigger.Conditions>
+                    <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource AfSettingsPopupSelectedHoverBrush}" />
+                </MultiTrigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupMutedTextBrush}" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
     </Style>
 
-    <Style x:Key="HiFiDeviceCombo" TargetType="ComboBox" BasedOn="{StaticResource NocturneDeviceCombo}">
+    <Style x:Key="HiFiDeviceCombo" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="#F5F8FF" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource HiFiDeviceOption}" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiFocusVisual}" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">

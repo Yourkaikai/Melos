@@ -1,13 +1,18 @@
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
+using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
 using AFMediaBar.Resources;
+using Microsoft.Win32;
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -23,10 +28,23 @@ public partial class FullPanelPreferencesWindow : Window
         DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(Image));
 
     private readonly Window _panelOwner;
+    private readonly UpdateService? _updateService;
     private TaskbarFullPanelWindow? Player => _panelOwner as TaskbarFullPanelWindow;
     private bool _refreshingSessions;
     private readonly Image? _artworkImage;
+
+    /// <summary>当前曲目封面预览控件。 / Preview artwork image from the owning player panel.</summary>
     public Image? PreviewArtwork => _artworkImage;
+
+    /// <summary>用户从顶部更新提示条点击查看更新时触发。 / Raised when the user clicks to inspect updates from the top notice strip.</summary>
+    public event EventHandler? NavigateToAboutUpdateRequested;
+
+    /// <summary>用户从底部点击打开完整设置窗口时触发。 / Raised when the user clicks to open the full settings window from the footer.</summary>
+    public event EventHandler? OpenAllSettingsRequested;
+
+    /// <summary>用户点击打开全屏专注歌词模式并选定目标显示器时触发。 / Raised when the user requests Focus lyrics mode for a specific display target.</summary>
+    public event Action<FocusDisplayTarget>? FocusLyricsRequested;
+
     private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedPalette;
     private bool _loading = true;
     private bool _closed;
@@ -39,9 +57,10 @@ public partial class FullPanelPreferencesWindow : Window
     private Vector _towardCard = new(0, 6);
     private (int X, int Y, int W, int H)? _lastDockedRect;
 
-    internal FullPanelPreferencesWindow(Window owner)
+    internal FullPanelPreferencesWindow(Window owner, UpdateService? updateService = null)
     {
         _artworkImage = owner.FindName("ArtworkImage") as Image;
+        _updateService = updateService ?? App.Services.GetService(typeof(UpdateService)) as UpdateService;
         InitializeComponent();
         var sheet = (FrameworkElement)Content;
         sheet.RenderTransform = _sheetOffset;
@@ -54,11 +73,18 @@ public partial class FullPanelPreferencesWindow : Window
 
         if (Player is { } player)
             player.PanelSessionOptionsChanged += Player_SessionsChanged;
+        if (_updateService is not null)
+        {
+            _updateService.UpdateStateChanged += UpdateService_StateChanged;
+            RefreshUpdateNotice(_updateService.CurrentState);
+        }
         RefreshSessionOptions();
+        RefreshFocusDisplayChoices();
         RefreshValues(rebuildPresetOptions: true);
         PositionBesideCard();
         Loaded += (_, _) =>
         {
+            RefreshFocusDisplayChoices();
             PositionBesideCard();
             AnimateSheet(open: true, firstShow: true);
         };
@@ -68,6 +94,7 @@ public partial class FullPanelPreferencesWindow : Window
         SettingsManager.SettingsChanged += Settings_Changed;
         ApplicationThemeManager.Changed += Theme_Changed;
         SystemParameters.StaticPropertyChanged += SystemParameters_Changed;
+        SystemEvents.DisplaySettingsChanged += DisplaySettings_Changed;
         Translations.LanguageChanged += Language_Changed;
         Closed += Window_Closed;
     }
@@ -197,6 +224,7 @@ public partial class FullPanelPreferencesWindow : Window
         _appliedPalette = palette;
         SettingsGlassPalette.ApplyPanelPreferences(Resources, theme, highContrast);
         SheetShadow.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
+        UpdateNoticeTint.Visibility = highContrast ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RefreshValues(bool rebuildPresetOptions = false, bool reconcileControls = false)
@@ -326,7 +354,105 @@ public partial class FullPanelPreferencesWindow : Window
             Layout_Checked(sender, e);
     }
 
-    private void OpenFocus_Click(object sender, RoutedEventArgs e) => Player?.OpenFocusLyricsFromPreferences();
+    private void OpenFocus_Click(object sender, RoutedEventArgs e) => RequestFocusLyrics(FocusDisplayTarget.Primary);
+
+    private void FlyToSecondaryFocus_Click(object sender, RoutedEventArgs e) => RequestFocusLyrics(FocusDisplayTarget.Secondary);
+
+    private void StayOnPrimaryFocus_Click(object sender, RoutedEventArgs e) => RequestFocusLyrics(FocusDisplayTarget.Primary);
+
+    private void RequestFocusLyrics(FocusDisplayTarget target)
+    {
+        if (FocusLyricsRequested is { } handler)
+            handler(target);
+        else
+            Player?.OpenFocusLyricsFromPreferences(target);
+    }
+
+    private void RefreshFocusDisplayChoices(bool repositionIfChanged = false)
+    {
+        if (_closed) return;
+
+        var monitors = MonitorUtil.GetMonitors();
+        bool hasSecondary = FocusFlightPathPolicy.HasSecondaryMonitor(monitors);
+        var nextMultiVisibility = hasSecondary ? Visibility.Visible : Visibility.Collapsed;
+        var nextSingleVisibility = hasSecondary ? Visibility.Collapsed : Visibility.Visible;
+        bool visibilityChanged = MultiMonitorFocusSection.Visibility != nextMultiVisibility ||
+            OpenFocusButton.Visibility != nextSingleVisibility;
+
+        MultiMonitorFocusSection.Visibility = nextMultiVisibility;
+        OpenFocusButton.Visibility = nextSingleVisibility;
+
+        if (hasSecondary)
+        {
+            var ownerHandle = new WindowInteropHelper(_panelOwner).Handle;
+            var ownerMonitor = ownerHandle != IntPtr.Zero
+                ? MonitorUtil.GetMonitor(ownerHandle)
+                : monitors[0];
+            var primary = FocusFlightPathPolicy.SelectTargetMonitor(ownerMonitor, monitors, FocusDisplayTarget.Primary);
+            var secondary = FocusFlightPathPolicy.SelectTargetMonitor(ownerMonitor, monitors, FocusDisplayTarget.Secondary);
+            string directionHint = FocusFlightPathPolicy.ResolveSecondaryDirectionHint(primary, secondary);
+
+            string secondaryTitle = ResolveFocusText("Focus.Target.FlyToSecondary", "飞到副屏");
+            string secondarySubtitle = ResolveSecondaryDirectionSubtitle(directionHint);
+            string primaryTitle = ResolveFocusText("Focus.Target.StayOnPrimary", "留在主屏");
+            string primarySubtitle = ResolveFocusText("Focus.Target.CurrentScreen", "当前屏幕展开");
+
+            FlyToSecondaryFocusIcon.Symbol = FocusDisplayTargetPickerWindow.ResolveDirectionSymbol(directionHint);
+            FlyToSecondaryFocusTitle.Text = secondaryTitle;
+            FlyToSecondaryFocusSubtitle.Text = secondarySubtitle;
+            FlyToSecondaryFocusButton.ToolTip = $"{secondaryTitle} · {secondarySubtitle}";
+            AutomationProperties.SetName(FlyToSecondaryFocusButton, $"{secondaryTitle} · {secondarySubtitle}");
+
+            StayOnPrimaryFocusTitle.Text = primaryTitle;
+            StayOnPrimaryFocusSubtitle.Text = primarySubtitle;
+            StayOnPrimaryFocusButton.ToolTip = $"{primaryTitle} · {primarySubtitle}";
+            AutomationProperties.SetName(StayOnPrimaryFocusButton, $"{primaryTitle} · {primarySubtitle}");
+        }
+
+        if (repositionIfChanged && visibilityChanged && IsLoaded)
+            PositionBesideCard();
+    }
+
+    private static string ResolveSecondaryDirectionSubtitle(string directionHint) => directionHint switch
+    {
+        "left" => ResolveFocusText("Focus.Target.SecondaryLeft", "滑至左侧副屏"),
+        "right" => ResolveFocusText("Focus.Target.SecondaryRight", "滑至右侧副屏"),
+        "top" => ResolveFocusText("Focus.Target.SecondaryTop", "滑至上方副屏"),
+        "bottom" => ResolveFocusText("Focus.Target.SecondaryBottom", "滑至下方副屏"),
+        _ => ResolveFocusText("Focus.Target.SecondaryRight", "滑至副屏")
+    };
+
+    private static string ResolveFocusText(string key, string fallback)
+    {
+        string value = Translations.Get(key);
+        return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal)
+            ? fallback
+            : value;
+    }
+
+    private void OpenUpdateSettings_Click(object sender, RoutedEventArgs e) =>
+        NavigateToAboutUpdateRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OpenAllSettings_Click(object sender, RoutedEventArgs e) =>
+        OpenAllSettingsRequested?.Invoke(this, EventArgs.Empty);
+
+    private void UpdateService_StateChanged(UpdateState state) =>
+        Dispatcher.InvokeAsync(() => RefreshUpdateNotice(state));
+
+    private void RefreshUpdateNotice(UpdateState state)
+    {
+        if (_closed) return;
+
+        bool visible = state.Phase is UpdatePhase.Available or UpdatePhase.Downloading or UpdatePhase.Ready;
+        if (!visible)
+        {
+            UpdateNoticeStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        UpdateNoticeText.Text = UpdatePresentationPolicy.ResolveNavigationNoticeText(state);
+        UpdateNoticeStrip.Visibility = Visibility.Visible;
+    }
 
     private void Player_SessionsChanged(IReadOnlyList<MediaSessionOption> sessions) => Dispatcher.InvokeAsync(RefreshSessionOptions);
 
@@ -362,6 +488,7 @@ public partial class FullPanelPreferencesWindow : Window
 
     internal void ReactivateSheet()
     {
+        RefreshFocusDisplayChoices(repositionIfChanged: true);
         if (_dismissing)
         {
             _dismissing = false;
@@ -461,8 +588,21 @@ public partial class FullPanelPreferencesWindow : Window
         if (e.PropertyName == nameof(SystemParameters.WorkArea)) Dispatcher.InvokeAsync(PositionBesideCard);
     }
 
+    private void DisplaySettings_Changed(object? sender, EventArgs e) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed) return;
+            RefreshFocusDisplayChoices(repositionIfChanged: true);
+        });
+
     private void Language_Changed(object? sender, EventArgs e) =>
-        Dispatcher.InvokeAsync(() => RefreshValues(rebuildPresetOptions: true));
+        Dispatcher.InvokeAsync(() =>
+        {
+            RefreshFocusDisplayChoices();
+            RefreshValues(rebuildPresetOptions: true);
+            if (_updateService is not null)
+                RefreshUpdateNotice(_updateService.CurrentState);
+        });
 
     private void Window_Closed(object? sender, EventArgs e)
     {
@@ -471,11 +611,14 @@ public partial class FullPanelPreferencesWindow : Window
         _panelOwner.SizeChanged -= Placement_Changed;
         if (Player is { } player)
             player.PanelSessionOptionsChanged -= Player_SessionsChanged;
+        if (_updateService is not null)
+            _updateService.UpdateStateChanged -= UpdateService_StateChanged;
         if (_artworkImage is not null)
             ArtworkSourceProperty?.RemoveValueChanged(_artworkImage, OnArtworkChanged);
         SettingsManager.SettingsChanged -= Settings_Changed;
         ApplicationThemeManager.Changed -= Theme_Changed;
         SystemParameters.StaticPropertyChanged -= SystemParameters_Changed;
+        SystemEvents.DisplaySettingsChanged -= DisplaySettings_Changed;
         Translations.LanguageChanged -= Language_Changed;
         Closed -= Window_Closed;
     }

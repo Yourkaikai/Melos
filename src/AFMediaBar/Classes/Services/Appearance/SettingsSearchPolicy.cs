@@ -32,6 +32,9 @@ public enum SettingsPageKey
 
     /// <summary>关于页：开发人员、赞助者、赞助入口、开源许可与项目信息。/ About page: developers, sponsors, the support entry, open-source licenses, and project information.</summary>
     About,
+
+    /// <summary>请喝奶茶（赞赏）页：互动投喂口味、微信与支付宝赞赏码及爱发电入口。/ Sponsor (Tip Jar) page: playful treat picks, WeChat &amp; Alipay tip codes, and Afdian link.</summary>
+    Sponsor,
     PanelPreferences,
 }
 

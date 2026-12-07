@@ -11,9 +11,9 @@ public sealed class MediaSourceProcessResolver
     private const int MaximumRememberedSources = 64;
     private static readonly (string[] Tokens, string[] ProcessNames)[] KnownSources =
     [
-        (["cinhimbnkkaeohfgghhklpknlkffjgod", "youtube-music", "youtubemusic", "ytmdesktop", "pear-desktop"], ["YouTube Music", "ytmdesktop", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
-        (["cloudmusic", "netease", "163music"], ["cloudmusic"]),
-        (["qqmusic"], ["QQMusic"]),
+        (["cinhimbnkkaeohfgghhklpknlkffjgod", "youtube-music", "youtubemusic", "music.youtube", "ytmdesktop", "pear-desktop"], ["YouTube Music", "ytmdesktop", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["cloudmusic", "netease", "163music", "music.163"], ["cloudmusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["qqmusic", "y.qq.com", "music.qq.com"], ["QQMusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["kugou", "kgmusic"], ["KuGou", "KuGouMusic", "kgmusic"]),
         (["sodamusic", "qishui"], ["SodaMusic"]),
         (["lx-music", "cn.toside.music"], ["lx-music-desktop"]),
@@ -21,17 +21,32 @@ public sealed class MediaSourceProcessResolver
         (["aimp"], ["AIMP"]),
         (["musicbee"], ["MusicBee"]),
         (["saltplayer", "moriafly"], ["SaltPlayer", "SaltPlayerDesktop"]),
-        (["applemusic", "appleinc.applemusic"], ["AppleMusic"]),
+        (["applemusic", "appleinc.applemusic", "music.apple"], ["AppleMusic", "AMPLibraryAgent", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["yesplaymusic"], ["YesPlayMusic"]),
-        (["spotify"], ["Spotify"]),
-        (["chrome"], ["chrome"]),
-        (["msedge", "microsoftedge"], ["msedge"]),
+        (["cider"], ["Cider"]),
+        (["tidal"], ["TIDAL", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["qobuz"], ["Qobuz", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["deezer"], ["Deezer", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["soundcloud"], ["chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["spotify", "open.spotify", "spotify-web"], ["Spotify", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
+        (["chrome"], ["chrome", "chrome_proxy"]),
+        (["msedge", "microsoftedge"], ["msedge", "msedge_proxy"]),
+        (["chromium"], ["chrome", "chromium"]),
         (["firefox"], ["firefox"]),
         (["brave"], ["brave"]),
         (["arc"], ["Arc"]),
         (["opera"], ["opera"]),
         (["vivaldi"], ["vivaldi"]),
         (["comet"], ["Comet"]),
+        (["zen"], ["zen"]),
+        (["floorp"], ["floorp"]),
+        (["librewolf"], ["librewolf"]),
+        (["waterfox"], ["waterfox"]),
+        (["qqbrowser"], ["QQBrowser"]),
+        (["360chrome", "360se"], ["360chrome", "360se"]),
+        (["sogouexplorer"], ["SogouExplorer"]),
+        (["quark"], ["quark"]),
+        (["ego"], ["ego", "Ego"]),
         (["vlc"], ["vlc"]),
         (["potplayer", "daum"], ["PotPlayerMini64", "PotPlayerMini", "PotPlayer64", "PotPlayer"]),
         (["zunemusic", "media.player", "wmplayer"], ["Microsoft.Media.Player", "Music.UI", "wmplayer"]),
@@ -54,6 +69,9 @@ public sealed class MediaSourceProcessResolver
             return [];
         }
 
+        if (sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal))
+            return YouTubeMusicFavorite.BrowserProcesses(sourceId);
+
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var mapping in KnownSources)
         {
@@ -72,21 +90,34 @@ public sealed class MediaSourceProcessResolver
     }
 
     /// <summary>
+    /// 判断指定进程是否是当前媒体来源最近一次记住的音频会话进程（用于在多候选进程间优先保持稳定）。
+    /// Checks whether the process was the most recently remembered audio-session process for this media source.
+    /// </summary>
+    internal bool IsRemembered(string? sourceId, string? sourceName, string processName)
+    {
+        var key = GetSourceKey(sourceId, sourceName);
+        if (key is null)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return _rememberedProcesses.TryGetValue(key, out var remembered) &&
+                string.Equals(remembered, processName, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
     /// 使用规范化标识、显示名和已知别名判断音频会话是否属于指定媒体来源。
     /// Determines whether an audio session belongs to a media source using normalized identifiers, display names, and known aliases.
     /// </summary>
     public bool Matches(string? sourceId, string? sourceName, string processName, string displayName)
     {
-        var key = GetSourceKey(sourceId, sourceName);
-        lock (_gate)
-        {
-            if (key is not null && _rememberedProcesses.TryGetValue(key, out var remembered))
-            {
-                return string.Equals(remembered, processName, StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase) ||
+        if (sourceId?.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal) == true)
+            return ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase);
+        return IsRemembered(sourceId, sourceName, processName) ||
+            ResolveProcessNames(sourceId).Contains(processName, StringComparer.OrdinalIgnoreCase) ||
             (!string.IsNullOrWhiteSpace(sourceId) && sourceId.Contains(processName, StringComparison.OrdinalIgnoreCase)) ||
             (!string.IsNullOrWhiteSpace(sourceName) &&
              (string.Equals(sourceName, displayName, StringComparison.OrdinalIgnoreCase) ||
