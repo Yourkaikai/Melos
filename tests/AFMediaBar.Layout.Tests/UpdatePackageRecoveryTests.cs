@@ -81,6 +81,24 @@ public sealed class UpdatePackageRecoveryTests
             Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
             Assert.IsFalse(File.Exists(record.Path));
             Assert.IsNull(store.ReadPendingRecord());
+
+            // An unavailable manifest must not trigger a transfer using stale metadata.
+            File.Delete(manifestPath);
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+            Assert.IsNull(service.CurrentState.Manifest);
+            Assert.AreEqual(UpdatePrimaryAction.Check, UpdatePresentationPolicy.ResolvePrimaryAction(service.CurrentState));
+            Assert.AreEqual(2, attempts);
+
+            WriteManifest(Digest);
+            var recheck = service.CheckAsync(manual: true);
+            PumpUntil(() => recheck.IsCompleted);
+            recheck.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+            Assert.AreEqual(UpdatePrimaryAction.Download, UpdatePresentationPolicy.ResolvePrimaryAction(service.CurrentState));
+            Assert.AreEqual(2, attempts, "Checking must not start a new download without user input.");
+
             service.StartDownload();
             PumpUntil(() => !service.CurrentState.IsBusy);
             Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);

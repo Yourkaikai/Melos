@@ -540,7 +540,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             else
             {
                 _stage = CardStage.Act2EnergyFlow;
-                ApplyLiveCeremonyState(_currentState);
+                if (_currentState.IsBusy)
+                {
+                    ApplyLiveCeremonyState(_currentState);
+                }
             }
 
             return;
@@ -682,6 +685,13 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         _stage = CardStage.LiveBlockedOrFailed;
         _stageElapsed = 0;
         _convergenceRunning = false;
+        // A failed manifest read can complete before the ignition animation reveals the card.
+        InvitationLayer.Opacity = 0;
+        CeremonyLayer.Opacity = 1;
+        CeremonyScale.ScaleX = 1;
+        CeremonyScale.ScaleY = 1;
+        CeremonyTranslate.Y = 0;
+        IgnitionBeam.Opacity = 0;
         EnergyComet.Opacity = 0;
         CeremonyBadgeIcon.Symbol = SymbolRegular.Sparkle20;
 
@@ -696,9 +706,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         CeremonyFooterHintText.Text = string.Empty;
 
         var primaryAction = UpdatePresentationPolicy.ResolvePrimaryAction(state);
-        if (primaryAction is UpdatePrimaryAction.Download or UpdatePrimaryAction.InstallAndRestart or UpdatePrimaryAction.OpenInstallWizard)
+        if (primaryAction is UpdatePrimaryAction.Check or UpdatePrimaryAction.Download or
+            UpdatePrimaryAction.InstallAndRestart or UpdatePrimaryAction.OpenInstallWizard or UpdatePrimaryAction.OpenDownloadPage)
         {
-            CeremonyPrimaryActionIcon.Symbol = primaryAction == UpdatePrimaryAction.OpenInstallWizard
+            CeremonyPrimaryActionIcon.Symbol = primaryAction is UpdatePrimaryAction.OpenInstallWizard or UpdatePrimaryAction.OpenDownloadPage
                 ? SymbolRegular.Open24
                 : primaryAction == UpdatePrimaryAction.Download
                     ? SymbolRegular.ArrowDownload16
@@ -785,6 +796,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         switch (state.Phase)
         {
+            case UpdatePhase.Checking:
+                EnterLiveBlockedOrFailed(state);
+                break;
+
             case UpdatePhase.Downloading:
                 _targetProgress = Math.Clamp(state.ProgressPercent, 0.0, 100.0);
                 CeremonyPhaseText.Text = ResolveText("Update.Card.Phase.Downloading", "正在高速获取新版本…");
@@ -824,6 +839,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 {
                     EnterLiveBlockedOrFailed(state);
                 }
+                else if (!_liveInstallRequested && _stage == CardStage.LiveBlockedOrFailed)
+                {
+                    ReturnToInvitationStage();
+                }
                 else if (_stage is CardStage.Act2EnergyFlow or CardStage.LiveBlockedOrFailed)
                 {
                     EnterAct3Convergence();
@@ -832,15 +851,12 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 break;
 
             case UpdatePhase.Failed:
+            case UpdatePhase.ManualOnly:
                 EnterLiveBlockedOrFailed(state);
                 break;
 
             case UpdatePhase.Available:
-                if (!_liveInstallRequested)
-                {
-                    ReturnToInvitationStage();
-                }
-
+                ReturnToInvitationStage();
                 break;
 
             case UpdatePhase.Skipped or UpdatePhase.UpToDate:
@@ -1496,7 +1512,23 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         if (!_isPreviewMode && _stage == CardStage.LiveBlockedOrFailed && _updateService is not null)
         {
             var action = UpdatePresentationPolicy.ResolvePrimaryAction(_currentState);
-            if (action == UpdatePrimaryAction.Download)
+            if (action == UpdatePrimaryAction.Check)
+            {
+                _liveInstallRequested = false;
+                _ = _updateService.CheckAsync(manual: true);
+            }
+            else if (action == UpdatePrimaryAction.OpenDownloadPage)
+            {
+                if (_updateService.OpenManualDownloadPage(useAccelerator: false))
+                {
+                    BeginExitAndClose();
+                }
+                else
+                {
+                    CeremonyFooterHintText.Text = Translations.Get("Update.Reason.DownloadPageOpenFailed");
+                }
+            }
+            else if (action == UpdatePrimaryAction.Download)
             {
                 _liveInstallRequested = true;
                 _liveReadyAtIgnition = false;
