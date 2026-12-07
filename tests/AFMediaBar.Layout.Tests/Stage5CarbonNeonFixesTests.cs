@@ -189,6 +189,9 @@ public sealed class Stage5CarbonNeonFixesTests
         Assert.IsTrue(zhHans.ContainsKey("Panel.LyricTiming.ClearPlayerDefault"));
         Assert.IsTrue(zhHans.ContainsKey("Panel.LyricTiming.PlayerDefaultOverriddenFormat"));
         Assert.IsTrue(en.ContainsKey("Appearance.LatinFont.Inter"));
+        Assert.IsTrue(zhHans.ContainsKey("DisplayModes.CapsuleBackground.AlbumOpacity"));
+        Assert.IsTrue(zhHant.ContainsKey("DisplayModes.CapsuleBackground.AlbumOpacity"));
+        Assert.IsTrue(en.ContainsKey("DisplayModes.CapsuleBackground.AlbumOpacity"));
     }
 
     [STATestMethod]
@@ -325,6 +328,10 @@ public sealed class Stage5CarbonNeonFixesTests
                 TaskbarExperienceSettings.DefaultCapsuleFrostedIntensityPercent,
                 SettingsManager.Current.TaskbarExperience.CapsuleFrostedIntensityPercent,
                 "Missing capsuleFrostedIntensityPercent must default to DefaultCapsuleFrostedIntensityPercent.");
+            Assert.AreEqual(
+                TaskbarExperienceSettings.DefaultCapsuleAlbumOpacityPercent,
+                SettingsManager.Current.TaskbarExperience.CapsuleAlbumOpacityPercent,
+                "Missing capsuleAlbumOpacityPercent must default to DefaultCapsuleAlbumOpacityPercent.");
             Assert.IsTrue(SettingsManager.Current.TaskbarExperience.SpectrumVisible, "Missing spectrumVisible must default to true.");
             Assert.IsTrue(SettingsManager.Current.TaskbarExperience.MediaControlsVisible, "Missing mediaControlsVisible must default to true.");
             Assert.IsTrue(SettingsManager.Current.TaskbarExperience.RestProgressVisible, "Missing restProgressVisible must default to true.");
@@ -398,22 +405,42 @@ public sealed class Stage5CarbonNeonFixesTests
     [TestMethod]
     public void FrostedGlassCapsuleModeNormalizesResolvesOpticalLayersAndCollapsesShader()
     {
+        Assert.AreEqual(15, TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent);
+        Assert.AreEqual(90, TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent);
+        Assert.AreEqual(48, TaskbarExperienceSettings.DefaultCapsuleFrostedIntensityPercent);
+        Assert.AreEqual(25, TaskbarExperienceSettings.MinimumCapsuleAlbumOpacityPercent);
+        Assert.AreEqual(100, TaskbarExperienceSettings.MaximumCapsuleAlbumOpacityPercent);
+        Assert.AreEqual(88, TaskbarExperienceSettings.DefaultCapsuleAlbumOpacityPercent);
+
         var defaults = TaskbarExperienceSettings.Default.Normalize();
         Assert.AreEqual(TaskbarExperienceSettings.DefaultCapsuleFrostedIntensityPercent, defaults.CapsuleFrostedIntensityPercent);
+        Assert.AreEqual(TaskbarExperienceSettings.DefaultCapsuleAlbumOpacityPercent, defaults.CapsuleAlbumOpacityPercent);
 
         var frosted = (defaults with
         {
             CapsuleBackgroundMode = CapsuleBackgroundMode.FrostedGlass,
-            CapsuleFrostedIntensityPercent = 0
+            CapsuleFrostedIntensityPercent = 0,
+            CapsuleAlbumOpacityPercent = 0
         }).Normalize();
         Assert.AreEqual(CapsuleBackgroundMode.FrostedGlass, frosted.CapsuleBackgroundMode);
         Assert.AreEqual(TaskbarExperienceSettings.DefaultCapsuleFrostedIntensityPercent, frosted.CapsuleFrostedIntensityPercent);
+        Assert.AreEqual(TaskbarExperienceSettings.DefaultCapsuleAlbumOpacityPercent, frosted.CapsuleAlbumOpacityPercent);
 
-        var clampedLow = (frosted with { CapsuleFrostedIntensityPercent = 5 }).Normalize();
+        var clampedLow = (frosted with
+        {
+            CapsuleFrostedIntensityPercent = 5,
+            CapsuleAlbumOpacityPercent = 10
+        }).Normalize();
         Assert.AreEqual(TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent, clampedLow.CapsuleFrostedIntensityPercent);
+        Assert.AreEqual(TaskbarExperienceSettings.MinimumCapsuleAlbumOpacityPercent, clampedLow.CapsuleAlbumOpacityPercent);
 
-        var clampedHigh = (frosted with { CapsuleFrostedIntensityPercent = 180 }).Normalize();
+        var clampedHigh = (frosted with
+        {
+            CapsuleFrostedIntensityPercent = 180,
+            CapsuleAlbumOpacityPercent = 140
+        }).Normalize();
         Assert.AreEqual(TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent, clampedHigh.CapsuleFrostedIntensityPercent);
+        Assert.AreEqual(TaskbarExperienceSettings.MaximumCapsuleAlbumOpacityPercent, clampedHigh.CapsuleAlbumOpacityPercent);
 
         Assert.AreEqual(
             PlayerVisualTheme.Default,
@@ -424,22 +451,53 @@ public sealed class Stage5CarbonNeonFixesTests
                 isConnected: true,
                 isTaskbarMode: true,
                 highContrast: false),
-            "Frosted glass capsule must collapse GradFlow shader so the surface stays clean frosted glass with minimal GPU overhead.");
+            "Matte frosted capsule must collapse GradFlow shader so the surface stays clean matte frost with minimal GPU overhead.");
 
-        var darkLow = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 20, isPlaying: true, isHovered: false);
-        var darkDefault = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 68, isPlaying: true, isHovered: false);
-        var darkHover = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 68, isPlaying: true, isHovered: true);
-        var lightDefault = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: true, intensityPercent: 68, isPlaying: true, isHovered: false);
+        var darkLow = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 15, isPlaying: true, isHovered: false);
+        var darkDefault = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 48, isPlaying: true, isHovered: false);
+        var darkHigh = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 90, isPlaying: true, isHovered: false);
+        var darkHover = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: false, intensityPercent: 48, isPlaying: true, isHovered: true);
+        var lightLow = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: true, intensityPercent: 15, isPlaying: true, isHovered: false);
+        var lightDefault = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: true, intensityPercent: 48, isPlaying: true, isHovered: false);
+        var lightHigh = TaskBarMediaControl.ResolveFrostedCapsuleStyle(isLightSurface: true, intensityPercent: 90, isPlaying: true, isHovered: false);
 
         Assert.IsFalse(darkDefault.IsLightSurface);
         Assert.IsTrue(lightDefault.IsLightSurface);
-        Assert.IsTrue(darkDefault.MidFill.A > darkLow.MidFill.A, "Higher frost density must increase frosted body alpha.");
-        Assert.IsTrue(darkHover.MidFill.A >= darkDefault.MidFill.A && darkHover.BorderStart.A > darkDefault.BorderStart.A,
-            "Hovering frosted glass must gently lift body fill and top rim catchlight.");
-        Assert.IsTrue(darkDefault.TopFill.R > darkDefault.BottomFill.R, "Dark frosted glass should have a lighter top wash than bottom.");
-        Assert.IsTrue(lightDefault.TopFill.R > lightDefault.BottomFill.R, "Light frosted glass should have a brighter top catchlight than bottom.");
-        Assert.IsTrue(darkDefault.SheenOpacity is >= 0.50 and <= 1.0);
-        Assert.IsTrue(darkDefault.GrainOpacity is >= 0.04 and <= 0.14);
+
+        // Anti-grease flat matte invariant: uniform RGB & alpha across top/mid/bottom (zero plastic dome gradient).
+        Assert.AreEqual(darkDefault.TopFill, darkDefault.MidFill, "Dark matte frost must be flat and uniform from top to middle.");
+        Assert.AreEqual(darkDefault.TopFill, darkDefault.BottomFill, "Dark matte frost must be flat and uniform from top to bottom.");
+        Assert.AreEqual(0x19, darkDefault.TopFill.R);
+        Assert.AreEqual(0x1C, darkDefault.TopFill.G);
+        Assert.AreEqual(0x22, darkDefault.TopFill.B);
+
+        Assert.AreEqual(lightDefault.TopFill, lightDefault.MidFill, "Light matte frost must be flat and uniform from top to middle.");
+        Assert.AreEqual(lightDefault.TopFill, lightDefault.BottomFill, "Light matte frost must be flat and uniform from top to bottom.");
+        Assert.AreEqual(0xF6, lightDefault.TopFill.R);
+        Assert.AreEqual(0xF8, lightDefault.TopFill.G);
+        Assert.AreEqual(0xFB, lightDefault.TopFill.B);
+
+        // Alpha scales smoothly from sheer (15%) -> airy matte (48%) -> deep matte (90%) with subtle hover lift.
+        Assert.IsTrue(darkDefault.MidFill.A > darkLow.MidFill.A && darkHigh.MidFill.A > darkDefault.MidFill.A,
+            "Higher frost density must smoothly increase dark matte body alpha.");
+        Assert.IsTrue(lightDefault.MidFill.A > lightLow.MidFill.A && lightHigh.MidFill.A > lightDefault.MidFill.A,
+            "Higher frost density must smoothly increase light matte body alpha.");
+        Assert.IsTrue(darkHover.MidFill.A > darkDefault.MidFill.A && darkHover.BorderStart.A > darkDefault.BorderStart.A,
+            "Hovering matte frost must gently lift body alpha and 1px rim contrast.");
+
+        // Zero Vista white dome sheen & restrained architectural 1px border (never bright glowing white).
+        Assert.AreEqual(0.0, darkDefault.SheenOpacity, 1e-6, "Matte frost must never render a milky white dome sheen.");
+        Assert.AreEqual(0.0, darkHover.SheenOpacity, 1e-6, "Hovering matte frost must keep SheenOpacity at zero.");
+        Assert.AreEqual(0.0, lightDefault.SheenOpacity, 1e-6, "Light matte frost must keep SheenOpacity at zero.");
+        Assert.AreEqual(0x24, darkDefault.BorderStart.A);
+        Assert.AreEqual(0x36, darkHover.BorderStart.A);
+        Assert.AreEqual(0x24, lightDefault.BorderStart.A);
+
+        // Ultra-fine matte micro-grain stays within [0.035, 0.065].
+        Assert.IsTrue(darkLow.GrainOpacity is >= 0.035 and <= 0.065);
+        Assert.IsTrue(darkDefault.GrainOpacity is >= 0.035 and <= 0.065);
+        Assert.IsTrue(darkHigh.GrainOpacity is >= 0.035 and <= 0.065);
+        Assert.IsTrue(darkHigh.GrainOpacity > darkLow.GrainOpacity);
 
         var darkSheen = TaskBarMediaControl.CreateFrostedSheenBrush(isLightSurface: false);
         var lightSheen = TaskBarMediaControl.CreateFrostedSheenBrush(isLightSurface: true);
@@ -451,10 +509,39 @@ public sealed class Stage5CarbonNeonFixesTests
             new LocalizationService());
         viewModel.CapsuleBackgroundMode = CapsuleBackgroundMode.FrostedGlass;
         Assert.IsTrue(viewModel.IsFrostedCapsuleBackground);
+        Assert.IsFalse(viewModel.IsAlbumCapsuleBackground);
         Assert.IsFalse(viewModel.IsSolidCapsuleBackground);
         viewModel.CapsuleFrostedIntensityPercent = 82;
         Assert.AreEqual(82, viewModel.CapsuleFrostedIntensityPercent);
         Assert.AreEqual("82%", viewModel.CapsuleFrostedIntensityText);
+        viewModel.CapsuleFrostedIntensityPercent = 120;
+        Assert.AreEqual(90, viewModel.CapsuleFrostedIntensityPercent);
+        viewModel.CapsuleFrostedIntensityPercent = 5;
+        Assert.AreEqual(15, viewModel.CapsuleFrostedIntensityPercent);
+
+        viewModel.CapsuleBackgroundMode = CapsuleBackgroundMode.AlbumColor;
+        Assert.IsTrue(viewModel.IsAlbumCapsuleBackground);
+        Assert.IsFalse(viewModel.IsFrostedCapsuleBackground);
+        Assert.IsFalse(viewModel.IsSolidCapsuleBackground);
+        Assert.AreEqual(88, viewModel.CapsuleAlbumOpacityPercent);
+        Assert.AreEqual("88%", viewModel.CapsuleAlbumOpacityText);
+        viewModel.CapsuleAlbumOpacityPercent = 64;
+        Assert.AreEqual(64, viewModel.CapsuleAlbumOpacityPercent);
+        Assert.AreEqual("64%", viewModel.CapsuleAlbumOpacityText);
+        viewModel.CapsuleAlbumOpacityPercent = 10;
+        Assert.AreEqual(25, viewModel.CapsuleAlbumOpacityPercent);
+        viewModel.CapsuleAlbumOpacityPercent = 150;
+        Assert.AreEqual(100, viewModel.CapsuleAlbumOpacityPercent);
+
+        // Capsule material search queries must land on the promoted top always-visible card (group index 0).
+        foreach (var query in new[] { "胶囊材质", "哑光", "磨砂", "matte", "material" })
+        {
+            var matches = SettingsSearchPolicy.Search(query, SettingsSearchIndex.Entries)
+                .Where(entry => entry.Page == SettingsPageKey.DisplayModes && entry.Mode == SettingsSearchMode.Taskbar)
+                .ToArray();
+            Assert.IsTrue(matches.Length > 0, $"Expected DisplayModes search hit for '{query}'.");
+            Assert.AreEqual(0, matches[0].GroupIndex, $"Search query '{query}' must point to the top always-visible capsule card (group 0).");
+        }
     }
 
     private static BitmapSource CreateBitmap(int w, int h)

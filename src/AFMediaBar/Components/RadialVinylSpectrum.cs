@@ -30,11 +30,26 @@ public sealed class RadialVinylSpectrum : FrameworkElement
         nameof(IsPlaying), typeof(bool), typeof(RadialVinylSpectrum),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    private static readonly (double Cos, double Sin, double EdgeEnvelope, bool Major)[] NeedleGeometry = BuildNeedleGeometry();
+
     private readonly double[] _levels = new double[BandCount];
     private readonly Pen[] _activePens = new Pen[BandCount];
     private readonly Pen[] _idlePens = new Pen[BandCount];
     private double _cachedStrokeWidth = -1;
+    private double _cachedDpiScaleX = -1;
     private bool _pensDirty = true;
+
+    private static (double Cos, double Sin, double EdgeEnvelope, bool Major)[] BuildNeedleGeometry()
+    {
+        var table = new (double Cos, double Sin, double EdgeEnvelope, bool Major)[BandCount];
+        for (int i = 0; i < BandCount; i++)
+        {
+            double t = i / (double)(BandCount - 1);
+            double rad = (StartAngleDeg + (EndAngleDeg - StartAngleDeg) * t) * (Math.PI / 180.0);
+            table[i] = (Math.Cos(rad), Math.Sin(rad), Math.Sin(t * Math.PI), i % 4 == 0);
+        }
+        return table;
+    }
 
     static RadialVinylSpectrum()
     {
@@ -74,6 +89,7 @@ public sealed class RadialVinylSpectrum : FrameworkElement
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        _cachedDpiScaleX = newDpi.DpiScaleX > 0 ? newDpi.DpiScaleX : 1.0;
         _pensDirty = true;
         InvalidateVisual();
     }
@@ -176,8 +192,12 @@ public sealed class RadialVinylSpectrum : FrameworkElement
         base.OnRender(drawing);
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
 
-        double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double strokeWidth = Math.Clamp(1.0 / Math.Max(1.0, dpiScale) * 1.05, 0.72, 1.05);
+        if (_cachedDpiScaleX <= 0)
+        {
+            double rawScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            _cachedDpiScaleX = rawScale > 0 ? rawScale : 1.0;
+        }
+        double strokeWidth = Math.Clamp(1.0 / Math.Max(1.0, _cachedDpiScaleX) * 1.05, 0.72, 1.05);
         EnsurePens(strokeWidth);
 
         Point center = new(ActualWidth / 2.0, ActualHeight / 2.0);
@@ -186,23 +206,16 @@ public sealed class RadialVinylSpectrum : FrameworkElement
 
         for (int i = 0; i < BandCount; i++)
         {
-            double t = i / (double)(BandCount - 1);
-            double angleDeg = StartAngleDeg + (EndAngleDeg - StartAngleDeg) * t;
-            double rad = angleDeg * Math.PI / 180.0;
-            double cos = Math.Cos(rad);
-            double sin = Math.Sin(rad);
-
-            double edgeEnvelope = Math.Sin(t * Math.PI);
+            ref readonly var g = ref NeedleGeometry[i];
             double level = _levels[i];
 
             // Soft precision acoustic dial cadence
-            bool major = i % 4 == 0;
-            double baseTick = major ? 5.2 : 2.6;
-            double dynamicReach = playing ? (level * (major ? 10.0 : 7.2) * (0.55 + 0.45 * edgeEnvelope)) : 0.0;
+            double baseTick = g.Major ? 5.2 : 2.6;
+            double dynamicReach = playing ? (level * (g.Major ? 10.0 : 7.2) * (0.55 + 0.45 * g.EdgeEnvelope)) : 0.0;
             double length = baseTick + dynamicReach;
 
-            Point p0 = new(center.X + cos * innerBase, center.Y + sin * innerBase);
-            Point p1 = new(center.X + cos * (innerBase + length), center.Y + sin * (innerBase + length));
+            Point p0 = new(center.X + g.Cos * innerBase, center.Y + g.Sin * innerBase);
+            Point p1 = new(center.X + g.Cos * (innerBase + length), center.Y + g.Sin * (innerBase + length));
 
             Pen pen = (playing && level > 0.05) ? _activePens[i] : _idlePens[i];
             drawing.DrawLine(pen, p0, p1);

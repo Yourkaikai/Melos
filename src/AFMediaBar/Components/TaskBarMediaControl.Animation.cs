@@ -1745,7 +1745,7 @@ public partial class TaskBarMediaControl
             : frostedStyle is { } frostedBorders
                 ? (Start: frostedBorders.BorderStart, Mid: frostedBorders.BorderMid, End: frostedBorders.BorderEnd)
                 : CapsuleGlowPolicy.ResolveBorderGradientStops(_isConnected, isPlaying, isHovered || rhythmWire, borderAgainstDarkBackdrop);
-        double glowScale = isSolidColor ? 0.35 : isFrostedGlass ? 0.62 : 1.0;
+        double glowScale = isSolidColor ? 0.35 : isFrostedGlass ? 0.45 : 1.0;
         var targetGlow = rimLightEnabled
             ? CapsuleGlowPolicy.ResolveGlowOpacity(_isConnected, isPlaying, isHovered, _isDarkAppearance) * glowScale
             : 0.0;
@@ -1818,9 +1818,18 @@ public partial class TaskBarMediaControl
             _capsuleSurfaceColors.Set(_frostedFillMid!, frostedFill.MidFill, transition, duration, ease);
             _capsuleSurfaceColors.Set(_frostedFillBottom!, frostedFill.BottomFill, transition, duration, ease);
 
-            CapsuleFrostedSheen.Fill = frostedFill.IsLightSurface ? LightFrostedSheenBrush.Value : DarkFrostedSheenBrush.Value;
-            CapsuleFrostedSheen.Visibility = Visibility.Visible;
-            GlassControlMotion.Animate(CapsuleFrostedSheen, OpacityProperty, frostedFill.SheenOpacity, duration, transition);
+            if (frostedFill.SheenOpacity <= 0.001)
+            {
+                CapsuleFrostedSheen.BeginAnimation(OpacityProperty, null);
+                CapsuleFrostedSheen.Opacity = 0;
+                CapsuleFrostedSheen.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                CapsuleFrostedSheen.Fill = frostedFill.IsLightSurface ? LightFrostedSheenBrush.Value : DarkFrostedSheenBrush.Value;
+                CapsuleFrostedSheen.Visibility = Visibility.Visible;
+                GlassControlMotion.Animate(CapsuleFrostedSheen, OpacityProperty, frostedFill.SheenOpacity, duration, transition);
+            }
 
             bool allowGrain = CurrentMotion.UseDecorativeEffects;
             if (allowGrain)
@@ -1848,9 +1857,10 @@ public partial class TaskBarMediaControl
                 if (hasAlbumColorPill)
                 {
                     bool lightPillOnDarkTaskbar = !_isDarkAppearance && _taskbarBackdropIsDark;
-                    glassOpacity = lightPillOnDarkTaskbar
+                    double baseGlassOpacity = lightPillOnDarkTaskbar
                         ? (isPlaying ? 0.94 : 0.90) + (lightEngaged ? 0.04 : 0)
                         : (isPlaying ? 0.89 : 0.82) + (lightEngaged ? 0.06 : 0);
+                    glassOpacity = Math.Clamp(baseGlassOpacity * (experience.CapsuleAlbumOpacityPercent / 100.0), 0.22, 0.98);
                 }
                 else
                 {
@@ -1906,9 +1916,9 @@ public partial class TaskBarMediaControl
         if (_capsuleFrostedFill is not null)
             return _capsuleFrostedFill;
 
-        _frostedFillTop = new GradientStop(Color.FromArgb(0xB0, 0x2B, 0x31, 0x3F), 0.0);
-        _frostedFillMid = new GradientStop(Color.FromArgb(0x9E, 0x1D, 0x22, 0x2D), 0.52);
-        _frostedFillBottom = new GradientStop(Color.FromArgb(0xAA, 0x15, 0x19, 0x23), 1.0);
+        _frostedFillTop = new GradientStop(Color.FromArgb(0x7C, 0x19, 0x1C, 0x22), 0.0);
+        _frostedFillMid = new GradientStop(Color.FromArgb(0x7C, 0x19, 0x1C, 0x22), 0.52);
+        _frostedFillBottom = new GradientStop(Color.FromArgb(0x7C, 0x19, 0x1C, 0x22), 1.0);
         _capsuleFrostedFill = new LinearGradientBrush(
             new GradientStopCollection { _frostedFillTop, _frostedFillMid, _frostedFillBottom },
             new Point(0, 0),

@@ -11,6 +11,8 @@ internal sealed class LyricInkLight
     internal readonly record struct Span(CapsuleLyricCue Cue, double From, double To);
 
     private Span[] _spans = [];
+    private int _lastSpanIndex = -1;
+    private bool _isMonotonic = true;
     private double _em, _head, _behind, _ahead, _direction;
     internal double Strength { get; private set; }
     internal Color Accent { get; set; }
@@ -18,6 +20,8 @@ internal sealed class LyricInkLight
     internal void SetLine(Span[] spans, double em)
     {
         _spans = spans;
+        _lastSpanIndex = -1;
+        _isMonotonic = IsMonotonicOnset(spans);
         _em = em;
         Strength = 0;
     }
@@ -70,9 +74,53 @@ internal sealed class LyricInkLight
 
     private int LastStartedSpan(double position)
     {
+        int length = _spans.Length;
+        if (length == 0) return -1;
+
+        if (_isMonotonic)
+        {
+            int last = _lastSpanIndex;
+            if (last >= -1 && last < length)
+            {
+                bool atOrAfter = last < 0 || _spans[last].Cue.Onset <= position;
+                if (atOrAfter && (last + 1 >= length || position < _spans[last + 1].Cue.Onset))
+                    return last;
+
+                if (atOrAfter &&
+                    last + 1 < length &&
+                    _spans[last + 1].Cue.Onset <= position &&
+                    (last + 2 >= length || position < _spans[last + 2].Cue.Onset))
+                {
+                    return _lastSpanIndex = last + 1;
+                }
+            }
+
+            int lo = 0, hi = length;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (_spans[mid].Cue.Onset <= position)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            return _lastSpanIndex = lo - 1;
+        }
+
         int index = -1;
-        while (index + 1 < _spans.Length && _spans[index + 1].Cue.Onset <= position) index++;
-        return index;
+        while (index + 1 < length && _spans[index + 1].Cue.Onset <= position) index++;
+        return _lastSpanIndex = index;
+    }
+
+    private static bool IsMonotonicOnset(Span[] spans)
+    {
+        for (int i = 1; i < spans.Length; i++)
+        {
+            if (spans[i].Cue.Onset < spans[i - 1].Cue.Onset)
+                return false;
+        }
+        return true;
     }
 
     internal Color Tint(Color ink, double x)

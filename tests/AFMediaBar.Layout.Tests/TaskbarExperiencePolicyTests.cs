@@ -244,6 +244,27 @@ public sealed class TaskbarExperiencePolicyTests
     }
 
     [TestMethod]
+    public void SurfacesWithoutFullPanelMapOpenFullPanelToTogglePlayPauseWhileHonoringOtherActions()
+    {
+        var openPanel = GlobalInteractionSettings.Default with
+        {
+            ArtworkClickAction = PlayerClickAction.OpenFullPanel,
+            TextClickAction = PlayerClickAction.OpenFullPanel
+        };
+        Assert.AreEqual(PlayerClickAction.OpenFullPanel, PlayerClickBindingPolicy.Resolve(openPanel, artwork: false, supportsFullPanel: true));
+        Assert.AreEqual(PlayerClickAction.TogglePlayPause, PlayerClickBindingPolicy.Resolve(openPanel, artwork: false, supportsFullPanel: false));
+        Assert.AreEqual(PlayerClickAction.TogglePlayPause, PlayerClickBindingPolicy.Resolve(openPanel, artwork: true, supportsFullPanel: false));
+
+        var custom = GlobalInteractionSettings.Default with
+        {
+            ArtworkClickAction = PlayerClickAction.Disabled,
+            TextClickAction = PlayerClickAction.ActivateSource
+        };
+        Assert.AreEqual(PlayerClickAction.Disabled, PlayerClickBindingPolicy.Resolve(custom, artwork: true, supportsFullPanel: false));
+        Assert.AreEqual(PlayerClickAction.ActivateSource, PlayerClickBindingPolicy.Resolve(custom, artwork: false, supportsFullPanel: false));
+    }
+
+    [TestMethod]
     public void ConfiguredChordOverridesPrimaryWheelAction()
     {
         var settings = GlobalInteractionSettings.Default with

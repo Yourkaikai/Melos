@@ -17,6 +17,84 @@ public sealed class NetEaseMediaProviderTests
         Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Artist = "One,Two" }));
         Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Title = "Song Two" }));
         Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Artist = "Another singer" }));
+        Assert.IsFalse(NetEaseMediaProvider.MatchesSystemRecording(system, system with { Artist = "One / Three" }));
+    }
+
+    [TestMethod]
+    public void MatchesSystemRecordingHandlesNetEase3144PrimaryArtistAndBracketedDecorations()
+    {
+        // NetEase 3.1.44 SMTC (`app.chunk` `fe`) only sends `artists[0].name`, while playingList joins all artists.
+        var multiArtistSystem = MediaSnapshot.Disconnected with { Title = "一半一半", Artist = "Top Barry" };
+        var multiArtistMemory = multiArtistSystem with { Artist = "Top Barry,INDEcompany" };
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(multiArtistSystem, multiArtistMemory));
+
+        // Single artist whose name itself contains a comma must still match the multi-artist memory sample.
+        var commaArtistSystem = MediaSnapshot.Disconnected with { Title = "See You Again", Artist = "Tyler, The Creator" };
+        var commaArtistMemory = commaArtistSystem with { Artist = "Tyler, The Creator,Kali Uchis" };
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(commaArtistSystem, commaArtistMemory));
+
+        // Explicit bracketed alias/translation/live decorations and fullwidth brackets match cleanly.
+        var aliasSystem = MediaSnapshot.Disconnected with { Title = "明知故犯 (You know that I feel bad)", Artist = "Max李玄" };
+        var aliasMemory = aliasSystem with { Title = "明知故犯" };
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(aliasSystem, aliasMemory));
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(
+            MediaSnapshot.Disconnected with { Title = "淡想（Memories）", Artist = "周童" },
+            MediaSnapshot.Disconnected with { Title = "淡想 (Memories)", Artist = "周童" }));
+        Assert.IsTrue(NetEaseMediaProvider.MatchesSystemRecording(
+            MediaSnapshot.Disconnected with { Title = "Look at the Sky", Artist = "Porter Robinson" },
+            MediaSnapshot.Disconnected with { Title = "Look at the Sky [Live]", Artist = "Porter Robinson" }));
+    }
+
+    [STATestMethod]
+    public void NonUniqueNetEaseSmtcMergesTitledMatchingTracksAndRejectsEmptyTitleSessions()
+    {
+        using var provider = new NetEaseMediaProvider(new LyricsService(), Dispatcher.CurrentDispatcher);
+        var memory = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true,
+            IsPlaying = true,
+            Title = "一半一半",
+            Artist = "Top Barry,INDEcompany",
+            SourceId = NetEaseMediaProvider.MemoryPlayerSourceId,
+            Duration = 235,
+            Position = 42
+        };
+
+        var titledSmtc = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true,
+            Title = "一半一半",
+            Artist = "Top Barry",
+            SourceId = "cloudmusic.exe"
+        };
+        Assert.AreSame(memory, MediaSessionService.ResolveMatchedProviderSnapshot(titledSmtc, provider, hasUniqueSystemSession: false, memory));
+
+        // When multiple cloudmusic.exe SMTC sessions exist, an empty-title session must never steal the memory snapshot.
+        var emptySmtc = titledSmtc with { Title = string.Empty, Artist = string.Empty };
+        Assert.IsNull(MediaSessionService.ResolveMatchedProviderSnapshot(emptySmtc, provider, hasUniqueSystemSession: false, memory));
+
+        // When there is a unique cloudmusic.exe SMTC session, pre-metadata empty title still keeps smooth merge grace.
+        Assert.AreSame(memory, MediaSessionService.ResolveMatchedProviderSnapshot(emptySmtc, provider, hasUniqueSystemSession: true, memory));
+    }
+
+    [TestMethod]
+    public void SeekReadbackConfirmationAcceptsVerifiedJumpsAndRejectsDroppedClicks()
+    {
+        Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 10, targetPosition: 120, duration: 240, observedPosition: 120.2,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(105)));
+        Assert.IsFalse(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 10, targetPosition: 120, duration: 240, observedPosition: 10.2,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(105)));
+        Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 50, targetPosition: 20, duration: 240, observedPosition: 20.3,
+            isPaused: true, elapsed: TimeSpan.FromMilliseconds(140)));
+        Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 10, targetPosition: 10.6, duration: 240, observedPosition: 10.7,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(100)));
+        Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 100, targetPosition: 1800, duration: 3600, observedPosition: 1811,
+            isPaused: true, elapsed: TimeSpan.FromMilliseconds(100), barWidth: 300));
     }
 
     [STATestMethod]

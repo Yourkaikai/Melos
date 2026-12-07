@@ -472,7 +472,7 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable
     }
 
     private static bool IsProvidedBySourceProvider(string sourceId) =>
-        MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.NetEaseIdFragments);
+        NetEaseTransport.IsSource(sourceId);
 
     /// <summary>Retries the selected SMTC recording with its original album and duration when the native reader is unavailable.</summary>
     internal void RequestSelectedOnlineLyrics()

@@ -60,9 +60,11 @@ public partial class DesktopMusicCardWindow
         SquareSleeveStage.Visibility = style == DesktopCardStyle.SquareSleeve ? Visibility.Visible : Visibility.Collapsed;
         if (style != DesktopCardStyle.SquareSleeve)
         {
+            _squareHoverVersion++;
             SquareHoverTransportHost.IsHitTestVisible = false;
             SquareHoverOverlay.BeginAnimation(OpacityProperty, null);
             SquareHoverOverlay.Opacity = 0.0;
+            SquareHoverOverlay.Visibility = Visibility.Collapsed;
         }
 
         // 方封样式底角固定叠加深色渐晕，白色半透明弧线在浅色纯色/亮白封面下同样清晰可见。
@@ -129,6 +131,8 @@ public partial class DesktopMusicCardWindow
 
         ApplyWidescreenDrumRestPose();
         SyncStyleSwitcherVisuals();
+        if (styleChanged)
+            SyncAmbientMotionSubscription();
     }
 
     private void ArrangeStyleOrbs(double w, double h)
@@ -266,31 +270,63 @@ public partial class DesktopMusicCardWindow
         SquareNextButton.IsEnabled = connected && snapshot.CanSkipNext;
     }
 
-    private void SyncMultiStyleProgress(double position, double duration, double ratio)
+    private void SyncMultiStyleProgress(string posText, string durText, double ratio, bool syncAllStyles)
     {
-        string posText = FormatClock(position);
-        string durText = FormatClock(duration);
-        WidePositionText.Text = posText;
-        WideDurationText.Text = durText;
-
-        if (!_isSeeking)
+        if (syncAllStyles || _activeStyle == DesktopCardStyle.PortraitVinyl)
         {
-            _updatingSlider = true;
-            try
+            if (!string.Equals(PositionText.Text, posText, StringComparison.Ordinal))
+                PositionText.Text = posText;
+            if (!string.Equals(DurationText.Text, durText, StringComparison.Ordinal))
+                DurationText.Text = durText;
+            if (!_isSeeking && Math.Abs(ProgressSlider.Value - ratio) > 0.0001)
             {
-                WideProgressSlider.Value = ratio;
-            }
-            finally
-            {
-                _updatingSlider = false;
+                _updatingSlider = true;
+                try
+                {
+                    ProgressSlider.Value = ratio;
+                }
+                finally
+                {
+                    _updatingSlider = false;
+                }
             }
         }
 
-        double barTrackW = BarProgressHitHost.ActualWidth > 1 ? BarProgressHitHost.ActualWidth : 504;
-        BarProgressFill.Width = Math.Clamp(barTrackW * ratio, 0, barTrackW);
+        if (syncAllStyles || _activeStyle == DesktopCardStyle.FlagshipWidescreen)
+        {
+            if (!string.Equals(WidePositionText.Text, posText, StringComparison.Ordinal))
+                WidePositionText.Text = posText;
+            if (!string.Equals(WideDurationText.Text, durText, StringComparison.Ordinal))
+                WideDurationText.Text = durText;
+            if (!_isSeeking && Math.Abs(WideProgressSlider.Value - ratio) > 0.0001)
+            {
+                _updatingSlider = true;
+                try
+                {
+                    WideProgressSlider.Value = ratio;
+                }
+                finally
+                {
+                    _updatingSlider = false;
+                }
+            }
+        }
 
-        double sqTrackW = SquareProgressHitHost.ActualWidth > 1 ? SquareProgressHitHost.ActualWidth : 242;
-        SquareProgressFill.Width = Math.Clamp(sqTrackW * ratio, 0, sqTrackW);
+        if (syncAllStyles || _activeStyle == DesktopCardStyle.MinimalLyricBar)
+        {
+            double barTrackW = BarProgressHitHost.ActualWidth > 1 ? BarProgressHitHost.ActualWidth : 504;
+            double barFillW = Math.Clamp(barTrackW * ratio, 0, barTrackW);
+            if (Math.Abs(BarProgressFill.Width - barFillW) > 0.05)
+                BarProgressFill.Width = barFillW;
+        }
+
+        if (syncAllStyles || _activeStyle == DesktopCardStyle.SquareSleeve)
+        {
+            double sqTrackW = SquareProgressHitHost.ActualWidth > 1 ? SquareProgressHitHost.ActualWidth : 242;
+            double sqFillW = Math.Clamp(sqTrackW * ratio, 0, sqTrackW);
+            if (Math.Abs(SquareProgressFill.Width - sqFillW) > 0.05)
+                SquareProgressFill.Width = sqFillW;
+        }
     }
 
     private void SyncMultiStyleLyrics(
@@ -378,7 +414,7 @@ public partial class DesktopMusicCardWindow
             int fps = DisplayRefreshRatePolicy.CurrentDesiredFrameRate;
             var dur = TimeSpan.FromMilliseconds(drumEnabled ? 390 : 280);
             var subDur = TimeSpan.FromMilliseconds(drumEnabled ? 340 : 250);
-            var ease = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut };
+            var ease = EaseOutLyricRoll;
 
             if (_activeStyle == DesktopCardStyle.PortraitVinyl)
             {

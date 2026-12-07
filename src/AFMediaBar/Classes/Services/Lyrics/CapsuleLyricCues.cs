@@ -43,7 +43,9 @@ internal readonly record struct CapsuleLyricCue(int Start, int Length, double On
 
 internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
 {
-    internal double SettledAt { get; } = Groups.Length == 0 ? 0 : Groups.Max(cue => cue.RestAt);
+    private readonly bool _isMonotonic = CheckMonotonic(Groups);
+
+    internal double SettledAt { get; } = ComputeSettledAt(Groups);
 
     // All coordinates, including those used by the follow marquee, belong to the
     // displayed UTF-16 string. Preserve grapheme clusters, provider syllables and ligatures.
@@ -61,9 +63,39 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
     internal double SourceProgress(double position, int textLength)
     {
         if (textLength == 0) return 0;
-        int cursor = 0;
-        foreach (var cue in Groups)
+        var groups = Groups;
+        int count = groups.Length;
+        if (count == 0 || double.IsNaN(position)) return 1;
+
+        if (_isMonotonic)
         {
+            // Upper-bound binary search for the last cue whose Onset <= position.
+            int lo = 0, hi = count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (groups[mid].Onset <= position)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            int index = lo - 1;
+            if (index < 0) return 0;
+
+            ref readonly var cue = ref groups[index];
+            if (position < cue.End)
+                return (cue.Start + cue.Length * (position - cue.Onset) / (cue.End - cue.Onset)) / textLength;
+
+            return index + 1 < count
+                ? (double)(cue.Start + cue.Length) / textLength
+                : 1;
+        }
+
+        int cursor = 0;
+        for (int i = 0; i < count; i++)
+        {
+            ref readonly var cue = ref groups[i];
             if (position < cue.Onset) return (double)cursor / textLength;
             if (position < cue.End)
                 return (cue.Start + cue.Length * (position - cue.Onset) / (cue.End - cue.Onset)) / textLength;
@@ -72,11 +104,44 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
         return 1;
     }
 
+    private static double ComputeSettledAt(CapsuleLyricCue[] groups)
+    {
+        if (groups.Length == 0) return 0;
+        double max = groups[0].RestAt;
+        for (int i = 1; i < groups.Length; i++)
+        {
+            if (groups[i].RestAt > max)
+                max = groups[i].RestAt;
+        }
+        return max;
+    }
+
+    private static bool CheckMonotonic(CapsuleLyricCue[] groups)
+    {
+        for (int i = 0; i < groups.Length; i++)
+        {
+            ref readonly var cue = ref groups[i];
+            if (!double.IsFinite(cue.Onset) || !double.IsFinite(cue.End) || cue.End < cue.Onset)
+                return false;
+            if (i > 0 && cue.Onset < groups[i - 1].End)
+                return false;
+        }
+        return true;
+    }
+
     internal static CapsuleLyricCues From(LyricLine line)
     {
         var words = MatchWords(line);
         var groups = SplitGroups(line.Text, words);
-        bool hasSource = groups.Any(group => group.Word >= 0);
+        bool hasSource = false;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (groups[i].Word >= 0)
+            {
+                hasSource = true;
+                break;
+            }
+        }
         for (int first = 0; first < groups.Count;)
         {
             int word = groups[first].Word;
@@ -204,16 +269,20 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
 
     private static List<(int Start, int End, LyricWord Timing)> MatchWords(LyricLine line)
     {
-        var result = new List<(int, int, LyricWord)>();
+        var sourceWords = line.Words;
+        var result = new List<(int, int, LyricWord)>(sourceWords.Count);
+        var lineSpan = line.Text.AsSpan();
         int cursor = 0;
-        foreach (var word in line.Words)
+        for (int i = 0; i < sourceWords.Count; i++)
         {
+            var word = sourceWords[i];
             if (!double.IsFinite(word.Start) || !double.IsFinite(word.End) || word.End <= word.Start ||
                 string.IsNullOrWhiteSpace(word.Text)) continue;
-            var text = word.Text.Trim();
-            int start = line.Text.IndexOf(text, cursor, StringComparison.Ordinal);
-            if (start < 0) continue;
-            cursor = start + text.Length;
+            var trimmed = word.Text.AsSpan().Trim();
+            int rel = lineSpan[cursor..].IndexOf(trimmed, StringComparison.Ordinal);
+            if (rel < 0) continue;
+            int start = cursor + rel;
+            cursor = start + trimmed.Length;
             result.Add((start, cursor, word));
         }
         return result;

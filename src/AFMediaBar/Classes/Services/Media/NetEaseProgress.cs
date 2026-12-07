@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Accessibility;
 using AFMediaBar.Classes.Interop;
@@ -6,13 +7,37 @@ using static AFMediaBar.Classes.Services.NetEaseClientFavorite;
 
 namespace AFMediaBar.Classes.Services;
 
+internal delegate bool NetEaseLiveClockReader(out double positionSeconds, out double durationSeconds, out bool isPaused);
+
+internal readonly record struct NetEaseSeekResult(
+    bool Dispatched,
+    bool Confirmed,
+    double PositionSeconds,
+    double DurationSeconds,
+    bool IsPaused,
+    DateTimeOffset ObservedAt)
+{
+    internal static NetEaseSeekResult Skipped => default;
+    internal static NetEaseSeekResult Unconfirmed => new(true, false, 0, 0, false, default);
+    internal static NetEaseSeekResult FromConfirmed(double position, double duration, bool isPaused, DateTimeOffset observedAt) =>
+        new(true, true, position, duration, isPaused, observedAt);
+}
+
 internal static class NetEaseProgress
 {
+    private const int ClientRole = 10;
+    private const int GroupingRole = 20;
+    private const int SliderRole = 51;
+    private const int MaxAccessibleNodes = 1200;
+    private const int ColdStartRetryDelayMs = 350;
+    private const int PointerSettleDelayMs = 30;
+    private const int ReadbackPollIntervalMs = 35;
+    private const int ReadbackPollAttempts = 18;
     private static readonly SemaphoreSlim Gate = new(1);
 
     internal static bool CanSeek(int processId)
     {
-        var host = NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
+        var host = NetEaseTransport.FindHostWindow(processId);
         return Owns(host, processId) && !NativeMethods.IsIconic(host);
     }
 
@@ -20,88 +45,271 @@ internal static class NetEaseProgress
     {
         var foreground = NativeMethods.GetForegroundWindow();
         return Owns(foreground, processId) &&
-            foreground == NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
+            foreground == NetEaseTransport.FindHostWindow(processId);
     }
 
-    internal static async Task<bool?> TrySeekAsync(int processId, double fraction, Func<bool> stillSelected)
+    internal static async Task<NetEaseSeekResult> TrySeekAsync(
+        int processId,
+        double targetSeconds,
+        double durationSeconds,
+        double initialPositionSeconds,
+        Func<bool> stillSelected,
+        NetEaseLiveClockReader readClock)
     {
+        if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0)
+            return NetEaseSeekResult.Skipped;
+
         await Gate.WaitAsync().ConfigureAwait(false);
-        try { return await Task.Run(() => SeekAsync(processId, fraction, stillSelected)).ConfigureAwait(false); }
-        finally { Gate.Release(); }
+        try
+        {
+            return await Task.Run(() => SeekAsync(
+                processId,
+                targetSeconds,
+                durationSeconds,
+                initialPositionSeconds,
+                stillSelected,
+                readClock)).ConfigureAwait(false);
+        }
+        finally
+        {
+            Gate.Release();
+        }
     }
 
-    private static async Task<bool?> SeekAsync(int processId, double fraction, Func<bool> stillSelected)
+    internal static async Task<NetEaseSeekResult> PollSeekConfirmationAsync(
+        double initialPosition,
+        double targetSeconds,
+        Func<bool> stillSelected,
+        NetEaseLiveClockReader readClock,
+        int barWidth = 400)
     {
-        var host = NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
-        // Restoring an iconic NetEase main window can activate a CEF-owned window.
-        // Its notification-area mode keeps a separate, non-iconic host.
-        if (!Owns(host, processId) || NativeMethods.IsIconic(host) || !stillSelected()) return null;
-        using var background = TryOpen(host, processId);
-        if (background is null) return null;
-        if (!background.NeedsLayout) return Click(host, processId, fraction, stillSelected);
-
-        for (var attempt = 0; attempt < 4; attempt++)
+        var dispatchedAt = Stopwatch.GetTimestamp();
+        for (var attempt = 0; attempt < ReadbackPollAttempts; attempt++)
         {
-            await Task.Delay(75).ConfigureAwait(false);
-            if (!Owns(host, processId) || !stillSelected()) return null;
-            if (Click(host, processId, fraction, stillSelected) is not { } result) continue;
-            // CEF handles the click after the native window procedure returns.
-            if (result) await Task.Delay(200).ConfigureAwait(false);
-            return result;
+            await Task.Delay(ReadbackPollIntervalMs).ConfigureAwait(false);
+            if (!stillSelected())
+                return NetEaseSeekResult.Unconfirmed;
+
+            if (!readClock(out var actualPos, out var actualDur, out var actualPaused))
+                return NetEaseSeekResult.Unconfirmed;
+
+            var elapsed = Stopwatch.GetElapsedTime(dispatchedAt);
+            if (IsSeekReadbackConfirmed(initialPosition, targetSeconds, actualDur, actualPos, actualPaused, elapsed, barWidth))
+            {
+                return NetEaseSeekResult.FromConfirmed(actualPos, actualDur, actualPaused, DateTimeOffset.UtcNow);
+            }
         }
+
+        return NetEaseSeekResult.Unconfirmed;
+    }
+
+    internal static bool IsSeekReadbackConfirmed(
+        double initialPosition,
+        double targetPosition,
+        double duration,
+        double observedPosition,
+        bool isPaused,
+        TimeSpan elapsed,
+        int barWidth = 400)
+    {
+        if (!double.IsFinite(initialPosition) || !double.IsFinite(targetPosition) ||
+            !double.IsFinite(duration) || duration <= 0 || !double.IsFinite(observedPosition))
+        {
+            return false;
+        }
+
+        var clampedTarget = Math.Clamp(targetPosition, 0, duration);
+        var elapsedSeconds = Math.Max(0, elapsed.TotalSeconds);
+        var expectedAtObserve = Math.Clamp(clampedTarget + (isPaused ? 0 : elapsedSeconds), 0, duration);
+        var tolerance = Math.Max(1.5, duration / Math.Max(100, barWidth) * 2.5);
+        if (Math.Abs(observedPosition - expectedAtObserve) > tolerance)
+        {
+            return false;
+        }
+
+        var requestedDelta = Math.Abs(clampedTarget - initialPosition);
+        if (requestedDelta <= tolerance)
+        {
+            return true;
+        }
+
+        var unseekedProjected = Math.Clamp(initialPosition + (isPaused ? 0 : elapsedSeconds), 0, duration);
+        return Math.Abs(observedPosition - unseekedProjected) >= Math.Min(1.0, requestedDelta * 0.4);
+    }
+
+    private static async Task<NetEaseSeekResult> SeekAsync(
+        int processId,
+        double targetSeconds,
+        double durationSeconds,
+        double initialPositionSeconds,
+        Func<bool> stillSelected,
+        NetEaseLiveClockReader readClock)
+    {
+        var host = NetEaseTransport.FindHostWindow(processId);
+        // Never call ShowWindow / BackgroundPlayerWindow.TryOpen on NetEase: unhiding a tray/minimized CEF host
+        // can pop up or steal foreground. Click the live CEF renderer directly without changing window visibility.
+        if (!Owns(host, processId) || NativeMethods.IsIconic(host) || !stillSelected())
+            return NetEaseSeekResult.Skipped;
+
+        var bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
+        if (bar is not { } targetBar)
+            return NetEaseSeekResult.Skipped;
+
+        if (!stillSelected() || !Owns(targetBar.Renderer, processId))
+            return NetEaseSeekResult.Skipped;
+
+        var fraction = Math.Clamp(targetSeconds / durationSeconds, 0, 1);
+        // Keep endpoint clicks just inside the track's hit area.
+        var clickX = Math.Clamp(
+            targetBar.X + 1 + (int)Math.Round((targetBar.Width - 2) * fraction),
+            targetBar.X + 1,
+            Math.Min(targetBar.X + targetBar.Width, targetBar.ClientRight) - 1);
+
+        // Prime the 3px unhovered @react-aria/slider track into its hover state before dispatching press/release.
+        _ = SendPointerWithWindowDpi(targetBar.Renderer, 0x200, 0, clickX, targetBar.Y);
+        await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
+        if (!stillSelected() || !Owns(targetBar.Renderer, processId))
+            return NetEaseSeekResult.Skipped;
+
+        var down = SendPointerWithWindowDpi(targetBar.Renderer, 0x201, 1, clickX, targetBar.Y);
+        await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
+        var up = SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
+        if (!(down && up))
+            return NetEaseSeekResult.Unconfirmed;
+
+        return await PollSeekConfirmationAsync(
+            initialPositionSeconds,
+            targetSeconds,
+            stillSelected,
+            readClock,
+            targetBar.Width).ConfigureAwait(false);
+    }
+
+    private static async Task<BarTarget?> LocateProgressBarAsync(nint host, int processId, Func<bool> stillSelected)
+    {
+        var renderers = Renderers(host, processId).ToArray();
+        foreach (var renderer in renderers)
+        {
+            for (var wakeAttempt = 0; wakeAttempt < 2; wakeAttempt++)
+            {
+                if (!stillSelected() || !Owns(renderer, processId))
+                    return null;
+
+                if (TryFindWidestBarInRenderer(renderer, processId, out var bar, out var needsColdStartRetry))
+                    return bar;
+
+                if (wakeAttempt == 0 && needsColdStartRetry)
+                {
+                    await Task.Delay(ColdStartRetryDelayMs).ConfigureAwait(false);
+                    continue;
+                }
+
+                break;
+            }
+        }
+
         return null;
     }
 
-    private static bool? Click(nint host, int processId, double fraction, Func<bool> stillSelected)
+    private static bool TryFindWidestBarInRenderer(
+        nint renderer,
+        int processId,
+        out BarTarget bestBar,
+        out bool needsColdStartRetry)
     {
-        var previousDpi = SetThreadDpiAwarenessContext(-4); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        bestBar = default;
+        needsColdStartRetry = false;
+
+        var previousDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(renderer));
+        var acquired = new List<IAccessible>();
         try
         {
-            var iid = typeof(IAccessible).GUID;
-            foreach (var renderer in Renderers(host, processId))
+            var origin = new Point();
+            if (!Owns(renderer, processId) ||
+                !ClientToScreen(renderer, ref origin) ||
+                !GetClientRect(renderer, out var client) ||
+                client.Right <= 100 || client.Bottom <= 40)
             {
-                var acquired = new List<IAccessible>();
-                try
+                return false;
+            }
+
+            var iid = typeof(IAccessible).GUID;
+            if (AccessibleObjectFromWindow(renderer, unchecked((uint)-4), ref iid, out var document) != 0 ||
+                document is null)
+            {
+                return false;
+            }
+            acquired.Add(document);
+
+            // Chromium CEF disables its accessibility tree until the first MSAA query triggers an async wake-up.
+            if (document.accChildCount <= 0)
+            {
+                needsColdStartRetry = true;
+                return false;
+            }
+
+            var found = false;
+            // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
+            // candidates and pick the widest valid in-bounds bar instead of stopping on a collapsed duplicate.
+            foreach (var node in Descendants(document, 18, CancellationToken.None, acquired).Take(MaxAccessibleNodes))
+            {
+                if (Role(node) is not (GroupingRole or ClientRole or SliderRole) ||
+                    !string.Equals(Name(node), "播放进度调节", StringComparison.Ordinal))
                 {
-                    if (!Owns(renderer, processId) || !NativeMethods.IsWindowVisible(renderer) ||
-                        AccessibleObjectFromWindow(renderer, unchecked((uint)-4), ref iid, out var document) != 0 ||
-                        document is null || !GetClientRect(renderer, out var client)) continue;
-                    acquired.Add(document);
-                    var bar = Descendants(document, 18, CancellationToken.None, acquired).Take(420)
-                        .FirstOrDefault(node => Role(node) == 20 && Name(node) == "播放进度调节");
-                    if (bar is null) continue;
-
-                    document.accLocation(out int left, out int top, out _, out _, 0);
-                    bar.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-                    var x = barLeft - left;
-                    var y = barTop - top + height / 2;
-                    if (width < 100 || height <= 0 || x < 0 || x + width > client.Right + 2 || y < 0 || y >= client.Bottom)
-                        continue;
-
-                    if (!stillSelected() || !Owns(renderer, processId)) return null;
-                    // Keep endpoint clicks just inside the track's hit area.
-                    var position = Math.Clamp(x + 1 + (int)Math.Round((width - 1) * fraction), x + 1,
-                        Math.Min(x + width, client.Right) - 1);
-                    var down = SendPointer(renderer, 0x201, 1, position, y);
-                    var up = SendPointer(renderer, 0x202, 0, position, y);
-                    return down && up;
+                    continue;
                 }
-                finally
+
+                node.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
+                var x = barLeft - origin.X;
+                var y = barTop - origin.Y + height / 2;
+                if (width < 100 || height <= 0 || x < 0 || x + width > client.Right + 2 || y < 0 || y >= client.Bottom)
                 {
-                    ReleaseAccessibles(acquired);
+                    continue;
+                }
+
+                if (!found || width > bestBar.Width)
+                {
+                    bestBar = new BarTarget(renderer, x, y, width, client.Right);
+                    found = true;
                 }
             }
+
+            return found;
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidOperationException or
                                    NotSupportedException or ArgumentException or UnauthorizedAccessException)
         {
             // The renderer can be rebuilt while a command is being prepared.
+            return false;
+        }
+        finally
+        {
+            ReleaseAccessibles(acquired);
+            if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
+
+    private static bool SendPointerWithWindowDpi(nint renderer, uint message, nint buttons, int x, int y)
+    {
+        var previousDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(renderer));
+        try
+        {
+            return SendPointer(renderer, message, buttons, x, y);
         }
         finally
         {
             if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
         }
-        return null;
     }
 
+    private readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint window, ref Point point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindowDpiAwarenessContext(nint window);
 }

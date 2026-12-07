@@ -9,6 +9,10 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class TaskbarFullPanelWindow
 {
+    private static readonly double Sin105 = Math.Sin(1.05);
+    private static readonly double Cos105 = Math.Cos(1.05);
+    private static readonly double Sin040 = Math.Sin(0.40);
+
     private readonly float[] _colorFieldSpectrumBuffer = new float[SpectrumComponentSettings.MaximumBandCount];
     private bool _musicLightSubscribed;
     private long _musicLightLastFrame;
@@ -259,11 +263,11 @@ public partial class TaskbarFullPanelWindow
         // counter-flowing deep shadow pocket across the reading field with zero jump at t = 0.
         double primary = Math.Sin(t * 0.92) * strength;
         double primaryQuad = (1 - Math.Cos(t * 0.92)) * strength;
-        double counter = (Math.Sin(t * 0.76 + 1.05) - Math.Sin(1.05)) * strength;
-        double counterQuad = (Math.Cos(t * 0.76 + 1.05) - Math.Cos(1.05)) * strength;
+        double counter = (Math.Sin(t * 0.76 + 1.05) - Sin105) * strength;
+        double counterQuad = (Math.Cos(t * 0.76 + 1.05) - Cos105) * strength;
         double cross = Math.Sin(t * 1.18) * strength;
         double drift = Math.Sin(t * 0.61) * strength;
-        double shimmer = (Math.Sin(t * 1.04 + 0.40) - Math.Sin(0.40)) * strength;
+        double shimmer = (Math.Sin(t * 1.04 + 0.40) - Sin040) * strength;
         double bass = energy * activity * strength;
         double swell = _smoothedTrackSwell * strength;
 

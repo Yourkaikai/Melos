@@ -88,9 +88,8 @@ internal static class NetEaseTransport
 
     internal static MediaSnapshot MergeReadback(MediaSnapshot provider, MediaSnapshot native, DateTimeOffset observedAt)
     {
-        var sameTrack = string.IsNullOrWhiteSpace(native.Title) || (string.Equals(native.Title.Trim(), provider.Title.Trim(),
-            StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(native.Artist) || string.IsNullOrWhiteSpace(provider.Artist) ||
-            string.Equals(LyricsSearch.CleanArtist(native.Artist), LyricsSearch.CleanArtist(provider.Artist), StringComparison.OrdinalIgnoreCase)));
+        var sameTrack = string.IsNullOrWhiteSpace(native.Title) ||
+            NetEaseMediaProvider.MatchesSystemRecording(native, provider);
         if (!sameTrack)
             return native with { SourceId = provider.SourceId, SourceName = provider.SourceName };
         if (native.IsPlaying == provider.IsPlaying) return provider;
@@ -151,11 +150,13 @@ internal static class NetEaseTransport
         if (url is null)
             return null;
 
-        var foregroundResult = await TrySendProtocolAsync(url, playerId).ConfigureAwait(false);
-        if (foregroundResult.HasValue)
-            return foregroundResult;
+        // Prefer non-activating MSAA transport buttons before foreground --webcmd to avoid process spawns
+        // and NetEase's activeWindow({from:"webmsg"}) showWindow side effect.
+        var accessibleResult = await TrySendBackgroundAccessibleAsync(command, playerId).ConfigureAwait(false);
+        if (accessibleResult.HasValue)
+            return accessibleResult;
 
-        return await TrySendBackgroundAccessibleAsync(command, playerId).ConfigureAwait(false);
+        return await TrySendProtocolAsync(url, playerId).ConfigureAwait(false);
     }
 
     private static Task<bool?> TrySendProtocolAsync(string? url, int playerId, Func<bool>? canDispatch = null) =>
@@ -542,7 +543,7 @@ internal static class NetEaseTransport
         }
     }
 
-    private static nint FindHostWindow(int expectedPlayerId)
+    internal static nint FindHostWindow(int expectedPlayerId)
     {
         if (expectedPlayerId <= 0)
             return 0;

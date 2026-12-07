@@ -503,12 +503,13 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Row.Layout.Title", "Content layout");
         table.Add("DisplayModes.Rhythm.Title", "Beat lighting in Quiet mode");
         table.Add("DisplayModes.Rhythm.Description", "Bass hits briefly brighten the rim.");
-        table.Add("DisplayModes.CapsuleBackground.Title", "Capsule background");
-        table.Add("DisplayModes.CapsuleBackground.Description", "Transparent stays clear for TranslucentTB; Frosted adds a translucent frosted glass fill; Album smoothly tints from cover art; Solid lets you pick a custom color and opacity");
-        table.Add("DisplayModes.CapsuleBackground.Transparent", "Transparent");
-        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "Frosted");
-        table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "Frost density");
+        table.Add("DisplayModes.CapsuleBackground.Title", "Capsule material");
+        table.Add("DisplayModes.CapsuleBackground.Description", "Clear stays transparent for TranslucentTB; Matte adds a clean uniform frosted finish; Album tints smoothly from cover art; Solid lets you pick a custom color and opacity");
+        table.Add("DisplayModes.CapsuleBackground.Transparent", "Clear");
+        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "Matte");
+        table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "Matte density");
         table.Add("DisplayModes.CapsuleBackground.AlbumColor", "Album");
+        table.Add("DisplayModes.CapsuleBackground.AlbumOpacity", "Album opacity");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "Capsule motion");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "In Stage mode the capsule pulses with the beat and light moves along its rim.");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "Quiet");
@@ -943,7 +944,7 @@ internal static class StringsEn
         table.Add("Search.PanelPreferences.Description", "Choose a player layout or theme and adjust lyric timing");
         table.Add("Search.DisplayModes.HoverLayer.Description", "Quick controls shown when the pointer enters the media bar");
         table.Add("Search.DisplayModes.IslandAppearance.Description", "Dynamic island background style, opacity, and corner radius; currently read-only");
-        table.Add("Search.DisplayModes.MediaBarWidth.Description", "Fit content automatically or set a fixed width");
+        table.Add("Search.DisplayModes.MediaBarWidth.Description", "Adjust capsule width and material (Clear, Matte, Album, Solid)");
         table.Add("Search.DisplayModes.RestLayer.Description", "Components, order, spacing, and alignment");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "Monitor, position lock, and offset");
         table.Add("Search.Interaction.InAppRestLayer.Description", "Taskbar capsule actions: artwork click, text click, and wheel");

@@ -32,7 +32,7 @@ namespace AFMediaBar.Components
         Color BorderMid,
         Color BorderEnd);
 
-    /// <summary>磨砂玻璃胶囊背景解析后的三段雾面渐变、明暗极性、玻璃倒角描边以及高光/微晶不透明度。 / Resolved frosted-glass capsule vertical wash stops, surface polarity, specular bevel border stops, and sheen/grain opacities.</summary>
+    /// <summary>哑光磨砂胶囊背景解析后的均匀雾面填充、明暗极性、克制 1px 轮廓描边以及微晶不透明度。 / Resolved matte frosted capsule flat wash fill, surface polarity, restrained 1px architectural border stops, and sheen/grain opacities.</summary>
     internal readonly record struct FrostedCapsuleVisualStyle(
         Color TopFill,
         Color MidFill,
@@ -296,7 +296,7 @@ namespace AFMediaBar.Components
 
         /// <summary>底部进度条悬停/拖拽跳转时的实时目标时间提示（mm:ss / mm:ss）。/ Live target-time tooltip shown above the cursor while hovering or scrubbing the bottom progress rail.</summary>
         private readonly ToolTip _progressSeekTooltip;
-        private (CapsuleBackgroundMode Mode, int FrostedIntensity, string SolidColor, int SolidOpacity, bool RimLightEnabled)? _lastCapsuleStyleKey;
+        private (CapsuleBackgroundMode Mode, int FrostedIntensity, int AlbumOpacity, string SolidColor, int SolidOpacity, bool RimLightEnabled)? _lastCapsuleStyleKey;
         private bool _isProgressRailHovered;
         private bool _isProgressScrubbing;
         private double _progressScrubPreviewSeconds;
@@ -1247,6 +1247,7 @@ namespace AFMediaBar.Components
             var capsuleStyleKey = (
                 experience.CapsuleBackgroundMode,
                 experience.CapsuleFrostedIntensityPercent,
+                experience.CapsuleAlbumOpacityPercent,
                 experience.CapsuleSolidColor,
                 experience.CapsuleSolidOpacityPercent,
                 experience.CapsuleRimLightEnabled);
@@ -2663,7 +2664,9 @@ namespace AFMediaBar.Components
             }
             else if (_capsuleField is { } field)
             {
-                bool hasOpaquePill = (taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null) ||
+                bool hasOpaquePill = (taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
+                                      _snapshot.Artwork is not null &&
+                                      taskbarExperience.CapsuleAlbumOpacityPercent >= 45) ||
                                      (isFrostedCapsule && taskbarExperience.CapsuleFrostedIntensityPercent >= 40);
                 presentation = new(false, !field.IsLightSurface, hasOpaquePill ? false : presentation.NeedsContrastShadow);
             }
@@ -3968,9 +3971,10 @@ namespace AFMediaBar.Components
                 return;
             }
 
-            var action = _currentMode == WindowMode.Taskbar
-                ? PlayerClickBindingPolicy.Resolve(SettingsManager.Current.Interaction, artwork: true)
-                : PlayerClickAction.TogglePlayPause;
+            var action = PlayerClickBindingPolicy.Resolve(
+                SettingsManager.Current.Interaction,
+                artwork: true,
+                supportsFullPanel: _currentMode == WindowMode.Taskbar);
             ExecutePlayerClickAction(action);
             e.Handled = true;
         }
@@ -4631,8 +4635,8 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
-        /// 解析磨砂玻璃胶囊的光学雾面底色、高光倒角描边与微晶纹理不透明度；纯矢量与冻结瓦片零离屏显存开销，无圆角方形灰边。
-        /// Resolves frosted-glass capsule vertical frost wash stops, specular bevel border stops, and sheen/grain opacities using zero-offscreen-VRAM vector layers.
+        /// 解析哑光磨砂胶囊的均匀雾面底色、克制 1px 轮廓描边与极细微晶颗粒不透明度；彻底去除顶部白色油光反光带与塑料渐变。
+        /// Resolves modern flat matte frosted capsule fill, restrained 1px architectural border stops, zero dome sheen, and ultra-fine micro-grain opacity.
         /// </summary>
         internal static FrostedCapsuleVisualStyle ResolveFrostedCapsuleStyle(bool isLightSurface, int intensityPercent, bool isPlaying, bool isHovered)
         {
@@ -4641,84 +4645,69 @@ namespace AFMediaBar.Components
                 : Math.Clamp(intensityPercent,
                     TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent,
                     TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent);
-            double norm = clampedIntensity / 100.0;
-            double stateBoost = (isHovered ? 0.05 : 0.0) + (isPlaying ? 0.02 : 0.0);
+            double norm = (clampedIntensity - TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent) /
+                          (double)(TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent - TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent);
+            double hoverBoost = isHovered ? 0.04 : 0.0;
+            double grainOpacity = Math.Clamp(0.035 + norm * 0.030, 0.035, 0.065);
 
             static byte ToByteAlpha(double value) => (byte)Math.Clamp((int)Math.Round(value * 255.0), 0, 255);
 
             if (isLightSurface)
             {
-                double baseAlpha = Math.Clamp(0.32 + norm * 0.56 + stateBoost, 0.32, 0.94);
-                var topFill = Color.FromArgb(ToByteAlpha(Math.Min(0.96, baseAlpha * 1.07)), 0xFC, 0xFD, 0xFF);
-                var midFill = Color.FromArgb(ToByteAlpha(baseAlpha * 0.94), 0xEE, 0xF2, 0xF8);
-                var bottomFill = Color.FromArgb(ToByteAlpha(Math.Min(0.95, baseAlpha * 1.01)), 0xE2, 0xE8, 0xF2);
+                double baseAlpha = Math.Clamp(0.26 + norm * 0.60 + hoverBoost, 0.26, 0.90);
+                var flatFill = Color.FromArgb(ToByteAlpha(baseAlpha), 0xF6, 0xF8, 0xFB);
                 var borderRgb = Color.FromRgb(0x1B, 0x22, 0x30);
-                byte topBorder = (byte)(isHovered ? 0x3E : isPlaying ? 0x30 : 0x26);
-                byte midBorder = (byte)(isHovered ? 0x28 : isPlaying ? 0x1E : 0x18);
-                byte endBorder = (byte)(isHovered ? 0x1C : isPlaying ? 0x14 : 0x10);
-                double sheenOpacity = Math.Clamp(0.62 + norm * 0.36 + (isHovered ? 0.08 : 0.0), 0.62, 1.0);
-                double grainOpacity = Math.Clamp(0.05 + norm * 0.035, 0.05, 0.09);
+                byte topBorder = (byte)(isHovered ? 0x32 : isPlaying ? 0x24 : 0x1C);
+                byte midBorder = (byte)(isHovered ? 0x22 : isPlaying ? 0x18 : 0x12);
+                byte endBorder = (byte)(isHovered ? 0x18 : isPlaying ? 0x12 : 0x0E);
 
                 return new FrostedCapsuleVisualStyle(
-                    topFill,
-                    midFill,
-                    bottomFill,
+                    flatFill,
+                    flatFill,
+                    flatFill,
                     IsLightSurface: true,
                     Color.FromArgb(topBorder, borderRgb.R, borderRgb.G, borderRgb.B),
                     Color.FromArgb(midBorder, borderRgb.R, borderRgb.G, borderRgb.B),
                     Color.FromArgb(endBorder, borderRgb.R, borderRgb.G, borderRgb.B),
-                    sheenOpacity,
-                    grainOpacity);
+                    SheenOpacity: 0.0,
+                    GrainOpacity: grainOpacity);
             }
             else
             {
-                double baseAlpha = Math.Clamp(0.26 + norm * 0.60 + stateBoost, 0.26, 0.92);
-                var topFill = Color.FromArgb(ToByteAlpha(Math.Min(0.95, baseAlpha * 1.08)), 0x36, 0x3E, 0x4F);
-                var midFill = Color.FromArgb(ToByteAlpha(baseAlpha * 0.95), 0x24, 0x2A, 0x37);
-                var bottomFill = Color.FromArgb(ToByteAlpha(Math.Min(0.94, baseAlpha * 1.02)), 0x1A, 0x1F, 0x2B);
-                var borderRgb = Color.FromRgb(0xF6, 0xF9, 0xFF);
-                byte topBorder = (byte)(isHovered ? 0x70 : isPlaying ? 0x58 : 0x46);
-                byte midBorder = (byte)(isHovered ? 0x38 : isPlaying ? 0x2A : 0x20);
-                byte endBorder = (byte)(isHovered ? 0x24 : isPlaying ? 0x1A : 0x14);
-                double sheenOpacity = Math.Clamp(0.58 + norm * 0.40 + (isHovered ? 0.10 : 0.0), 0.58, 1.0);
-                double grainOpacity = Math.Clamp(0.055 + norm * 0.045, 0.055, 0.10);
+                double baseAlpha = Math.Clamp(0.18 + norm * 0.70 + hoverBoost, 0.18, 0.92);
+                var flatFill = Color.FromArgb(ToByteAlpha(baseAlpha), 0x19, 0x1C, 0x22);
+                var borderRgb = Color.FromRgb(0xF4, 0xF7, 0xFF);
+                byte topBorder = (byte)(isHovered ? 0x36 : isPlaying ? 0x24 : 0x1C);
+                byte midBorder = (byte)(isHovered ? 0x24 : isPlaying ? 0x18 : 0x12);
+                byte endBorder = (byte)(isHovered ? 0x1A : isPlaying ? 0x12 : 0x0E);
 
                 return new FrostedCapsuleVisualStyle(
-                    topFill,
-                    midFill,
-                    bottomFill,
+                    flatFill,
+                    flatFill,
+                    flatFill,
                     IsLightSurface: false,
                     Color.FromArgb(topBorder, borderRgb.R, borderRgb.G, borderRgb.B),
                     Color.FromArgb(midBorder, borderRgb.R, borderRgb.G, borderRgb.B),
                     Color.FromArgb(endBorder, borderRgb.R, borderRgb.G, borderRgb.B),
-                    sheenOpacity,
-                    grainOpacity);
+                    SheenOpacity: 0.0,
+                    GrainOpacity: grainOpacity);
             }
         }
 
         /// <summary>
-        /// 构建磨砂玻璃顶部液态高光倒角与底部微弱反光的冻结渐变画刷。
-        /// Creates a frozen vertical specular sheen brush giving frosted glass its crisp top catchlight and soft lower refraction bounce.
+        /// 返回哑光磨砂模式下全透明的冻结占位渐变画刷（现代哑光雾面不叠加顶部油腻白光带，仅保留兼容与零分配语义）。
+        /// Returns a frozen transparent sheen brush for modern matte frost (zero glossy dome wash; retained for zero-allocation compatibility).
         /// </summary>
         internal static LinearGradientBrush CreateFrostedSheenBrush(bool isLightSurface)
         {
-            var stops = isLightSurface
-                ? new GradientStopCollection
-                {
-                    new(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF), 0.00),
-                    new(Color.FromArgb(0x68, 0xFF, 0xFF, 0xFF), 0.07),
-                    new(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF), 0.36),
-                    new(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.72),
-                    new(Color.FromArgb(0x16, 0x7A, 0x8A, 0xA6), 1.00)
-                }
-                : new GradientStopCollection
-                {
-                    new(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 0.00),
-                    new(Color.FromArgb(0x24, 0xF6, 0xFA, 0xFF), 0.07),
-                    new(Color.FromArgb(0x0E, 0xEA, 0xF2, 0xFF), 0.38),
-                    new(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.76),
-                    new(Color.FromArgb(0x14, 0xE6, 0xF0, 0xFF), 1.00)
-                };
+            var transparent = isLightSurface
+                ? Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)
+                : Color.FromArgb(0x00, 0xF4, 0xF7, 0xFF);
+            var stops = new GradientStopCollection
+            {
+                new(transparent, 0.00),
+                new(transparent, 1.00)
+            };
             var brush = new LinearGradientBrush(stops, new Point(0, 0), new Point(0, 1));
             brush.Freeze();
             return brush;
@@ -4741,9 +4730,10 @@ namespace AFMediaBar.Components
             if (!_isConnected || e.ChangedButton != MouseButton.Left || ShouldSuppressSurfaceClick())
                 return;
 
-            var action = _currentMode == WindowMode.Taskbar
-                ? PlayerClickBindingPolicy.Resolve(SettingsManager.Current.Interaction, artwork: false)
-                : PlayerClickAction.ActivateSource;
+            var action = PlayerClickBindingPolicy.Resolve(
+                SettingsManager.Current.Interaction,
+                artwork: false,
+                supportsFullPanel: _currentMode == WindowMode.Taskbar);
             ExecutePlayerClickAction(action);
             e.Handled = true;
         }

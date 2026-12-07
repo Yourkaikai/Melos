@@ -38,6 +38,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
     private readonly Dictionary<IMediaSourceProvider, MediaSnapshot?> _sourceSnapshots = new();
     private readonly HashSet<IMediaSourceProvider> _uniqueSystemProviders = [];
+    private bool _resolvedUsedSourceProvider;
     private MediaSnapshot _lastResolvedSnapshot = MediaSnapshot.Disconnected;
     private MediaSnapshot _lastSnapshot = MediaSnapshot.Disconnected;
     private readonly DispatcherTimer _systemResyncTimer;
@@ -688,15 +689,27 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
                 return CurrentSnapshot?.TimelineUpdatedAt == readback.ObservedAt;
             }
         }
+        if (standaloneProvider is NetEaseMediaProvider standaloneNetEase)
+            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected);
         if (standaloneProvider is not null)
         {
             await standaloneProvider.TrySeekAsync(displayed, positionSeconds, StillSelected);
             return false;
         }
         if (!StillSelected()) return false;
-        if (NetEaseTransport.IsSource(displayed.SourceId) && _catalog.HasUniqueNativeSession(NetEaseTransport.IsSource) &&
-            _sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault() is { } player &&
-            await player.TrySeekAsync(displayed, positionSeconds, StillSelected) is not null) return false;
+        if (NetEaseTransport.IsSource(displayed.SourceId))
+        {
+            if (_sessionSnapshot.CanSeek)
+            {
+                await SeekSystemAsync(positionSeconds);
+                return false;
+            }
+
+            if (_sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault() is { } player)
+            {
+                return await TrySeekNetEaseAsync(player, displayed, positionSeconds, StillSelected);
+            }
+        }
         if (!StillSelected()) return false;
         if (!_sessionSnapshot.CanSeek && FindMatchingControlProvider(displayed, sample => sample.CanSeek) is { } provider)
         {
@@ -719,6 +732,30 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             });
         }
         return false;
+    }
+
+    private async Task<bool> TrySeekNetEaseAsync(
+        NetEaseMediaProvider player,
+        MediaSnapshot displayed,
+        double positionSeconds,
+        Func<bool> stillSelected)
+    {
+        MediaSnapshot? confirmedSnapshot = null;
+        var result = await player.TrySeekAsync(
+            displayed,
+            positionSeconds,
+            stillSelected,
+            confirmed => confirmedSnapshot = confirmed);
+        if (result != true || confirmedSnapshot is null || !stillSelected())
+            return false;
+
+        lock (_publishGate)
+        {
+            _sourceSnapshots[player] = confirmedSnapshot;
+        }
+
+        PublishResolved(ResolveSnapshot(_sessionSnapshot));
+        return true;
     }
 
     private QQMusicProcessRecovery.Owner? GetQQSeekOwner(MediaSnapshot displayed) =>
@@ -1001,6 +1038,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         lock (_publishGate)
         {
             _sourceSnapshots.TryGetValue(provider, out previous);
+            if (previous is { IsConnected: true } && snapshot is { IsConnected: true } &&
+                string.Equals(previous.Title, snapshot.Title, StringComparison.Ordinal) &&
+                string.Equals(previous.Artist, snapshot.Artist, StringComparison.Ordinal) &&
+                snapshot.TimelineUpdatedAt != default && previous.TimelineUpdatedAt != default &&
+                snapshot.TimelineUpdatedAt < previous.TimelineUpdatedAt)
+            {
+                return;
+            }
             _sourceSnapshots[provider] = snapshot;
         }
 
@@ -1024,26 +1069,26 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             PublishSessions(FilterSessions(sessions));
         }
 
-        if (snapshot is null)
+        if (!_resolvedUsedSourceProvider)
         {
             TryRequestFallbackLyrics();
         }
     }
 
-    /// <summary>Use SMTC metadata when the native source has explicitly reported no readable track.</summary>
+    /// <summary>Use SMTC metadata when the native source has reported but did not enrich the active SMTC baseline.</summary>
     private void TryRequestFallbackLyrics()
     {
         var baseline = _sessionSnapshot;
         var provider = baseline.IsConnected
             ? _sourceProviders.FirstOrDefault(candidate => candidate.CanHandle(baseline.SourceId))
             : null;
-        var providerPublishedNothing = provider is not null &&
-                                       _sourceSnapshots.TryGetValue(provider, out var published) &&
-                                       published is null;
+        var providerUnavailableForBaseline = provider is not null &&
+                                             _sourceSnapshots.ContainsKey(provider) &&
+                                             !_resolvedUsedSourceProvider;
         if (!MediaEnrichmentFallbackPolicy.ShouldRequestOnlineLyrics(
                 baseline.IsConnected,
                 provider is not null,
-                providerPublishedNothing,
+                providerUnavailableForBaseline,
                 baseline.Title))
         {
             return;
@@ -1785,6 +1830,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
 
     private MediaSnapshot ResolveSnapshot(MediaSnapshot snapshot)
     {
+        _resolvedUsedSourceProvider = false;
         var web = _sourceProviders.OfType<YouTubeMusicWebProvider>().FirstOrDefault();
         var filter = SettingsManager.Current.SmtcSourceFilter;
         if (HasManualSelection)
@@ -1814,10 +1860,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
 
         var baselineAllowed = snapshot.IsConnected && MediaSourceFilterPolicy.IsAllowed(snapshot.SourceId, filter);
         var provider = baselineAllowed ? _sourceProviders.FirstOrDefault(p => p.CanHandle(snapshot.SourceId)) : null;
-        var providerSnapshot = provider is not null && _uniqueSystemProviders.Contains(provider)
-            ? _sourceSnapshots.GetValueOrDefault(provider) : null;
-        if (provider is NetEaseMediaProvider && providerSnapshot is not null && !NetEaseMediaProvider.MatchesSystemRecording(snapshot, providerSnapshot))
-            providerSnapshot = null;
+        var providerSnapshot = ResolveMatchedProviderSnapshot(
+            snapshot,
+            provider,
+            provider is not null && _uniqueSystemProviders.Contains(provider),
+            provider is not null ? _sourceSnapshots.GetValueOrDefault(provider) : null);
         var useProviderClock = providerSnapshot is { Duration: > 0 } &&
             (provider is not NetEaseMediaProvider || snapshot.Duration <= 0 || providerSnapshot.TimelineUpdatedAt >= snapshot.TimelineUpdatedAt);
         var playing = providerSnapshot is null || provider is NetEaseMediaProvider && !useProviderClock
@@ -1836,6 +1883,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
 
         if (!baselineAllowed) return MediaSnapshot.Disconnected;
         if (providerSnapshot is not { IsConnected: true }) return snapshot;
+        _resolvedUsedSourceProvider = true;
         var supportsDirectTransport = NetEaseTransport.IsSource(snapshot.SourceId) || provider is IControllableMediaSourceProvider;
         var useSystemClock = snapshot.Duration > 0 && !useProviderClock;
         var useProviderRepeat = supportsDirectTransport && providerSnapshot.CanChangeRepeat && !snapshot.CanChangeRepeat;
@@ -1858,6 +1906,28 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             RepeatMode = useProviderRepeat ? providerSnapshot.RepeatMode : snapshot.RepeatMode,
             PlaybackRate = useSystemClock || provider is NetEaseMediaProvider ? snapshot.PlaybackRate : providerSnapshot.PlaybackRate
         };
+    }
+
+    internal static MediaSnapshot? ResolveMatchedProviderSnapshot(
+        MediaSnapshot baseline,
+        IMediaSourceProvider? provider,
+        bool hasUniqueSystemSession,
+        MediaSnapshot? candidate)
+    {
+        if (provider is null || candidate is not { IsConnected: true })
+            return null;
+
+        if (provider is NetEaseMediaProvider)
+        {
+            // Allow merging NetEase memory clock/lyrics even when Windows lists >1 cloudmusic.exe SMTC session
+            // (e.g. winrt_utils.dll + CEF), as long as the baseline carries a non-empty matching track title.
+            if (!hasUniqueSystemSession && string.IsNullOrWhiteSpace(baseline.Title))
+                return null;
+
+            return NetEaseMediaProvider.MatchesSystemRecording(baseline, candidate) ? candidate : null;
+        }
+
+        return hasUniqueSystemSession ? candidate : null;
     }
 
     internal static ImageSource? ResolveMergedProviderArtwork(

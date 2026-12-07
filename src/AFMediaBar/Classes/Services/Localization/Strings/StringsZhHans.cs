@@ -503,12 +503,13 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Rest.Row.Layout.Title", "内容排列");
         table.Add("DisplayModes.Rhythm.Title", "静谧模式的鼓点边光");
         table.Add("DisplayModes.Rhythm.Description", "低音鼓点让边缘的柔光短暂亮起。");
-        table.Add("DisplayModes.CapsuleBackground.Title", "胶囊背景样式");
-        table.Add("DisplayModes.CapsuleBackground.Description", "透明模式兼容 TranslucentTB 等透明任务栏工具；磨砂模式提供半透明雾面玻璃与高光倒角；封面取色模式随歌曲封面平滑变色；纯色模式可自定义底色与不透明度");
-        table.Add("DisplayModes.CapsuleBackground.Transparent", "透明");
-        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "磨砂");
+        table.Add("DisplayModes.CapsuleBackground.Title", "胶囊材质");
+        table.Add("DisplayModes.CapsuleBackground.Description", "全透明兼容 TranslucentTB 等透明任务栏；哑光磨砂提供均匀雾面与可调浓度；封面取色随歌曲封面平滑着色；纯色可自定义底色与不透明度");
+        table.Add("DisplayModes.CapsuleBackground.Transparent", "全透明");
+        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "哑光磨砂");
         table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "磨砂浓度");
         table.Add("DisplayModes.CapsuleBackground.AlbumColor", "封面取色");
+        table.Add("DisplayModes.CapsuleBackground.AlbumOpacity", "封面不透明度");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "胶囊动效");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "剧场模式下，胶囊随鼓点轻震，边缘流光随音乐变化。");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "静谧");
@@ -943,7 +944,7 @@ internal static class StringsZhHans
         table.Add("Search.PanelPreferences.Description", "选择播放器布局、外观，调整歌词校准");
         table.Add("Search.DisplayModes.HoverLayer.Description", "鼠标移入媒体栏时出现的快捷控制");
         table.Add("Search.DisplayModes.IslandAppearance.Description", "灵动岛的背景样式、不透明度与圆角，当前只读");
-        table.Add("Search.DisplayModes.MediaBarWidth.Description", "自动调整宽度，或设定固定宽度");
+        table.Add("Search.DisplayModes.MediaBarWidth.Description", "调整胶囊宽度与材质（全透明、哑光磨砂、封面取色、纯色）");
         table.Add("Search.DisplayModes.RestLayer.Description", "组件、顺序、间距与对齐");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "显示器、位置锁定与偏移");
         table.Add("Search.Interaction.InAppRestLayer.Description", "点击任务栏胶囊时的动作：点封面、点文字、滚轮");

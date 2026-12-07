@@ -40,6 +40,7 @@ public sealed class NetEase : IDisposable
     /// later).
     /// </summary>
     private string? _rejectedIdentity;
+    private string? _rejectedExpectedTitle;
     private long _retryMetadataAt;
 
     private const string AudioPlayerPattern
@@ -151,9 +152,12 @@ public sealed class NetEase : IDisposable
             return null;
         }
 
+        var normalizedExpectedTitle = string.IsNullOrWhiteSpace(expectedTitle) ? null : expectedTitle.Trim();
         if (!string.Equals(identity, _cachedIdentity, StringComparison.Ordinal) &&
-            ((string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) && Environment.TickCount64 < _retryMetadataAt) ||
-             !TryLoadTrackMetadata(identity, expectedTitle)))
+            ((string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) &&
+              string.Equals(normalizedExpectedTitle, _rejectedExpectedTitle, StringComparison.OrdinalIgnoreCase) &&
+              Environment.TickCount64 < _retryMetadataAt) ||
+             !TryLoadTrackMetadata(identity, normalizedExpectedTitle)))
         {
             // the player rewrites playingList asynchronously, so right after a song
             // switch the new id may not be in the file yet; the caller's debounce
@@ -204,6 +208,7 @@ public sealed class NetEase : IDisposable
         }
 
         _rejectedIdentity = identity;
+        _rejectedExpectedTitle = expectedTitle;
         _retryMetadataAt = Environment.TickCount64 + 2000;
         return false;
     }
@@ -281,10 +286,51 @@ public sealed class NetEase : IDisposable
     {
         _cachedIdentity = identity;
         _rejectedIdentity = null;
+        _rejectedExpectedTitle = null;
         _cachedTitle = metadata.Title;
         _cachedArtists = metadata.Artists;
         _cachedAlbum = metadata.Album;
         _cachedCover = metadata.Cover;
+    }
+
+    /// <summary>
+    /// 轻量读取当前曲目的实时内存进度与时长并校验曲目身份未变化，供进度拖动后的即时回读确认使用。
+    /// Lightweight read of the live memory position and duration while confirming track identity, used for immediate seek readback confirmation.
+    /// </summary>
+    internal bool TryReadLiveClock(string expectedIdentity, out double positionSeconds, out double durationSeconds, out bool isPaused)
+    {
+        positionSeconds = 0;
+        durationSeconds = 0;
+        isPaused = false;
+
+        if (string.IsNullOrEmpty(expectedIdentity))
+        {
+            return false;
+        }
+
+        var status = GetPlayerStatus();
+        if (status is not (PlayStatus.Playing or PlayStatus.Paused))
+        {
+            return false;
+        }
+
+        var identity = GetCurrentSongId();
+        if (!string.Equals(identity, expectedIdentity, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var duration = GetSongDuration();
+        var position = GetSchedule();
+        if (!double.IsFinite(duration) || duration <= 0 || !double.IsFinite(position))
+        {
+            return false;
+        }
+
+        durationSeconds = duration;
+        positionSeconds = Math.Clamp(position, 0, duration);
+        isPaused = status == PlayStatus.Paused;
+        return true;
     }
 
     #region Unsafe

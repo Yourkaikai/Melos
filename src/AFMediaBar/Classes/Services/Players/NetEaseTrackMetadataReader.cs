@@ -55,16 +55,33 @@ public static class NetEaseTrackMetadataReader
             return false;
         }
 
-        if (playlist?.List?.Find(item => item.Identity == identity) is not { Track: { } track })
+        var item = playlist?.List?.Find(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
+        if (item is null)
         {
             return false;
         }
 
-        metadata = new NetEaseTrackMetadata(
-            track.Name,
-            string.Join(',', track.Artists.Select(artist => artist.Singer)),
-            track.Album.Name,
-            track.Album.Cover);
+        var track = item.Track;
+        var local = item.LocalTrack;
+        var origin = local?.Origin;
+        var title = FirstNonEmpty(track?.Name, origin?.Name, local?.Name);
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return false;
+        }
+
+        var artists = NetEasePlaylistHelpers.JoinArtists(track?.Artists);
+        if (string.IsNullOrEmpty(artists))
+            artists = NetEasePlaylistHelpers.JoinArtists(origin?.Artists);
+        if (string.IsNullOrEmpty(artists))
+            artists = NetEasePlaylistHelpers.JoinArtists(local?.Artists);
+        if (string.IsNullOrEmpty(artists))
+            artists = FirstNonEmpty(track?.Creator?.Nickname, origin?.Creator?.Nickname);
+
+        var album = FirstNonEmpty(track?.Album?.Name, origin?.Album?.Name, local?.Album?.Name);
+        var cover = FirstNonEmpty(track?.Album?.ResolvedCover, origin?.Album?.ResolvedCover, local?.Album?.ResolvedCover);
+
+        metadata = new NetEaseTrackMetadata(title, artists, album, cover);
         return true;
     }
 
@@ -131,10 +148,15 @@ public static class NetEaseTrackMetadataReader
             }
         }
 
+        if (string.IsNullOrWhiteSpace(track.Name))
+        {
+            return false;
+        }
+
         metadata = new NetEaseTrackMetadata(
-            track.Name,
-            string.Join(',', (track.Artists ?? []).Select(artist => artist.Name).Where(name => !string.IsNullOrWhiteSpace(name))),
-            track.Album?.Name ?? string.Empty,
+            track.Name.Trim(),
+            string.Join(',', (track.Artists ?? []).Select(artist => artist?.Name?.Trim()).Where(name => !string.IsNullOrWhiteSpace(name))),
+            track.Album?.Name?.Trim() ?? string.Empty,
             track.Album?.ResolvedCover ?? string.Empty);
         return true;
     }
@@ -160,25 +182,62 @@ public static class NetEaseTrackMetadataReader
         return expected.Contains(actual, StringComparison.OrdinalIgnoreCase) ||
                actual.Contains(expected, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string FirstNonEmpty(params string?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
 }
 
-file record NetEasePlaylistTrackArtist([property: JsonPropertyName("name")] string Singer);
+file static class NetEasePlaylistHelpers
+{
+    public static string JoinArtists(NetEasePlaylistTrackArtist[]? artists) =>
+        artists is null
+            ? string.Empty
+            : string.Join(',', artists.Select(artist => artist?.Singer?.Trim()).Where(name => !string.IsNullOrWhiteSpace(name)));
+}
+
+file record NetEasePlaylistTrackArtist([property: JsonPropertyName("name")] string? Singer);
+
+file record NetEasePlaylistTrackCreator([property: JsonPropertyName("nickname")] string? Nickname);
 
 file record NetEasePlaylistTrackAlbum(
-    [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("cover")] string Cover);
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("cover")] string? Cover,
+    [property: JsonPropertyName("picUrl")] string? PicUrl)
+{
+    public string ResolvedCover => !string.IsNullOrWhiteSpace(Cover) ? Cover : PicUrl ?? string.Empty;
+}
 
 file record NetEasePlaylistTrack(
-    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("name")] string? Name,
     [property: JsonPropertyName("artists")]
-    NetEasePlaylistTrackArtist[] Artists,
-    [property: JsonPropertyName("album")] NetEasePlaylistTrackAlbum Album);
+    NetEasePlaylistTrackArtist[]? Artists,
+    [property: JsonPropertyName("album")] NetEasePlaylistTrackAlbum? Album,
+    [property: JsonPropertyName("creator")] NetEasePlaylistTrackCreator? Creator);
+
+file record NetEasePlaylistLocalTrack(
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("artists")]
+    NetEasePlaylistTrackArtist[]? Artists,
+    [property: JsonPropertyName("album")] NetEasePlaylistTrackAlbum? Album,
+    [property: JsonPropertyName("origin")] NetEasePlaylistTrack? Origin);
 
 file record NetEasePlaylistItem(
-    [property: JsonPropertyName("id")] string Identity,
-    [property: JsonPropertyName("track")] NetEasePlaylistTrack Track);
+    [property: JsonPropertyName("id")] string? Identity,
+    [property: JsonPropertyName("track")] NetEasePlaylistTrack? Track,
+    [property: JsonPropertyName("localTrack")] NetEasePlaylistLocalTrack? LocalTrack);
 
-file record NetEasePlaylist([property: JsonPropertyName("list")] List<NetEasePlaylistItem> List);
+file record NetEasePlaylist([property: JsonPropertyName("list")] List<NetEasePlaylistItem>? List);
 
 /// <summary>
 /// 私人FM 队列（fmPlay）里的一位歌手：与 playingList 里的 track 同构，只是歌手字段叫 <c>name</c>。

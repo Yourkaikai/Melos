@@ -150,16 +150,129 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     public bool CanHandle(string sourceId) =>
         NetEaseTransport.IsSource(sourceId);
 
+    private static readonly string[] ArtistSplitSeparators = [",", "，", "、", "/", ";", " & ", " · "];
+
     internal static bool MatchesSystemRecording(MediaSnapshot system, MediaSnapshot sample)
     {
-        if (system.Title.Length != 0 && !string.Equals(system.Title.Trim(), sample.Title.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (!TitlesMatch(system.Title, sample.Title))
             return false;
-        if (string.IsNullOrWhiteSpace(system.Artist) || string.IsNullOrWhiteSpace(sample.Artist) ||
-            string.Equals(system.Artist.Trim(), sample.Artist.Trim(), StringComparison.OrdinalIgnoreCase))
+        return ArtistsMatch(system.Artist, sample.Artist);
+    }
+
+    private static bool TitlesMatch(string? systemTitle, string? sampleTitle)
+    {
+        var normalizedSystem = NormalizeTitleForMatch(systemTitle);
+        if (normalizedSystem.Length == 0)
             return true;
-        char[] separators = [',', '，', '、', '/', ';'];
+
+        var normalizedSample = NormalizeTitleForMatch(sampleTitle);
+        if (normalizedSample.Length == 0)
+            return false;
+
+        if (string.Equals(normalizedSystem, normalizedSample, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Tolerate explicit bracketed alias/translation/edition suffixes such as "明知故犯 (You know that I feel bad)"
+        // or "Song (Live)" while strictly rejecting unrelated titles like "Song" vs "Song Two".
+        return HasBracketedSuffix(normalizedSystem, normalizedSample) ||
+               HasBracketedSuffix(normalizedSample, normalizedSystem);
+    }
+
+    private static string NormalizeTitleForMatch(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return string.Empty;
+
+        var trimmed = title.Trim();
+        var builder = new StringBuilder(trimmed.Length);
+        var previousWhitespace = false;
+        foreach (var ch in trimmed)
+        {
+            var mapped = ch switch
+            {
+                '（' => '(',
+                '）' => ')',
+                '【' => '[',
+                '】' => ']',
+                '\u3000' => ' ',
+                _ => ch
+            };
+            if (char.IsWhiteSpace(mapped))
+            {
+                if (!previousWhitespace)
+                {
+                    builder.Append(' ');
+                    previousWhitespace = true;
+                }
+            }
+            else
+            {
+                // CJK fullwidth brackets ("淡想（Memories）") omit spaces before the bracket whereas halfwidth ("淡想 (Memories)") usually include one.
+                if (mapped is '(' or '[' && previousWhitespace && builder.Length > 0 && builder[^1] == ' ')
+                    builder.Length--;
+                builder.Append(mapped);
+                previousWhitespace = false;
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static bool HasBracketedSuffix(string longer, string shorter)
+    {
+        if (longer.Length <= shorter.Length ||
+            !longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var tail = longer.AsSpan(shorter.Length).TrimStart();
+        return tail.Length > 0 && tail[0] is '(' or '[';
+    }
+
+    private static bool ArtistsMatch(string? systemArtist, string? sampleArtist)
+    {
+        if (string.IsNullOrWhiteSpace(systemArtist) || string.IsNullOrWhiteSpace(sampleArtist))
+            return true;
+
+        var sys = systemArtist.Trim();
+        var smp = sampleArtist.Trim();
+        if (string.Equals(sys, smp, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Check raw leading-artist prefix BEFORE splitting so single artists whose name itself contains
+        // a comma or slash (e.g. "Tyler, The Creator" vs "Tyler, The Creator,Kali Uchis") still match.
+        if (IsRawLeadingArtistPrefix(sys, smp) || IsRawLeadingArtistPrefix(smp, sys))
+            return true;
+
         const StringSplitOptions options = StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries;
-        return system.Artist.Split(separators, options).SequenceEqual(sample.Artist.Split(separators, options), StringComparer.OrdinalIgnoreCase);
+        var sysTokens = sys.Split(ArtistSplitSeparators, options);
+        var smpTokens = smp.Split(ArtistSplitSeparators, options);
+        if (sysTokens.Length == 0 || smpTokens.Length == 0)
+            return true;
+
+        if (sysTokens.SequenceEqual(smpTokens, StringComparer.OrdinalIgnoreCase))
+            return true;
+
+        // NetEase 3.1.44 SMTC (app.chunk `fe`) reports only `artists[0].name`, while playingList joins all artists.
+        if (sysTokens.Length == 1 && string.Equals(sysTokens[0], smpTokens[0], StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (smpTokens.Length == 1 && string.Equals(smpTokens[0], sysTokens[0], StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsRawLeadingArtistPrefix(string shorter, string longer)
+    {
+        if (longer.Length <= shorter.Length ||
+            !longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var tail = longer.AsSpan(shorter.Length).TrimStart();
+        return tail.Length > 0 && tail[0] is ',' or '，' or '、' or '/' or ';' or '&' or '·';
     }
 
     /// <summary>
@@ -217,38 +330,101 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         CancellationToken cancellationToken) =>
         await TrySeekAsync(snapshot, positionSeconds, stillSelected).ConfigureAwait(false) == true;
 
-    internal async Task<bool?> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null)
+    internal async Task<bool?> TrySeekAsync(
+        MediaSnapshot snapshot,
+        double positionSeconds,
+        Func<bool>? stillSelected = null,
+        Action<MediaSnapshot>? onConfirmed = null)
     {
-        if (!_canSendTransport || !double.IsFinite(positionSeconds) || !NetEaseTransport.IsSource(snapshot.SourceId) ||
+        if (!double.IsFinite(positionSeconds) || !NetEaseTransport.IsSource(snapshot.SourceId) ||
             _currentInfo is not { } expected || _currentSnapshot is not { CanSeek: true } current ||
             !PanelSeekConfirmation.SameTrack(current, snapshot with { SourceId = MemoryPlayerSourceId }))
             return null;
 
-        // The current memory sample can precede a track switch by one poll. Re-read
-        // the loaded song ID after the client process check, before sending the seek.
         var playerId = _memoryPlayerId;
         var target = Math.Clamp(positionSeconds, 0, current.Duration);
-        bool IsSameTrack()
-        {
-            if (stillSelected is not null && !stillSelected())
-            {
-                return false;
-            }
 
+        bool IsUiStillSelected()
+        {
+            if (stillSelected is null)
+                return true;
+            if (_dispatcher.CheckAccess())
+                return stillSelected();
+            return !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(stillSelected);
+        }
+
+        bool TryReadClock(out double pos, out double dur, out bool paused)
+        {
             lock (_memoryGate)
             {
-                return _memoryPlayerId == playerId &&
-                    _memoryPlayer?.GetPlayerInfo(expected.Title)?.Identity == expected.Identity;
+                if (_memoryPlayerId == playerId && _memoryPlayer is not null &&
+                    _memoryPlayer.TryReadLiveClock(expected.Identity, out pos, out dur, out paused))
+                {
+                    return true;
+                }
+            }
+
+            pos = 0;
+            dur = 0;
+            paused = false;
+            return false;
+        }
+
+        // Keep memory reads off the UI dispatcher to avoid blocking UI ticks on _memoryGate.
+        bool IsSameTrack() => TryReadClock(out _, out _, out _) && IsUiStillSelected();
+
+        if (!TryReadClock(out var initialPosition, out _, out _))
+            return null;
+
+        var seekResult = await NetEaseProgress.TrySeekAsync(
+            playerId,
+            target,
+            current.Duration,
+            initialPosition,
+            IsSameTrack,
+            TryReadClock).ConfigureAwait(false);
+
+        // Only fall back to foreground orpheus:// --webcmd when NetEase is already the foreground window
+        // and direct CEF renderer seek was skipped or unconfirmed.
+        if (!seekResult.Confirmed && _canSendTransport && NetEaseProgress.IsMainWindowForeground(playerId))
+        {
+            var protocolResult = await NetEaseTransport.TrySeekAsync(
+                target,
+                playerId,
+                () => NetEaseProgress.IsMainWindowForeground(playerId) && IsSameTrack()).ConfigureAwait(false);
+            if (protocolResult == true)
+            {
+                seekResult = await NetEaseProgress.PollSeekConfirmationAsync(
+                    initialPosition,
+                    target,
+                    IsSameTrack,
+                    TryReadClock).ConfigureAwait(false);
+            }
+            else if (protocolResult.HasValue && !seekResult.Dispatched)
+            {
+                seekResult = NetEaseSeekResult.Unconfirmed;
             }
         }
 
-        if (NetEaseProgress.IsMainWindowForeground(playerId) &&
-            await NetEaseTransport.TrySeekAsync(target, playerId,
-                () => NetEaseProgress.IsMainWindowForeground(playerId) && IsSameTrack()) is { } result)
-            return result;
+        if (seekResult.Confirmed)
+        {
+            var updatedInfo = expected with
+            {
+                Schedule = seekResult.PositionSeconds,
+                Duration = seekResult.DurationSeconds,
+                Pause = seekResult.IsPaused
+            };
+            _currentInfo = updatedInfo;
+            var confirmedSnapshot = CreateSnapshot(updatedInfo, seekResult.ObservedAt, current.Artwork, current.Lyrics);
+            _currentSnapshot = confirmedSnapshot;
+            if (onConfirmed is not null)
+                onConfirmed(confirmedSnapshot);
+            else
+                PublishSnapshot(confirmedSnapshot);
+            return true;
+        }
 
-        return await NetEaseProgress.TrySeekAsync(playerId, target / current.Duration,
-            () => !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(IsSameTrack));
+        return seekResult.Dispatched ? false : null;
     }
 
     /// <summary>
@@ -668,7 +844,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             lyrics,
             info.Schedule,
             info.Duration,
-            _canSendTransport && double.IsFinite(info.Duration) && info.Duration > 0 && NetEaseProgress.CanSeek(_memoryPlayerId),
+            double.IsFinite(info.Duration) && info.Duration > 0 && NetEaseProgress.CanSeek(_memoryPlayerId),
             false,
             MediaRepeatMode.Unavailable,
             1,
