@@ -1,26 +1,26 @@
-# Melos V1.3
+# Melos V1.4
 
-视觉质感、专注模式、Windows 10 深度兼容与更多音乐软件支持的一次全面升级。
+一次围绕长稳零泄漏、低配流畅运行、胶囊材质美学、网易云 3.1.44 根治与任务栏精准定位的全面进化。
 
 ## 本次更新重点
 
-- **3D 光学圆柱歌词与细腻抗色带光场**：完整播放器升级 3D 圆柱景深歌词滚筒；卡片光场引入蓝噪防色带抖动与柔光渐变，任务栏胶囊光圈边缘改为自然羽化过渡，待机无音乐时换用精致黑胶唱盘图标。
-- **独立桌面音乐卡片 & 全新黑曜钛金更新卡片**：新增可独立悬浮在桌面的音乐卡片（支持自由拖动、锁位与多屏适配）；软件内更新弹窗重构为黑曜钛金 × 流银香槟质感，附带细腻光缝下载动效。
-- **专注模式全面进化（无边框融合 + 多屏选择 + 画廊秒开）**：彻底消除专注模式退出全屏后的顶部白边，顶部极简控制条仅在悬停时浮现；多屏设备点击专注模式可自由选择滑向副屏或留在主屏；重构动态光影画廊渲染，切换秒开不卡顿。
-- **Windows 10 深度兼容与自恢复**：全面打磨 Windows 10 1809+ 任务栏、DPI 缩放与系统资源管理器（Explorer）重启后的自动重挂恢复，并完善缺失 WebView2 运行时或舞台加载失败时的明确引导。
-- **波点音乐、foobar2000 与 6 平台红心收藏**：新增波点音乐免 SMTC 托盘态原生适配与 foobar2000（免插件 SMTC + DUI 进度 / 官方 `foo_beefweb` 全功能）适配；补齐网易云扫码登录等 6 平台红心收藏能力。
-- **体积减负与设置细节**：清理 6 MB 历史冗余旧素材，安装包与单文件体积更精简；设置左侧新增「请喝奶茶」支持页（完全免费无广告，随缘投喂）。
+- **长稳性能与内存深度瘦身**：根治长时间运行下的 SMTC / UIA 线程与句柄增长及 240 Hz 高刷任务栏重绘开销；新增关闭完整面板 60 秒后深度内存回收、播放器封面按需缓存、独立桌面卡片零 GPU 阴影与静止 0 Hz 休眠，实测常驻专用工作集与显存占用大幅下降。
+- **新增「极简（30 Hz 省电）」性能档位**：应用页性能档位扩充至 5 档（自动 / 流畅 / 均衡 / 省电 / 极简），明确标注每档刷新率上限，核显轻薄本与低配电脑也能零负担常驻听歌。
+- **全新纯平哑光磨砂胶囊 & 顶卡直出材质选择**：彻底去除反光油腻顶光带，带来贴近原生任务栏质感的纯平哑光雾面；「显示模式」顶部主卡直接提供 **全透明 / 哑光磨砂 / 封面取色 / 纯色** 四档材质与独立透明度调节（磨砂浓度 15–90%，封面取色 25–100%）。
+- **网易云音乐 3.1.44 完整根治**：修复 3.1.44 开启 SMTC 后多歌手曲目无进度条、无歌词与本地歌曲读取报错；重写后台静默进度跳转（不抢焦点、不弹网易云主窗口），同步修复灵动岛点击触发源播放器弹窗的问题。
+- **任务栏精准停靠修复**：修复 Win11 居中任务栏图标较多、右侧缝隙变窄时自动停靠误切右对齐导致胶囊偏离最左边缘、紧贴「开始」按钮的问题，并加固副屏 Win11 任务栏左端探测。
+- **专注模式与稳定性加固**：修复专注模式光影舞台细节回归与 WebView2 稳定性，并全面升级各播放器与系统接口的超时与资源回收机制。
 
 ### 升级说明
-- **已安装 V1.2 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可体验全新更新卡片并一键自动升级到 V1.3（个人设置与登录态完整保留）。
-- **首次安装或 V1.1 及更早版本用户**：下载运行 **`Melos-Setup-V1.3.exe`** 即可安装或覆盖升级。
+- **已安装 V1.2 / V1.3 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可一键自动升级到 V1.4（个人设置与登录态完整保留）。
+- **首次安装或更早版本用户**：下载运行 **`Melos-Setup-V1.4.exe`** 即可安装或覆盖升级。
 - **Edge 下载提示说明**：如遇 Edge 提示「很少有人下载」，将鼠标移到下载项右侧点 **`...` →「保留」→「显示详细信息」→「仍然保留」** 即可；首次运行若遇 Windows SmartScreen 蓝色提示，点 **「更多信息 → 仍要运行」**。
 
 ## English
 
-- **3D optical cylinder lyrics & anti-banding optics**: Upgraded the expanded player to a 3D curved lyric drum, added subtle blue-noise dithering to eliminate dark color-field banding, replaced the hard capsule border with a feathered halo, and introduced a refined vinyl disc idle state.
-- **Standalone Desktop Music Card & Obsidian-Titanium Update Card**: Added a draggable, position-lockable floating Desktop Music Card alongside a redesigned smoked-obsidian & liquid-silver update ceremony card.
-- **Focus Mode overhaul (frameless fusion, display picker, instant gallery)**: Removed the white top title bar in windowed Focus mode with hover-reveal controls, added a display picker on multi-monitor setups (stay on primary or glide to secondary), and rebuilt the live shader gallery for near-instant switching.
-- **Full Windows 10 compatibility & Explorer recovery**: Hardened Windows 10 1809+ taskbar docking, DPI handling, automatic Explorer-restart reattachment, and clear guidance when WebView2 Runtime is missing.
-- **Bodian Music, foobar2000 & 6-platform favorites**: Added native tray-safe Bodian Music support, plugin-free + `foo_beefweb` foobar2000 support, NetEase QR login, and expanded 6-platform favorites management.
-- **Leaner package & Sponsor page**: Removed ~6 MB of unused legacy Nocturne assets and added an optional Sponsor page in Settings.
+- **Long-session stability, memory & 240 Hz overhaul**: Resolved SMTC/UIA thread & handle accumulation and 240 Hz taskbar repaint drain; added 60-second post-panel deep memory reclaim, lazy provider artwork caches, bounded cover decoding, GPU shadow removal + 0 Hz idle sleep on Desktop Music Card, OKLCH LUT samplers, and O(log N) lyric lookups.
+- **New `Minimal (30 Hz power saver)` performance tier**: Expanded performance tiers to 5 clear options with explicit refresh-rate ceilings so thin-and-light laptops and lower-spec PCs run effortlessly.
+- **Flat Matte Frosted Capsule & top-card material selector**: Eliminated the glossy top sheen for a crisp architectural matte finish; promoted **Clear / Matte / Album / Solid** material controls plus live density/opacity sliders (`15–90%` matte, `25–100%` album) directly into the top Display Modes card.
+- **NetEase Cloud Music 3.1.44 full fix**: Fixed multi-artist SMTC merge and lyric lockouts, local-track metadata crashes, and silent background seeking without popping up the main window; fixed Dynamic Island click routing to stop unintended player popups.
+- **Accurate taskbar Auto docking**: Fixed crowded centered Win11 taskbars flipping `Auto` to `End` (gluing the capsule beside the Start button instead of anchoring cleanly at the far left) and hardened recursive XAML host detection on secondary monitors.
+- **Focus Mode & resilience polish**: Hardened Focus WebView2 stages, HTTP timeouts, and lifecycle cleanup across all player adapters.

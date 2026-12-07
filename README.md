@@ -26,8 +26,8 @@
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
     <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe"><b>直下 V1.3 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.3">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe"><b>直下 V1.4 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -41,16 +41,16 @@
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.3.exe`** | 无需代理，打开文件夹认准 `V1.3` 最新版 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe)（118.9 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **绿色免安装版** | [下载 `Melos-V1.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-V1.3-win-x64.zip)（142.6 MiB） | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
+| **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.4.exe`** | 无需代理，打开文件夹认准 `V1.4` 最新版 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe) | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **绿色免安装版** | [下载 `Melos-V1.4-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-win-x64.zip) | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
 > **请勿点击本页右上角绿色的 `Code → Download ZIP`，也不要在 Releases 里下载 `Source code`**——那是开发者源代码压缩包，里面没有可直接运行的 `.exe` 安装程序。
 
 > [!TIP]
-> **已安装 V1.2 的用户**：无需重新下载，打开 Melos **「设置 → 关于与更新 → 检查更新」** 即可一键平滑升级至 **V1.3**（设置与登录态自动保留）。
+> **已安装 V1.2 / V1.3 的用户**：无需重新下载，打开 Melos **「设置 → 关于与更新 → 检查更新」** 即可一键平滑升级至 **V1.4**（设置与登录态自动保留）。
 
 ---
 
@@ -83,7 +83,7 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V1.3.exe`**（默认按当前用户安装，**无需管理员权限**，已自包含 .NET 10 运行时）。
+1. **安装运行**：双击 **`Melos-Setup-V1.4.exe`**（默认按当前用户安装，**无需管理员权限**，已自包含 .NET 10 运行时）。
 2. **开始听歌**：打开任意音乐软件播放歌曲，任务栏胶囊会自动亮起；未播歌时自动收起为一枚安静的黑胶待机图标。
 3. **没识别到歌名？点一下待机图标**：点击任务栏小图标或右键托盘选 **「找不到歌名？」**，内置向导会自动检测正在运行的播放器并给出精确设置步骤，改完点 **「我开好了，重新连接」** 即刻生效。
 
@@ -96,11 +96,11 @@ Melos 为个人开源免费软件，代码公开可审计，正在推进开源�
 - **Windows 蓝框「已保护你的电脑」（SmartScreen）**：点左下角 **「更多信息」→「仍要运行」**。
 - **Win11 灰黑框「智能应用控制已阻止」**：先右键安装包 → **属性** → 底部勾选 **「解除锁定」** 后再试；若系统处于强制模式仍拦截，可前往 **「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置」** 关闭后再装。
 
-可在 [V1.3 Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.3) 或夸克网盘获取 `SHA256SUMS.txt` 并用 PowerShell 校验：
+可在 [V1.4 Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.4) 或夸克网盘获取 `SHA256SUMS.txt` 并用 PowerShell 校验：
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
-# GitHub Releases V1.3 预期值：1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31
+Get-FileHash .\Melos-Setup-V1.4.exe -Algorithm SHA256
+# GitHub Releases V1.4 预期值：PENDING_CI_SHA256
 ```
 
 </details>
@@ -109,8 +109,8 @@ Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
 <summary><b>系统要求与高频常见问题速查（FAQ）</b></summary>
 
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，64 位（x64）。仅专注模式依赖 Microsoft Edge WebView2 Runtime（部分精简版 Win10 若缺失，可于 [微软官网](https://developer.microsoft.com/microsoft-edge/webview2/#download) 安装）。
-- **网易云连不上 / 切歌弹窗？**：网易云 3.x 进「设置 → 系统」往下滚勾选 **「开启 SMTC」** 后切一首歌；V1.3 已改走静默 SMTC，切歌不再弹出网易云窗口。
-- **QQ / 酷狗不滚歌词、卡片右下角显示「暂无进度信息」？**：请把 Melos 升到 V1.3、播放器升到官方最新版；酷狗需使用 **20.1+ 标准桌面版**（非概念版、勿切迷你模式），且**勿以管理员身份单独运行音乐软件**。
+- **网易云连不上 / 切歌或拖进度弹窗？**：网易云 3.x 进「设置 → 系统」往下滚勾选 **「开启 SMTC」** 后切一首歌；V1.4 已完整适配网易云 3.1.44 多歌手 SMTC 与后台静默拖进度，不再弹出主窗口。
+- **QQ / 酷狗不滚歌词、卡片右下角显示「暂无进度信息」？**：请把 Melos 升到 V1.4、播放器升到官方最新版；酷狗需使用 **20.1+ 标准桌面版**（非概念版、勿切迷你模式），且**勿以管理员身份单独运行音乐软件**。
 - **任务栏胶囊太窄 / 被图标挤短 / 左右晃？**：在「设置 → 显示模式」把宽度设为 **「固定宽度」** 并用滑杆调宽；若空间局促可关闭「避开任务栏图标」，或切 **灵动岛 / 独立桌面音乐卡片**。
 - **想看双语翻译 / 歌词校准能否保存？**：横向任务栏胶囊受高度限制为单行，双语翻译可切 **灵动岛或展开/独立桌面卡片**（在歌词页开启「双行歌词」）；展开面板的「歌词校准」按单曲自动保存。
 - **安装后启动报 `Unknown Hard Error`？**：按 `Win+R` 输入 `%TEMP%` 回车，删除 `.net\AFMediaBar` 缓存文件夹并检查杀软隔离区；若系精简版 Win10 可补装微软官方 **VC++ 2015–2022（x64）运行库** 后重启。

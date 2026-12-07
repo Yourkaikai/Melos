@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe"><b>Direct Installer (V1.3)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.3">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe"><b>Direct Installer (V1.4)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -40,16 +40,16 @@
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe) (118.9 MiB) | Per-user installer, no UAC required, in-app one-click updates |
-| **Portable ZIP** | [Download `Melos-V1.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-V1.3-win-x64.zip) (142.6 MiB) | Extract and run `AFMediaBar.exe` (keep the adjacent `Assets` folder) |
-| **China High-Speed Mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) → pick **`Melos-Setup-V1.3.exe`** | Fast domestic download in Mainland China |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe) | Per-user installer, no UAC required, in-app one-click updates |
+| **Portable ZIP** | [Download `Melos-V1.4-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-win-x64.zip) | Extract and run `AFMediaBar.exe` (keep the adjacent `Assets` folder) |
+| **China High-Speed Mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) → pick **`Melos-Setup-V1.4.exe`** | Fast domestic download in Mainland China |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
 > **Do not click the green `Code -> Download ZIP` button or download `Source code` archives** — those contain developer source code, not a runnable Windows installer.
 
 > [!TIP]
-> **Already on V1.2?** Open **Settings -> About & updates -> Check for updates** inside Melos to upgrade seamlessly to **V1.3** while keeping all preferences and logins.
+> **Already on V1.2 / V1.3?** Open **Settings -> About & updates -> Check for updates** inside Melos to upgrade seamlessly to **V1.4** while keeping all preferences and logins.
 
 ---
 
@@ -82,7 +82,7 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.3.exe`** (per-user install by default, no UAC prompt; bundles the self-contained .NET 10 runtime).
+1. **Install**: Run **`Melos-Setup-V1.4.exe`** (per-user install by default, no UAC prompt; bundles the self-contained .NET 10 runtime).
 2. **Play a track**: While idle, Melos rests as a quiet vinyl mark. Start playing in any music app and the capsule wakes automatically.
 3. **Track not showing? Click the idle mark**: Clicking the idle icon (or tray **Can't find track?**) opens the built-in diagnostic guide that detects your active player, shows exact setup steps, and reconnects on click.
 
@@ -95,11 +95,11 @@ Melos is an independent open-source app undergoing community code-signing review
 - **Windows SmartScreen blue dialog**: Click **More info -> Run anyway**.
 - **Windows 11 Smart App Control gray dialog**: Right-click the installer -> **Properties** -> check **Unblock** at the bottom; if Smart App Control is enforced system-wide and still blocks unsigned open-source apps, disable it under **Windows Security -> App & browser control -> Smart App Control**.
 
-Verify against `SHA256SUMS.txt` on the [V1.3 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.3):
+Verify against `SHA256SUMS.txt` on the [V1.4 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.4):
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
-# Expected (GitHub Releases V1.3): 1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31
+Get-FileHash .\Melos-Setup-V1.4.exe -Algorithm SHA256
+# Expected (GitHub Releases V1.4): PENDING_CI_SHA256
 ```
 
 </details>
@@ -108,8 +108,8 @@ Get-FileHash .\Melos-Setup-V1.3.exe -Algorithm SHA256
 <summary><b>System Requirements &amp; Quick FAQ</b></summary>
 
 - **Requirements**: 64-bit Windows 11 or Windows 10 1809 (build 17763) or later. Only Focus Mode requires Microsoft Edge WebView2 Runtime ([Microsoft download](https://developer.microsoft.com/microsoft-edge/webview2/#download)).
-- **NetEase Cloud Music not detected / window popping up?**: Enable *Settings -> System -> Enable SMTC* in v3.x and skip a track; V1.3 uses silent SMTC transport so skipping never steals focus.
-- **QQ / Kugou lyrics stuck on line 1 ("No timeline")?**: Upgrade both Melos to V1.3 and the player to its latest desktop build (Kugou requires **20.1+ standard desktop**, not Concept or mini mode); never launch music players "As Administrator".
+- **NetEase Cloud Music not detected / window popping up?**: Enable *Settings -> System -> Enable SMTC* in v3.x and skip a track; V1.4 fully fixes NetEase 3.1.44 multi-artist SMTC merge and silent background seeking without popping up the main window.
+- **QQ / Kugou lyrics stuck on line 1 ("No timeline")?**: Upgrade both Melos to V1.4 and the player to its latest desktop build (Kugou requires **20.1+ standard desktop**, not Concept or mini mode); never launch music players "As Administrator".
 - **Capsule too narrow or shifting?**: Set width to **Fixed width** in Settings to drag the width slider, disable *Avoid taskbar icons*, or switch to **Dynamic Island / Desktop Music Card**.
 - **Bilingual lyrics & timing offset?**: The horizontal taskbar capsule stays single-line due to taskbar height; switch to **Dynamic Island** or the **expanded / floating desktop card** with *Two-line lyrics* enabled. Per-track lyric offsets save automatically.
 - **`Unknown Hard Error` on launch?**: Press `Win+R`, open `%TEMP%`, delete `.net\AFMediaBar`, check antivirus quarantine, and install the latest Microsoft **VC++ 2015–2022 (x64) Redistributable** on stripped Windows 10 builds.

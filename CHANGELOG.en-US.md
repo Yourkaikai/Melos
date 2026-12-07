@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.4
+
+A deep polish focused on long-session zero-leak stability, 30 Hz Minimal mode, flat matte capsule materials, NetEase 3.1.44 fixes, and rock-solid taskbar docking.
+
+- **Long-session stability, memory & 240 Hz overhaul**: Fixed SMTC/UIA thread & handle growth and 240 Hz taskbar repaint drain; added 60-second post-panel deep memory reclaim, lazy provider artwork caches, bounded cover decoding, zero-shadow 0 Hz idle Desktop Music Card rendering, OKLCH LUT sampling, and O(log N) lyric lookups.
+- **New `Minimal (30 Hz power saver)` performance tier**: Expanded **Settings → Application → Performance mode** to 5 explicit tiers with clear FPS ceilings for thin-and-light and lower-spec PCs.
+- **Flat Matte Frosted Capsule & top-card material selector**: Removed the glossy top sheen for a flat architectural matte finish and promoted **Clear / Matte / Album / Solid** controls with live opacity sliders (`15–90%` matte, `25–100%` album) directly into the top Display Modes card.
+- **NetEase Cloud Music 3.1.44 full fix**: Restored multi-artist SMTC merge, timelines, and lyrics; fixed `localTrack` null crashes; rebuilt silent background seeking without popping up NetEase's main window; fixed Dynamic Island click routing.
+- **Taskbar Auto docking & Focus Mode polish**: Fixed crowded centered Win11 taskbars flipping `Auto` to `End` beside Start and hardened secondary-monitor XAML detection; polished Focus Mode stages and HTTP timeout resilience.
+
 ## V1.3
 
 A comprehensive visual, Focus Mode, Windows 10 compatibility, and multi-player favorites upgrade.
