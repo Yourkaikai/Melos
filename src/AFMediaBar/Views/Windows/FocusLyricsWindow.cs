@@ -29,6 +29,7 @@ public sealed class FocusLyricsWindow : Window
 {
     private const string HostName = "focus.melos.example";
     private const string PageUrl = "https://" + HostName + "/focus.html";
+    private const string WebView2DownloadUrl = "https://developer.microsoft.com/microsoft-edge/webview2/#download-section";
     // Focus mode only serves local virtual-host assets and cancels all external navigations,
     // so disable Chromium component downloads and background network traffic.
     private const string BrowserArguments = "--disable-component-update --disable-background-networking";
@@ -68,7 +69,8 @@ public sealed class FocusLyricsWindow : Window
     private CoreWebView2? _core;
     private FocusState? _lastState;
     private LyricDocument? _lastDocument;
-    private string? _lastSource;
+    private (string Source, string Title, string Artist, bool Connected) _displayedTrack;
+    private long _trackId;
     private long _lastSentAt;
     private int _immersiveDarkModeAttribute = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18985)
         ? DwmUseImmersiveDarkMode
@@ -435,6 +437,14 @@ public sealed class FocusLyricsWindow : Window
             if (ShouldSuspendBrowser)
                 SyncBrowserSuspension();
         }
+        catch (WebView2RuntimeNotFoundException ex)
+        {
+            ShowError(ex.Message, "Focus.WebView2Missing", offerRuntimeDownload: true);
+        }
+        catch (NotImplementedException ex)
+        {
+            ShowError(ex.Message, "Focus.WebView2TooOld", offerRuntimeDownload: true);
+        }
         catch (Exception ex)
         {
             if (!_closed) ShowError(ex.Message);
@@ -460,7 +470,7 @@ public sealed class FocusLyricsWindow : Window
             ShowError(e.ProcessFailedKind.ToString());
     }
 
-    private void ShowError(string reason)
+    private void ShowError(string reason, string messageKey = "Focus.Unavailable", bool offerRuntimeDownload = false)
     {
         if (_closed || Content != _browser) return;
         AppLogService.Current?.Warn("FocusLyrics", reason);
@@ -470,8 +480,26 @@ public sealed class FocusLyricsWindow : Window
         close.Click += (_, _) => Close();
         var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = Translations.Get("Focus.Unavailable"), Foreground = Brushes.White,
-            FontSize = 18, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock
+        {
+            Text = Translations.Get(messageKey),
+            Foreground = Brushes.White,
+            FontSize = 18,
+            MaxWidth = 560,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (offerRuntimeDownload)
+        {
+            var download = new Button
+            {
+                Content = Translations.Get("Focus.WebView2Download"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 20, 0, 0)
+            };
+            download.Click += (_, _) => ExternalLinkLauncher.TryOpen(WebView2DownloadUrl);
+            panel.Children.Add(download);
+        }
         panel.Children.Add(close);
         Content = panel;
         close.Focus();
@@ -479,7 +507,7 @@ public sealed class FocusLyricsWindow : Window
 
     private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (_closed || !IsFocusPage(e.Source)) return;
+        if (_closed || Content != _browser || !IsFocusPage(e.Source)) return;
         try
         {
             using var document = JsonDocument.Parse(e.WebMessageAsJson);
@@ -491,6 +519,11 @@ public sealed class FocusLyricsWindow : Window
             var snapshot = _media.CurrentSnapshot;
             switch (type.GetString())
             {
+                case "initializationFailed" when !_ready:
+                    var reason = message.TryGetProperty("reason", out var detail) && detail.ValueKind == JsonValueKind.String
+                        ? detail.GetString() : null;
+                    ShowError(reason ?? "Focus stage initialization failed.", "Focus.StageInitializationFailed");
+                    break;
                 case "ready":
                     _ready = true;
                     _lastState = null;
@@ -533,10 +566,13 @@ public sealed class FocusLyricsWindow : Window
                 case "window-switch-monitor":
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(SwitchToNextMonitor));
                     break;
-                case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true }:
-                    await _media.SetPlaybackAsync(!snapshot.IsPlaying);
+                case "togglePlayback" when snapshot is { IsConnected: true, CanPlayPause: true } &&
+                    MatchesDisplayedTrack(message, snapshot):
+                    if (message.TryGetProperty("play", out var play) &&
+                        play.ValueKind is JsonValueKind.True or JsonValueKind.False && play.GetBoolean() != snapshot.IsPlaying)
+                        await _media.SetPlaybackAsync(play.GetBoolean());
                     break;
-                case "seek" when snapshot is { IsConnected: true, CanSeek: true }:
+                case "seek" when snapshot is { IsConnected: true, CanSeek: true } && MatchesDisplayedTrack(message, snapshot):
                     if (message.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number &&
                         position.TryGetDouble(out var target) && double.IsFinite(target))
                         await _media.SeekAsync(target);
@@ -548,6 +584,16 @@ public sealed class FocusLyricsWindow : Window
             if (!_closed) AppLogService.Current?.Warn("FocusLyrics", ex.Message);
         }
     }
+
+    private bool MatchesDisplayedTrack(JsonElement message, MediaSnapshot snapshot) =>
+        _ready && IsSameRecording(snapshot) &&
+        message.TryGetProperty("trackId", out var id) && id.ValueKind == JsonValueKind.Number &&
+        id.TryGetInt64(out var value) && value == _trackId;
+
+    private bool IsSameRecording(MediaSnapshot snapshot) =>
+        _displayedTrack == (snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected) &&
+        (_lastState is not { Duration: > 0 } last || snapshot.Duration <= 0 ||
+         Math.Abs(last.Duration - snapshot.Duration) < 2);
 
     private void OnSnapshotChanged(object? sender, MediaSnapshot e)
     {
@@ -614,6 +660,8 @@ public sealed class FocusLyricsWindow : Window
                 return;
 
             await core.TrySuspendAsync();
+            if (!_closed && ReferenceEquals(_core, core) && !ShouldSuspendBrowser && core.IsSuspended)
+                SyncBrowserSuspension();
         }
         catch (Exception ex)
         {
@@ -628,13 +676,18 @@ public sealed class FocusLyricsWindow : Window
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
             ? 0 : snapshot.PlaybackRate > 0 ? snapshot.PlaybackRate : 1;
-        var state = new FocusState(snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
+        if (!IsSameRecording(snapshot))
+        {
+            _displayedTrack = (snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected);
+            _trackId++;
+        }
+        var state = new FocusState(_trackId, snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
             snapshot.Duration, rate, _fullScreen, !_fullScreen && WindowState == WindowState.Maximized, _hasMultipleMonitors)
         { PositionLimit = snapshot.AppleMusicClock?.Limit };
         var lyrics = snapshot.Lyrics?.Document;
         bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
-            _lastSource != snapshot.SourceId || _lastState.Title != state.Title || _lastState.Artist != state.Artist;
+            _lastState.TrackId != state.TrackId;
         if (!sendLyrics && _lastState is { } last && (state with { Position = last.Position }) == last)
         {
             // The page extrapolates its own clock. Send seeks, rate changes and drift greater than
@@ -658,7 +711,6 @@ public sealed class FocusLyricsWindow : Window
             _lastState = state;
             _lastSentAt = now;
             _lastDocument = lyrics;
-            _lastSource = snapshot.SourceId;
         }
         catch (Exception ex)
         {
@@ -727,7 +779,7 @@ public sealed class FocusLyricsWindow : Window
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-    private sealed record FocusState(string Title, string Artist, bool IsConnected, bool IsPlaying,
+    private sealed record FocusState(long TrackId, string Title, string Artist, bool IsConnected, bool IsPlaying,
         bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate,
         bool IsFullScreen, bool IsMaximized, bool HasMultipleMonitors)
     {

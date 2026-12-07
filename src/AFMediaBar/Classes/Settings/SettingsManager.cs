@@ -553,7 +553,9 @@ public static class SettingsManager
     /// 全部恢复默认：以用户保存的默认设置为准，没有快照时回到程序内置默认。
     /// Restores everything: the user's saved defaults when they exist, the built-in defaults otherwise.
     /// </summary>
-    public static void ResetAll() => Replace(Defaults.Clone(), SettingsResetScope.All);
+    public static void ResetAll() => Replace(CreateDefaultSnapshot(), SettingsResetScope.All);
+
+    internal static AppSettings CreateDefaultSnapshot() => Defaults.Clone();
 
     private static void Subscribe(AppSettings settings) => settings.PropertyChanged += OnPropertyChanged;
     private static void Unsubscribe(AppSettings settings) => settings.PropertyChanged -= OnPropertyChanged;

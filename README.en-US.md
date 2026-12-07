@@ -71,7 +71,7 @@ Melos runs as a standalone WPF process with **zero Explorer injection**. At stea
 ### Packages & Requirements
 
 - **Requirements**: x64 Windows 11 or Windows 10 1809 (build 17763) or later. Both the installer and portable ZIP **bundle the self-contained .NET 10 runtime**, with no separate framework install needed. [Microsoft .NET platform support](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions)
-- **Focus mode**: Uses Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; [download here](https://developer.microsoft.com/microsoft-edge/webview2/#download) if missing on stripped Windows 10 builds).
+- **Focus mode**: Uses Microsoft Edge WebView2 Runtime (some clean Windows 10 installations lack this component. [Download the Evergreen Runtime from Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/#download) if prompted).
 - **Release files** (verified via `SHA256SUMS.txt`):
   1. **Installer (Recommended)**: `Melos-Setup-V1.2.exe` (122.1 MiB / 128.1 MB)
   2. **Portable**: `Melos-V1.2-win-x64.zip` (146.0 MiB / 153.1 MB; extract and run `AFMediaBar.exe`, keeping the `Assets` folder beside it)
@@ -105,10 +105,11 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **QQ Music** | Windows SMTC | Settings -> General / Hotkeys -> enable *System Media Controls (SMTC)*, then switch tracks. | ✅ | ✅ | ✅ | QQ / Online synced |
 | **Kugou Music** | Windows SMTC + desktop bridge | Windows 20.1+ supports skip and 5 repeat modes; progress bar is view-only. | ✅ | ✅ | View-only | Kugou / Online synced |
 | **Soda Music** | Windows SMTC | Works automatically once playing; prioritizes Soda lyrics. | ✅ | ✅ | ✅ | Soda / Online synced |
+| **Bodian Music** | Native desktop adapter (no SMTC required) | Works automatically once playing, including minimized and tray-hidden states without stealing focus (keep Bodian's default media hotkeys enabled); progress bar is view-only. | ✅ | ✅ | View-only | QQ / Online synced |
 | **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and click Reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
 | **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
 | **AnyListen** | Windows SMTC | Ensure SMTC is enabled in app settings, then reconnect. | ✅ | ✅ | Varies | Online synced |
-| **foobar2000** | Built-in SMTC / plugin | Recent official builds include built-in Windows media integration; legacy versions can install `foo_mediacontrol`. | ✅ | ✅ | ✅ | Online matched |
+| **foobar2000** | Built-in SMTC + DUI bar / `foo_beefweb` | Plugin-free built-in UVC supports transport plus view-only Default UI status-bar timeline & lyric sync; install official `foo_beefweb` (`127.0.0.1:8880`) for full timeline, absolute seek, repeat/shuffle sync, artwork, and tray-minimized support (or a v2 x64 `foo_mediacontrol` fork with built-in UVC disabled). Note: no universal Favorites concept, and WASAPI Exclusive/ASIO bypasses the Windows volume mixer. | ✅ | ✅ | View-only / `foo_beefweb` ✅ | Online matched |
 | **MusicBee** | Plugin SMTC | Install `mb_MediaControl` into `Plugins`, enable it, and restart MusicBee. | ✅ | ✅ | ✅ | Online matched |
 | **Salt Player / PotPlayer / VLC / WMP** | Windows SMTC | Keep system media key / SMTC integration enabled; strips `.flac/.mp3` extensions automatically. | ✅ | ✅ | ✅ | Online matched |
 

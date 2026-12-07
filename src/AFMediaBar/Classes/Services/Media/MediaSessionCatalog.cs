@@ -13,11 +13,16 @@ namespace AFMediaBar.Classes.Services;
 public sealed class MediaSessionCatalog : IDisposable
 {
     private const int SnapshotRetryCount = 4;
-    private MediaManager _mediaManager = new();
+    private MediaManager? _mediaManager;
+    private Task _connection = Task.CompletedTask;
+    private int _connectionVersion;
     private DateTimeOffset _lastRecoveryAt;
     private bool _isDisposed;
 
-    public bool IsStarted => _mediaManager.IsStarted;
+    public bool IsStarted => _mediaManager?.IsStarted == true;
+    internal int ConnectionVersion => _connectionVersion;
+    internal event Action? ConnectionChanging;
+    internal event Action? ConnectionChanged;
 
     public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionMediaProperties>? AnyMediaPropertyChanged;
     public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionPlaybackInfo>? AnyPlaybackStateChanged;
@@ -27,22 +32,13 @@ public sealed class MediaSessionCatalog : IDisposable
     public event Action<MediaSession, GlobalSystemMediaTransportControlsSessionTimelineProperties>? AnyTimelinePropertyChanged;
 
     /// <summary>
-    /// 创建并启动唯一的 SMTC 会话目录，目录事件由本实例统一转发和释放。
-    /// Creates and starts the sole SMTC session catalog whose events are forwarded and released by this instance.
-    /// </summary>
-    public MediaSessionCatalog()
-    {
-        AttachMediaManager(_mediaManager);
-    }
-
-    /// <summary>
     /// 尝试从"同 AUMId 会话被替换"中恢复。
     ///
     /// 第三方目录按 <c>SourceAppUserModelId</c> 键控会话：QQ 音乐"选中片段播放"这类销毁并重建会话的
     /// 行为会被重扫误判为"键已存在"，旧包装（<c>ControlSession</c> 已失效）被留下且**不发出任何事件**，
     /// 应用从此读到冻结值、命令发进死对象。这里在"调用方观察到选中会话读不出媒体属性"时探测：包装仍
     /// 持有会话、且系统会话管理器里仍挂着同一 AUMId 的活会话，即确认替换成立，整体重建底层目录——
-    /// 新实例启动后对每个会话补发"打开 + 初始时间轴 + 初始媒体属性"，应用按同样的 AUMId 键自动接上。
+    /// 换用新目录后重新读取列表、时间轴与曲目，应用按原 AUMId 接上。
     /// Attempts to recover from a session replaced under the same AUMId.
     ///
     /// The third-party catalog keys sessions by <c>SourceAppUserModelId</c>: re-creating a session — what QQ
@@ -51,14 +47,15 @@ public sealed class MediaSessionCatalog : IDisposable
     /// and sends commands into a dead object. When the caller observes the selected session failing to read its
     /// media properties, this probes: the wrapper still holds a session and the system session manager still
     /// lists a live one under the same AUMId, which confirms the replacement and rebuilds the underlying
-    /// catalog. The fresh instance re-announces every session (open + initial timeline + initial media
-    /// properties), and the app reattaches automatically under the same AUMId key.
+    /// catalog. Consumers read the new directory and its initial metadata under the same AUMId.
     /// </summary>
     /// <param name="staleSession">读不出媒体属性的选中会话。/ The selected session whose media properties failed to read.</param>
-    /// <returns>是否执行了重建。/ Whether a rebuild was performed.</returns>
+    /// <returns>是否请求了重建。/ Whether a rebuild was requested.</returns>
     public bool TryRecoverReplacedSession(MediaSession staleSession, bool listedByFreshManager = false)
     {
-        if (_isDisposed || staleSession is null || !_mediaManager.IsStarted)
+        var manager = _mediaManager;
+        if (_isDisposed || staleSession is null || manager is null ||
+            !TryGetSnapshot(out var sessions) || !sessions.Contains(staleSession))
         {
             return false;
         }
@@ -71,7 +68,7 @@ public sealed class MediaSessionCatalog : IDisposable
         bool isListedByManager;
         try
         {
-            isListedByManager = listedByFreshManager || _mediaManager.WindowsSessionManager?.GetSessions()?.Any(session => string.Equals(
+            isListedByManager = listedByFreshManager || manager.WindowsSessionManager?.GetSessions()?.Any(session => string.Equals(
                     session.SourceAppUserModelId,
                     staleSession.Id,
                     StringComparison.Ordinal)) == true;
@@ -93,30 +90,63 @@ public sealed class MediaSessionCatalog : IDisposable
         }
 
         _lastRecoveryAt = now;
-        RebuildMediaManager();
+        _ = ReconnectAsync();
         return true;
     }
 
     /// <summary>
-    /// 重建底层媒体管理器。<c>MediaManager.Dispose</c> 先清空事件再释放各包装，因此重建期间不会爆发
-    /// 关闭/打开事件；新实例启动后按会话补发初始状态，应用侧选择键（AUMId）不变，选择自动跟随。
-    /// Rebuilds the underlying media manager. <c>MediaManager.Dispose</c> clears its events before releasing
-    /// the wrappers, so no close/open storm fires during the rebuild; the fresh instance re-announces each
-    /// session's initial state on start, and the app's selection key (the AUMId) is unchanged, so selection
-    /// follows on its own.
+    /// Request a fresh Windows directory and fresh session wrappers, even for existing AUMIds.
+    /// Lifecycle calls run on the UI dispatcher. A newer request during acquisition supersedes
+    /// that acquisition (Explorer may have restarted while RequestAsync was in flight).
     /// </summary>
-    private void RebuildMediaManager()
+    internal Task ReconnectAsync()
     {
-        Debug.WriteLine("[MediaSessionCatalog] Rebuilding media manager after a same-AUMId session replacement.");
-        _mediaManager.Dispose();
-        // 先换引用再挂事件：若构造或 Start 抛出，字段不能仍指向已 Dispose 的旧实例——
-        // 否则恢复判定（IsStarted 恒为假）从此永久失效，媒体静默死亡到重启。
-        // Swap the field before attaching: if the constructor or Start throws, the field must not keep
-        // pointing at the disposed instance — otherwise the recovery gate (IsStarted false forever)
-        // is permanently disabled and media dies silently until restart.
-        var mediaManager = new MediaManager();
-        _mediaManager = mediaManager;
-        AttachMediaManager(mediaManager);
+        if (_isDisposed) return Task.CompletedTask;
+        _connectionVersion++;
+        if (_connection.IsCompleted)
+            _connection = ConnectAsync();
+        return _connection;
+    }
+
+    private async Task ConnectAsync()
+    {
+        // Return the shared task before any synchronous completion can raise a catalog event.
+        await Task.Yield();
+        while (!_isDisposed)
+        {
+            var version = _connectionVersion;
+            ReleaseManager(Interlocked.Exchange(ref _mediaManager, null));
+            ConnectionChanging?.Invoke();
+            if (_isDisposed) return;
+            var manager = new MediaManager();
+            try
+            {
+                await manager.StartAsync();
+                if (_isDisposed || version != _connectionVersion) continue;
+
+                _mediaManager = manager;
+                AttachMediaManager(manager);
+                // 2.5.6 enumerates before subscribing to Windows' directory events. Rescan once
+                // after subscription and explicitly refresh consumers even for an empty directory.
+                manager.ForceUpdate();
+                _lastRecoveryAt = DateTimeOffset.UtcNow;
+            }
+            catch (Exception ex)
+            {
+                _mediaManager = null;
+                AppLogService.Current?.Warn("Media", $"无法连接 Windows 媒体会话：{ex.Message}");
+            }
+            finally
+            {
+                if (!ReferenceEquals(_mediaManager, manager)) ReleaseManager(manager);
+            }
+
+            if (!_isDisposed && version == _connectionVersion)
+            {
+                ConnectionChanged?.Invoke();
+                if (version == _connectionVersion) return;
+            }
+        }
     }
 
     private void AttachMediaManager(MediaManager mediaManager)
@@ -127,7 +157,6 @@ public sealed class MediaSessionCatalog : IDisposable
         mediaManager.OnAnySessionClosed += OnAnySessionClosed;
         mediaManager.OnFocusedSessionChanged += OnFocusedSessionChanged;
         mediaManager.OnAnyTimelinePropertyChanged += OnAnyTimelinePropertyChanged;
-        mediaManager.Start();
     }
 
     /// <summary>
@@ -141,11 +170,18 @@ public sealed class MediaSessionCatalog : IDisposable
     /// </summary>
     public bool TryGetSnapshot(out MediaSession[] sessions)
     {
+        var manager = _mediaManager;
+        if (manager is null)
+        {
+            sessions = [];
+            return false;
+        }
+
         for (var attempt = 0; attempt < SnapshotRetryCount; attempt++)
         {
             try
             {
-                sessions = _mediaManager.CurrentMediaSessions.Values
+                sessions = manager.CurrentMediaSessions.Values
                     .Where(MediaSessionGuard.IsUsable)
                     .ToArray();
                 return true;
@@ -172,7 +208,7 @@ public sealed class MediaSessionCatalog : IDisposable
     {
         try
         {
-            return _mediaManager.GetFocusedSession();
+            return _mediaManager?.GetFocusedSession();
         }
         catch (InvalidOperationException ex)
         {
@@ -185,7 +221,7 @@ public sealed class MediaSessionCatalog : IDisposable
     /// 请求底层媒体管理器立即重新枚举会话。
     /// Requests an immediate session enumeration from the underlying media manager.
     /// </summary>
-    public void ForceUpdate() => _mediaManager.ForceUpdate();
+    public void ForceUpdate() => _mediaManager?.ForceUpdate();
 
     internal bool HasUniqueNativeSession(Func<string?, bool> belongsToPlayer) =>
         GetUniqueNativeSession(belongsToPlayer) is not null;
@@ -194,7 +230,7 @@ public sealed class MediaSessionCatalog : IDisposable
     {
         try
         {
-            if (_mediaManager.WindowsSessionManager?.GetSessions() is not { } sessions) return null;
+            if (_mediaManager?.WindowsSessionManager?.GetSessions() is not { } sessions) return null;
             GlobalSystemMediaTransportControlsSession? match = null;
             foreach (var session in sessions)
             {
@@ -222,13 +258,29 @@ public sealed class MediaSessionCatalog : IDisposable
         }
 
         _isDisposed = true;
-        _mediaManager.OnAnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
-        _mediaManager.OnAnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
-        _mediaManager.OnAnySessionOpened -= OnAnySessionOpened;
-        _mediaManager.OnAnySessionClosed -= OnAnySessionClosed;
-        _mediaManager.OnFocusedSessionChanged -= OnFocusedSessionChanged;
-        _mediaManager.OnAnyTimelinePropertyChanged -= OnAnyTimelinePropertyChanged;
-        _mediaManager.Dispose();
+        ReleaseManager(Interlocked.Exchange(ref _mediaManager, null));
+    }
+
+    private void ReleaseManager(MediaManager? manager)
+    {
+        if (manager is null) return;
+        manager.OnAnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
+        manager.OnAnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
+        manager.OnAnySessionOpened -= OnAnySessionOpened;
+        manager.OnAnySessionClosed -= OnAnySessionClosed;
+        manager.OnFocusedSessionChanged -= OnFocusedSessionChanged;
+        manager.OnAnyTimelinePropertyChanged -= OnAnyTimelinePropertyChanged;
+        // 2.5.6 Dispose unconditionally dereferences WindowsSessionManager. RequestAsync
+        // can fail before it exists, in which case no native subscriptions were installed.
+        if (manager.WindowsSessionManager is null) return;
+        try
+        {
+            manager.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Warn("Media", $"释放 Windows 媒体会话时出错：{ex.Message}");
+        }
     }
 
     private void OnAnyMediaPropertyChanged(

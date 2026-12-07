@@ -48,7 +48,7 @@ public sealed class StartupRegistrationService
 
                 key.SetValue(ValueName, command, RegistryValueKind.String);
             }
-            else if (key.GetValue(ValueName) is not null)
+            else if (StartupRegistrationPolicy.Matches(key.GetValue(ValueName) as string, executable))
             {
                 key.DeleteValue(ValueName, throwOnMissingValue: false);
             }

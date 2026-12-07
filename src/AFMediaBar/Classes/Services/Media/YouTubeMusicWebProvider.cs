@@ -33,13 +33,13 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     internal void SetSelected(bool selected)
     {
         _selected = selected;
-        if (selected && !_stop.IsCancellationRequested) _timer.Start();
+        if (selected && !_disposed) _timer.Start();
         else _timer.Stop();
     }
 
     internal void Discover(IEnumerable<string> nativeIds)
     {
-        if (_reading || _selected || _stop.IsCancellationRequested || Environment.TickCount64 < _nextDiscovery) return;
+        if (_reading || _selected || _disposed || Environment.TickCount64 < _nextDiscovery) return;
         _nextDiscovery = Environment.TickCount64 + 5_000;
         var occupied = nativeIds.Where(YouTubeMusicFavorite.IsYouTubeMusicSource)
             .SelectMany(YouTubeMusicFavorite.BrowserProcesses).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -51,11 +51,12 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
 
     private void PollSelected(object? sender, EventArgs e)
     {
-        if (!_reading && _page is not null) ReadAsync(null);
+        if (!_disposed && !_reading && _page is not null) ReadAsync(null);
     }
 
     private async void ReadAsync(string[]? discover)
     {
+        if (_disposed) return;
         _reading = true;
         var previous = _page;
         YouTubeMusicPage? next = null;
@@ -68,8 +69,12 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         }
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException
             or OperationCanceledException or UnauthorizedAccessException) { }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Info("YouTubeMusicWeb", $"Read failed: {ex.GetType().Name}");
+        }
         finally { _reading = false; }
-        if (_stop.IsCancellationRequested) return;
+        if (_disposed) return;
         // Chromium replaces its accessible document when the player tab regains focus.
         if (next is null && _selected && previous is not null && Environment.TickCount64 - _lastSeen < 2500)
             return;
@@ -98,7 +103,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
 
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
-        if (!_selected || _page is not { } page || _stop.IsCancellationRequested) return false;
+        if (!_selected || _page is not { } page || _disposed) return false;
         try { return await Task.Run(() => YouTubeMusicFavorite.Transport(page, command), cancellationToken); }
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException) { return false; }
     }

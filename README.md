@@ -72,7 +72,7 @@ Melos 是一款开源免费的 Windows 10 / 11 任务栏音乐伴侣。它读取
 ### 安装包说明
 
 - **系统要求**：Windows 11，或 Windows 10 1809（内部版本 17763）及以上，x64。安装包与便携包均**自带自包含 .NET 10 运行时**，无需额外安装框架。[Microsoft .NET 支持范围](https://learn.microsoft.com/zh-cn/dotnet/core/install/windows#supported-versions)
-- **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 11 默认自带；精简版 Windows 10 如缺失可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
+- **专注模式依赖**：仅副屏「专注模式」需要 Microsoft Edge WebView2 Runtime（Windows 10 全新安装也可能缺少此组件，可在 [微软官网下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)）。
 - **版本文件**（含对应 `SHA256SUMS.txt` 校验）：
   1. **安装版（推荐）**：`Melos-Setup-V1.2.exe`（122.1 MiB / 128.1 MB）
   2. **便携版**：`Melos-V1.2-win-x64.zip`（146.0 MiB / 153.1 MB；解压后运行 `AFMediaBar.exe`，请保留同目录下的 `Assets` 文件夹）
@@ -105,6 +105,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **QQ 音乐** | Windows SMTC | 打开「设置 → 常规设置 / 热键」开启「系统媒体控制（SMTC）」，切一首歌后点击重新连接。 | ✅ | ✅ | ✅ | QQ / 在线逐字 |
 | **酷狗音乐** | Windows SMTC + 桌面适配 | 使用 Windows 20.1+ 桌面版开始播放，支持切歌与 5 种循环模式；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | 酷狗 / 在线逐字 |
 | **汽水音乐** | Windows SMTC | 桌面端开始播放即可自动同步，优先匹配汽水词源。 | ✅ | ✅ | ✅ | 汽水 / 在线逐字 |
+| **波点音乐** | 桌面原生适配（免 SMTC） | 桌面端开始播放即可自动同步，最小化及隐藏至系统托盘仍可实时读取曲目并无抢焦点播控（需保持波点默认媒体快捷键开启）；进度条仅供查看。 | ✅ | ✅ | 仅供查看 | QQ / 在线逐字 |
 | **Spotify** | Windows SMTC | 头像 →「设置 → 显示」开启「使用媒体键时显示桌面叠加层（Show desktop overlay when using media keys）」。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **Apple Music（Windows）** | Windows SMTC | Windows 商店版原生支持，开始播放即可自动同步。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **YouTube Music（PWA / 桌面端）** | Windows SMTC（一等音乐源） | 播放自动接管，自动清洗 `- YouTube` / `Official MV` / `- Topic` 后缀精准匹配歌词。 | ✅ | ✅ | ✅ | 在线逐字 |
@@ -112,7 +113,7 @@ Get-FileHash .\Melos-Setup-V1.2.exe -Algorithm SHA256
 | **洛雪音乐（LX Music）** | SMTC / 官方 OpenAPI | 安装版原生 SMTC；绿色便携版或需同步洛雪歌词，请在洛雪「设置 → 开放 API」开启本地服务（默认端口 `23330`）后点重新连接。 | ✅ | ✅ | ✅ | 洛雪 / 在线逐字 |
 | **AIMP** | 官方 Remote SDK 原生直连 | **无需插件**，直接用 AIMP 播放本地音乐即可读取歌名、进度与切歌（适配官方 5.40 SDK 共享内存结构）。 | ✅ | ✅ | ✅ | 在线匹配（自动清理后缀） |
 | **AnyListen** | Windows SMTC | 确认客户端内系统媒体控制已开启后点击重新连接。 | ✅ | ✅ | 视版本 | 在线逐字 |
-| **foobar2000** | 内置 SMTC（新版） / 插件（旧版） | 较新官方版已内置系统媒体控制集成，直接播放即可；老版本可安装开源组件 `foo_mediacontrol`。 | ✅ | ✅ | ✅ | 在线匹配 |
+| **foobar2000** | 内置 SMTC + DUI 状态栏 / 官方 `foo_beefweb` | 零插件即支持播放/暂停/切歌及默认界面（DUI）只读进度与歌词滚动；安装官方组件 `foo_beefweb`（默认 `127.0.0.1:8880`）可解锁全界面与托盘态的精确进度、绝对拖动、循环/随机双向控制与封面（也可用 v2 x64 版 `foo_mediacontrol` 并取消勾选内置 UVC）。注：foobar2000 无通用“我喜欢”收藏，WASAPI 独占/ASIO 会绕过系统音量混音器。 | ✅ | ✅ | 零插件仅查看 / `foo_beefweb` ✅ | 在线匹配 |
 | **MusicBee** | 插件 SMTC | 安装 `mb_MediaControl` 插件至 `Plugins` 目录并在设置中启用后重启播放。 | ✅ | ✅ | ✅ | 在线匹配 |
 | **椒盐音乐 / PotPlayer / VLC / WMP** | Windows SMTC | 确保播放器未关闭系统媒体键 / SMTC 集成，自动清理 `.flac/.mp3` 后缀并拆分 `歌手 - 歌名` 搜歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 

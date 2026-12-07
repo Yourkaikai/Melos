@@ -30,6 +30,7 @@ public enum MediaAutoSwitchDecision
 /// <param name="ReplacementMatchesPending">这次看到的候选是否就是正在等待的那一个。/ Whether the candidate seen now is the one already being waited for.</param>
 /// <param name="SincePending">从开始等待算起的时长。/ How long the wait has been running.</param>
 /// <param name="GracePeriod">宽限期。/ The grace period.</param>
+/// <param name="BrowserOnlyReplacement">Only browser sessions exist and another tab is playing.</param>
 public readonly record struct MediaAutoSwitchSignals(
     bool CurrentExists,
     bool CurrentIsPlaying,
@@ -39,7 +40,8 @@ public readonly record struct MediaAutoSwitchSignals(
     bool HasPlayingReplacement,
     bool ReplacementMatchesPending,
     TimeSpan SincePending,
-    TimeSpan GracePeriod);
+    TimeSpan GracePeriod,
+    bool BrowserOnlyReplacement = false);
 
 /// <summary>
 /// 自动跟随（"有别的来源在播就切过去"）的判定。
@@ -95,7 +97,7 @@ public static class MediaAutoSwitchPolicy
         // two sources. The rule only applies to automatic selections, since a manual one has already returned above, so it no longer causes the
         // "you can switch to it but never back" asymmetry. The exemption only protects a browser claim its timeline still backs: a session claiming
         // Playing with a dead 0:00 timeline gets no exemption — staying on it means real music audibly plays while the bar never moves (user-reported).
-        if (signals.CurrentIsBrowserSource && !signals.CurrentPlayingClaimIsStale)
+        if (signals.CurrentIsBrowserSource && !signals.CurrentPlayingClaimIsStale && !signals.BrowserOnlyReplacement)
         {
             return MediaAutoSwitchDecision.Stay;
         }

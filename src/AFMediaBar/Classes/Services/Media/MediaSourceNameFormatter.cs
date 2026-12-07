@@ -26,6 +26,7 @@ public static class MediaSourceNameFormatter
         ("Service.MediaSource.QQMusic", string.Empty, MediaSourceKindPolicy.QQMusicIdFragments),
         ("Service.MediaSource.Kugou", string.Empty, MediaSourceKindPolicy.KugouIdFragments),
         ("Service.MediaSource.Kuwo", string.Empty, MediaSourceKindPolicy.KuwoIdFragments),
+        ("Service.MediaSource.Bodian", string.Empty, MediaSourceKindPolicy.BodianIdFragments),
         ("Service.MediaSource.SodaMusic", string.Empty, MediaSourceKindPolicy.SodaMusicIdFragments),
         ("Service.MediaSource.LxMusic", string.Empty, MediaSourceKindPolicy.LxMusicIdFragments),
         (null, "AnyListen", MediaSourceKindPolicy.AnyListenIdFragments),
@@ -62,7 +63,7 @@ public static class MediaSourceNameFormatter
         (null, "PotPlayer", ["potplayer", "daum"]),
         (null, "Windows Media Player", ["zunemusic", "media.player", "wmplayer"]),
         (null, "mpv", ["mpv"]),
-        (null, "foobar2000", ["foobar"])
+        (null, "foobar2000", MediaSourceKindPolicy.FoobarIdFragments)
     ];
 
     /// <summary>

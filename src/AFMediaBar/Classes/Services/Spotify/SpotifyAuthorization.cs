@@ -27,6 +27,7 @@ internal static class SpotifyAuthorization
     internal static async Task<(string Code, string Verifier)> AuthorizeAsync(string clientId, CancellationToken cancellation,
         Func<string, bool>? openBrowser = null)
     {
+        cancellation.ThrowIfCancellationRequested();
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(48));
         var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
@@ -48,22 +49,29 @@ internal static class SpotifyAuthorization
             using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
             readTimeout.CancelAfter(TimeSpan.FromSeconds(3));
             using var stream = socket.GetStream();
-            try
-            {
-                var callback = await ReadRequestAsync(stream, readTimeout.Token).ConfigureAwait(false);
-                var query = HttpUtility.ParseQueryString(callback?.Query ?? "");
-                bool valid = callback?.AbsolutePath == uri.AbsolutePath && query["state"] == state;
-                bool denied = valid && query["error"] is not null;
-                string? code = valid && !denied ? query["code"] : null;
-                var status = valid ? "200 OK" : "400 Bad Request";
-                var message = valid ? "Return to Melos to finish connecting Spotify." : "Invalid Spotify callback.";
-                var reply = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {message.Length}\r\n\r\n{message}");
-                await stream.WriteAsync(reply, readTimeout.Token).ConfigureAwait(false);
-                if (denied) throw new OperationCanceledException("Spotify access declined");
-                if (!string.IsNullOrWhiteSpace(code)) return (code, verifier);
-            }
-            catch (OperationCanceledException) when (readTimeout.IsCancellationRequested && !timeout.IsCancellationRequested) { }
+            Uri? callback;
+            try { callback = await ReadRequestAsync(stream, readTimeout.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (readTimeout.IsCancellationRequested && !timeout.IsCancellationRequested) { continue; }
+            catch (IOException) { continue; }
+
+            var query = HttpUtility.ParseQueryString(callback?.Query ?? "");
+            bool valid = callback?.AbsolutePath == uri.AbsolutePath && query["state"] == state &&
+                (!string.IsNullOrWhiteSpace(query["code"]) || !string.IsNullOrWhiteSpace(query["error"]));
+            var callbackError = valid ? query["error"] : null;
+            string? code = valid && callbackError is null ? query["code"] : null;
+            var status = valid ? "200 OK" : "400 Bad Request";
+            var message = !valid ? "Invalid Spotify callback." : callbackError is null ?
+                "Return to Melos to finish connecting Spotify." : "Spotify was not connected. Return to Melos.";
+            var reply = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {message.Length}\r\n\r\n{message}");
+            // The browser can close the tab after sending its callback. Its reply is
+            // informational; losing that socket must not discard a code or denial.
+            try { await stream.WriteAsync(reply, readTimeout.Token).ConfigureAwait(false); }
             catch (IOException) { }
+            catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
+            timeout.Token.ThrowIfCancellationRequested();
+            if (callbackError == "access_denied") throw new OperationCanceledException("Spotify access declined");
+            if (callbackError is not null) throw new InvalidOperationException("Spotify authorization failed");
+            if (!string.IsNullOrWhiteSpace(code)) return (code, verifier);
         }
     }
 

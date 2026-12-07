@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Interop;
@@ -80,8 +81,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         WindowAppearanceService appearanceService,
         IDisplayMonitorService displayMonitorService,
         QQMusicFavoriteService qqMusicFavorite,
-        AudioMonitorService audioMonitor)
+        AudioMonitorService audioMonitor,
+        MemoryPruneCoordinator pruneCoordinator)
     {
+        _pruneCoordinator = pruneCoordinator;
+        _displaySuspended = pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
         InitializeComponent();
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
@@ -112,7 +116,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _playbackModeTimer.Tick += PlaybackModeTimer_Tick;
         RepeatButton.IsVisibleChanged += RepeatButton_VisibilityChanged;
         _timer.Tick += Timer_Tick;
-        _timer.Start();
+        ConfigureProgressTimer();
+        _pruneCoordinator.LevelChanged += PanelPruneLevelChanged;
         ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         ApplyFullPanelSettings(animate: false);
@@ -422,9 +427,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SetButtonAvailability(NextButton, snapshot.CanSkipNext);
         SetButtonAvailability(PlayButton, snapshot.IsConnected && snapshot.CanPlayPause);
         bool canClickRepeat = snapshot.CanChangeRepeat && MediaRepeatAvailability.IsClickable(snapshot.RepeatMode, snapshot.SourceId);
-        // 浏览器标签页会话不支持循环模式切换时直接隐藏按钮，避免展示点了无反应的死按钮。
-        // Hide the repeat button on browser sessions when repeat control is unsupported instead of leaving a dead button.
-        RepeatButton.Visibility = snapshot.IsConnected && MediaSourceKindPolicy.IsBrowser(snapshot.SourceId) && !canClickRepeat
+        // 浏览器标签页会话或零插件 foobar2000 不支持循环模式切换时直接隐藏按钮，避免展示点了无反应的死按钮。
+        // Hide the repeat button when repeat control is unavailable on browsers or plugin-free foobar2000 instead of leaving a dead button.
+        RepeatButton.Visibility = snapshot.IsConnected && !canClickRepeat &&
+            MediaRepeatAvailability.ShouldHideWhenUnavailable(snapshot.SourceId)
             ? Visibility.Collapsed
             : Visibility.Visible;
         SetButtonAvailability(RepeatButton, canClickRepeat);
@@ -786,7 +792,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         button.IsEnabled = enabled;
     }
 
-    private async void PreviousButton_Click(object sender, RoutedEventArgs e) => await _mediaSessionService.SkipPreviousAsync();
+    private bool IsCurrentControlSource => !_isClosing && _snapshot.IsConnected &&
+        _mediaSessionService.CurrentSnapshot?.SourceId == _snapshot.SourceId;
+
+    private async void PreviousButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsCurrentControlSource && _snapshot.CanSkipPrevious) await _mediaSessionService.SkipPreviousAsync();
+    }
     /// <summary>
     /// 播放/暂停的乐观闩锁：QQ 音乐对 SMTC 状态的上报滞后约 10 秒（实测：点暂停 0.3 秒内音频已停、点恢复约 10 秒才出声，
     /// PlaybackStatus 都要 ~10 秒才翻转），跟着快照画图标会让按钮看起来毫无反应。点按即翻图标并闩住所信状态，
@@ -824,7 +836,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     /// </summary>
     private async Task TogglePlaybackOptimisticallyAsync()
     {
-        if (_isClosing || !_snapshot.IsConnected || !_snapshot.CanPlayPause)
+        if (!IsCurrentControlSource || !_snapshot.CanPlayPause)
             return;
         var source = _snapshot.SourceId;
         var apple = NativeMediaTransport.IsAppleMusic(source);
@@ -859,7 +871,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     }
 
     private async void PlayButton_Click(object sender, RoutedEventArgs e) => await TogglePlaybackOptimisticallyAsync();
-    private async void NextButton_Click(object sender, RoutedEventArgs e) => await _mediaSessionService.SkipNextAsync();
+    private async void NextButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsCurrentControlSource && _snapshot.CanSkipNext) await _mediaSessionService.SkipNextAsync();
+    }
     private async void RepeatButton_Click(object sender, RoutedEventArgs e)
     {
         var source = _snapshot.SourceId;
@@ -889,7 +904,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void UpdatePlaybackModePolling()
     {
-        _playbackModeTimer.IsEnabled = !_isClosing && RepeatButton.IsVisible &&
+        _playbackModeTimer.IsEnabled = !_displaySuspended && !_isClosing && RepeatButton.IsVisible &&
             (MediaRepeatAvailability.UsesNativeMode(_snapshot.SourceId) || SpotifyTransport.IsDesktopSource(_snapshot.SourceId));
         if (_playbackModeTimer.IsEnabled)
             _ = _mediaSessionService.RefreshPlaybackModeAsync();
@@ -1263,9 +1278,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
 
         if (refreshDiagnostics)
-            _cachedDiagnostics = _mediaSessionService.GetUnconnectedPlayerDiagnostics();
+            _cachedDiagnostics = _mediaSessionService.GetUnconnectedPlayerDiagnostics(OnSessionTitlesReady);
 
-        var selectableSessions = _mediaSessionService.GetSelectableSessionsSnapshot(discoverWebPlayers: IsVisible && refreshDiagnostics);
+        var selectableSessions = _mediaSessionService.GetSelectableSessionsSnapshot(
+            discoverWebPlayers: IsVisible && refreshDiagnostics,
+            titlesReady: OnSessionTitlesReady);
         var hasManualSelection = _mediaSessionService.HasManualSelection;
         var resolution = ConnectionPanelStatePolicy.Resolve(
             _snapshot,
@@ -1293,6 +1310,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         LayoutConnectionOverlays();
         SyncConnectionOverlayTheme();
         SyncOnboardingStageOcclusion();
+    }
+
+    private void OnSessionTitlesReady()
+    {
+        if (!_isClosing && IsVisible) RefreshConnectionPanelUi(refreshDiagnostics: true);
     }
 
     private void RenderSourceFollowStrip(
@@ -1707,8 +1729,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _awaitingReconnectCollapse = true;
             _connectionStatusMessage = Translations.Format("Panel.Connect.Status.SourceAllowed", filtered.DisplayName);
             RefreshConnectionPanelUi(refreshDiagnostics: false);
-            _mediaSessionService.AllowSourceAndRefresh(filtered.SourceId);
-            await Task.Delay(260);
+            await _mediaSessionService.AllowSourceAndRefreshAsync(filtered.SourceId);
             if (!_isClosing)
                 RefreshConnectionPanelUi(refreshDiagnostics: true);
             return;
@@ -1723,12 +1744,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _awaitingReconnectCollapse = true;
         _connectionStatusMessage = Translations.Get("Panel.Connect.Status.Reconnecting");
         RefreshConnectionPanelUi(refreshDiagnostics: false);
-        _mediaSessionService.Reconnect();
-        await Task.Delay(380);
+        await _mediaSessionService.ReconnectAsync();
         if (_isClosing)
             return;
 
-        if (!ConnectionPanelStatePolicy.HasTitledTrack(_snapshot))
+        if (!ConnectionPanelStatePolicy.HasTitledTrack(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected))
         {
             _awaitingReconnectCollapse = false;
             _connectionStatusMessage = Translations.Get("Panel.Connect.Status.StillWaiting");

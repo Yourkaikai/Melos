@@ -193,7 +193,7 @@ export const SITE_COPY = {
         { name: 'YouTube Music / 浏览器', note: 'YouTube Music 一等支持并自动清洗 MV/Topic 后缀；Chrome / Edge 等网页播歌支持桌面暂停时一键跟随。' },
         { name: '洛雪音乐 (LX Music)', note: '安装版原生支持 SMTC；便携版或同步洛雪歌词可在设置开启开放 API（默认 23330 端口）直连。' },
         { name: 'AIMP', note: '无需插件，通过官方 5.40 Remote SDK 原生读取本地曲目、进度与播放控制。' },
-        { name: 'foobar2000 / MusicBee / AnyListen', note: '新版 foobar2000 内置 SMTC（老版用 foo_mediacontrol），MusicBee 装 mb_MediaControl，AnyListen / 椒盐 / PotPlayer 开 SMTC 即可。' },
+        { name: 'foobar2000 / MusicBee / AnyListen', note: 'foobar2000 免插件支持内置 SMTC 与 DUI 只读进度，装 foo_beefweb 解锁拖动进度、循环/随机与托盘态控制（无通用红心，WASAPI 独占/ASIO 绕过混音器）；MusicBee 装 mb_MediaControl，AnyListen / 椒盐 / PotPlayer 开 SMTC 即可。' },
       ],
     },
     community: {
@@ -234,7 +234,7 @@ export const SITE_COPY = {
         { name: 'YouTube Music & Browsers', note: 'First-class YouTube Music cleaning plus one-click browser follow when desktop players are paused.' },
         { name: 'LX Music', note: 'Installer supports SMTC; portable builds or native LX lyrics connect directly via OpenAPI (port 23330).' },
         { name: 'AIMP', note: 'Plugin-free native integration via the official AIMP 5.40 Remote SDK.' },
-        { name: 'foobar2000 / MusicBee / AnyListen', note: 'Modern foobar2000 has built-in SMTC (or foo_mediacontrol for legacy), MusicBee uses mb_MediaControl, and AnyListen / Salt Player / PotPlayer use SMTC.' },
+        { name: 'foobar2000 / MusicBee / AnyListen', note: 'foobar2000 works plugin-free via built-in SMTC + DUI view-only progress, or with foo_beefweb for seek, repeat/shuffle, and tray support (no universal Favorites; WASAPI Exclusive/ASIO bypasses Windows mixer); MusicBee uses mb_MediaControl, and AnyListen / Salt Player / PotPlayer use SMTC.' },
       ],
     },
     community: {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Services.Audio;
 using WindowsMediaController;
 using static WindowsMediaController.MediaManager;
 
@@ -25,6 +26,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// The refresh period while pruned: the grace periods are decided from timestamps, so slowing down only delays the resolution instead of losing it.</summary>
     private static readonly TimeSpan PrunedRefreshInterval = TimeSpan.FromSeconds(1);
     private readonly MediaSessionCatalog _catalog;
+    private readonly RunningPlayerDiagnosticService? _diagnosticService;
+    private readonly MediaSourceProcessResolver? _processResolver;
     private readonly DispatcherTimer _timer;
     private string? _pendingAutoSwitchKey;
     private DateTime _pendingAutoSwitchSinceUtc;
@@ -53,9 +56,14 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     /// 创建会话选择状态机，并使用共享目录提供焦点会话与刷新信号。
     /// Creates the session-selection state machine using the shared catalog for focused sessions and refresh signals.
     /// </summary>
-    public MediaSessionSelectionService(MediaSessionCatalog catalog)
+    public MediaSessionSelectionService(
+        MediaSessionCatalog catalog,
+        RunningPlayerDiagnosticService? diagnosticService = null,
+        MediaSourceProcessResolver? processResolver = null)
     {
         _catalog = catalog;
+        _diagnosticService = diagnosticService;
+        _processResolver = processResolver;
         _timer = new DispatcherTimer(DispatcherPriority.Background, Application.Current.Dispatcher)
         {
             Interval = RefreshInterval
@@ -135,6 +143,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         // disconnected state instead of being occupied by page audio.
         var now = DateTimeOffset.UtcNow;
         var focused = _catalog.GetFocusedSession();
+        HashSet<string>? activeAudioProcesses = null;
         var candidates = sessions.Select(session =>
         {
             var usable = MediaSessionGuard.IsUsable(session);
@@ -142,7 +151,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             return new AutomaticSelectionCandidate(
                 usable,
                 usable && MediaSourceKindPolicy.IsBrowser(sourceId),
-                usable && IsPlayingClaimTrusted(session, now),
+                usable && IsPlayingClaimTrusted(session, now, ref activeAudioProcesses),
                 usable && IsPlayingClaimed(session),
                 usable && focused is not null && string.Equals(session.Id, focused.Id, StringComparison.Ordinal));
         }).ToArray();
@@ -293,28 +302,31 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         // The current session's playing claim is verified for freshness: still playing = claim trusted behind a
         // fresh timeline; claiming Playing with a dead timeline = the browser's stopped-page lie, treated as
         // "not playing" for everything below.
+        HashSet<string>? activeAudioProcesses = null;
         var currentClaimed = observedCurrentPlaying ?? (current is not null && IsPlayingClaimed(current));
-        var currentTrusted = observedCurrentPlaying ?? (current is not null && IsPlayingClaimTrusted(current, now));
+        var currentTrusted = observedCurrentPlaying ?? (current is not null && IsPlayingClaimTrusted(current, now, ref activeAudioProcesses));
 
         // 候选只认"宣称可信"的播放中会话（桌面音乐播放器永远优先于浏览器；同类别中取时间轴最新的）；
-        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格，防止网页视频抢走音乐栏。
+        // 默认关闭浏览器自动跟随时，浏览器会话没有接管资格（除非所有可用会话均仅为浏览器），防止网页视频抢走音乐栏。
         // Candidates must have a trusted playing claim (desktop music players always outrank browsers; newest timeline wins within each tier).
-        // By default browsers carry no takeover rights unless the user explicitly opted into AutoFollowBrowserMedia.
+        // By default browsers carry no takeover rights unless AutoFollowBrowserMedia is enabled or every usable session is a browser.
         MediaSession? musicReplacement = null;
         var newestMusicTimeline = DateTimeOffset.MinValue;
         MediaSession? browserReplacement = null;
         var newestBrowserTimeline = DateTimeOffset.MinValue;
+        var browsersOnly = current is not null && IsBrowserSource(MediaSessionGuard.GetSourceId(current)) &&
+            sessions.All(s => !MediaSessionGuard.IsUsable(s) || IsBrowserSource(MediaSessionGuard.GetSourceId(s)));
         foreach (var candidate in sessions)
         {
             if (!MediaSessionGuard.IsUsable(candidate) ||
                 (current is not null && ReferenceEquals(candidate, current)) ||
-                !IsPlayingClaimTrusted(candidate, now))
+                !IsPlayingClaimTrusted(candidate, now, ref activeAudioProcesses))
             {
                 continue;
             }
 
-            var isBrowser = MediaSourceKindPolicy.IsBrowser(MediaSessionGuard.GetSourceId(candidate));
-            if (isBrowser && !allowBrowserAutoFollow)
+            var isBrowser = IsBrowserSource(MediaSessionGuard.GetSourceId(candidate));
+            if (isBrowser && !allowBrowserAutoFollow && !browsersOnly)
             {
                 continue;
             }
@@ -347,7 +359,8 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
             ReplacementMatchesPending: replacement is not null &&
                                        string.Equals(_pendingAutoSwitchKey, replacement.Id, StringComparison.Ordinal),
             SincePending: DateTime.UtcNow - _pendingAutoSwitchSinceUtc,
-            GracePeriod: AutoSwitchGracePeriod));
+            GracePeriod: AutoSwitchGracePeriod,
+            BrowserOnlyReplacement: browsersOnly && replacement is not null));
 
         switch (decision)
         {
@@ -534,28 +547,93 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     }
 
     internal static bool IsSessionPlayingFresh(MediaSession session, DateTimeOffset now) =>
-        IsPlayingClaimTrusted(session, now);
-
-    /// <summary>"播放中"宣称是否可信：宣称本身成立，且时间轴在新鲜窗口内仍在佐证
-    /// （真正在播的来源每秒推进位置；浏览器停播后宣称残留、时间轴死在 0:00 的形态在此被识破）。
-    /// Whether a playing claim is trusted: the claim holds and the timeline still backs it within the freshness
-    /// window (a real source advances its position every second; the browser's residual claim with a timeline
-    /// dead at 0:00 is unmasked here).</summary>
-    private static bool IsPlayingClaimTrusted(MediaSession session, DateTimeOffset now) =>
         IsPlayingClaimed(session) &&
         MediaPlaybackClaimPolicy.IsTimelineFresh(TryGetTimelineLastUpdated(session), now);
 
+    /// <summary>"播放中"宣称是否可信：宣称本身成立，且时间轴在新鲜窗口内仍在佐证；
+    /// 对从未上报时间轴的非浏览器桌面音乐播放器（如默认配置下的 foobar2000），
+    /// 结合系统 WASAPI 活动音频会话核验其是否正在真实出声，同时保持浏览器谎报拦截不被放宽。
+    /// Whether a playing claim is trusted: backed by a fresh timeline, or — for non-browser desktop music
+    /// players that never report SMTC timeline properties (such as stock foobar2000) — corroborated by an
+    /// active WASAPI audio session for that player's process, without relaxing browser stale-claim filtering.</summary>
+    private bool IsPlayingClaimTrusted(MediaSession session, DateTimeOffset now, ref HashSet<string>? activeAudioProcesses)
+    {
+        if (!IsPlayingClaimed(session))
+        {
+            return false;
+        }
+
+        var (lastUpdated, durationSeconds) = TryGetTimelineInfo(session);
+        if (MediaPlaybackClaimPolicy.IsTimelineFresh(lastUpdated, now))
+        {
+            return true;
+        }
+
+        var sourceId = MediaSessionGuard.GetSourceId(session);
+        var isBrowser = IsBrowserSource(sourceId);
+        if (isBrowser || !MediaPlaybackClaimPolicy.IsUnsetTimelineTimestamp(lastUpdated) || durationSeconds > 0 || string.IsNullOrWhiteSpace(sourceId))
+        {
+            return false;
+        }
+
+        var hasActiveAudio = HasActiveAudioSessionForSource(sourceId, ref activeAudioProcesses);
+        return MediaPlaybackClaimPolicy.IsPlayingClaimTrusted(
+            claimedPlaying: true,
+            timelineLastUpdated: lastUpdated,
+            durationSeconds: durationSeconds,
+            isBrowser: isBrowser,
+            hasActiveAudioSession: hasActiveAudio,
+            now: now);
+    }
+
+    private bool HasActiveAudioSessionForSource(string sourceId, ref HashSet<string>? activeAudioProcesses)
+    {
+        if (_diagnosticService is null)
+        {
+            return false;
+        }
+
+        activeAudioProcesses ??= new HashSet<string>(
+            _diagnosticService.GetActiveAudioProcessNames(),
+            StringComparer.OrdinalIgnoreCase);
+        if (activeAudioProcesses.Count == 0)
+        {
+            return false;
+        }
+
+        var resolver = _processResolver ?? new MediaSourceProcessResolver();
+        foreach (var processName in resolver.ResolveProcessNames(sourceId))
+        {
+            if (activeAudioProcesses.Contains(processName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>读取时间轴最后更新时间；会话读取失败时返回默认零值（= 从未佐证）。
     /// Reads the timeline's last update; a failed read returns the default zero value (= never backed).</summary>
-    private static DateTimeOffset TryGetTimelineLastUpdated(MediaSession session)
+    private static DateTimeOffset TryGetTimelineLastUpdated(MediaSession session) =>
+        TryGetTimelineInfo(session).LastUpdated;
+
+    private static (DateTimeOffset LastUpdated, double DurationSeconds) TryGetTimelineInfo(MediaSession session)
     {
         try
         {
-            return session.ControlSession.GetTimelineProperties().LastUpdatedTime;
+            var timeline = session.ControlSession.GetTimelineProperties();
+            if (timeline is null)
+            {
+                return (DateTimeOffset.MinValue, 0);
+            }
+
+            var duration = Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
+            return (timeline.LastUpdatedTime, duration);
         }
         catch
         {
-            return DateTimeOffset.MinValue;
+            return (DateTimeOffset.MinValue, 0);
         }
     }
 

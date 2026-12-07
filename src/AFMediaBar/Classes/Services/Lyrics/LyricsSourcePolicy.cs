@@ -96,7 +96,8 @@ public static class LyricsSourcePolicy
     /// <summary>根据 SMTC 标识识别播放器所属曲库。/ Identifies the player's catalog from its SMTC identifier.</summary>
     public static string? ResolvePreferredSourceName(string? sourceAppId)
     {
-        if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.QQMusicIdFragments))
+        if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.QQMusicIdFragments) ||
+            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.BodianIdFragments))
             return LyricsSourceCatalog.QQMusic;
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.NetEaseIdFragments))
             return LyricsSourceCatalog.NetEase;

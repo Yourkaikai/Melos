@@ -32,7 +32,7 @@ internal static class NativeMediaTransport
         };
 
     internal static async Task<bool> SendAsync(string name, Session selected, Func<Session, Task<bool>> send,
-        Func<bool> stillSelected, Action<Session> publish)
+        Func<bool> stillSelected, Func<Session, Task> publish)
     {
         var source = selected.SourceAppUserModelId;
         var apple = IsAppleMusic(source);
@@ -57,7 +57,7 @@ internal static class NativeMediaTransport
                 _ => current.TryPauseAsync().AsTask()
             };
         }, stillSelected);
-        if (result.Observed is { } observed && stillSelected()) publish(observed);
+        if (result.Observed is { } observed && stillSelected()) await publish(observed);
         return result.Confirmed;
     }
 

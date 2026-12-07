@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Components;
 
@@ -13,6 +14,30 @@ public partial class TaskbarFullPanelWindow
     private bool _auraBreathing;
     private double _activeAuraStrength = -1;
     private bool _surfaceDisposed;
+    private readonly MemoryPruneCoordinator _pruneCoordinator;
+    private bool _displaySuspended;
+
+    private void PanelPruneLevelChanged(object? sender, MemoryPruneLevelChangedEventArgs e)
+    {
+        var suspended = e.Level >= MemoryPruneLevel.DisplayOff;
+        if (_surfaceDisposed || suspended == _displaySuspended) return;
+        _displaySuspended = suspended;
+        if (_isClosing) return;
+        ConfigureProgressTimer();
+        UpdatePlaybackModePolling();
+        if (suspended)
+        {
+            StopPlaybackMotion();
+            SettlePanelLyricTransition();
+            RefreshPanelLyricRendering();
+            RefreshTrackTransitionPolicy();
+        }
+        else if (IsVisible)
+        {
+            ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? _snapshot);
+            UpdatePlaybackMotion();
+        }
+    }
 
     private void InitializePanelVisuals()
     {
@@ -31,7 +56,7 @@ public partial class TaskbarFullPanelWindow
 
     private void Panel_VisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (!IsVisible) _taskbarAnchorProvider = null;
+        if (!IsVisible) _anchorTaskbar = null;
         UpdatePanelGlowFlow();
     }
 
@@ -112,6 +137,7 @@ public partial class TaskbarFullPanelWindow
 
     private void StopPanelVisuals()
     {
+        _pruneCoordinator.LevelChanged -= PanelPruneLevelChanged;
         _surfaceDisposed = true;
         StopPlaybackMotion();
         if (StandbySleeveVisual is not null)

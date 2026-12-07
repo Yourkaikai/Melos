@@ -7,7 +7,11 @@ using AFMediaBar.Classes.Interop;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>托盘滚轮事件参数。/ Tray-wheel event arguments.</summary>
-public sealed record TrayWheelEventArgs(int Delta, bool IsShiftDown, bool IsLeftButtonDown, bool IsRightButtonDown);
+public sealed record TrayWheelEventArgs(int Delta, bool IsShiftDown, bool IsLeftButtonDown, bool IsRightButtonDown)
+{
+    internal long LeftPressId { get; init; }
+    internal long RightPressId { get; init; }
+}
 
 /// <summary>全局左键事件的屏幕坐标。/ Screen coordinates for a global left-button event.</summary>
 public sealed record NativeMouseButtonEventArgs(int ScreenX, int ScreenY);
@@ -29,21 +33,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
     private volatile bool _disposed;
     // The low bit records whether the current press is held. The upper bits identify the press.
     private long _leftButtonState;
-    private bool _isRightButtonDown;
-    // 这三个字段由钩子线程写、由 UI 线程读：钩子回调一定先于目标窗口的鼠标消息执行，因此 UI 线程读到的状态
-    // 属于"这次按压"的结果，不依赖 Dispatcher 投递顺序。
-    // These three fields are written on the hook thread and read on the UI thread: a hook callback always runs before the target
-    // window's mouse message, so what the UI thread reads describes the very press it is handling and does not depend on the
-    // order dispatcher posts are delivered in.
-    private bool _chordWheelDuringPress;
-    private long _suppressNextClickUntilTicks;
-
-    /// <summary>
-    /// 组合滚轮在本次按压中是否已经用过；用于判断"松开后合成的那次点击"是否需要抑制。
-    /// Whether a chord wheel was consumed during the current press, used to decide whether the click synthesized on release has to
-    /// be swallowed.
-    /// </summary>
-    private const int SuppressedClickWindowMilliseconds = 750;
+    private long _rightButtonState;
 
     /// <summary>创建全局鼠标监听器。/ Creates the global mouse monitor.</summary>
     public NativeMouseInputMonitor(ShellTrayIconService trayIcon)
@@ -71,7 +61,9 @@ public sealed class NativeMouseInputMonitor : IDisposable
     }
 
     /// <summary>鼠标右键当前是否按住。 / Whether the right button is currently held.</summary>
-    public bool IsRightButtonDown => _isRightButtonDown;
+    public bool IsRightButtonDown => (Volatile.Read(ref _rightButtonState) & 1) != 0;
+
+    internal long LastRightButtonPressId => Volatile.Read(ref _rightButtonState) >> 1;
 
     /// <summary>
     /// Shift 当前是否按住。组合键可能是 Shift，而托盘图标与任务栏窗口都不接收键盘事件，因此这里直接读物理键状态。
@@ -90,25 +82,6 @@ public sealed class NativeMouseInputMonitor : IDisposable
         _trayIcon.TryGetBounds(out var bounds) &&
         NativeMethods.GetCursorPos(out var point) &&
         bounds.Contains(point.X, point.Y);
-
-    /// <summary>
-    /// 取走"这一次点击应当被抑制"的标记。组合滚轮（按住鼠标左键或右键再滚动）结束时的松键会合成一次点击或右键菜单，
-    /// 用户按下组合键的意图只是滚轮，因此该点击必须被吞掉。标记由钩子线程在松键时写入，UI 线程在处理该点击时取走，
-    /// 并带一个有界时限：松键后没有落在我们表面上的点击时，标记会自行过期，不会误吞之后真正的点击。
-    /// Takes the "this click must be swallowed" flag. Releasing the button after a chord wheel (a wheel scrolled while a mouse
-    /// button was held) synthesizes a click or a context menu, while the user only meant to scroll, so that click has to be
-    /// swallowed. The hook thread sets the flag on release and the UI thread takes it while handling that click; it also carries a
-    /// bounded deadline, so a release that produced no click on our surfaces expires instead of eating a later, real one.
-    /// </summary>
-    public bool ConsumeSuppressedClick()
-    {
-        var deadline = Interlocked.Read(ref _suppressNextClickUntilTicks);
-        if (deadline == 0)
-            return false;
-
-        Interlocked.Exchange(ref _suppressNextClickUntilTicks, 0);
-        return Environment.TickCount64 <= deadline;
-    }
 
     /// <summary>安装低级鼠标钩子。/ Installs the low-level mouse hook.</summary>
     public void Start()
@@ -176,7 +149,8 @@ public sealed class NativeMouseInputMonitor : IDisposable
     }
 
     private IntPtr OnMouseEvent(int code, IntPtr wParam, IntPtr lParam)
-    {        try
+    {
+        try
         {
             if (code >= 0)
             {
@@ -192,31 +166,25 @@ public sealed class NativeMouseInputMonitor : IDisposable
                 else if (message == NativeMethods.WM_LBUTTONUP)
                 {
                     Volatile.Write(ref _leftButtonState, _leftButtonState & ~1L);
-                    MarkChordWheelClickSuppression();
                 }
                 else if (message == NativeMethods.WM_RBUTTONDOWN)
                 {
-                    _isRightButtonDown = true;
+                    Volatile.Write(ref _rightButtonState, (_rightButtonState | 1) + 2);
                 }
                 else if (message == NativeMethods.WM_RBUTTONUP)
                 {
-                    _isRightButtonDown = false;
-                    MarkChordWheelClickSuppression();
+                    Volatile.Write(ref _rightButtonState, _rightButtonState & ~1L);
                 }
                 else if (message == NativeMethods.WM_MOUSEWHEEL)
                 {
-                    // 组合滚轮在本次按压里出现过就记账，等松键时把合成的那次点击抑制掉；这里只记录状态，不拦截输入。
-                    // Note a chord wheel inside this press so the synthesized click can be swallowed on release; this only records
-                    // state and never consumes system input.
-                    if (IsLeftButtonDown || _isRightButtonDown)
-                        _chordWheelDuringPress = true;
-
                     var delta = unchecked((short)(data.MouseData >> 16));
                     var screenX = data.Point.X;
                     var screenY = data.Point.Y;
                     var isShiftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
                     var isLeftButtonDown = IsLeftButtonDown;
-                    var isRightButtonDown = _isRightButtonDown;
+                    var isRightButtonDown = IsRightButtonDown;
+                    var leftPressId = LastLeftButtonPressId;
+                    var rightPressId = LastRightButtonPressId;
                     Post(() =>
                     {
                         if (_trayIcon.TryGetBounds(out var bounds) && bounds.Contains(screenX, screenY))
@@ -225,7 +193,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
                                 delta,
                                 isShiftDown,
                                 isLeftButtonDown,
-                                isRightButtonDown));
+                                isRightButtonDown) { LeftPressId = leftPressId, RightPressId = rightPressId });
                         }
                     });
                 }
@@ -242,22 +210,6 @@ public sealed class NativeMouseInputMonitor : IDisposable
         }
 
         return NativeMethods.CallNextHookEx(_hook, code, wParam, lParam);
-    }
-
-    /// <summary>
-    /// 松键时结算"这次按压里是否用过组合滚轮"。用过就给出一个有界的抑制窗口，供紧接着的合成点击或右键菜单取走。
-    /// Settles whether a chord wheel happened inside the press that just ended. If it did, a bounded suppression window is opened
-    /// for the synthesized click or context menu that follows.
-    /// </summary>
-    private void MarkChordWheelClickSuppression()
-    {
-        if (!_chordWheelDuringPress)
-            return;
-
-        _chordWheelDuringPress = false;
-        Interlocked.Exchange(
-            ref _suppressNextClickUntilTicks,
-            Environment.TickCount64 + SuppressedClickWindowMilliseconds);
     }
 
     private void Post(Action callback)

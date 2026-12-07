@@ -105,6 +105,7 @@ public sealed class LyricTimingPolicyTests
 
         Assert.AreEqual(2, lines.Count);
         Assert.AreEqual("earlier", lines[0].Text);
+        Assert.AreEqual(2, lines[0].End, 0.0001);
         Assert.AreEqual("later", lines[1].Text);
     }
 

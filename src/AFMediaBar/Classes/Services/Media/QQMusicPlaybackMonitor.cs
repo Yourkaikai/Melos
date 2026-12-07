@@ -13,6 +13,7 @@ internal sealed class QQMusicPlaybackMonitor
         string Title, string Artist)
     {
         public GlobalSystemMediaTransportControlsSession? ControlSession { get; init; }
+        public GlobalSystemMediaTransportControlsSessionMediaProperties? MediaProperties { get; init; }
     }
 
     private static readonly TimeSpan MetadataRefreshInterval = TimeSpan.FromMilliseconds(1750);
@@ -283,26 +284,22 @@ internal sealed class QQMusicPlaybackMonitor
                                    position >= prev.Position - 1.5 &&
                                    now - _lastMetadataReadAt < MetadataRefreshInterval;
 
-            string title;
-            string artist;
-            if (canReuseMetadata && previous is { } reused)
+            var metadata = canReuseMetadata ? previous?.MediaProperties : matchedProps;
+            if (metadata is null)
             {
-                title = reused.Title;
-                artist = reused.Artist;
-            }
-            else
-            {
-                var metadata = matchedProps ?? await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
+                metadata = await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
                 if (metadata is null)
                     return null;
-                title = metadata.Title ?? "";
-                artist = metadata.Artist ?? "";
                 _lastMetadataReadAt = now;
             }
+            else if (matchedProps is not null)
+                _lastMetadataReadAt = now;
 
-            return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default, title, artist)
+            return new Sample(playing, position, duration, timeline?.LastUpdatedTime ?? default,
+                metadata.Title ?? "", metadata.Artist ?? "")
             {
-                ControlSession = selected
+                ControlSession = selected,
+                MediaProperties = metadata
             };
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.IO.IOException)

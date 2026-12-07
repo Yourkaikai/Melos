@@ -59,6 +59,10 @@ internal static class StringsEn
         table.Add("Panel.Preferences.SavedAutomatically", "Changes save automatically");
         table.Add("Panel.Utility.FocusLyrics", "Focus mode");
         table.Add("Focus.Unavailable", "Focus mode could not load. Check the WebView2 runtime and app files, then reopen it.");
+        table.Add("Focus.StageInitializationFailed", "The lyrics stage could not start. Close and reopen Focus mode. If it still fails, reinstall Melos from the official release.");
+        table.Add("Focus.WebView2Missing", "Focus mode requires the Microsoft Edge WebView2 Runtime. Download and install the Evergreen Runtime from Microsoft, then close and reopen Focus mode.");
+        table.Add("Focus.WebView2TooOld", "The installed WebView2 Runtime is too old for Focus mode. Install the latest Evergreen Runtime from Microsoft, then close and reopen Focus mode.");
+        table.Add("Focus.WebView2Download", "Open Microsoft’s WebView2 download page");
         table.Add("Panel.Preferences.FocusPalette", "Focus colors");
         table.Add("Panel.Preferences.FocusPaletteHint", "Soften the player and capsule colors and highlights.");
         table.Add("Panel.Preferences.Material.Artwork", "Follow artwork colors");
@@ -193,6 +197,7 @@ internal static class StringsEn
         table.Add("About.Row.Startup.Description", "Runs Melos after you sign in to Windows (writes only the current user's startup entry)");
         table.Add("About.Row.Startup.Title", "Start when signing in");
         table.Add("About.Status.ClearDefaultsFailed", "Could not delete the defaults: {0}");
+        table.Add("About.Status.OpenSettingsFolderFailed", "Could not open the settings folder. {0}");
         table.Add("About.Status.SaveDefaultsFailed", "Could not save the defaults: {0}");
         table.Add("About.Status.StartupFailed", "Could not change the startup entry: {0}");
 
@@ -333,6 +338,8 @@ internal static class StringsEn
         table.Add("Common.PreviousTrack", "Previous track");
         table.Add("Common.ReconnectSmtc", "Reconnect player");
         table.Add("Common.ReloadTaskbarHost", "Reload capsule");
+        table.Add("Common.TaskbarFullSettings", "Taskbar full · Open settings");
+        table.Add("Common.TaskbarFullHint", "Switch to Dynamic Island, or collapse the Windows taskbar search box to make room for the media bar.");
         table.Add("Common.ResetDialog.Confirm", "Restore");
         table.Add("Common.ResetDialog.Content", "Every option inside \"{0}\" is reset; other pages and the current playback are not affected.");
         table.Add("Common.ResetDialog.Title", "Restore defaults");
@@ -640,8 +647,9 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos supports AIMP natively via its Remote API — start playing any track in AIMP and it will connect automatically without plugins.");
         table.Add("Media.Diagnostic.Guide.AnyListen", "Start playing a track in AnyListen and ensure system media controls (SMTC) are enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "Start playing a song in Apple Music, then click Re-scan.");
+        table.Add("Media.Diagnostic.Guide.Bodian", "Start playback in Bodian Music (keep media hotkeys enabled in Bodian Settings for tray-safe playback controls), avoid running it as Administrator, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "Allow this player under Detected sources above, or turn off the source allow-list.");
-        table.Add("Media.Diagnostic.Guide.Foobar2000", "Modern foobar2000 includes built-in Windows media controls—play a track and ensure SMTC is enabled in Preferences; install foo_mediacontrol only on older builds.");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "Enable \"Integrate with Windows Universal Volume Control\" in foobar2000 Preferences → Advanced → Display for zero-plugin playback, skip, and Default UI view-only progress/lyrics. Install foo_beefweb (localhost:8880) for full seek, repeat/shuffle, and tray-minimized support, or an x64 v2 foo_mediacontrol build (with built-in UVC unchecked). Note: foobar2000 has no universal Favorites, and WASAPI Exclusive/ASIO bypasses the Windows volume mixer.");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "Start playback in the player and ensure System Media Transport Controls (SMTC) are enabled in its settings, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Kugou", "Start playback in a recent KuGou desktop build with system media controls enabled, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.LxMusic", "Use the installed build of LX Music for native SMTC, or enable Open API (default port 23330) in LX Music Settings so Melos connects automatically.");
@@ -706,6 +714,7 @@ internal static class StringsEn
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Unrecognized cookie; make sure valid credentials were entered");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "Verification failed: network unreachable, try again later");
         table.Add("Media.QQMusicFavorite.Status.NotConfigured", "Not signed in: scan with QQ or WeChat");
+        table.Add("Media.QQMusicFavorite.Status.Saved", "Credentials saved");
         table.Add("Media.QQMusicFavorite.Status.Valid", "Signed in (QQ {0})");
         table.Add("Media.QQMusicFavorite.Status.ValidWeChat", "Signed in (WeChat {0})");
         table.Add("Media.NetEaseFavorite.QrLogin.Title", "NetEase Cloud Music account");
@@ -845,7 +854,7 @@ internal static class StringsEn
         table.Add("Panel.Connect.Status.Reconnecting", "Re-checking players…");
         table.Add("Panel.Connect.Status.SourceAllowed", "Allowed {0}, syncing…");
         table.Add("Panel.Connect.Status.StillWaiting", "No track title yet — skip to a new track after changing the setting and retry");
-        table.Add("Panel.Connect.WebGuide", "Open chrome://flags/#hardware-media-key-handling (or edge://flags/#hardware-media-key-handling), set it to Default or Enabled, restart your browser, and play audio. Tip: install music sites as a browser app (PWA) for automatic sync without video tabs hijacking it.");
+        table.Add("Panel.Connect.WebGuide", "If the browser is listed under Switch media source, select it there. Older Edge versions may provide a title without playback progress. If the browser is missing from the menu, open chrome://flags/#hardware-media-key-handling (or edge://flags/#hardware-media-key-handling), set it to Default or Enabled, restart your browser, and play audio. Tip: install music sites as a browser app (PWA) for automatic sync without video tabs hijacking it.");
         table.Add("Panel.Connect.WebPlayback", "Web playback");
         table.Add("Panel.FullPanel.NoMedia", "No media");
         table.Add("Panel.FullPanel.WaitingForMedia", "Waiting for playback");
@@ -939,6 +948,7 @@ internal static class StringsEn
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "Showing the current track when a new track starts playing");
 
         // ---- Service ----
+        table.Add("Service.MediaSource.Bodian", "Bodian Music");
         table.Add("Service.MediaSource.Kugou", "Kugou Music");
         table.Add("Service.MediaSource.Kuwo", "Kuwo Music");
         table.Add("Service.MediaSource.LxMusic", "LX Music");
@@ -1041,6 +1051,7 @@ internal static class StringsEn
         table.Add("Update.Reason.Unknown", "unknown reason");
         table.Add("Update.Reason.VerifyHashMismatch", "The downloaded installer does not match the manifest's SHA-256 and was deleted");
         table.Add("Update.Reason.VerifyUnreadable", "The downloaded installer could not be read and was deleted");
+        table.Add("Update.Reason.InstallerInUse", "The installer is in use. Close the program using it and try again.");
         table.Add("Update.Relative.Days", "{0} days ago");
         table.Add("Update.Relative.Hours", "{0} hours ago");
         table.Add("Update.Relative.JustNow", "just now");

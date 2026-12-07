@@ -161,7 +161,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             : updateService!.CurrentState;
 
         InitializeComponent();
-        CardDitherVeil.Fill = BlueNoiseDitherBrush.CreateTileBrush();
+        CardDitherVeil.Fill = BlueNoiseDitherBrush.DarkSurface;
 
         _motes = CreateMoteParticles();
 

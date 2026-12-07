@@ -655,7 +655,7 @@ public partial class TaskbarFullPanelWindow
         ApplyRestingDrumGeometry();
     }
 
-    private bool PanelLyricShouldRender() => !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
+    private bool PanelLyricShouldRender() => !_displaySuspended && !_panelLyricMotionDisposed && !_isClosing && IsVisible &&
         LiveLyricsCard.IsVisible &&
         ((_panelLyricGlide is not null && !_isSeeking) ||
          (PanelLyricPlaying && !PanelLyricSeeking && _panelLyricSweepIncomplete));

@@ -126,16 +126,11 @@ internal static class NetEaseClientFavorite
                         if (button?.accParent is not IAccessible track)
                             break;
                         acquired.Add(track);
-                        var textTokens = Children(track, acquired)
-                            .TakeWhile(child => Role(child) != ButtonRole)
-                            .SelectMany(child => Descendants(child, 5, token, acquired)
-                                .Where(node => Role(node) == TextRole)
-                                .Select(Name)
-                                .Reverse())
-                            .Select(value => value.Trim())
-                            .Where(value => value.Length > 0)
-                            .ToArray();
-                        if (!MatchesTrackLabels(textTokens, snapshot.Title, snapshot.Artist))
+                        var textGroups = Children(track, acquired).TakeWhile(child => Role(child) != ButtonRole)
+                            .Select(child => Descendants(child, 5, token, acquired).Where(node => Role(node) == TextRole)
+                                .Select(Name).Reverse().ToArray())
+                            .Where(group => group.Any(value => !string.IsNullOrWhiteSpace(value))).ToArray();
+                        if (!MatchesTrackLabels(textGroups, snapshot.Title, snapshot.Artist))
                             break;
 
                         var icon = Descendants(button, 3, token, acquired).FirstOrDefault(node => Role(node) == ImageRole);
@@ -331,6 +326,12 @@ internal static class NetEaseClientFavorite
         "-", "/", "·", "VIP", "SQ", "Hi-Res", "无损", "极高", "超清母带", "高清臻音", "沉浸环绕声", "原唱", "MV"
     };
 
+    private static bool MatchesDisplayedTitle(string displayedTitle, string expectedTitle) =>
+        displayedTitle.Equals(expectedTitle, StringComparison.OrdinalIgnoreCase) ||
+        (displayedTitle.StartsWith(expectedTitle, StringComparison.OrdinalIgnoreCase) &&
+         displayedTitle.Length > expectedTitle.Length &&
+         displayedTitle[expectedTitle.Length] is ' ' or '(' or '（');
+
     /// <summary>
     /// 校验网易云底部栏提取出的文本节点序列是否对应当前曲目：兼容 3.1.x 多歌手拆分成多个 Text 节点以及 VIP/音质徽章。
     /// Verifies extracted NetEase footer text tokens against the active track, handling 3.1.x split multi-artist nodes and quality badges.
@@ -346,21 +347,34 @@ internal static class NetEaseClientFavorite
             .Select(t => t.Trim())
             .Where(t => t.Length > 0 && !TrackBadgeNoise.Contains(t))
             .ToArray();
-        if (meaningful.Length < 2)
-            return false;
-
-        // First token matches title (exact, or title prefix when footer appends a parenthesized subtitle).
-        var titleMatched = meaningful[0].Equals(title, StringComparison.OrdinalIgnoreCase) ||
-            (meaningful[0].StartsWith(title, StringComparison.OrdinalIgnoreCase) &&
-             meaningful[0].Length > title.Length &&
-             meaningful[0][title.Length] is ' ' or '(' or '（');
-        if (!titleMatched)
+        if (meaningful.Length < 2 || !MatchesDisplayedTitle(meaningful[0], title))
             return false;
 
         var artistCandidates = meaningful.Skip(1).ToArray();
         var joinedArtists = string.Join('/', artistCandidates);
         return SameArtist(joinedArtists, artist) ||
             (artistCandidates.Length > 1 && SameArtist(string.Concat(artistCandidates), artist));
+    }
+
+    internal static bool MatchesTrackLabels(string[][] groups, string title, string artist)
+    {
+        var expectedTitle = title?.Trim() ?? string.Empty;
+        var expectedArtist = artist?.Trim() ?? string.Empty;
+        if (groups.Length < 2 || expectedTitle.Length == 0 || expectedArtist.Length == 0)
+            return false;
+
+        var displayedTitle = string.Concat(groups[0]).Trim();
+        if (!MatchesDisplayedTitle(displayedTitle, expectedTitle))
+            return false;
+        if (SameArtist(string.Join("/", groups.Skip(1).Select(group => string.Concat(group))), expectedArtist))
+            return true;
+        var labels = groups.Skip(1).SelectMany(group => group).Select(label => label.Trim()).Where(label => label.Length > 0).ToArray();
+        if (SameArtist(string.Join('/', labels), expectedArtist))
+            return true;
+        // The footer can put quality badges in separate text nodes alongside the credits.
+        var credits = labels.Where(label => !TrackBadgeNoise.Contains(label)).ToArray();
+        return SameArtist(string.Join("/", credits), expectedArtist) ||
+            (credits.Length > 1 && SameArtist(string.Concat(credits), expectedArtist));
     }
 
     internal static bool SameArtist(string displayed, string expected)

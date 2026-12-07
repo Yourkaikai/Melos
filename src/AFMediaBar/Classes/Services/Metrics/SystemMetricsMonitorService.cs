@@ -19,6 +19,7 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
     private readonly DispatcherTimer _timer = new();
     private readonly List<Subscription> _subscriptions = [];
     private double _intervalScale = 1d;
+    private bool _displaySuspended;
     private bool _disposed;
 
     public SystemMetricsMonitorService(SystemMetricsService sampler)
@@ -47,7 +48,8 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
             return;
         }
 
-        if (level >= MemoryPruneLevel.DisplayOff)
+        _displaySuspended = level >= MemoryPruneLevel.DisplayOff;
+        if (_displaySuspended)
         {
             _timer.Stop();
             _sampler.ReleaseGpu();
@@ -73,7 +75,7 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
 
     private void SampleDue(Subscription? force = null)
     {
-        if (_disposed || _subscriptions.Count == 0) return;
+        if (_disposed || _displaySuspended || _subscriptions.Count == 0) return;
         var now = DateTime.UtcNow;
         var due = _subscriptions.Where(item => ReferenceEquals(item, force) || item.NextDueUtc <= now).ToArray();
         if (due.Length == 0) return;
@@ -113,7 +115,7 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
     private void ReconfigureTimer()
     {
         _timer.Stop();
-        if (_subscriptions.Count == 0) return;
+        if (_disposed || _displaySuspended || _subscriptions.Count == 0) return;
         var baseInterval = _subscriptions.Min(item => item.Interval.TotalMilliseconds);
         _timer.Interval = TimeSpan.FromMilliseconds(baseInterval * _intervalScale);
         _timer.Start();

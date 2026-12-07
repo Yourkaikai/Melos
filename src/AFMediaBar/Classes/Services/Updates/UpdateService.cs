@@ -387,6 +387,12 @@ public sealed class UpdateService : IDisposable
             PublishState(ready);
             return false;
         }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+        {
+            // A Windows sharing or lock violation is retryable using the same verified download.
+            PublishState(ready with { InstallBlockedReason = blocked, FailureReason = Translations.Get("Update.Reason.InstallerInUse") });
+            return false;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[Update] Pending installer could not be read: {ex.Message}");

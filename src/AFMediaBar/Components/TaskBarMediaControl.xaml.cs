@@ -368,7 +368,7 @@ namespace AFMediaBar.Components
         /// Play/pause request: the argument is the TARGET state (true = should be playing). An absolute intent is
         /// sent instead of a blind toggle — QQ Music's status reporting lags up to 10 s, and a blind toggle computed
         /// on the stale state inverts the action.</summary>
-        public Func<bool, Task<bool>>? RequestPlaybackAsync { get; set; }
+        internal Func<string, bool, Task<bool>>? RequestPlaybackAsync { get; set; }
         public event EventHandler? SkipPreviousRequested;
         public event EventHandler? SkipNextRequested;
         public event EventHandler? ActivateSourceRequested;
@@ -3006,6 +3006,7 @@ namespace AFMediaBar.Components
             var previouslyDisplayed = EffectiveSnapshot;
             bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
                 _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
+            if (!sameTrack) _playbackRequest++;
             if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
                 snapshot.TimelineUpdatedAt != default && snapshot.TimelineUpdatedAt < _snapshot.TimelineUpdatedAt)
             {
@@ -3823,10 +3824,19 @@ namespace AFMediaBar.Components
 
         private async Task RequestPlaybackAndSettleAsync(bool target)
         {
-            var request = ++_playbackRequest;
+            var version = ++_playbackRequest;
             var source = _snapshot.SourceId;
-            bool accepted = RequestPlaybackAsync is { } send && await send(target);
-            if (request != _playbackRequest || source != _snapshot.SourceId) return;
+            var send = RequestPlaybackAsync;
+            bool accepted = false;
+            try
+            {
+                accepted = send is not null && await send(source, target);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[TaskBarMediaControl] Playback request failed: {ex.Message}");
+            }
+            if (version != _playbackRequest || send != RequestPlaybackAsync || source != _snapshot.SourceId) return;
             // A host may still have the confirmed native snapshot queued on its dispatcher.
             if (accepted && (!NativeMediaTransport.IsAppleMusic(source) || _snapshot.IsPlaying != target)) return;
             _transportPlayback.Clear();
@@ -3871,10 +3881,7 @@ namespace AFMediaBar.Components
                 if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
                     return;
 
-                var modifier = interaction.Modifier;
-                if ((modifier == InteractionModifier.LeftMouseButton && leftDown) ||
-                    (modifier == InteractionModifier.RightMouseButton && rightDown))
-                    _suppressSurfaceClickUntilUtc = DateTime.UtcNow.AddMilliseconds(350);
+                if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
                 WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, shiftDown, leftDown, rightDown));
                 e.Handled = true;
             }

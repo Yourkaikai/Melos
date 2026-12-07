@@ -1345,13 +1345,14 @@
     return canvas;
   }
 
-  function drawFallback(ctx, w, h, stage) {
+  function drawFallback(ctx, w, h, stage, reduced) {
     const preset = window.focusCatalog.GRADFLOW_PRESETS[stage.gradflowPreset || stage.id]
       || window.focusCatalog.GRADFLOW_PRESETS.cyber;
+    const sway = reduced ? 0 : Math.sin(state.time * 0.65) * 0.18;
     const c1 = `rgb(${preset.color1.r},${preset.color1.g},${preset.color1.b})`;
     const c2 = `rgb(${preset.color2.r},${preset.color2.g},${preset.color2.b})`;
     const c3 = `rgb(${preset.color3.r},${preset.color3.g},${preset.color3.b})`;
-    const grad = ctx.createLinearGradient(0, 0, w, h);
+    const grad = ctx.createLinearGradient(0, 0, w * (1 + sway), h * (1 - sway));
     grad.addColorStop(0, c1);
     grad.addColorStop(0.55, c2);
     grad.addColorStop(1, c3);

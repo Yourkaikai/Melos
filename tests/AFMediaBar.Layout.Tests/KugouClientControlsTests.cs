@@ -51,6 +51,23 @@ public sealed class KugouClientControlsTests
         Assert.IsFalse(KugouClientControls.MatchesCaption("Melo QA sample A - Chrome", "Melo QA sample A", ""));
     }
 
+    [TestMethod]
+    public void MatchesRotatedKugouMarqueeWindowCaptions()
+    {
+        const string expected = "Melo Kugou QA 1 - 酷狗音乐 ";
+        for (int shift = 1; shift < expected.Length; shift += 4)
+        {
+            var rotated = expected[shift..] + expected[..shift];
+            Assert.IsTrue(KugouClientControls.MatchesCaption(rotated, "Melo Kugou QA 1", ""));
+        }
+
+        const string withArtist = "晴天 - 周杰伦 - 酷狗音乐 ";
+        var rotatedWithArtist = withArtist[5..] + withArtist[..5];
+        Assert.IsTrue(KugouClientControls.MatchesCaption(rotatedWithArtist, "晴天", "周杰伦"));
+        Assert.IsFalse(KugouClientControls.MatchesCaption(rotatedWithArtist, "七里香", "周杰伦"));
+        Assert.IsFalse(KugouClientControls.MatchesCaption(expected[1..], "Melo Kugou QA 1", ""));
+    }
+
     [STATestMethod]
     public void FailedModeChangeDismissesOnlyItsOwnedMenuWithoutInterveningInput()
     {

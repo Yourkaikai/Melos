@@ -74,6 +74,8 @@ public static class RunningPlayerDiagnosticPolicy
             ["QQMusic"], MediaSourceKindPolicy.QQMusicIdFragments, "Media.Diagnostic.Guide.QQMusic"),
         new("kugou", "Service.MediaSource.Kugou", string.Empty, "KuGou.exe",
             ["KuGou", "KuGouMusic", "kgmusic"], MediaSourceKindPolicy.KugouIdFragments, "Media.Diagnostic.Guide.Kugou"),
+        new("bodian", "Service.MediaSource.Bodian", string.Empty, "bodian_pc.exe",
+            ["bodian_pc"], MediaSourceKindPolicy.BodianIdFragments, "Media.Diagnostic.Guide.Bodian"),
         new("sodamusic", "Service.MediaSource.SodaMusic", string.Empty, "SodaMusic.exe",
             ["SodaMusic"], MediaSourceKindPolicy.SodaMusicIdFragments, "Media.Diagnostic.Guide.SodaMusic"),
         new("lxmusic", "Service.MediaSource.LxMusic", string.Empty, "lx-music-desktop.exe",
@@ -83,7 +85,7 @@ public static class RunningPlayerDiagnosticPolicy
         new("aimp", null, "AIMP", "AIMP.exe",
             ["AIMP"], MediaSourceKindPolicy.AimpIdFragments, "Media.Diagnostic.Guide.Aimp"),
         new("foobar2000", null, "foobar2000", "foobar2000.exe",
-            ["foobar2000"], ["foobar"], "Media.Diagnostic.Guide.Foobar2000"),
+            ["foobar2000"], MediaSourceKindPolicy.FoobarIdFragments, "Media.Diagnostic.Guide.Foobar2000"),
         new("musicbee", null, "MusicBee", "MusicBee.exe",
             ["MusicBee"], MediaSourceKindPolicy.MusicBeeIdFragments, "Media.Diagnostic.Guide.MusicBee"),
         new("spotify", null, "Spotify", "Spotify.exe",
@@ -272,6 +274,27 @@ public sealed class RunningPlayerDiagnosticService
             discoveredSourceIds,
             filterSettings,
             emptyTitleSessionSourceIds);
+    }
+
+    /// <summary>
+    /// 返回当前持有活动（<c>AudioSessionStateActive</c>）WASAPI 音频会话的进程名集合；无音频服务或枚举失败时返回空集合。
+    /// Returns process names currently holding an active (<c>AudioSessionStateActive</c>) WASAPI audio session, or an empty collection on failure.
+    /// </summary>
+    internal IReadOnlyCollection<string> GetActiveAudioProcessNames()
+    {
+        if (_audioVolumes is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            return _audioVolumes.GetActiveAudioProcessNames();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
     }
 
     /// <summary>

@@ -22,8 +22,9 @@ public sealed class TaskbarTransportClickTests
         control.UpdateSongInfo(track);
         var requested = new List<bool>();
         var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        control.RequestPlaybackAsync = playing =>
+        control.RequestPlaybackAsync = (source, playing) =>
         {
+            Assert.AreEqual(track.SourceId, source);
             requested.Add(playing);
             return reply.Task;
         };
@@ -52,7 +53,7 @@ public sealed class TaskbarTransportClickTests
         });
         var requests = new List<bool>();
         var first = new TaskCompletionSource<bool>();
-        control.RequestPlaybackAsync = target =>
+        control.RequestPlaybackAsync = (_, target) =>
         {
             requests.Add(target);
             return requests.Count == 1 ? first.Task : Task.FromResult(false);
@@ -77,13 +78,52 @@ public sealed class TaskbarTransportClickTests
             IsConnected = true, IsPlaying = true, CanPlayPause = true, SourceId = "test-player", Title = "Track"
         });
         var requests = new List<bool>();
-        control.RequestPlaybackAsync = target => { requests.Add(target); return Task.FromResult(false); };
+        control.RequestPlaybackAsync = (_, target) => { requests.Add(target); return Task.FromResult(false); };
         var button = (ButtonBase)control.FindName("TaskbarRestPlayPauseButton");
         var icon = (HiFiTransportIcon)control.FindName("TaskbarRestPlayPauseMorph");
         button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.IsTrue(icon.IsPlaying);
         button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         CollectionAssert.AreEqual(new[] { false, false }, requests);
+    }
+
+    [STATestMethod]
+    public void RejectedPauseImmediatelyRestoresBothCapsuleButtons()
+    {
+        var control = new TaskBarMediaControl();
+        control.UpdateSongInfo(MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, CanPlayPause = true, SourceId = "player-a", Title = "A"
+        });
+        var requested = new List<bool>();
+        control.RequestPlaybackAsync = (_, play) => { requested.Add(play); return Task.FromResult(false); };
+        var button = (ButtonBase)control.FindName("TaskbarRestPlayPauseButton");
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.IsTrue(((HiFiTransportIcon)control.FindName("TaskbarRestPlayPauseMorph")).IsPlaying);
+        Assert.IsTrue(((HiFiTransportIcon)control.FindName("TaskbarPlayPauseMorph")).IsPlaying);
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        CollectionAssert.AreEqual(new[] { false, false }, requested);
+    }
+
+    [STATestMethod]
+    public void APreviousSourceRejectionCannotSettleTheNewPause()
+    {
+        var control = new TaskBarMediaControl();
+        var track = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, CanPlayPause = true, SourceId = "player-a", Title = "Track"
+        };
+        control.UpdateSongInfo(track);
+        var first = new TaskCompletionSource<bool>();
+        var second = new TaskCompletionSource<bool>();
+        control.RequestPlaybackAsync = (source, _) => source == "player-a" ? first.Task : second.Task;
+        var button = (ButtonBase)control.FindName("TaskbarPlayPauseButton");
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        control.UpdateSongInfo(track with { SourceId = "player-b" });
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        first.SetResult(false);
+        Assert.IsFalse(((HiFiTransportIcon)control.FindName("TaskbarPlayPauseMorph")).IsPlaying);
+        second.SetResult(true);
     }
 
     [STATestMethod]

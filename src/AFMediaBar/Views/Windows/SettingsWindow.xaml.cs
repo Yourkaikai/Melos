@@ -258,7 +258,9 @@ namespace AFMediaBar.Views.Windows
             e.Handled = true;
         }
 
-        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => RefreshSearchResults();
+
+        private void RefreshSearchResults()
         {
             if (SearchResults is null) return;
             var hits = SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries);
@@ -267,8 +269,7 @@ namespace AFMediaBar.Views.Windows
             SearchPopup.IsOpen = !string.IsNullOrWhiteSpace(SearchInput.Text) && SearchInput.IsKeyboardFocusWithin;
         }
 
-        private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e) =>
-            SearchPopup.IsOpen = !string.IsNullOrWhiteSpace(SearchInput.Text);
+        private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e) => RefreshSearchResults();
 
         private void OnSearchLostFocus(object sender, KeyboardFocusChangedEventArgs e) => SearchPopup.IsOpen = false;
 

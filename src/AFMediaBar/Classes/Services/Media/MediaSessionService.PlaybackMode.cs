@@ -9,12 +9,20 @@ public sealed partial class MediaSessionService
     private string? _nativeModeSource;
     private MediaRepeatMode _nativeMode;
     private SpotifyTrackState? _spotifyTrack;
+    private SpotifyTrackState? _spotifySeekClock;
     private DateTimeOffset _spotifyReadAt;
     private readonly DispatcherTimer _kugouTimelineTimer;
     private CancellationTokenSource? _kugouContext;
     private KugouClientState? _kugouState;
     private DateTimeOffset _kugouReadAt;
+    private readonly SemaphoreSlim _foobarTimelineAccess = new(1, 1);
+    private readonly DispatcherTimer _foobarTimelineTimer;
+    private CancellationTokenSource? _foobarTimelineContext;
+    private FoobarTimelineState? _foobarTimelineState;
+    private DateTimeOffset _foobarTimelineReadAt;
+    private string? _foobarTimelineTrackKey;
     private void OnKugouTimelineTick(object? sender, EventArgs args) => _ = RefreshPlaybackModeAsync();
+    private void OnFoobarTimelineTick(object? sender, EventArgs args) => _ = RefreshFoobarTimelineAsync(force: false);
     internal bool HasUniqueSpotifySession => SpotifyTransport.IsDesktopSource(SelectedSourceId) &&
         _catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource);
 
@@ -29,6 +37,7 @@ public sealed partial class MediaSessionService
     {
         if (_isDisposed || CurrentSnapshot is not { } snapshot || !SpotifyTransport.IsDesktopSource(snapshot.SourceId)) return;
         _spotifyTrack = null;
+        _spotifySeekClock = null;
         _spotifyReadAt = default;
         PublishDisplay(_lastResolvedSnapshot);
         _ = RefreshPlaybackModeAsync();
@@ -60,7 +69,26 @@ public sealed partial class MediaSessionService
 
     internal async Task CycleRepeatModeAsync(string displayedSource)
     {
-        if (_isDisposed || CurrentSnapshot?.SourceId != displayedSource) return;
+        if (_isDisposed || CurrentSnapshot is not { IsConnected: true, CanChangeRepeat: true } current ||
+            current.SourceId != displayedSource) return;
+
+        var repeatProvider = GetActiveDisplayedStandaloneProvider(current)
+            ?? FindMatchingControlProvider(current, sample => sample.CanChangeRepeat);
+        if (repeatProvider is not null)
+        {
+            await _nativeModeAccess.WaitAsync();
+            try
+            {
+                if (_isDisposed || CurrentSnapshot is not { IsConnected: true, CanChangeRepeat: true } latest ||
+                    latest.SourceId != displayedSource) return;
+                var providerChanged = await repeatProvider.TryCycleRepeatModeAsync();
+                AppLogService.Current?.Info("Transport",
+                    $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
+            }
+            finally { _nativeModeAccess.Release(); }
+            return;
+        }
+
         if (!ObservesPlaybackMode(displayedSource))
         {
             await CycleSystemRepeatModeAsync();
@@ -71,7 +99,7 @@ public sealed partial class MediaSessionService
         await _nativeModeAccess.WaitAsync();
         try
         {
-            if (_isDisposed || CurrentSnapshot?.SourceId != displayedSource) return;
+            if (_isDisposed || CurrentSnapshot is not { CanChangeRepeat: true } latest || latest.SourceId != displayedSource) return;
             if (KugouClientControls.IsSource(displayedSource))
             {
                 if (displayed is null || !IsDisplayedRecording(displayed) || _kugouContext is null ||
@@ -120,12 +148,72 @@ public sealed partial class MediaSessionService
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
+    private async Task RefreshFoobarTimelineAsync(bool force)
+    {
+        if (_isDisposed || !_foobarTimelineAccess.Wait(0))
+        {
+            return;
+        }
+
+        try
+        {
+            var baseline = _lastResolvedSnapshot;
+            if (!baseline.IsConnected ||
+                !FoobarClientTimeline.IsSource(baseline.SourceId) ||
+                baseline.Duration > 0 ||
+                _foobarTimelineContext is not { } context)
+            {
+                return;
+            }
+
+            if (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < TimeSpan.FromMilliseconds(900))
+            {
+                return;
+            }
+
+            var token = context.Token;
+            var state = await FoobarClientTimeline.ReadAsync(baseline, token);
+            if (_isDisposed || token.IsCancellationRequested || !IsDisplayedRecording(baseline))
+            {
+                return;
+            }
+
+            _foobarTimelineState = state;
+            _foobarTimelineReadAt = DateTimeOffset.UtcNow;
+            PublishDisplay(_lastResolvedSnapshot);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            _foobarTimelineAccess.Release();
+        }
+    }
+
     private async Task<SpotifyTrackState?> RefreshSpotifyTrackAsync(MediaSnapshot snapshot)
     {
         var actual = _catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource)
             ? await SpotifyTransport.Current.ReadTrackAsync(snapshot) : null;
         PublishSpotifyTrack(snapshot, actual);
         return actual;
+    }
+
+    private async Task RefreshSpotifySeekAfterGraceAsync(SpotifyTrackState confirmed)
+    {
+        await Task.Delay(PanelSeekConfirmation.ConfirmationTimeout);
+        if (!_isDisposed && ReferenceEquals(_spotifySeekClock, confirmed))
+            PublishDisplay(_lastResolvedSnapshot);
+    }
+
+    internal static bool KeepSpotifySeekClock(MediaSnapshot system, SpotifyTrackState confirmed, DateTimeOffset now)
+    {
+        if (confirmed.PositionSeconds is not { } target ||
+            now - confirmed.ObservedAt >= PanelSeekConfirmation.ConfirmationTimeout) return false;
+        if (system.TimelineUpdatedAt < confirmed.ObservedAt) return true;
+        var elapsed = (system.TimelineUpdatedAt - confirmed.ObservedAt).TotalSeconds;
+        if (confirmed.IsPlaying) target = Math.Min(confirmed.DurationSeconds, target + elapsed);
+        return Math.Abs(system.Position - target) > PanelSeekConfirmation.ConfirmationToleranceSeconds;
     }
 
     private void PublishSpotifyTrack(MediaSnapshot expected, SpotifyTrackState? actual)

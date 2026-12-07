@@ -31,6 +31,13 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         OpenQQMusicQrLoginCommand = new AsyncRelayCommand(ct => OpenQQMusicQrLoginAsync(QQMusicQrLoginMethod.QQ, ct));
         OpenQQMusicWeChatQrLoginCommand = new AsyncRelayCommand(ct => OpenQQMusicQrLoginAsync(QQMusicQrLoginMethod.WeChat, ct));
         OpenNetEaseQrLoginCommand = new AsyncRelayCommand(OpenNetEaseQrLoginAsync);
+        Unloaded += (_, _) =>
+        {
+            OpenQQMusicQrLoginCommand.Cancel();
+            OpenQQMusicWeChatQrLoginCommand.Cancel();
+            OpenNetEaseQrLoginCommand.Cancel();
+            ViewModel.CancelQQMusicVerification();
+        };
         DataContext = this;
         InitializeComponent();
     }
@@ -47,7 +54,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         try
         {
             var result = await QQMusicQrLoginDialog.ShowAsync(this, _qqMusicQrLogin, method, cancellationToken);
-            if (result is not null)
+            if (result is not null && !cancellationToken.IsCancellationRequested)
                 ViewModel.SaveQQMusicQrLogin(result);
         }
         catch (Exception ex)
@@ -61,7 +68,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         try
         {
             var result = await NetEaseQrLoginDialog.ShowAsync(this, _netEaseQrLogin, cancellationToken);
-            if (result is not null)
+            if (result is not null && !cancellationToken.IsCancellationRequested)
                 ViewModel.SaveNetEaseQrLogin(result);
         }
         catch (Exception ex)

@@ -59,6 +59,10 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.SavedAutomatically", "更改自动保存");
         table.Add("Panel.Utility.FocusLyrics", "专注模式");
         table.Add("Focus.Unavailable", "专注模式未能加载。请检查 WebView2 运行时和安装文件，再重新打开。");
+        table.Add("Focus.StageInitializationFailed", "歌词舞台未能启动。请关闭并重新打开专注模式。如果仍无法启动，请重新安装官方发布的 Melos。");
+        table.Add("Focus.WebView2Missing", "专注模式需要 Microsoft Edge WebView2 运行时。请从微软下载并安装 Evergreen 运行时，然后关闭并重新打开专注模式。");
+        table.Add("Focus.WebView2TooOld", "已安装的 WebView2 运行时版本过旧。请从微软安装最新版 Evergreen 运行时，然后关闭并重新打开专注模式。");
+        table.Add("Focus.WebView2Download", "打开微软 WebView2 下载页");
         table.Add("Panel.Preferences.FocusPalette", "专注配色");
         table.Add("Panel.Preferences.FocusPaletteHint", "柔化卡片和胶囊的底色与高光。");
         table.Add("Panel.Preferences.Material.Artwork", "跟随封面自动配色");
@@ -193,6 +197,7 @@ internal static class StringsZhHans
         table.Add("About.Row.Startup.Description", "登录 Windows 后自动运行 Melos（只写入当前用户的启动项）");
         table.Add("About.Row.Startup.Title", "开机自动启动");
         table.Add("About.Status.ClearDefaultsFailed", "无法删除默认设置：{0}");
+        table.Add("About.Status.OpenSettingsFolderFailed", "无法打开设置文件夹。{0}");
         table.Add("About.Status.SaveDefaultsFailed", "无法保存默认设置：{0}");
         table.Add("About.Status.StartupFailed", "无法修改启动项：{0}");
 
@@ -333,6 +338,8 @@ internal static class StringsZhHans
         table.Add("Common.PreviousTrack", "上一首");
         table.Add("Common.ReconnectSmtc", "重新连接播放器");
         table.Add("Common.ReloadTaskbarHost", "重新加载胶囊");
+        table.Add("Common.TaskbarFullSettings", "任务栏空间不足 · 打开设置");
+        table.Add("Common.TaskbarFullHint", "可以切换到灵动岛，或收起 Windows 任务栏搜索框，为媒体条留出空间。");
         table.Add("Common.ResetDialog.Confirm", "恢复");
         table.Add("Common.ResetDialog.Content", "将重置「{0}」中的全部选项，其它页面与当前播放不受影响。");
         table.Add("Common.ResetDialog.Title", "恢复默认设置");
@@ -640,8 +647,9 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.Aimp", "Melos 已原生支持 AIMP 远程接口，请先在 AIMP 中开始播放任意歌曲，无需额外插件即可自动显示歌名与进度。");
         table.Add("Media.Diagnostic.Guide.AnyListen", "请先在 AnyListen 中播放歌曲，并确认版本已启用系统媒体控制（SMTC），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.AppleMusic", "请先在 Apple Music 中开始播放歌曲，然后点击“重新检测”。");
+        table.Add("Media.Diagnostic.Guide.Bodian", "请先在波点音乐中开始播放歌曲（在波点设置中保持媒体快捷键开启即可支持托盘后台播控），确认未以管理员身份运行，再点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.FilteredByAllowList", "请在上方「已检测来源」中开启该播放器的允许开关，或关闭「来源允许列表」。");
-        table.Add("Media.Diagnostic.Guide.Foobar2000", "新版 foobar2000 已内置 Windows 媒体控制支持，请先直接播放歌曲并确认偏好设置中已启用系统媒体控制；仅旧版本需额外安装 foo_mediacontrol 组件。");
+        table.Add("Media.Diagnostic.Guide.Foobar2000", "在 foobar2000「首选项 → 高级 → 显示」保持启用「Integrate with Windows Universal Volume Control」即可免插件切歌，并在默认界面（DUI）自动读取只读进度与同步歌词；安装官方 foo_beefweb 组件（默认 8880 端口）后可解锁完整进度拖动、循环/随机切换及最小化到托盘支持（或改用 v2 x64 版 foo_mediacontrol 并关闭内置 UVC）。注：foobar2000 无通用红心收藏概念，且 WASAPI 独占/ASIO 输出会绕过系统混音器导致应用音量不可控。");
         table.Add("Media.Diagnostic.Guide.GenericSmtc", "请先在播放器中开始播放，并确认其设置中已开启「系统媒体控制（SMTC）」，然后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.Kugou", "请先开始播放歌曲并确保酷狗音乐为较新桌面版（已开启系统媒体控制），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建议使用洛雪音乐安装版以原生支持系统媒体控制；免安装版可在洛雪「设置 → 开放 API」开启本地服务（默认 23330 端口），Melos 将自动接入。");
@@ -706,6 +714,7 @@ internal static class StringsZhHans
         table.Add("Media.QQMusicFavorite.Status.Invalid", "Cookie 无法识别，请确认输入的是有效凭据");
         table.Add("Media.QQMusicFavorite.Status.NetworkError", "验证失败：网络不可达，稍后再试");
         table.Add("Media.QQMusicFavorite.Status.NotConfigured", "未登录：支持 QQ 或微信扫码登录");
+        table.Add("Media.QQMusicFavorite.Status.Saved", "已保存登录凭据");
         table.Add("Media.QQMusicFavorite.Status.Valid", "登录有效（QQ {0}）");
         table.Add("Media.QQMusicFavorite.Status.ValidWeChat", "登录有效（微信 {0}）");
         table.Add("Media.NetEaseFavorite.QrLogin.Title", "网易云音乐账号");
@@ -845,7 +854,7 @@ internal static class StringsZhHans
         table.Add("Panel.Connect.Status.Reconnecting", "正在重新检测播放器…");
         table.Add("Panel.Connect.Status.SourceAllowed", "已放行 {0}，正在同步…");
         table.Add("Panel.Connect.Status.StillWaiting", "暂未收到歌名，请确认设置后切一首新歌再试");
-        table.Add("Panel.Connect.WebGuide", "在 Chrome 地址栏打开 chrome://flags/#hardware-media-key-handling（Edge 为 edge://flags/#hardware-media-key-handling），设为 Default 或 Enabled 并重启浏览器后开始播放。推荐把常用音乐网页安装为浏览器应用（PWA），可自动独立同步且不被视频标签页抢占。");
+        table.Add("Panel.Connect.WebGuide", "若浏览器已出现在「切换媒体源」中，可直接选中它。旧版 Edge 可能只提供曲名，没有播放进度。若菜单中没有浏览器，在 Chrome 地址栏打开 chrome://flags/#hardware-media-key-handling（Edge 为 edge://flags/#hardware-media-key-handling），设为 Default 或 Enabled 并重启浏览器后开始播放。推荐把常用音乐网页安装为浏览器应用（PWA），可自动独立同步且不被视频标签页抢占。");
         table.Add("Panel.Connect.WebPlayback", "网页播放");
         table.Add("Panel.FullPanel.NoMedia", "暂无媒体");
         table.Add("Panel.FullPanel.WaitingForMedia", "等待媒体会话");
@@ -939,6 +948,7 @@ internal static class StringsZhHans
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "曲目切换并开始播放时显示当前曲目");
 
         // ---- Service ----
+        table.Add("Service.MediaSource.Bodian", "波点音乐");
         table.Add("Service.MediaSource.Kugou", "酷狗音乐");
         table.Add("Service.MediaSource.Kuwo", "酷我音乐");
         table.Add("Service.MediaSource.LxMusic", "洛雪音乐");
@@ -1040,6 +1050,7 @@ internal static class StringsZhHans
         table.Add("Update.Reason.Unknown", "未知原因");
         table.Add("Update.Reason.VerifyHashMismatch", "已下载的安装包 SHA-256 与清单不符，已删除");
         table.Add("Update.Reason.VerifyUnreadable", "已下载的安装包无法读取，已删除");
+        table.Add("Update.Reason.InstallerInUse", "安装包正被占用，请关闭占用它的程序后重试。");
         table.Add("Update.Relative.Days", "{0} 天前");
         table.Add("Update.Relative.Hours", "{0} 小时前");
         table.Add("Update.Relative.JustNow", "刚刚");

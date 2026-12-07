@@ -29,6 +29,10 @@
                          Icon="{ui:SymbolIcon Open24}"
                          Visibility="Collapsed" />
             <Separator />
+            <ui:MenuItem x:Name="TaskbarSpaceHintMenuItem" Visibility="Collapsed"
+                         Header="{DynamicResource Loc.Common.TaskbarFullSettings}"
+                         ToolTip="{DynamicResource Loc.Common.TaskbarFullHint}"
+                         Command="{Binding ViewModel.OpenSettingsCommand}" />
             <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}" Icon="{ui:SymbolIcon ArrowSync24}"
                          Command="{Binding ViewModel.ReconnectMediaSessionCommand}" />
             <ui:MenuItem x:Name="ReloadTaskbarHostMenuItem"

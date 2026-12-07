@@ -667,11 +667,11 @@ public partial class TaskbarFullPanelWindow
                 e.Handled = true;
                 await TogglePlaybackOptimisticallyAsync();
                 break;
-            case PanelKeyboardAction.PreviousTrack when _snapshot.CanSkipPrevious:
+            case PanelKeyboardAction.PreviousTrack when IsCurrentControlSource && _snapshot.CanSkipPrevious:
                 e.Handled = true;
                 await _mediaSessionService.SkipPreviousAsync();
                 break;
-            case PanelKeyboardAction.NextTrack when _snapshot.CanSkipNext:
+            case PanelKeyboardAction.NextTrack when IsCurrentControlSource && _snapshot.CanSkipNext:
                 e.Handled = true;
                 await _mediaSessionService.SkipNextAsync();
                 break;
@@ -704,7 +704,7 @@ public partial class TaskbarFullPanelWindow
     {
         if (_timer is null)
             return;
-        if (_isClosing || !IsVisible)
+        if (_displaySuspended || _isClosing || !IsVisible)
         {
             _timer.Stop();
             return;
