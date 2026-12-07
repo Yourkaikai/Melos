@@ -123,6 +123,26 @@ english.ErrorCloseApplications=Files to be updated are still in use. Right-click
 [CustomMessages]
 chinesesimplified.UpdateWaitFailed=安装程序无法确认发起更新的 Melos 已退出。请在通知区域右键单击它的图标，选择“退出”，然后重新运行安装包。
 english.UpdateWaitFailed=Setup could not confirm that the Melos instance that started the update has exited. Right-click its icon in the notification area, choose Exit, then run Setup again.
+chinesesimplified.PrereqMemoHeader=运行环境检查：
+english.PrereqMemoHeader=Runtime prerequisites:
+chinesesimplified.PrereqAllReady=所有必需运行库均已就绪，无需额外下载
+english.PrereqAllReady=All required runtimes are already installed
+chinesesimplified.PrereqNeedVCRedist=将自动下载并安装 Microsoft Visual C++ 2015-2022 (x64) 运行库
+english.PrereqNeedVCRedist=Will download and install Microsoft Visual C++ 2015-2022 (x64) Runtime
+chinesesimplified.PrereqNeedWebView2=将自动下载并安装 Microsoft Edge WebView2 运行时（专注模式所需）
+english.PrereqNeedWebView2=Will download and install Microsoft Edge WebView2 Runtime (for Focus Mode)
+chinesesimplified.PrereqDownloadTitle=正在准备运行环境
+english.PrereqDownloadTitle=Preparing Runtime Environment
+chinesesimplified.PrereqDownloadDesc=正在从微软官方服务器下载缺失的系统运行库，请稍候…
+english.PrereqDownloadDesc=Downloading missing Microsoft runtime components, please wait...
+chinesesimplified.PrereqDownloadFailed=未能从微软官方服务器下载前置运行库（可能处于离线状态或网络超时）：%n%1%n%nMelos 将继续完成安装；如首次启动报错或专注模式不可用，联网后重新运行一次安装包即可自动补装。
+english.PrereqDownloadFailed=Could not download prerequisite runtimes from Microsoft (offline or network timeout):%n%1%n%nMelos will continue installing. If launch or Focus Mode reports a missing runtime later, rerun Setup while online to install it automatically.
+chinesesimplified.PrereqInstallingVC=正在安装 Microsoft Visual C++ 2015-2022 (x64) 运行库…
+english.PrereqInstallingVC=Installing Microsoft Visual C++ 2015-2022 (x64) Runtime...
+chinesesimplified.PrereqInstallingWV2=正在安装 Microsoft Edge WebView2 运行时…
+english.PrereqInstallingWV2=Installing Microsoft Edge WebView2 Runtime...
+chinesesimplified.PrereqVCIncomplete=Microsoft Visual C++ 2015-2022 (x64) 运行库未能自动完成安装（可能取消了权限确认）。若首次启动 Melos 时出现报错，请重新运行安装包并在提示时允许安装运行库。
+english.PrereqVCIncomplete=Microsoft Visual C++ 2015-2022 (x64) Runtime did not finish installing (elevation may have been canceled). If Melos fails to start, rerun Setup and allow the runtime installer.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -155,6 +175,19 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Shoul
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  VCRedistRegKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  WebView2RegKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  VCRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
+  WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  VCRedistFileName = 'vc_redist.x64.exe';
+  WebView2FileName = 'MicrosoftEdgeWebview2Setup.exe';
+
+var
+  DownloadPage: TDownloadWizardPage;
+  NeedVCRedist: Boolean;
+  NeedWebView2: Boolean;
+  DownloadedVCRedist: Boolean;
+  DownloadedWebView2: Boolean;
 
 function OpenProcess(Access: DWORD; Inherit: Boolean; ProcessId: DWORD): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
@@ -162,6 +195,206 @@ function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
   external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+
+function IsVCRedistInstalled: Boolean;
+var
+  Installed, Major, Minor: Cardinal;
+  HasReg: Boolean;
+begin
+  Result := False;
+  HasReg :=
+    (RegQueryDWordValue(HKLM64, VCRedistRegKey, 'Installed', Installed) and (Installed = 1) and
+     RegQueryDWordValue(HKLM64, VCRedistRegKey, 'Major', Major) and
+     RegQueryDWordValue(HKLM64, VCRedistRegKey, 'Minor', Minor)) or
+    (RegQueryDWordValue(HKLM32, VCRedistRegKey, 'Installed', Installed) and (Installed = 1) and
+     RegQueryDWordValue(HKLM32, VCRedistRegKey, 'Major', Major) and
+     RegQueryDWordValue(HKLM32, VCRedistRegKey, 'Minor', Minor));
+
+  if not HasReg then Exit;
+  if (Major < 14) or ((Major = 14) and (Minor < 38)) then Exit;
+
+  { Verify the core x64 runtime DLLs actually exist on disk, catching stripped OS images. }
+  Result :=
+    FileExists(ExpandConstant('{sys}\vcruntime140.dll')) and
+    FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'));
+end;
+
+function IsWebView2Installed: Boolean;
+var
+  Version: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKLM32, WebView2RegKey, 'pv', Version) and
+     (Trim(Version) <> '') and (Trim(Version) <> '0.0.0.0') then begin
+    Result := True;
+    Exit;
+  end;
+  if RegQueryStringValue(HKCU, WebView2RegKey, 'pv', Version) and
+     (Trim(Version) <> '') and (Trim(Version) <> '0.0.0.0') then begin
+    Result := True;
+    Exit;
+  end;
+end;
+
+procedure RefreshPrerequisiteState;
+begin
+  NeedVCRedist := not IsVCRedistInstalled;
+  NeedWebView2 := not IsWebView2Installed;
+  Log(Format('Runtime prerequisite check: NeedVCRedist=%d, NeedWebView2=%d', [Ord(NeedVCRedist), Ord(NeedWebView2)]));
+end;
+
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  if Progress = ProgressMax then
+    Log(Format('Successfully downloaded prerequisite %s', [FileName]));
+  Result := True;
+end;
+
+procedure CleanDotNetExtractCache;
+var
+  LocalTempCache, EnvTemp, EnvTempCache: String;
+begin
+  { Clear stale .NET single-file self-extract cache so corrupted DLLs never trigger Unknown Hard Error. }
+  LocalTempCache := ExpandConstant('{localappdata}\Temp\.net\AFMediaBar');
+  if DirExists(LocalTempCache) then begin
+    if DelTree(LocalTempCache, True, True, True) then
+      Log('Cleared .NET extract cache: ' + LocalTempCache)
+    else
+      Log('Could not fully clear .NET extract cache: ' + LocalTempCache);
+  end;
+
+  EnvTemp := Trim(GetEnv('TEMP'));
+  if EnvTemp <> '' then begin
+    EnvTempCache := AddBackslash(EnvTemp) + '.net\AFMediaBar';
+    if (CompareText(EnvTempCache, LocalTempCache) <> 0) and DirExists(EnvTempCache) then begin
+      if DelTree(EnvTempCache, True, True, True) then
+        Log('Cleared .NET extract cache: ' + EnvTempCache)
+      else
+        Log('Could not fully clear .NET extract cache: ' + EnvTempCache);
+    end;
+  end;
+end;
+
+procedure InitializeWizard;
+begin
+  RefreshPrerequisiteState;
+  DownloadPage := CreateDownloadPage(
+    CustomMessage('PrereqDownloadTitle'),
+    CustomMessage('PrereqDownloadDesc'),
+    @OnDownloadProgress);
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  S, PrereqLines: String;
+begin
+  S := '';
+  if MemoUserInfoInfo <> '' then S := S + MemoUserInfoInfo + NewLine + NewLine;
+  if MemoDirInfo <> '' then S := S + MemoDirInfo + NewLine + NewLine;
+  if MemoTypeInfo <> '' then S := S + MemoTypeInfo + NewLine + NewLine;
+  if MemoComponentsInfo <> '' then S := S + MemoComponentsInfo + NewLine + NewLine;
+  if MemoGroupInfo <> '' then S := S + MemoGroupInfo + NewLine + NewLine;
+  if MemoTasksInfo <> '' then S := S + MemoTasksInfo + NewLine + NewLine;
+
+  RefreshPrerequisiteState;
+  PrereqLines := '';
+  if NeedVCRedist then
+    PrereqLines := PrereqLines + Space + CustomMessage('PrereqNeedVCRedist') + NewLine;
+  if NeedWebView2 then
+    PrereqLines := PrereqLines + Space + CustomMessage('PrereqNeedWebView2') + NewLine;
+  if PrereqLines = '' then
+    PrereqLines := Space + CustomMessage('PrereqAllReady') + NewLine;
+
+  S := S + CustomMessage('PrereqMemoHeader') + NewLine + PrereqLines;
+  Result := S;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID <> wpReady) or WizardSilent then Exit;
+
+  RefreshPrerequisiteState;
+  DownloadedVCRedist := False;
+  DownloadedWebView2 := False;
+  if (not NeedVCRedist) and (not NeedWebView2) then Exit;
+
+  DownloadPage.Clear;
+  if NeedVCRedist then
+    DownloadPage.Add(VCRedistUrl, VCRedistFileName, '');
+  if NeedWebView2 then
+    DownloadPage.Add(WebView2Url, WebView2FileName, '');
+
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+      DownloadedVCRedist := NeedVCRedist and FileExists(ExpandConstant('{tmp}\' + VCRedistFileName));
+      DownloadedWebView2 := NeedWebView2 and FileExists(ExpandConstant('{tmp}\' + WebView2FileName));
+    except
+      if DownloadPage.AbortedByUser then begin
+        Log('Prerequisite download aborted by user.');
+        Result := False;
+      end else begin
+        Log('Prerequisite download failed: ' + GetExceptionMessage);
+        SuppressibleMsgBox(
+          FmtMessage(CustomMessage('PrereqDownloadFailed'), [GetExceptionMessage]),
+          mbInformation, MB_OK, IDOK);
+        DownloadedVCRedist := NeedVCRedist and FileExists(ExpandConstant('{tmp}\' + VCRedistFileName));
+        DownloadedWebView2 := NeedWebView2 and FileExists(ExpandConstant('{tmp}\' + WebView2FileName));
+        Result := True;
+      end;
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;
+
+procedure InstallPrerequisitesAfterExtract;
+var
+  VCPath, WV2Path: String;
+  ErrorCode: Integer;
+begin
+  if WizardSilent then Exit;
+
+  if DownloadedVCRedist then begin
+    VCPath := ExpandConstant('{tmp}\' + VCRedistFileName);
+    if FileExists(VCPath) then begin
+      WizardForm.StatusLabel.Caption := CustomMessage('PrereqInstallingVC');
+      Log('Launching VC++ Redistributable installer: ' + VCPath);
+      if not ShellExec('', VCPath, '/install /passive /norestart', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ErrorCode) then begin
+        Log(Format('VC++ installer launch failed or canceled (ErrorCode=%d).', [ErrorCode]));
+        SuppressibleMsgBox(CustomMessage('PrereqVCIncomplete'), mbInformation, MB_OK, IDOK);
+      end else if not IsVCRedistInstalled then begin
+        Log('VC++ installer exited, but runtime verification still reports missing.');
+        SuppressibleMsgBox(CustomMessage('PrereqVCIncomplete'), mbInformation, MB_OK, IDOK);
+      end else begin
+        Log('VC++ 2015-2022 (x64) Runtime installed and verified.');
+      end;
+    end;
+  end;
+
+  if DownloadedWebView2 then begin
+    WV2Path := ExpandConstant('{tmp}\' + WebView2FileName);
+    if FileExists(WV2Path) then begin
+      WizardForm.StatusLabel.Caption := CustomMessage('PrereqInstallingWV2');
+      Log('Launching WebView2 Evergreen Bootstrapper: ' + WV2Path);
+      if Exec(WV2Path, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode) then
+        Log(Format('WebView2 bootstrapper finished (ExitCode=%d, Verified=%d).', [ErrorCode, Ord(IsWebView2Installed)]))
+      else
+        Log(Format('WebView2 bootstrapper failed to start (ErrorCode=%d).', [ErrorCode]));
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    CleanDotNetExtractCache
+  else if CurStep = ssPostInstall then
+    InstallPrerequisitesAfterExtract;
+end;
 
 function InitializeSetup: Boolean;
 var
