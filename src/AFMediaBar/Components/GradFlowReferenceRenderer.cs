@@ -1,4 +1,5 @@
 // Formula reference / static fallback for the MIT GradFlow shader adaptations. See Resources/Shaders/GradFlow-LICENSE.txt.
+using System.Buffers;
 using System.Numerics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -12,42 +13,51 @@ internal static class GradFlowReferenceRenderer
     internal static BitmapSource Render(PlayerVisualTheme theme, GradFlowEffect shader, int width, int height, double time)
     {
         width = Math.Clamp(width,1,1600); height = Math.Clamp(height,1,1000);
-        var bytes = new byte[width*height*4];
-        static Vector3 Vec(Point3D p) => new((float)p.X,(float)p.Y,(float)p.Z);
-        var c1=Vec(shader.Color1); var c2=Vec(shader.Color2); var c3=Vec(shader.Color3);
-        bool capsule=shader.Layout.Z>.5;
-        float aspect=(float)shader.Layout.X, scale=(float)shader.Layout.Y, strength=(float)shader.Strength;
-        float t=(float)time,noise=(float)shader.Noise;
-        var pointer=new Vector2((float)shader.Pointer.X,(float)shader.Pointer.Y); float lensStrength=(float)shader.Pointer.Z;
-        Parallel.For(0,height,y =>
+        int stride = width * 4;
+        int byteCount = stride * height;
+        var bytes = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
         {
-            for(int x=0;x<width;x++)
+            static Vector3 Vec(Point3D p) => new((float)p.X,(float)p.Y,(float)p.Z);
+            var c1=Vec(shader.Color1); var c2=Vec(shader.Color2); var c3=Vec(shader.Color3);
+            bool capsule=shader.Layout.Z>.5;
+            float aspect=(float)shader.Layout.X, scale=(float)shader.Layout.Y, strength=(float)shader.Strength;
+            float t=(float)time,noise=(float)shader.Noise;
+            var pointer=new Vector2((float)shader.Pointer.X,(float)shader.Pointer.Y); float lensStrength=(float)shader.Pointer.Z;
+            Parallel.For(0,height,y =>
             {
-                var input=new Vector2((x+.5f)/width,(y+.5f)/height);
-                var uv=new Vector2(input.X,1-input.Y);
-                if(lensStrength>.001f) {
-                    var d=uv-pointer; d.X*=aspect;
-                    float lens=MathF.Exp(-Vector2.Dot(d,d)*7)*lensStrength;
-                    uv-=(uv-pointer)*lens*.4f;
+                for(int x=0;x<width;x++)
+                {
+                    var input=new Vector2((x+.5f)/width,(y+.5f)/height);
+                    var uv=new Vector2(input.X,1-input.Y);
+                    if(lensStrength>.001f) {
+                        var d=uv-pointer; d.X*=aspect;
+                        float lens=MathF.Exp(-Vector2.Dot(d,d)*7)*lensStrength;
+                        uv-=(uv-pointer)*lens*.4f;
+                    }
+                    if(capsule) uv.Y=.34f+uv.Y*.36f;
+                    Vector3 light=theme==PlayerVisualTheme.Caustics
+                        ? Caustics(uv,t,capsule?Math.Min(aspect,3.1f):aspect,scale,c1,c2,c3)
+                        : Aurora(uv,t,scale,c1,c2,c3);
+                    light = ExposeSurface(input, light, c2, strength, capsule);
+                    if(noise>.001f) {
+                        float n=MathF.Sin(Vector2.Dot(new Vector2(input.X,1-input.Y)*200+new Vector2(t*.1f),new Vector2(12.9898f,78.233f)))*43758.5453f;
+                        float grain=n-MathF.Floor(n); light*=1-noise*.4f+noise*grain*.4f;
+                    }
+                    int offset=(y*width+x)*4;
+                    bytes[offset]=(byte)Math.Clamp((int)MathF.Round(light.Z*255),0,255);
+                    bytes[offset+1]=(byte)Math.Clamp((int)MathF.Round(light.Y*255),0,255);
+                    bytes[offset+2]=(byte)Math.Clamp((int)MathF.Round(light.X*255),0,255);
+                    bytes[offset+3]=255;
                 }
-                if(capsule) uv.Y=.34f+uv.Y*.36f;
-                Vector3 light=theme==PlayerVisualTheme.Caustics
-                    ? Caustics(uv,t,capsule?Math.Min(aspect,3.1f):aspect,scale,c1,c2,c3)
-                    : Aurora(uv,t,scale,c1,c2,c3);
-                light = ExposeSurface(input, light, c2, strength, capsule);
-                if(noise>.001f) {
-                    float n=MathF.Sin(Vector2.Dot(new Vector2(input.X,1-input.Y)*200+new Vector2(t*.1f),new Vector2(12.9898f,78.233f)))*43758.5453f;
-                    float grain=n-MathF.Floor(n); light*=1-noise*.4f+noise*grain*.4f;
-                }
-                int offset=(y*width+x)*4;
-                bytes[offset]=(byte)Math.Clamp((int)MathF.Round(light.Z*255),0,255);
-                bytes[offset+1]=(byte)Math.Clamp((int)MathF.Round(light.Y*255),0,255);
-                bytes[offset+2]=(byte)Math.Clamp((int)MathF.Round(light.X*255),0,255);
-                bytes[offset+3]=255;
-            }
-        });
-        var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Pbgra32,null,bytes,width*4);
-        bitmap.Freeze(); return bitmap;
+            });
+            var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Pbgra32,null,bytes,stride);
+            bitmap.Freeze(); return bitmap;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
     }
 
     private static Vector3 ExposeSurface(Vector2 input, Vector3 light, Vector3 ground, float strength, bool capsule)

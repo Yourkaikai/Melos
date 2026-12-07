@@ -227,9 +227,25 @@ public static class GlobalWheelGesturePolicy
     }
 }
 
-/// <summary>解析任务栏静置内容的点击绑定。 / Resolves click bindings for taskbar rest-layer content.</summary>
+/// <summary>解析播放器静置内容的点击绑定；不支持完整面板的形态会将“打开完整面板”映射为播放/暂停。 / Resolves click bindings for rest-layer content, mapping OpenFullPanel to TogglePlayPause on surfaces without a full panel.</summary>
 public static class PlayerClickBindingPolicy
 {
-    public static PlayerClickAction Resolve(GlobalInteractionSettings settings, bool artwork) =>
-        artwork ? settings.Normalize().ArtworkClickAction : settings.Normalize().TextClickAction;
+    /// <summary>
+    /// 按交互设置与承载形态解析封面或文字点击动作。
+    /// Resolves the artwork or text click action for the supplied interaction settings and surface capability.
+    /// </summary>
+    /// <param name="settings">交互设置。/ Interaction settings.</param>
+    /// <param name="artwork">是否点击封面区。/ Whether the artwork slot was clicked.</param>
+    /// <param name="supportsFullPanel">当前形态是否支持展开完整面板。/ Whether the current host surface supports opening the full panel.</param>
+    public static PlayerClickAction Resolve(
+        GlobalInteractionSettings settings,
+        bool artwork,
+        bool supportsFullPanel = true)
+    {
+        var normalized = settings.Normalize();
+        var action = artwork ? normalized.ArtworkClickAction : normalized.TextClickAction;
+        return !supportsFullPanel && action == PlayerClickAction.OpenFullPanel
+            ? PlayerClickAction.TogglePlayPause
+            : action;
+    }
 }

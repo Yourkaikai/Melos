@@ -123,13 +123,7 @@ public static class AccentColorPolicy
     }
 
     private static double RelativeLuminance(Color color) =>
-        0.2126 * ToLinear(color.R) + 0.7152 * ToLinear(color.G) + 0.0722 * ToLinear(color.B);
-
-    private static double ToLinear(byte value)
-    {
-        var channel = value / 255.0;
-        return channel <= 0.04045
-            ? channel / 12.92
-            : Math.Pow((channel + 0.055) / 1.055, 2.4);
-    }
+        0.2126 * OklchColor.SrgbByteToLinear(color.R) +
+        0.7152 * OklchColor.SrgbByteToLinear(color.G) +
+        0.0722 * OklchColor.SrgbByteToLinear(color.B);
 }

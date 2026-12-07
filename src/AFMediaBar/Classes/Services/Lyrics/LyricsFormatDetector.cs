@@ -25,60 +25,52 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 /// or XML value; a failed parse means the payload is mixed (the new NetEase word-level field really is "credit JSON lines plus
 /// YRC lines"), and line scanning continues instead of writing the whole song off as unrecognizable.
 /// </summary>
-public static class LyricsFormatDetector
+public static partial class LyricsFormatDetector
 {
     private const string TtmlNamespace = "http://www.w3.org/ns/ttml";
 
     private const RegexOptions LineOptions =
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline;
+        RegexOptions.CultureInvariant | RegexOptions.Multiline;
 
     /// <summary>一格 LRC 时间戳行：一个或多个 [分:秒.毫秒] 前缀。
     /// An LRC timestamp line: one or more [minutes:seconds.fraction] prefixes.</summary>
-    private static readonly Regex LrcLine = new(
-        @"^[ \t]*(?:\[\d+:\d{1,2}(?:[.:]\d{1,3})?\])+[^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*(?:\[\d+:\d{1,2}(?:[.:]\d{1,3})?\])+[^\r\n]*", LineOptions)]
+    private static partial Regex LrcLineRegex();
 
     /// <summary>Lyricify Lines 与逐字格式共有的行头：[开始,结束] 或 [开始,时长]。
     /// The line header shared by Lyricify Lines and the syllable formats: [start,end] or [start,duration].</summary>
-    private static readonly Regex BracketedLine = new(
-        @"^[ \t]*\[\d+,\d+\][^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\][^\r\n]*", LineOptions)]
+    private static partial Regex BracketedLineRegex();
 
     /// <summary>QRC 行：[行起,行时长]文本(字起,字时长)。
     /// A QRC line: [lineStart,lineDuration]text(syllableStart,syllableDuration).</summary>
-    private static readonly Regex QrcLine = new(
-        @"^[ \t]*\[\d+,\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*", LineOptions)]
+    private static partial Regex QrcLineRegex();
 
     /// <summary>KRC 行：[行起,行时长]&lt;字起,字时长,保留值&gt;文本。
     /// A KRC line: [lineStart,lineDuration]&lt;syllableStart,syllableDuration,reserved&gt;text.</summary>
-    private static readonly Regex KrcLine = new(
-        @"^[ \t]*\[\d+,\d+\]<-?\d+,\d+,\d+>[^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\]<-?\d+,\d+,\d+>[^\r\n]*", LineOptions)]
+    private static partial Regex KrcLineRegex();
 
     /// <summary>YRC 行：[行起,行时长](字起,字时长,保留值)文本。
     /// A YRC line: [lineStart,lineDuration](syllableStart,syllableDuration,reserved)text.</summary>
-    private static readonly Regex YrcLine = new(
-        @"^[ \t]*\[\d+,\d+\]\(-?\d+,\d+,\d+\)[^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\]\(-?\d+,\d+,\d+\)[^\r\n]*", LineOptions)]
+    private static partial Regex YrcLineRegex();
 
     /// <summary>Lyricify Syllable 行：[行属性]文本(字起,字时长)。
     /// A Lyricify Syllable line: [lineProperty]text(syllableStart,syllableDuration).</summary>
-    private static readonly Regex LyricifySyllableLine = new(
-        @"^[ \t]*\[\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*",
-        LineOptions);
+    [GeneratedRegex(@"^[ \t]*\[\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*", LineOptions)]
+    private static partial Regex LyricifySyllableLineRegex();
 
     /// <summary>任意受支持的逐字时间片段，用于把逐字歌词与 Lyricify Lines 区分开。
     /// Any supported syllable timing span, used to tell syllable lyrics apart from Lyricify Lines.</summary>
-    private static readonly Regex AnySyllableTiming = new(
-        @"(?:\(-?\d+,\d+(?:,\d+)?\)|<-?\d+,\d+,\d+>)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"(?:\(-?\d+,\d+(?:,\d+)?\)|<-?\d+,\d+,\d+>)", RegexOptions.CultureInvariant)]
+    private static partial Regex AnySyllableTimingRegex();
 
     /// <summary>XML 无法解析时的 QRC Full 特征：Lyric_1 节点带 LyricContent 属性。
     /// The QRC Full marker used when the XML cannot be parsed: a Lyric_1 element carrying a LyricContent attribute.</summary>
-    private static readonly Regex QrcFullFallback = new(
-        @"<Lyric_1\b[^>]*\bLyricContent\s*=",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    [GeneratedRegex(@"<Lyric_1\b[^>]*\bLyricContent\s*=", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex QrcFullFallbackRegex();
 
     /// <summary>
     /// 识别歌词文本的原始格式。
@@ -94,8 +86,18 @@ public static class LyricsFormatDetector
             return LyricsRawTypes.Unknown;
         }
 
-        var trimmed = text.TrimStart();
-        if (trimmed[0] == '{')
+        char firstNonWhitespace = '\0';
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (!char.IsWhiteSpace(ch))
+            {
+                firstNonWhitespace = ch;
+                break;
+            }
+        }
+
+        if (firstNonWhitespace == '{')
         {
             // 只在整段确实是一份 JSON 时才按包装处理；网易云的逐字载荷是"署名 JSON 行 + YRC 行"的混合文本，
             // 这里必须继续往下按行扫描，否则整首歌会被判成无法识别，歌词就此丢失。
@@ -107,7 +109,7 @@ public static class LyricsFormatDetector
                 return LyricsRawTypes.YrcFull;
             }
         }
-        else if (trimmed[0] == '<')
+        else if (firstNonWhitespace == '<')
         {
             var markupType = DetectMarkup(text);
             if (markupType != LyricsRawTypes.Unknown)
@@ -116,32 +118,32 @@ public static class LyricsFormatDetector
             }
         }
 
-        if (KrcLine.IsMatch(text))
+        if (KrcLineRegex().IsMatch(text))
         {
             return LyricsRawTypes.Krc;
         }
 
-        if (YrcLine.IsMatch(text))
+        if (YrcLineRegex().IsMatch(text))
         {
             return LyricsRawTypes.Yrc;
         }
 
-        if (LyricifySyllableLine.IsMatch(text))
+        if (LyricifySyllableLineRegex().IsMatch(text))
         {
             return LyricsRawTypes.LyricifySyllable;
         }
 
-        if (QrcLine.IsMatch(text))
+        if (QrcLineRegex().IsMatch(text))
         {
             return LyricsRawTypes.Qrc;
         }
 
-        if (BracketedLine.IsMatch(text) && !AnySyllableTiming.IsMatch(text))
+        if (BracketedLineRegex().IsMatch(text) && !AnySyllableTimingRegex().IsMatch(text))
         {
             return LyricsRawTypes.LyricifyLines;
         }
 
-        return LrcLine.IsMatch(text) ? LyricsRawTypes.Lrc : LyricsRawTypes.Unknown;
+        return LrcLineRegex().IsMatch(text) ? LyricsRawTypes.Lrc : LyricsRawTypes.Unknown;
     }
 
     /// <summary>
@@ -193,7 +195,7 @@ public static class LyricsFormatDetector
         }
         catch
         {
-            if (QrcFullFallback.IsMatch(text))
+            if (QrcFullFallbackRegex().IsMatch(text))
             {
                 return LyricsRawTypes.QrcFull;
             }

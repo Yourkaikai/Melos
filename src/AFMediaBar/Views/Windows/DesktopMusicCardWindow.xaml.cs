@@ -36,6 +36,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private const int WmMouseActivate = 0x0021;
     private const int MaNoActivate = 3;
 
+    private static readonly double[] OrbStopWeights = [1.0, 0.78, 0.44, 0.14, 0.0];
+    private static readonly CubicEase EaseOutCubic = CreateFrozenCubicEase();
+    private static readonly PowerEase EaseOutLyricRoll = CreateFrozenLyricRollEase();
+
     private readonly MediaSessionService _mediaSessionService;
     private readonly AudioInteractionService _audioInteractionService;
     private readonly QQMusicFavoriteService _qqMusicFavorite;
@@ -75,6 +79,26 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private int _autoHideVersion;
     private HwndSource? _hwndSource;
     private bool _wndProcHooked;
+    private int _lastFormattedPositionSeconds = -1;
+    private string _cachedPositionClock = "00:00";
+    private int _lastFormattedDurationSeconds = -1;
+    private string _cachedDurationClock = "00:00";
+    private int _lastHoverClockSeconds = -1;
+    private int _squareHoverVersion;
+
+    private static CubicEase CreateFrozenCubicEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static PowerEase CreateFrozenLyricRollEase()
+    {
+        var ease = new PowerEase { Power = 3.2, EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
 
     /// <summary>当前窗口是否由“主屏全屏时副屏自动弹出”会话临时展示（不拥有用户持久化开关与坐标）。 / Whether this window is temporarily shown by the primary-fullscreen secondary auto-pop session.</summary>
     internal bool IsAutoSecondarySession => _isAutoSecondarySession;
@@ -100,6 +124,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         QQMusicFavoriteService qqMusicFavorite)
     {
         InitializeComponent();
+        FreezeStaticVisualBrushes();
 
         _mediaSessionService = mediaSessionService;
         _audioInteractionService = audioInteractionService;
@@ -131,6 +156,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
         Translations.LanguageChanged += OnLanguageChanged;
         Loaded += OnLoaded;
+        IsVisibleChanged += OnWindowVisibilityOrStateChanged;
+        StateChanged += OnWindowVisibilityOrStateChanged;
         Closed += OnClosed;
 
         ApplyDesktopCardSettings(SettingsManager.Current.DesktopCard, reposition: true);
@@ -264,8 +291,34 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (MemoryPruneCoordinator.Current is { } pruneCoordinator)
             pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
+        IsVisibleChanged -= OnWindowVisibilityOrStateChanged;
+        StateChanged -= OnWindowVisibilityOrStateChanged;
         Resources.Clear();
         Content = null;
+    }
+
+    private void FreezeStaticVisualBrushes()
+    {
+        if (WideLyricsStageHost?.OpacityMask is Freezable { CanFreeze: true, IsFrozen: false } wideMask)
+            wideMask.Freeze();
+        if (LyricsFadeHost?.OpacityMask is Freezable { CanFreeze: true, IsFrozen: false } portraitMask)
+            portraitMask.Freeze();
+        if (SquareProgressFill?.Background is Freezable { CanFreeze: true, IsFrozen: false } squareFill)
+            squareFill.Freeze();
+    }
+
+    private void OnWindowVisibilityOrStateChanged(object? sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_isClosing) return;
+        SyncTickTimerState();
+        SyncAmbientMotionSubscription();
+    }
+
+    private void OnWindowVisibilityOrStateChanged(object? sender, EventArgs e)
+    {
+        if (_isClosing) return;
+        SyncTickTimerState();
+        SyncAmbientMotionSubscription();
     }
 
     private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
@@ -293,7 +346,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void SyncTickTimerState()
     {
-        bool shouldTick = !_isClosing && IsLoaded && IsVisible && _snapshot.IsConnected && _snapshot.IsPlaying &&
+        bool shouldTick = !_isClosing && IsLoaded && IsVisible && WindowState != WindowState.Minimized &&
+            _snapshot.IsConnected && _snapshot.IsPlaying &&
             _pruneLevel < MemoryPruneLevel.DisplayOff;
         if (shouldTick && !_tickTimer.IsEnabled)
             _tickTimer.Start();
@@ -312,18 +366,21 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         CardTranslate.Y = 12;
 
         var duration = TimeSpan.FromMilliseconds(260);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        CardRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
-        CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = ease });
-        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = ease });
-        CardTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration) { EasingFunction = ease });
+        CardRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = EaseOutCubic });
+        CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = EaseOutCubic });
+        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, duration) { EasingFunction = EaseOutCubic });
+        CardTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration) { EasingFunction = EaseOutCubic });
     }
 
     private void SyncAmbientMotionSubscription()
     {
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
         bool isSolidTheme = SettingsManager.Current.FullPanelPresentation.VisualTheme == PlayerVisualTheme.SolidColor;
-        bool shouldRun = !_isClosing && IsVisible && !isSolidTheme && _snapshot.IsConnected && _snapshot.IsPlaying &&
+        bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
+        bool standbySpinning = _snapshot.Artwork is null;
+        bool shouldRun = !_isClosing && IsVisible && WindowState != WindowState.Minimized &&
+            (orbsVisible || standbySpinning) &&
+            _snapshot.IsConnected && _snapshot.IsPlaying &&
             _pruneLevel < MemoryPruneLevel.DisplayOff &&
             budget.AllowAmbientOrbDrift && budget.AmbientOrbTargetFps > 0 &&
             SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
@@ -352,7 +409,12 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void OnAmbientRendering(object? sender, EventArgs e)
     {
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
-        if (_isClosing || !IsVisible || _pruneLevel >= MemoryPruneLevel.DisplayOff ||
+        bool isSolidTheme = SettingsManager.Current.FullPanelPresentation.VisualTheme == PlayerVisualTheme.SolidColor;
+        bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
+        bool standbySpinning = _snapshot.Artwork is null;
+        if (_isClosing || !IsVisible || WindowState == WindowState.Minimized ||
+            (!orbsVisible && !standbySpinning) ||
+            _pruneLevel >= MemoryPruneLevel.DisplayOff ||
             !budget.AllowAmbientOrbDrift || budget.AmbientOrbTargetFps <= 0)
         {
             StopAmbientMotion();
@@ -369,21 +431,29 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _lastAmbientFrameTicks = now;
         _ambientPhase += dt;
 
-        // Gentle Rothko aurora breathing across the 3 portrait light orbs
-        ColorOrb1Shift.X = Math.Sin(_ambientPhase * 0.27) * 18.0;
-        ColorOrb1Shift.Y = Math.Cos(_ambientPhase * 0.21) * 14.0;
-        ColorOrb2Shift.X = Math.Cos(_ambientPhase * 0.23 + 1.1) * 20.0;
-        ColorOrb2Shift.Y = Math.Sin(_ambientPhase * 0.19 + 0.6) * 16.0;
-        ColorOrb3Shift.X = Math.Sin(_ambientPhase * 0.18 + 2.3) * 14.0;
-        ColorOrb3Shift.Y = Math.Cos(_ambientPhase * 0.25 + 1.7) * 14.0;
+        // Gentle Rothko aurora breathing across the 3 light orbs (skipped when full-bleed SquareSleeve cover occludes them).
+        if (orbsVisible)
+        {
+            ColorOrb1Shift.X = Math.Sin(_ambientPhase * 0.27) * 18.0;
+            ColorOrb1Shift.Y = Math.Cos(_ambientPhase * 0.21) * 14.0;
+            ColorOrb2Shift.X = Math.Cos(_ambientPhase * 0.23 + 1.1) * 20.0;
+            ColorOrb2Shift.Y = Math.Sin(_ambientPhase * 0.19 + 0.6) * 16.0;
+            ColorOrb3Shift.X = Math.Sin(_ambientPhase * 0.18 + 2.3) * 14.0;
+            ColorOrb3Shift.Y = Math.Cos(_ambientPhase * 0.25 + 1.7) * 14.0;
+        }
 
-        if (_snapshot.Artwork is null)
+        if (standbySpinning)
         {
             double angle = (_ambientPhase * 18.0) % 360.0;
-            if (StandbySleeveVisual is not null) StandbySleeveVisual.SheenAngle = angle;
-            if (WideStandbySleeve is not null) WideStandbySleeve.SheenAngle = angle;
-            if (BarStandbySleeve is not null) BarStandbySleeve.SheenAngle = angle;
-            if (SquareStandbySleeve is not null) SquareStandbySleeve.SheenAngle = angle;
+            StandbySleeveArt? activeStandby = _activeStyle switch
+            {
+                DesktopCardStyle.FlagshipWidescreen => WideStandbySleeve,
+                DesktopCardStyle.MinimalLyricBar => BarStandbySleeve,
+                DesktopCardStyle.SquareSleeve => SquareStandbySleeve,
+                _ => StandbySleeveVisual
+            };
+            if (activeStandby is not null)
+                activeStandby.SheenAngle = angle;
         }
     }
 
@@ -565,7 +635,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _isAutoHideInFlight = true;
         var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(180))
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = EaseOutCubic
         };
         fade.Completed += (_, _) =>
         {
@@ -749,23 +819,22 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             ? activeSlider.Value * duration
             : ResolveLivePositionSeconds();
 
-        PositionText.Text = FormatClock(position);
-        DurationText.Text = FormatClock(duration);
-        double ratio = duration > 0.1 ? Math.Clamp(position / duration, 0, 1) : 0;
-
-        if (!_isSeeking)
+        int posSeconds = double.IsFinite(position) && position > 0 ? (int)Math.Floor(position) : 0;
+        if (posSeconds != _lastFormattedPositionSeconds)
         {
-            _updatingSlider = true;
-            try
-            {
-                ProgressSlider.Value = ratio;
-            }
-            finally
-            {
-                _updatingSlider = false;
-            }
+            _lastFormattedPositionSeconds = posSeconds;
+            _cachedPositionClock = FormatClockSeconds(posSeconds);
         }
-        SyncMultiStyleProgress(position, duration, ratio);
+
+        int durSeconds = double.IsFinite(duration) && duration > 0 ? (int)Math.Floor(duration) : 0;
+        if (durSeconds != _lastFormattedDurationSeconds)
+        {
+            _lastFormattedDurationSeconds = durSeconds;
+            _cachedDurationClock = FormatClockSeconds(durSeconds);
+        }
+
+        double ratio = duration > 0.1 ? Math.Clamp(position / duration, 0, 1) : 0;
+        SyncMultiStyleProgress(_cachedPositionClock, _cachedDurationClock, ratio, syncAllStyles: forceLyricUpdate);
 
         var document = _snapshot.Lyrics?.Document;
         var update = _lyricPresenter.Update(_snapshot.Lyrics, position);
@@ -804,15 +873,31 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private static (LyricLine? Prev, LyricLine? Next) ResolveNeighborLines(LyricDocument document, LyricLine? current, double position)
     {
         var lines = document.Lines;
+        int lineCount = lines.Count;
+        if (lineCount == 0) return (null, null);
+
         int currentIndex = -1;
         if (current is not null)
         {
-            for (int i = 0; i < lines.Count; i++)
+            int hint = LyricLineIndexPolicy.FindIndex(lines, current.Start);
+            for (int i = hint; i >= 0 && lines[i].Start == current.Start; i--)
             {
                 if (ReferenceEquals(lines[i], current))
                 {
                     currentIndex = i;
                     break;
+                }
+            }
+
+            if (currentIndex < 0)
+            {
+                for (int i = 0; i < lineCount; i++)
+                {
+                    if (ReferenceEquals(lines[i], current))
+                    {
+                        currentIndex = i;
+                        break;
+                    }
                 }
             }
         }
@@ -825,16 +910,26 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             {
                 if (!string.IsNullOrWhiteSpace(lines[i].Text)) { prev = lines[i]; break; }
             }
-            for (int i = currentIndex + 1; i < lines.Count; i++)
+            for (int i = currentIndex + 1; i < lineCount; i++)
             {
                 if (!string.IsNullOrWhiteSpace(lines[i].Text)) { next = lines[i]; break; }
             }
         }
         else
         {
-            for (int i = 0; i < lines.Count; i++)
+            int lo = 0, hi = lineCount;
+            while (lo < hi)
             {
-                if (lines[i].Start >= position && !string.IsNullOrWhiteSpace(lines[i].Text))
+                int mid = lo + ((hi - lo) >> 1);
+                if (lines[mid].Start < position)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            for (int i = lo; i < lineCount; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(lines[i].Text))
                 {
                     next = lines[i];
                     break;
@@ -1018,10 +1113,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void ApplyOrbStops(RadialGradientBrush brush, Color core, byte peakAlpha, TimeSpan duration)
     {
-        double[] weights = [1.0, 0.78, 0.44, 0.14, 0.0];
-        for (int i = 0; i < Math.Min(brush.GradientStops.Count, weights.Length); i++)
+        for (int i = 0; i < Math.Min(brush.GradientStops.Count, OrbStopWeights.Length); i++)
         {
-            byte a = (byte)Math.Clamp(Math.Round(peakAlpha * weights[i]), 0, 255);
+            byte a = (byte)Math.Clamp(Math.Round(peakAlpha * OrbStopWeights[i]), 0, 255);
             AnimateColor(brush.GradientStops[i], GradientStop.ColorProperty, Alpha(core, a), duration);
         }
     }
@@ -1065,7 +1159,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
         target.BeginAnimation(property, new ColorAnimation(to, duration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            EasingFunction = EaseOutCubic
         });
     }
 
@@ -1251,30 +1345,69 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         bool anim = SystemParameters.ClientAreaAnimation;
         var dur = TimeSpan.FromMilliseconds(160);
-        GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.96, dur, anim);
-        GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.98, dur, anim);
-        GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.96, dur, anim);
-        GlassControlMotion.Animate(SquareTopActionsHost, OpacityProperty, 0.98, dur, anim);
-        GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, _isResizing ? 0.85 : 0.42, dur, anim);
-        if (_activeStyle == DesktopCardStyle.SquareSleeve)
+        switch (_activeStyle)
         {
-            SquareHoverTransportHost.IsHitTestVisible = true;
-            GlassControlMotion.Animate(SquareHoverOverlay, OpacityProperty, 1.0, dur, anim);
+            case DesktopCardStyle.FlagshipWidescreen:
+                GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.98, dur, anim);
+                break;
+            case DesktopCardStyle.MinimalLyricBar:
+                GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.96, dur, anim);
+                break;
+            case DesktopCardStyle.SquareSleeve:
+                GlassControlMotion.Animate(SquareTopActionsHost, OpacityProperty, 0.98, dur, anim);
+                _squareHoverVersion++;
+                SquareHoverOverlay.Visibility = Visibility.Visible;
+                SquareHoverTransportHost.IsHitTestVisible = true;
+                GlassControlMotion.Animate(SquareHoverOverlay, OpacityProperty, 1.0, dur, anim);
+                break;
+            default:
+                GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.96, dur, anim);
+                break;
         }
+        GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, _isResizing ? 0.85 : 0.42, dur, anim);
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
         bool anim = SystemParameters.ClientAreaAnimation;
         var dur = TimeSpan.FromMilliseconds(220);
-        GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.56, dur, anim);
-        GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.58, dur, anim);
-        GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.48, dur, anim);
-        GlassControlMotion.Animate(SquareTopActionsHost, OpacityProperty, 0.56, dur, anim);
+        switch (_activeStyle)
+        {
+            case DesktopCardStyle.FlagshipWidescreen:
+                GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.58, dur, anim);
+                break;
+            case DesktopCardStyle.MinimalLyricBar:
+                GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.48, dur, anim);
+                break;
+            case DesktopCardStyle.SquareSleeve:
+                GlassControlMotion.Animate(SquareTopActionsHost, OpacityProperty, 0.56, dur, anim);
+                break;
+            default:
+                GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.56, dur, anim);
+                break;
+        }
         if (!_isResizing)
             GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, 0.0, dur, anim);
+
         SquareHoverTransportHost.IsHitTestVisible = false;
-        GlassControlMotion.Animate(SquareHoverOverlay, OpacityProperty, 0.0, dur, anim);
+        if (SquareHoverOverlay.Visibility == Visibility.Visible)
+        {
+            int hoverVersion = ++_squareHoverVersion;
+            if (!anim)
+            {
+                SquareHoverOverlay.BeginAnimation(OpacityProperty, null);
+                SquareHoverOverlay.Opacity = 0.0;
+                SquareHoverOverlay.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                GlassControlMotion.Animate(SquareHoverOverlay, OpacityProperty, 0.0, dur, true, completed: () =>
+                {
+                    if (!_isClosing && hoverVersion == _squareHoverVersion && !SquareHoverTransportHost.IsHitTestVisible)
+                        SquareHoverOverlay.Visibility = Visibility.Collapsed;
+                });
+            }
+        }
     }
 
     private async void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -1535,7 +1668,15 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             return;
         double ratio = Math.Clamp(e.GetPosition(slider).X / slider.ActualWidth, 0, 1);
         if (ReferenceEquals(slider, ProgressSlider))
-            ProgressHoverTime.Text = FormatClock(ratio * _snapshot.Duration);
+        {
+            double hoverTarget = ratio * _snapshot.Duration;
+            int hoverSec = double.IsFinite(hoverTarget) && hoverTarget > 0 ? (int)Math.Floor(hoverTarget) : 0;
+            if (hoverSec != _lastHoverClockSeconds)
+            {
+                _lastHoverClockSeconds = hoverSec;
+                ProgressHoverTime.Text = FormatClockSeconds(hoverSec);
+            }
+        }
 
         if (e.LeftButton == MouseButtonState.Pressed && slider.IsEnabled)
         {
@@ -1605,9 +1746,14 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         if (!double.IsFinite(seconds) || seconds < 0)
             seconds = 0;
-        int total = (int)Math.Floor(seconds);
-        int mins = total / 60;
-        int secs = total % 60;
+        return FormatClockSeconds((int)Math.Floor(seconds));
+    }
+
+    private static string FormatClockSeconds(int totalSeconds)
+    {
+        if (totalSeconds < 0) totalSeconds = 0;
+        int mins = totalSeconds / 60;
+        int secs = totalSeconds % 60;
         return string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", mins, secs);
     }
 }

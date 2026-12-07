@@ -48,6 +48,38 @@ public sealed class NetEaseTransportTests
     }
 
     [TestMethod]
+    public void NativeReadbackWithPrimaryArtistAndAliasSuffixPreservesRichProviderSnapshot()
+    {
+        var observed = DateTimeOffset.UtcNow;
+        var provider = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true,
+            SourceId = "cloudmusic",
+            Title = "明知故犯",
+            Artist = "Max李玄,合作歌手",
+            Duration = 166.4,
+            Position = 42.0,
+            IsPlaying = false,
+            TimelineUpdatedAt = observed.AddSeconds(-3)
+        };
+        var native = provider with
+        {
+            SourceId = "cloudmusic.exe",
+            Title = "明知故犯 (You know that I feel bad)",
+            Artist = "Max李玄",
+            IsPlaying = true,
+            Duration = 0,
+            Position = 0
+        };
+        var merged = NetEaseTransport.MergeReadback(provider, native, observed);
+        Assert.IsTrue(merged.IsPlaying);
+        Assert.AreEqual(provider.Title, merged.Title);
+        Assert.AreEqual(provider.Artist, merged.Artist);
+        Assert.AreEqual(166.4, merged.Duration);
+        Assert.AreEqual(42.0, merged.Position);
+    }
+
+    [TestMethod]
     public async Task PauseSendsTheAbsoluteCommandWithoutConsultingCachedPlaybackState()
     {
         bool sent = false;

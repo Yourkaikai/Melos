@@ -32,12 +32,12 @@ public sealed class StandbySleeveArt : FrameworkElement
     /// <summary>0 = parked on tonearm rest, ~0.35 = poised at outer rim (paused), 1 = dropped on vinyl grooves (playing).</summary>
     public static readonly DependencyProperty TonearmEngagementProperty = DependencyProperty.Register(
         nameof(TonearmEngagement), typeof(double), typeof(StandbySleeveArt),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnTonearmEngagementChanged));
 
     /// <summary>Subtle live rotation angle (degrees) for platter luster and label orientation while playing.</summary>
     public static readonly DependencyProperty SheenAngleProperty = DependencyProperty.Register(
         nameof(SheenAngle), typeof(double), typeof(StandbySleeveArt),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(0.0, OnSheenAngleChanged));
 
     // Cached static layers rebuilt only on size/state change (zero per-frame allocations in OnRender).
     private DrawingGroup? _plinthAndPlatter;
@@ -56,6 +56,10 @@ public sealed class StandbySleeveArt : FrameworkElement
     private double _labelRadius;
     private Size _cachedSize;
     private bool _dirty = true;
+    private readonly RotateTransform _sheenRotate = new();
+    private readonly RotateTransform _labelRotate = new();
+    private readonly TranslateTransform _armShadowTranslate = new();
+    private readonly RotateTransform _armRotate = new();
 
     private static readonly Brush PlinthBaseBrush = CreatePlinthBaseBrush();
     private static readonly Brush PlinthTopLightBrush = CreatePlinthTopLightBrush();
@@ -176,6 +180,42 @@ public sealed class StandbySleeveArt : FrameworkElement
         ((StandbySleeveArt)d)._dirty = true;
     }
 
+    private static void OnSheenAngleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((StandbySleeveArt)d).SyncSpinTransforms();
+    }
+
+    private static void OnTonearmEngagementChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((StandbySleeveArt)d).SyncTonearmTransforms();
+    }
+
+    private void SyncSpinTransforms()
+    {
+        double spin = double.IsFinite(SheenAngle) ? SheenAngle : 0.0;
+        double sheenDrift = Math.Sin(spin * Math.PI / 180.0) * 9.0;
+        if (_sheenRotate.Angle != sheenDrift)
+            _sheenRotate.Angle = sheenDrift;
+        if (_labelRotate.Angle != spin)
+            _labelRotate.Angle = spin;
+    }
+
+    private void SyncTonearmTransforms()
+    {
+        double engagement = Math.Clamp(double.IsFinite(TonearmEngagement) ? TonearmEngagement : 0.0, 0.0, 1.0);
+        double armSweepDeg = engagement * 27.5;
+        if (_armRotate.Angle != armSweepDeg)
+            _armRotate.Angle = armSweepDeg;
+
+        double liftScale = 1.0 - 0.24 * engagement;
+        double shadowX = 4.8 * liftScale;
+        double shadowY = 6.2 * liftScale;
+        if (_armShadowTranslate.X != shadowX)
+            _armShadowTranslate.X = shadowX;
+        if (_armShadowTranslate.Y != shadowY)
+            _armShadowTranslate.Y = shadowY;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth;
@@ -190,29 +230,22 @@ public sealed class StandbySleeveArt : FrameworkElement
         if (_plinthAndPlatter is not null)
             dc.DrawDrawing(_plinthAndPlatter);
 
-        double spin = double.IsFinite(SheenAngle) ? SheenAngle : 0.0;
-
-        // 2. Silky polar anisotropic luster across the vinyl grooves (subtle living shimmer while playing)
+        // 2. Silky polar anisotropic luster across the vinyl grooves (live MIL RotateTransform — zero OnRender on spin)
         if (!HighContrastMode && _anisotropicSheen is not null && _grooveClip is not null)
         {
             dc.PushClip(_grooveClip);
-            double sheenDrift = Math.Sin(spin * Math.PI / 180.0) * 9.0;
-            if (Math.Abs(sheenDrift) > 0.001)
-                dc.PushTransform(new RotateTransform(sheenDrift, _platterCenter.X, _platterCenter.Y));
+            dc.PushTransform(_sheenRotate);
             dc.DrawDrawing(_anisotropicSheen);
-            if (Math.Abs(sheenDrift) > 0.001)
-                dc.Pop();
+            dc.Pop();
             dc.Pop();
         }
 
         // 3. Blank audiophile center label (revolves slowly with platter while playing) + stationary 3D spindle
         if (_labelStatic is not null)
         {
-            if (Math.Abs(spin) > 0.001)
-                dc.PushTransform(new RotateTransform(spin, _platterCenter.X, _platterCenter.Y));
+            dc.PushTransform(_labelRotate);
             dc.DrawDrawing(_labelStatic);
-            if (Math.Abs(spin) > 0.001)
-                dc.Pop();
+            dc.Pop();
         }
 
         if (_spindleStatic is not null)
@@ -220,15 +253,12 @@ public sealed class StandbySleeveArt : FrameworkElement
 
         // 4. Articulated 3D tonearm: swings smoothly from parked rest (0 deg) -> poised beside rim (~7 deg) -> vinyl groove (~27.5 deg)
         double engagement = Math.Clamp(double.IsFinite(TonearmEngagement) ? TonearmEngagement : 0.0, 0.0, 1.0);
-        double armSweepDeg = engagement * 27.5;
 
         // Floating cast shadow of the arm & headshell onto the vinyl grooves and plinth beneath
         if (!HighContrastMode && _tonearmShadow is not null)
         {
-            // Higher lift when parked/poised -> slightly deeper offset shadow; drops closer to the vinyl when engaged
-            double liftScale = 1.0 - 0.24 * engagement;
-            dc.PushTransform(new TranslateTransform(4.8 * liftScale, 6.2 * liftScale));
-            dc.PushTransform(new RotateTransform(armSweepDeg, _pivotCenter.X, _pivotCenter.Y));
+            dc.PushTransform(_armShadowTranslate);
+            dc.PushTransform(_armRotate);
             dc.DrawDrawing(_tonearmShadow);
             dc.Pop();
             dc.Pop();
@@ -241,7 +271,7 @@ public sealed class StandbySleeveArt : FrameworkElement
         // Rotating 3D metallic tonearm assembly (counterweight + S-curve tube + headshell + brass cartridge + stylus)
         if (_tonearmBody is not null)
         {
-            dc.PushTransform(new RotateTransform(armSweepDeg, _pivotCenter.X, _pivotCenter.Y));
+            dc.PushTransform(_armRotate);
             dc.DrawDrawing(_tonearmBody);
 
             // Subtle warm optical contact glint right at the diamond stylus tip when playing on the grooves
@@ -270,6 +300,15 @@ public sealed class StandbySleeveArt : FrameworkElement
         _platterRadius = side * 0.314;
         _vinylRadius = _platterRadius - 4.0;
         _labelRadius = _vinylRadius * 0.352;
+
+        if (_sheenRotate.CenterX != _platterCenter.X) _sheenRotate.CenterX = _platterCenter.X;
+        if (_sheenRotate.CenterY != _platterCenter.Y) _sheenRotate.CenterY = _platterCenter.Y;
+        if (_labelRotate.CenterX != _platterCenter.X) _labelRotate.CenterX = _platterCenter.X;
+        if (_labelRotate.CenterY != _platterCenter.Y) _labelRotate.CenterY = _platterCenter.Y;
+        if (_armRotate.CenterX != _pivotCenter.X) _armRotate.CenterX = _pivotCenter.X;
+        if (_armRotate.CenterY != _pivotCenter.Y) _armRotate.CenterY = _pivotCenter.Y;
+        SyncSpinTransforms();
+        SyncTonearmTransforms();
 
         if (HighContrastMode)
         {

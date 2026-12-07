@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using AFMediaBar.Classes.Services;
 
@@ -5,12 +6,16 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class TaskbarFullPanelWindow
 {
+    private static readonly long AnchorPollIntervalTicks = Stopwatch.Frequency / 4;
+
     private TaskbarWindow? _anchorTaskbar;
     private TaskbarEdge? _anchorEdge;
+    private long _lastAnchorRefreshTicks;
 
     internal void ToggleNearTaskbar(TaskbarWindow taskbar, string monitorDeviceId, bool showOnly = false)
     {
         _anchorEdge = taskbar.CurrentTaskbarEdge;
+        _lastAnchorRefreshTicks = Stopwatch.GetTimestamp();
         ToggleNearPhysical(taskbar.GetMediaBarScreenPhysicalBounds().ToRect(), monitorDeviceId, showOnly);
         if (IsVisible && !_isClosing) _anchorTaskbar = taskbar;
     }
@@ -19,6 +24,7 @@ public partial class TaskbarFullPanelWindow
     {
         _anchorTaskbar = null;
         _anchorEdge = null;
+        _lastAnchorRefreshTicks = 0;
         var bottomCenter = new Rect(work.Left + work.Width / 2, work.Bottom, 1, 1);
         ToggleNearPhysical(bottomCenter, monitorDeviceId, showOnly: true);
     }
@@ -30,6 +36,12 @@ public partial class TaskbarFullPanelWindow
     {
         if (!IsVisible || _isClosing || _anchorTaskbar is null || _targetMonitorDeviceId is null || _anchor is not { } current)
             return;
+
+        // Throttle taskbar geometry polling to 4Hz instead of 20Hz during active playback.
+        long now = Stopwatch.GetTimestamp();
+        if (_lastAnchorRefreshTicks != 0 && now - _lastAnchorRefreshTicks < AnchorPollIntervalTicks)
+            return;
+        _lastAnchorRefreshTicks = now;
 
         Rect next;
         try { next = _anchorTaskbar.GetMediaBarScreenPhysicalBounds().ToRect(); }

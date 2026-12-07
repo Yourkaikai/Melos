@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace AFMediaBar.Classes.Services.Lyrics;
 
 /// <summary>
@@ -42,6 +44,14 @@ public static class LyricPlaceholderPolicy
         "lyrics unavailable"
     ];
 
+    private static readonly char[] EdgeTrimChars =
+    [
+        '（', '）', '(', ')', '[', ']', '【', '】', '《', '》',
+        '，', ',', '。', '.', '、', '~', '～', '-', '—', ':', '：', ';', '；'
+    ];
+
+    private static readonly string[] NormalizedMarkers = BuildNormalizedMarkers();
+
     /// <summary>
     /// 判断一行文本是否为"没有歌词"的占位。
     /// Decides whether one line of text is a "no lyrics" placeholder.
@@ -61,9 +71,9 @@ public static class LyricPlaceholderPolicy
             return true;
         }
 
-        foreach (var marker in Markers)
+        for (int i = 0; i < NormalizedMarkers.Length; i++)
         {
-            if (normalized.Equals(Normalize(marker), StringComparison.OrdinalIgnoreCase))
+            if (normalized.Equals(NormalizedMarkers[i], StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -74,9 +84,9 @@ public static class LyricPlaceholderPolicy
             return false;
         }
 
-        foreach (var marker in Markers)
+        for (int i = 0; i < NormalizedMarkers.Length; i++)
         {
-            if (normalized.Contains(Normalize(marker), StringComparison.OrdinalIgnoreCase))
+            if (normalized.Contains(NormalizedMarkers[i], StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -85,15 +95,63 @@ public static class LyricPlaceholderPolicy
         return false;
     }
 
+    private static string[] BuildNormalizedMarkers()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<string>(Markers.Length);
+        for (int i = 0; i < Markers.Length; i++)
+        {
+            var normalized = Normalize(Markers[i]);
+            if (normalized.Length > 0 && seen.Add(normalized))
+                list.Add(normalized);
+        }
+        return [.. list];
+    }
+
     /// <summary>
     /// 去掉空白与首尾标点，便于按内容比较。
     /// Removes whitespace and edge punctuation so the comparison is about content.
     /// </summary>
-    private static string Normalize(string text) => text
-        .Trim()
-        .Trim('（', '）', '(', ')', '[', ']', '【', '】', '《', '》', '，', ',', '。', '.', '、', '~', '～', '-', '—', ':', '：', ';', '；')
-        .Replace(" ", string.Empty, StringComparison.Ordinal)
-        .Replace("\u3000", string.Empty, StringComparison.Ordinal)
-        .Replace("\t", string.Empty, StringComparison.Ordinal)
-        .Trim();
+    private static string Normalize(string text)
+    {
+        var span = text.AsSpan().Trim().Trim(EdgeTrimChars).Trim();
+        if (span.IsEmpty)
+            return string.Empty;
+
+        int wsIndex = span.IndexOfAny(' ', '\u3000', '\t');
+        if (wsIndex < 0)
+            return span.Length == text.Length ? text : span.ToString();
+
+        int kept = 0;
+        for (int i = 0; i < span.Length; i++)
+        {
+            if (span[i] is not (' ' or '\u3000' or '\t'))
+                kept++;
+        }
+
+        if (kept == 0)
+            return string.Empty;
+
+        char[]? rented = null;
+        Span<char> buffer = kept <= 128
+            ? stackalloc char[kept]
+            : (rented = ArrayPool<char>.Shared.Rent(kept)).AsSpan(0, kept);
+        try
+        {
+            int write = 0;
+            for (int i = 0; i < span.Length; i++)
+            {
+                char ch = span[i];
+                if (ch is not (' ' or '\u3000' or '\t'))
+                    buffer[write++] = ch;
+            }
+
+            return buffer.Trim().ToString();
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<char>.Shared.Return(rented);
+        }
+    }
 }

@@ -191,17 +191,17 @@ public static class SettingsSearchIndex
         Create(
             SettingsPageKey.DisplayModes,
             0,
-            "Common.Group.MediaBarWidth",
+            "Settings.Capsule.Taskbar",
             "Search.DisplayModes.MediaBarWidth.Description",
             language,
-            ["长度", "尺寸", "宽度", "length", "固定", "跟随", "width", "固定长度"]),
+            ["长度", "尺寸", "宽度", "length", "固定", "跟随", "width", "固定长度", "胶囊材质", "膠囊材質", "材质", "材質", "material", "全透明", "透明", "transparent", "clear", "哑光", "啞光", "哑光磨砂", "啞光磨砂", "matte", "磨砂", "磨砂玻璃", "磨砂浓度", "磨砂濃度", "frosted", "acrylic", "glass", "封面取色", "封面不透明度", "album", "纯色", "純色", "纯色不透明度", "solid", "背景", "背景样式", "背景樣式", "background", "不透明度", "opacity"]),
         Create(
             SettingsPageKey.DisplayModes,
             2,
             "Settings.Capsule.Content",
             "Search.DisplayModes.RestLayer.Description",
             language,
-            ["律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "磨砂", "磨砂玻璃", "磨砂浓度", "磨砂濃度", "frosted", "acrylic", "glass", "纯色", "純色", "solid", "背景", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
+            ["律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
         Create(
             SettingsPageKey.DisplayModes,
             3,

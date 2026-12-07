@@ -34,6 +34,8 @@ public partial class TaskbarFullPanelWindow
     private object? _progressTooltipBeforeFeedback;
     private bool _seekFeedbackOwnsTooltip;
     private long _lastPositionDisplaySeconds = long.MinValue;
+    private long _lastHoverTimeSeconds = long.MinValue;
+    private Track? _cachedProgressTrack;
 
     private void InitializePanelInteractions()
     {
@@ -94,10 +96,19 @@ public partial class TaskbarFullPanelWindow
         _interactionLifetime.Dispose();
     }
 
+    private Track? ResolveProgressTrack()
+    {
+        if (_cachedProgressTrack is { IsLoaded: true } cached && ReferenceEquals(cached.TemplatedParent, ProgressSlider))
+            return cached;
+
+        _cachedProgressTrack = ProgressSlider.Template?.FindName("PART_Track", ProgressSlider) as Track;
+        return _cachedProgressTrack;
+    }
+
     private void ProgressSlider_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (!_snapshot.CanSeek || _isClosing ||
-            ProgressSlider.Template.FindName("PART_Track", ProgressSlider) is not Track track ||
+            ResolveProgressTrack() is not Track track ||
             PointerTime(track, e.GetPosition(track).X) is not double position)
             return;
 
@@ -130,12 +141,17 @@ public partial class TaskbarFullPanelWindow
 
     private void UpdatePointerTime(Point pointer)
     {
-        if (!_snapshot.CanSeek || ProgressSlider.Template.FindName("PART_Track", ProgressSlider) is not Track track ||
+        if (!_snapshot.CanSeek || ResolveProgressTrack() is not Track track ||
             PointerTime(track, ProgressSlider.TranslatePoint(pointer, track).X) is not double position) return;
 
         var target = Math.Clamp(position - _seekGrabOffset, ProgressSlider.Minimum, ProgressSlider.Maximum);
         if (_isSeeking) ProgressSlider.Value = target;
-        ProgressHoverTime.Text = FormatTime(target);
+        long hoverSeconds = (long)Math.Max(0, Math.Floor(target));
+        if (hoverSeconds != _lastHoverTimeSeconds)
+        {
+            _lastHoverTimeSeconds = hoverSeconds;
+            ProgressHoverTime.Text = FormatTime(hoverSeconds);
+        }
         if (ProgressSlider.ToolTip is ToolTip tooltip)
         {
             tooltip.PlacementTarget = ProgressSlider;
@@ -712,7 +728,13 @@ public partial class TaskbarFullPanelWindow
         var activeTimeline = (MediaControlsSection.Visibility == Visibility.Visible ||
             (MediaInfoSection.Visibility == Visibility.Visible && PanelPreferences.LyricsVisible)) &&
             (_snapshot.IsPlaying || _isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending);
-        var interval = TimeSpan.FromMilliseconds(activeTimeline ? 50 : 250);
+        if (!activeTimeline && !_toggleLatched && _anchorTaskbar is null)
+        {
+            if (_timer.IsEnabled)
+                _timer.Stop();
+            return;
+        }
+        var interval = TimeSpan.FromMilliseconds(activeTimeline ? 50 : (_toggleLatched ? 250 : 500));
         if (_timer.Interval != interval)
             _timer.Interval = interval;
         if (!_timer.IsEnabled)

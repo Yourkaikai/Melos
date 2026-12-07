@@ -14,6 +14,11 @@ public partial class TaskbarFullPanelWindow
     private PanelLyricRows _panelLyricRows;
     private LyricsLanguageMode _panelLyricLanguageMode = LyricsLanguageMode.Bilingual;
     private LyricLine? _panelActiveTimingLine;
+    private LyricLine? _cachedResolvedActiveLine;
+    private LyricsLanguageMode _cachedResolvedLanguageMode = LyricsLanguageMode.Bilingual;
+    private LyricDisplayContent _cachedResolvedActiveContent;
+    private bool _hasCachedResolvedActiveContent;
+    private bool? _lastContextCanSeek;
     private double? _prevLyricSeekSeconds;
     private double? _nextLyricSeekSeconds;
     private double? _next2LyricSeekSeconds;
@@ -67,7 +72,21 @@ public partial class TaskbarFullPanelWindow
         var melodyMode = PanelMelodyPolicy.ResolveMode(
             _snapshot.IsConnected, PanelPreferences.LyricsVisible, document, line, position, _snapshot.Duration, out _melodyInterval);
         bool preview = melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
-        var activeResolved = LyricLanguagePresentationPolicy.ResolveLine(line, languageMode);
+        LyricDisplayContent activeResolved;
+        if (_hasCachedResolvedActiveContent &&
+            ReferenceEquals(line, _cachedResolvedActiveLine) &&
+            languageMode == _cachedResolvedLanguageMode)
+        {
+            activeResolved = _cachedResolvedActiveContent;
+        }
+        else
+        {
+            activeResolved = LyricLanguagePresentationPolicy.ResolveLine(line, languageMode);
+            _cachedResolvedActiveLine = line;
+            _cachedResolvedLanguageMode = languageMode;
+            _cachedResolvedActiveContent = activeResolved;
+            _hasCachedResolvedActiveContent = true;
+        }
         string text = activeResolved.PrimaryText;
         string accessibleText = text;
         if (line is null && _snapshot.IsConnected && document is not { Lines.Count: > 0 })
@@ -130,11 +149,13 @@ public partial class TaskbarFullPanelWindow
         _panelLyricTrackTitle = _snapshot.Title;
         _panelLyricTrackArtist = _snapshot.Artist;
         _panelLyricSourceId = _snapshot.SourceId;
-        SyncDrumOpticalVisibility();
+        bool melodyModeChanged = melodyMode != _melodyMode;
 
         if ((!sameTrack && !lyricsArrived) || PanelLyricSeeking || step < -0.35 || step > 1)
             MelodyStage.ResetToRest();
         SyncMelodyStageState(melodyMode, animate: allowMelodyTransition);
+        if (changed || melodyModeChanged)
+            SyncDrumOpticalVisibility();
         if (lyricsArrived && allowMelodyTransition && IsVisible && LyricRowsHost is not null)
         {
             TimeSpan arrivalDelay = wasShowingMelody && !ShowsMelody ? TimeSpan.FromMilliseconds(55) : TimeSpan.Zero;
@@ -149,7 +170,8 @@ public partial class TaskbarFullPanelWindow
         }
         if (preview && ResolvePanelMotion().UseContinuousMotion && PanelMotionStrength > 0 && !SystemParameters.HighContrast)
             MelodyStage.SetInterludeTiming(_melodyInterval.End - _melodyInterval.Start, _melodyInterval.End - position);
-        UpdateContextLyricSeek();
+        if (changed || _lastContextCanSeek != _snapshot.CanSeek)
+            UpdateContextLyricSeek();
         UpdatePanelLyricHighlight(position);
         RefreshPanelLyricRendering();
     }
@@ -160,15 +182,32 @@ public partial class TaskbarFullPanelWindow
     {
         if (document is null) return default;
         var lines = document.Lines;
+        int lineCount = lines.Count;
+        if (lineCount == 0) return default;
+
         int currentIndex = -1;
         if (currentLine is not null)
         {
-            for (int i = 0; i < lines.Count; i++)
+            // Lines are sorted ascending by Start; locate candidate window via binary search in O(log N).
+            int hint = LyricLineIndexPolicy.FindIndex(lines, currentLine.Start);
+            for (int i = hint; i >= 0 && lines[i].Start == currentLine.Start; i--)
             {
                 if (ReferenceEquals(lines[i], currentLine))
                 {
                     currentIndex = i;
                     break;
+                }
+            }
+
+            if (currentIndex < 0)
+            {
+                for (int i = 0; i < lineCount; i++)
+                {
+                    if (ReferenceEquals(lines[i], currentLine))
+                    {
+                        currentIndex = i;
+                        break;
+                    }
                 }
             }
         }
@@ -183,7 +222,7 @@ public partial class TaskbarFullPanelWindow
             {
                 if (!string.IsNullOrWhiteSpace(lines[i].Text)) { prev = lines[i]; break; }
             }
-            for (int i = currentIndex + 1; i < lines.Count; i++)
+            for (int i = currentIndex + 1; i < lineCount; i++)
             {
                 if (string.IsNullOrWhiteSpace(lines[i].Text)) continue;
                 if (next is null) next = lines[i];
@@ -192,10 +231,20 @@ public partial class TaskbarFullPanelWindow
         }
         else
         {
-            // During instrumental intro/interlude, preview the next two upcoming lyric lines cleanly
-            for (int i = 0; i < lines.Count; i++)
+            // During instrumental intro/interlude, binary-search the first line at or after position.
+            int lo = 0, hi = lineCount;
+            while (lo < hi)
             {
-                if (lines[i].Start >= position && !string.IsNullOrWhiteSpace(lines[i].Text))
+                int mid = lo + ((hi - lo) >> 1);
+                if (lines[mid].Start < position)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+
+            for (int i = lo; i < lineCount; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(lines[i].Text))
                 {
                     if (next is null) next = lines[i];
                     else { next2 = lines[i]; break; }
@@ -268,6 +317,7 @@ public partial class TaskbarFullPanelWindow
 
     private void UpdateContextLyricSeek()
     {
+        _lastContextCanSeek = _snapshot.CanSeek;
         _prevLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Previous?.Start : null;
         _nextLyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Next?.Start : null;
         _next2LyricSeekSeconds = _snapshot.CanSeek ? _panelLyricRows.Next2?.Start : null;
@@ -316,6 +366,9 @@ public partial class TaskbarFullPanelWindow
         _prevLyricSeekSeconds = null;
         _nextLyricSeekSeconds = null;
         _next2LyricSeekSeconds = null;
+        _lastContextCanSeek = null;
+        _hasCachedResolvedActiveContent = false;
+        _cachedResolvedActiveLine = null;
         ApplyAdaptiveLyricDrumSpacing();
         SyncDrumOpticalVisibility();
     }

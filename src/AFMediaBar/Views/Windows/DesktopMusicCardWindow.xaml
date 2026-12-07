@@ -165,6 +165,16 @@
                                 <Grid.RenderTransform>
                                     <ScaleTransform />
                                 </Grid.RenderTransform>
+                                <!-- Zero-VRAM soft radial contrast shadow backing (replaces GPU DropShadowEffect shader passes) -->
+                                <Ellipse IsHitTestVisible="False">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush Center="0.5,0.52" GradientOrigin="0.5,0.52" RadiusX="0.5" RadiusY="0.5">
+                                            <GradientStop Color="#4405070C" Offset="0.00" />
+                                            <GradientStop Color="#2005070C" Offset="0.55" />
+                                            <GradientStop Color="#0005070C" Offset="1.00" />
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
                                 <Ellipse x:Name="HoverHalo" Fill="#26FFFFFF" Opacity="0" IsHitTestVisible="False" />
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
@@ -1304,7 +1314,7 @@
                         </Border>
 
                         <!-- Hover-only borderless centered radial vignette + frameless floating transport (<  ( || )  >) -->
-                        <Grid x:Name="SquareHoverOverlay" Opacity="0" ClipToBounds="True">
+                        <Grid x:Name="SquareHoverOverlay" Opacity="0" Visibility="Collapsed" ClipToBounds="True">
                             <Border IsHitTestVisible="False">
                                 <Border.Background>
                                     <RadialGradientBrush Center="0.5,0.47" GradientOrigin="0.5,0.47"
@@ -1326,31 +1336,19 @@
                                            ToolTip="{DynamicResource Loc.Common.PreviousTrack}"
                                            AutomationProperties.Name="{DynamicResource Loc.Common.PreviousTrack}"
                                            Click="PreviousButton_Click">
-                                    <components:HiFiTransportIcon Glyph="Previous" Width="16" Height="16" Foreground="#FFFFFFFF">
-                                        <components:HiFiTransportIcon.Effect>
-                                            <DropShadowEffect BlurRadius="10" ShadowDepth="1.5" Direction="270" Opacity="0.64" Color="#000000" />
-                                        </components:HiFiTransportIcon.Effect>
-                                    </components:HiFiTransportIcon>
+                                    <components:HiFiTransportIcon Glyph="Previous" Width="16" Height="16" Foreground="#FFFFFFFF" />
                                 </ui:Button>
                                 <ui:Button x:Name="SquarePlayButton" Margin="14,0,14,0" Style="{StaticResource SquarePlayCircleButton}"
                                            ToolTip="{DynamicResource Loc.Common.PlayPause}"
                                            AutomationProperties.Name="{DynamicResource Loc.Common.PlayPause}"
                                            Click="PlayButton_Click">
-                                    <components:HiFiTransportIcon x:Name="SquarePlayPauseIcon" Glyph="Playback" Width="17" Height="17" Foreground="#FFFFFFFF">
-                                        <components:HiFiTransportIcon.Effect>
-                                            <DropShadowEffect BlurRadius="8" ShadowDepth="1" Direction="270" Opacity="0.48" Color="#000000" />
-                                        </components:HiFiTransportIcon.Effect>
-                                    </components:HiFiTransportIcon>
+                                    <components:HiFiTransportIcon x:Name="SquarePlayPauseIcon" Glyph="Playback" Width="17" Height="17" Foreground="#FFFFFFFF" />
                                 </ui:Button>
                                 <ui:Button x:Name="SquareNextButton" Style="{StaticResource SquareFramelessTransportButton}"
                                            ToolTip="{DynamicResource Loc.Common.NextTrack}"
                                            AutomationProperties.Name="{DynamicResource Loc.Common.NextTrack}"
                                            Click="NextButton_Click">
-                                    <components:HiFiTransportIcon Glyph="Next" Width="16" Height="16" Foreground="#FFFFFFFF">
-                                        <components:HiFiTransportIcon.Effect>
-                                            <DropShadowEffect BlurRadius="10" ShadowDepth="1.5" Direction="270" Opacity="0.64" Color="#000000" />
-                                        </components:HiFiTransportIcon.Effect>
-                                    </components:HiFiTransportIcon>
+                                    <components:HiFiTransportIcon Glyph="Next" Width="16" Height="16" Foreground="#FFFFFFFF" />
                                 </ui:Button>
                             </StackPanel>
                         </Grid>

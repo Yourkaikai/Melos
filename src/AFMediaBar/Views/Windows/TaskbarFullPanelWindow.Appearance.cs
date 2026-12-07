@@ -39,8 +39,25 @@ public partial class TaskbarFullPanelWindow
     private GradientStop[]? _seamShadowStops;
     private GradientStop[]? _topSheenStops;
     private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _appliedCardPopupPalette;
+    private static readonly byte[] SeamShadowAlphas = [0x36, 0x15, 0x05, 0x00];
+    private static readonly byte[] CaptionShadeAlphas = [0x00, 0x12, 0x44, 0x8C, 0xC8, 0xE6];
+    private static readonly double[] Orb1Falloff = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
+    private static readonly double[] Orb2BroadWashFalloff = [1.00, 0.95, 0.84, 0.67, 0.48, 0.29, 0.14, 0.04, 0.00];
+    private static readonly double[] Orb3Falloff = [1.00, 0.94, 0.82, 0.64, 0.44, 0.26, 0.12, 0.03, 0.00];
+    private static readonly double[] SilkFalloff = [1.00, 0.92, 0.76, 0.55, 0.35, 0.18, 0.08, 0.02, 0.00];
+    private static readonly double[] TopSheenFalloff = [1.00, 0.76, 0.42, 0.14, 0.00];
+    private static readonly double[] CosineOrbOffsets = [0.00, 0.125, 0.25, 0.375, 0.50, 0.625, 0.75, 0.875, 1.00];
+    private static readonly CubicEase PointEaseInOut = CreateFrozenPointEase();
     private static readonly ConditionalWeakTable<Animatable, Dictionary<DependencyProperty, long>> PaletteColorVersions = new();
     private readonly Dictionary<(Animatable Target, DependencyProperty Property), Color> _paletteDestinations = new();
+    private readonly HashSet<string> _ownedPaletteResourceKeys = new(StringComparer.Ordinal);
+
+    private static CubicEase CreateFrozenPointEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        ease.Freeze();
+        return ease;
+    }
 
     /// <summary>
     /// Unified Rectangular Album Color-Field appearance model:
@@ -253,11 +270,10 @@ public partial class TaskbarFullPanelWindow
                 var seamTint = field.IsLightSurface
                     ? new OklchColor(0.30, Math.Min(0.018, midTone.C * 0.55), midTone.H).ToColor()
                     : new OklchColor(0.055 + 0.115 * stageBrightness, Math.Min(0.048, midTone.C * (0.45 + 0.28 * stageBrightness)), midTone.H).ToColor();
-                byte[] seamAlphas = [0x36, 0x15, 0x05, 0x00];
                 if (_seamShadowStops is { Length: 4 })
                 {
                     for (int i = 0; i < 4; i++)
-                        AnimateColor(_seamShadowStops[i], GradientStop.ColorProperty, Alpha(seamTint, seamAlphas[i]), animate, fieldDuration);
+                        AnimateColor(_seamShadowStops[i], GradientStop.ColorProperty, Alpha(seamTint, SeamShadowAlphas[i]), animate, fieldDuration);
                 }
                 double seamOpacity = field.IsLightSurface ? 0.28 : (0.96 - 0.38 * stageBrightness);
                 Components.GlassControlMotion.Animate(SleeveContactShadow, UIElement.OpacityProperty,
@@ -310,9 +326,8 @@ public partial class TaskbarFullPanelWindow
 
             bool paperCaptions = field.IsLightSurface && PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
             var shade = paperCaptions ? Mix(field.FieldStart, Colors.White, 0.42) : Color.FromRgb(7, 6, 9);
-            byte[] captionAlpha = [0x00, 0x12, 0x44, 0x8C, 0xC8, 0xE6];
-            for (int i = 0; i < captionAlpha.Length; i++)
-                AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, captionAlpha[i]), animate, fieldDuration);
+            for (int i = 0; i < CaptionShadeAlphas.Length; i++)
+                AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, CaptionShadeAlphas[i]), animate, fieldDuration);
             AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : Color.FromRgb(0xFC, 0xFD, 0xFF), animate, detailDuration);
             AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : Color.FromRgb(0xE2, 0xE9, 0xF4), animate, detailDuration);
 
@@ -399,22 +414,15 @@ public partial class TaskbarFullPanelWindow
 
             // 9-stop smootherstep-squared cosine ScRGB washes paired with the blue-noise dither veil
             // eliminate Mach-band stop creases and 8-bit radial contour rings across dark & light surfaces.
-            double[] orb1Falloff = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
-            double[] orb2Falloff = field.IsLightSurface
-                ? [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00]
-                : broadWash
-                    ? [1.00, 0.95, 0.84, 0.67, 0.48, 0.29, 0.14, 0.04, 0.00]
-                    : [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
-            double[] orb3Falloff = [1.00, 0.94, 0.82, 0.64, 0.44, 0.26, 0.12, 0.03, 0.00];
-            double[] silkFalloff = [1.00, 0.92, 0.76, 0.55, 0.35, 0.18, 0.08, 0.02, 0.00];
+            double[] orb2Falloff = !field.IsLightSurface && broadWash ? Orb2BroadWashFalloff : Orb1Falloff;
 
-            AnimateOrbStops(_orb1Stops, orb1Color, orb1Alpha, orb1Falloff, animate, fieldDuration);
+            AnimateOrbStops(_orb1Stops, orb1Color, orb1Alpha, Orb1Falloff, animate, fieldDuration);
             AnimateOrbStops(_orb2Stops, colorLight, colorLightAlpha, orb2Falloff, animate, fieldDuration);
-            AnimateOrbStops(_orb3Stops, reflectedShade, shadeAlpha, orb3Falloff, animate, fieldDuration);
-            AnimateOrbStops(_orbSilkStops, silkColor, silkAlpha, silkFalloff, animate, fieldDuration);
+            AnimateOrbStops(_orb3Stops, reflectedShade, shadeAlpha, Orb3Falloff, animate, fieldDuration);
+            AnimateOrbStops(_orbSilkStops, silkColor, silkAlpha, SilkFalloff, animate, fieldDuration);
 
             if (_topSheenStops is { Length: 5 })
-                AnimateOrbStops(_topSheenStops, reflectedLight, sheenAlpha, [1.00, 0.76, 0.42, 0.14, 0.00], animate, fieldDuration);
+                AnimateOrbStops(_topSheenStops, reflectedLight, sheenAlpha, TopSheenFalloff, animate, fieldDuration);
             else
                 AnimateColor(CardTopSheenStop, GradientStop.ColorProperty, Alpha(reflectedLight, sheenAlpha), animate, fieldDuration);
 
@@ -482,14 +490,12 @@ public partial class TaskbarFullPanelWindow
         {
             if (brush is null) return [];
             brush.ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation;
-            double[] offsets = [0.00, 0.125, 0.25, 0.375, 0.50, 0.625, 0.75, 0.875, 1.00];
-            double[] seedWeights = [1.00, 0.94, 0.81, 0.62, 0.42, 0.24, 0.11, 0.03, 0.00];
-            var stops = new GradientStop[offsets.Length];
+            var stops = new GradientStop[CosineOrbOffsets.Length];
             brush.GradientStops.Clear();
-            for (int i = 0; i < offsets.Length; i++)
+            for (int i = 0; i < CosineOrbOffsets.Length; i++)
             {
-                byte a = (byte)Math.Clamp(Math.Round(seed.A * seedWeights[i]), 0, 255);
-                var stop = new GradientStop(Alpha(seed, a), offsets[i]);
+                byte a = (byte)Math.Clamp(Math.Round(seed.A * Orb1Falloff[i]), 0, 255);
+                var stop = new GradientStop(Alpha(seed, a), CosineOrbOffsets[i]);
                 stops[i] = stop;
                 brush.GradientStops.Add(stop);
             }
@@ -566,7 +572,7 @@ public partial class TaskbarFullPanelWindow
         target.SetValue(property, current);
         var anim = new PointAnimation(current, destination, duration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+            EasingFunction = PointEaseInOut,
             FillBehavior = FillBehavior.Stop
         };
         anim.Completed += (_, _) =>
@@ -594,18 +600,34 @@ public partial class TaskbarFullPanelWindow
 
     private void TintSolid(string key, Color color, bool animate, TimeSpan? duration = null)
     {
+        if (_ownedPaletteResourceKeys.Contains(key) && Resources[key] is SolidColorBrush owned && !owned.IsFrozen)
+        {
+            AnimateColor(owned, SolidColorBrush.ColorProperty, color, animate, duration);
+            return;
+        }
+
         var brush = ((SolidColorBrush)FindResource(key)).CloneCurrentValue();
         AnimateColor(brush, SolidColorBrush.ColorProperty, color, animate, duration);
         Resources[key] = brush;
+        _ownedPaletteResourceKeys.Add(key);
     }
 
     private void TintGradient(string key, Color[] colors, bool animate, TimeSpan? duration = null)
     {
+        if (_ownedPaletteResourceKeys.Contains(key) && Resources[key] is GradientBrush owned && !owned.IsFrozen)
+        {
+            int ownedCount = Math.Min(colors.Length, owned.GradientStops.Count);
+            for (int index = 0; index < ownedCount; index++)
+                AnimateColor(owned.GradientStops[index], GradientStop.ColorProperty, colors[index], animate, duration);
+            return;
+        }
+
         var brush = ((GradientBrush)FindResource(key)).CloneCurrentValue();
         int count = Math.Min(colors.Length, brush.GradientStops.Count);
         for (int index = 0; index < count; index++)
             AnimateColor(brush.GradientStops[index], GradientStop.ColorProperty, colors[index], animate, duration);
         Resources[key] = brush;
+        _ownedPaletteResourceKeys.Add(key);
     }
 
     private void AnimateColor(Animatable target, DependencyProperty property, Color color, bool animate, TimeSpan? duration = null)

@@ -69,17 +69,44 @@ public static class LyricHighlightPolicy
             return null;
         }
 
-        var words = CollectUsableWords(line.Words);
-        if (words.Count >= 2)
+        var words = line.Words;
+        int wordCount = words.Count;
+        if (wordCount >= 2)
         {
-            // 行首保护：当外推位置因 SMTC 快照延迟（通常 240 ms）超过第一音节起始时，
-            // 若行切换刚发生（时间窗 ≤ SmtcPollWindowSeconds），将位置钳回到第一音节起始，
-            // 保证第一帧始终从 progress=0 起步，避免行首几个字"已唱完"而呈灰白色的问题。
-            // Line-start guard: when the extrapolated position overshoots the first syllable's start due to SMTC snapshot lag
-            // (typically ~240 ms), and the line switch just happened (within SmtcPollWindowSeconds), clamp the position back so
-            // the first frame always starts from progress=0 and the first characters are never already dimmed.
-            var effectivePosition = ApplyLineStartGuard(words[0].Start, line.Start, positionSeconds, lineStartedAt);
-            return ResolveWordProgress(words, effectivePosition);
+            int usableCount = 0;
+            double firstStart = 0;
+            double lastEnd = 0;
+            double totalCharacters = 0;
+
+            for (int i = 0; i < wordCount; i++)
+            {
+                var word = words[i];
+                if (!IsUsableWord(word))
+                {
+                    continue;
+                }
+
+                if (usableCount == 0)
+                {
+                    firstStart = word.Start;
+                }
+
+                lastEnd = word.End;
+                totalCharacters += word.Text.Length;
+                usableCount++;
+            }
+
+            if (usableCount >= 2)
+            {
+                // 行首保护：当外推位置因 SMTC 快照延迟（通常 240 ms）超过第一音节起始时，
+                // 若行切换刚发生（时间窗 ≤ SmtcPollWindowSeconds），将位置钳回到第一音节起始，
+                // 保证第一帧始终从 progress=0 起步，避免行首几个字"已唱完"而呈灰白色的问题。
+                // Line-start guard: when the extrapolated position overshoots the first syllable's start due to SMTC snapshot lag
+                // (typically ~240 ms), and the line switch just happened (within SmtcPollWindowSeconds), clamp the position back so
+                // the first frame always starts from progress=0 and the first characters are never already dimmed.
+                var effectivePosition = ApplyLineStartGuard(firstStart, line.Start, positionSeconds, lineStartedAt);
+                return ResolveWordProgress(words, firstStart, lastEnd, totalCharacters, effectivePosition);
+            }
         }
 
         return ResolveLineProgress(line, positionSeconds);
@@ -142,52 +169,62 @@ public static class LyricHighlightPolicy
         return Math.Clamp(progress, 0, 1) * measuredTextWidth;
     }
 
-    internal static bool HasWordTiming(LyricLine line) =>
-        line.Words.Count >= 2 && line.Words.Where(IsUsableWord).Skip(1).Any();
+    internal static bool HasWordTiming(LyricLine line)
+    {
+        var words = line.Words;
+        int count = words.Count;
+        if (count < 2)
+        {
+            return false;
+        }
+
+        int usable = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (IsUsableWord(words[i]) && ++usable >= 2)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsUsableWord(LyricWord word) =>
         !string.IsNullOrEmpty(word.Text) && word.End > word.Start;
 
-    private static List<LyricWord> CollectUsableWords(IReadOnlyList<LyricWord> words)
+    private static double? ResolveWordProgress(
+        IReadOnlyList<LyricWord> words,
+        double firstStart,
+        double lastEnd,
+        double totalCharacters,
+        double positionSeconds)
     {
-        var usable = new List<LyricWord>(words.Count);
-        foreach (var word in words)
-        {
-            if (IsUsableWord(word))
-            {
-                usable.Add(word);
-            }
-        }
-
-        return usable;
-    }
-
-    private static double? ResolveWordProgress(List<LyricWord> words, double positionSeconds)
-    {
-        var totalCharacters = 0d;
-        foreach (var word in words)
-        {
-            totalCharacters += word.Text.Length;
-        }
-
         if (totalCharacters <= 0)
         {
             return null;
         }
 
-        if (positionSeconds <= words[0].Start)
+        if (positionSeconds <= firstStart)
         {
             return 0;
         }
 
-        if (positionSeconds >= words[^1].End)
+        if (positionSeconds >= lastEnd)
         {
             return 1;
         }
 
         var sungCharacters = 0d;
-        foreach (var word in words)
+        int count = words.Count;
+        for (int i = 0; i < count; i++)
         {
+            var word = words[i];
+            if (!IsUsableWord(word))
+            {
+                continue;
+            }
+
             if (positionSeconds >= word.End)
             {
                 sungCharacters += word.Text.Length;

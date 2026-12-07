@@ -130,4 +130,43 @@ public sealed class NetEaseTrackMetadataTests
         Assert.IsFalse(NetEaseTrackMetadataReader.TryReadFromFmQueue("{\"currentIndex\":0,\"queue\":", "1", "A", out _));
         Assert.IsFalse(NetEaseTrackMetadataReader.TryReadFromFmQueue("""{"currentIndex":0,"queue":[]}""", "1", "A", out _));
     }
+
+    /// <summary>
+    /// 3.1.44 播放列表中的本地文件（localTrack）、下载曲目（localTrack.origin）和播客（creator.nickname）
+    /// 往往出现空的 track 对象或缺失 artists/album 字段，解析器必须安全回退且绝不抛 NullReferenceException。
+    /// Local tracks, downloaded tracks, and podcasts in NetEase 3.1.44 playingList may carry an empty track object
+    /// or omit artists/album; parsing must fall back cleanly without throwing NullReferenceException.
+    /// </summary>
+    [TestMethod]
+    public void LocalTracksPodcastsAndNullMetadataFieldsParseWithoutThrowing()
+    {
+        const string json = """
+            {"list":[
+              {"id":"7772973d817750dae62275c948506094","resourceType":"localTrack","track":{},
+               "localTrack":{"id":"7772973d817750dae62275c948506094","name":"01 MP3 - 网易云音乐",
+                 "artists":[{"name":""}],"album":{"name":"本地专辑"}}},
+              {"id":"dl-1","resourceType":"downloadTrack","track":{},
+               "localTrack":{"origin":{"name":"下载曲目","artists":[{"name":"歌手A"},{"name":"歌手B"}],
+                 "album":{"name":"下载专辑","picUrl":"http://p3.music.126.net/dl.jpg"}}}},
+              {"id":"voice-1","resourceType":"voice",
+               "track":{"name":"夜话电台","artists":null,"album":null,"creator":{"nickname":"主播小王"}}}
+            ]}
+            """;
+
+        Assert.IsTrue(NetEaseTrackMetadataReader.TryReadFromPlayingList(json, "7772973d817750dae62275c948506094", out var local));
+        Assert.AreEqual("01 MP3 - 网易云音乐", local.Title);
+        Assert.AreEqual(string.Empty, local.Artists);
+        Assert.AreEqual("本地专辑", local.Album);
+
+        Assert.IsTrue(NetEaseTrackMetadataReader.TryReadFromPlayingList(json, "dl-1", out var download));
+        Assert.AreEqual("下载曲目", download.Title);
+        Assert.AreEqual("歌手A,歌手B", download.Artists);
+        Assert.AreEqual("下载专辑", download.Album);
+        Assert.AreEqual("http://p3.music.126.net/dl.jpg", download.Cover);
+
+        Assert.IsTrue(NetEaseTrackMetadataReader.TryReadFromPlayingList(json, "voice-1", out var podcast));
+        Assert.AreEqual("夜话电台", podcast.Title);
+        Assert.AreEqual("主播小王", podcast.Artists);
+        Assert.AreEqual(string.Empty, podcast.Album);
+    }
 }

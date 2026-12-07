@@ -25,9 +25,24 @@ public static partial class PanelColorFieldPolicy
         var orb1 = Light(field.Orb1Core);
         var orb2 = Light(field.Orb2Core);
         var orb3 = Light(field.Orb3Core);
-        Color[] surfaces = [start, mid, end, orb1, orb2, orb3];
-        var limitingSurface = paper ? surfaces.MinBy(c => PanelArtworkPalettePolicy.ContrastRatio(Colors.Black, c))
-            : surfaces.MinBy(c => PanelArtworkPalettePolicy.ContrastRatio(Colors.White, c));
+        var poleForContrast = paper ? Colors.Black : Colors.White;
+        var limitingSurface = start;
+        double lowestContrast = PanelArtworkPalettePolicy.ContrastRatio(poleForContrast, start);
+        ConsiderSurface(mid);
+        ConsiderSurface(end);
+        ConsiderSurface(orb1);
+        ConsiderSurface(orb2);
+        ConsiderSurface(orb3);
+
+        void ConsiderSurface(Color candidate)
+        {
+            double ratio = PanelArtworkPalettePolicy.ContrastRatio(poleForContrast, candidate);
+            if (ratio < lowestContrast)
+            {
+                lowestContrast = ratio;
+                limitingSurface = candidate;
+            }
+        }
         Color KeepReadable(Color ink)
         {
             var pole = paper ? Colors.Black : Colors.White;

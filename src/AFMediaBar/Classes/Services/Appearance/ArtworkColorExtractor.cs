@@ -1,5 +1,6 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -36,6 +37,16 @@ public static class ArtworkColorExtractor
     /// </summary>
     private const byte AlphaThreshold = 128;
 
+    private sealed class CachedAccentEntry
+    {
+        public bool HasDark;
+        public Color? DarkAccent;
+        public bool HasLight;
+        public Color? LightAccent;
+    }
+
+    private static readonly ConditionalWeakTable<BitmapSource, CachedAccentEntry> FrozenAccentCache = new();
+
     /// <summary>
     /// 从给定的图像源提取主强调色。
     /// Extracts the primary accent color from the given image source.
@@ -48,6 +59,20 @@ public static class ArtworkColorExtractor
         if (image is not BitmapSource bitmap)
             return null;
 
+        CachedAccentEntry? cacheEntry = null;
+        if (bitmap.IsFrozen)
+        {
+            cacheEntry = FrozenAccentCache.GetOrCreateValue(bitmap);
+            lock (cacheEntry)
+            {
+                if (isDarkTheme && cacheEntry.HasDark)
+                    return cacheEntry.DarkAccent;
+                if (!isDarkTheme && cacheEntry.HasLight)
+                    return cacheEntry.LightAccent;
+            }
+        }
+
+        byte[]? rentedPixels = null;
         try
         {
             // 统一成 32 位便于按 4 字节步进读取；带 alpha 的源保留 Bgra32，其余转成 Bgr32。
@@ -68,11 +93,13 @@ public static class ArtworkColorExtractor
             int width = scaled.PixelWidth;
             int height = scaled.PixelHeight;
             int stride = width * 4;
-            byte[] pixels = new byte[height * stride];
-            scaled.CopyPixels(pixels, stride, 0);
+            int byteCount = height * stride;
+            rentedPixels = ArrayPool<byte>.Shared.Rent(byteCount);
+            scaled.CopyPixels(rentedPixels, stride, 0);
+            var pixels = rentedPixels.AsSpan(0, byteCount);
 
             const int binCount = 24;
-            var buckets = new ColorCandidate?[binCount];
+            Span<ColorCandidate> buckets = stackalloc ColorCandidate[binCount];
             int visibleCount = 0;
 
             for (int i = 0; i < pixels.Length; i += 4)
@@ -101,32 +128,28 @@ public static class ArtworkColorExtractor
                 int hueBucket = ((int)(h / 15.0)) % binCount;
                 if (hueBucket < 0) hueBucket += binCount;
 
-                var candidate = buckets[hueBucket];
-                if (candidate is null)
-                {
-                    candidate = new ColorCandidate();
-                    buckets[hueBucket] = candidate;
-                }
-
-                candidate.Add(r, g, b, s, l);
+                buckets[hueBucket].Add(r, g, b, s, l);
             }
 
             if (visibleCount == 0)
+            {
+                CacheAccent(cacheEntry, isDarkTheme, null);
                 return null;
+            }
 
             int minClusterPixels = Math.Max(3, (int)Math.Ceiling(visibleCount * 0.035));
-            ColorCandidate? best = null;
+            int bestIndex = -1;
             double highestScore = -1;
 
             for (int i = 0; i < binCount; i++)
             {
-                var center = buckets[i];
-                if (center is null || center.Count == 0)
+                ref readonly var center = ref buckets[i];
+                if (center.Count == 0)
                     continue;
 
                 int prev = (i + binCount - 1) % binCount;
                 int next = (i + 1) % binCount;
-                int clusterPixels = center.Count + (buckets[prev]?.Count ?? 0) + (buckets[next]?.Count ?? 0);
+                int clusterPixels = center.Count + buckets[prev].Count + buckets[next].Count;
                 if (clusterPixels < minClusterPixels)
                     continue;
 
@@ -144,14 +167,17 @@ public static class ArtworkColorExtractor
                 if (score > highestScore)
                 {
                     highestScore = score;
-                    best = center;
+                    bestIndex = i;
                 }
             }
 
-            if (best == null)
+            if (bestIndex < 0)
+            {
+                CacheAccent(cacheEntry, isDarkTheme, null);
                 return null;
+            }
 
-            var chosen = best.GetRepresentativeColor();
+            var chosen = buckets[bestIndex].GetRepresentativeColor();
             RgbToHsl(chosen.R, chosen.G, chosen.B, out double chH, out double chS, out double chL);
 
             // 保证在深色/浅色界面下的清晰度与可见度。/ Ensure clarity and visibility on both dark and light UIs.
@@ -182,11 +208,36 @@ public static class ArtworkColorExtractor
             // a hue-preserving clarity lift that keeps the "feels like the artwork" direction.
             chS = Math.Clamp(chS, isDarkTheme ? DarkSaturationFloor : LightSaturationFloor, SaturationCeiling);
 
-            return HslToRgb(chH, chS, chL);
+            Color extracted = HslToRgb(chH, chS, chL);
+            CacheAccent(cacheEntry, isDarkTheme, extracted);
+            return extracted;
         }
         catch
         {
             return null;
+        }
+        finally
+        {
+            if (rentedPixels is not null)
+                ArrayPool<byte>.Shared.Return(rentedPixels);
+        }
+    }
+
+    private static void CacheAccent(CachedAccentEntry? entry, bool isDarkTheme, Color? value)
+    {
+        if (entry is null) return;
+        lock (entry)
+        {
+            if (isDarkTheme)
+            {
+                entry.DarkAccent = value;
+                entry.HasDark = true;
+            }
+            else
+            {
+                entry.LightAccent = value;
+                entry.HasLight = true;
+            }
         }
     }
 
@@ -254,7 +305,7 @@ public static class ArtworkColorExtractor
         return p;
     }
 
-    private sealed class ColorCandidate
+    private struct ColorCandidate
     {
         public int Count { get; private set; }
         private long _totalR;
@@ -273,10 +324,10 @@ public static class ArtworkColorExtractor
             _totalL += l;
         }
 
-        public double AverageSaturation => Count > 0 ? _totalS / Count : 0;
-        public double AverageLightness => Count > 0 ? _totalL / Count : 0;
+        public readonly double AverageSaturation => Count > 0 ? _totalS / Count : 0;
+        public readonly double AverageLightness => Count > 0 ? _totalL / Count : 0;
 
-        public Color GetRepresentativeColor()
+        public readonly Color GetRepresentativeColor()
         {
             if (Count == 0) return Colors.Transparent;
             return Color.FromRgb(

@@ -94,6 +94,27 @@ public sealed class PanelMelodyStage : FrameworkElement
     private Pen? _frostedRearRimPen;
     private Pen? _frostedHorizonPen;
     private double _cachedFrostedRimWidth = -1;
+    // Precomputed per-channel/station transcendental envelope caches (eliminates 10,000+ Math.Pow/Math.Sin calls/sec at 60Hz).
+    private readonly record struct FilamentChannelEnvelope(
+        double U,
+        double Arch,
+        double ArchPow040,
+        double ArchPow036,
+        double ArchPow090,
+        double EndFade);
+
+    private readonly record struct FrostedStationEnvelope(
+        double U,
+        double Envelope,
+        double RestPow078,
+        double BassDecayPow135,
+        double TipPin);
+
+    private FilamentChannelEnvelope[]? _filamentEnvelopes;
+    private FrostedStationEnvelope[]? _frostedEnvelopes;
+    private double _cachedDpiScaleX = -1;
+    private double _cachedDpiScaleY = -1;
+
     private static readonly ImageBrush FrostedCrystalGrain = CreateCrispFrostGrain();
 
     static PanelMelodyStage()
@@ -158,6 +179,14 @@ public sealed class PanelMelodyStage : FrameworkElement
     }
 
     protected override AutomationPeer? OnCreateAutomationPeer() => null;
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        _cachedDpiScaleX = newDpi.DpiScaleX > 0 ? newDpi.DpiScaleX : 1.0;
+        _cachedDpiScaleY = newDpi.DpiScaleY > 0 ? newDpi.DpiScaleY : 1.0;
+        InvalidateVisual();
+    }
 
     /// <summary>同步系统高对比度无障碍模式。 / Syncs Windows High Contrast accessibility rendering.</summary>
     public void SetHighContrastMode(bool highContrast)
@@ -383,6 +412,8 @@ public sealed class PanelMelodyStage : FrameworkElement
         double onsetGain = (frosted ? 3.1 : 3.25) * strength;
         double onsetAttack = 1.0 - Math.Exp(-dt * 50.0);
         double onsetRelease = 1.0 - Math.Exp(-dt * (hasSpectrum ? 11.5 : 20.0));
+        double glowAlphaUp = 1.0 - Math.Exp(-dt * 4.4);
+        double glowAlphaDown = 1.0 - Math.Exp(-dt * (active ? 1.85 : 5.8));
 
         // Exact analytic closed-form critically-damped spring (unconditionally stable at ANY dt, zero divergence/overshoot)
         for (int i = 0; i < ChannelCount; i++)
@@ -432,8 +463,8 @@ public sealed class PanelMelodyStage : FrameworkElement
             _velocities[i] = nextVel;
 
             // Slower internal light memory (accelerated release on pause so CPU loop exits cleanly within ~0.8s)
-            double glowRate = next > _slowGlow[i] ? 4.4 : (active ? 1.85 : 5.8);
-            _slowGlow[i] += (next - _slowGlow[i]) * (1.0 - Math.Exp(-dt * glowRate));
+            double glowAlpha = next > _slowGlow[i] ? glowAlphaUp : glowAlphaDown;
+            _slowGlow[i] += (next - _slowGlow[i]) * glowAlpha;
             if (_slowGlow[i] < 0.006 && next == 0) _slowGlow[i] = 0;
         }
 
@@ -598,9 +629,14 @@ public sealed class PanelMelodyStage : FrameworkElement
         if (w < 48 || h < 36)
             return;
 
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        if (_cachedDpiScaleX <= 0)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            _cachedDpiScaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            _cachedDpiScaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        }
+        double scaleX = _cachedDpiScaleX;
+        double scaleY = _cachedDpiScaleY;
         double spanWidth = Snap(w * (_isInterlude ? InterludeSpanFraction : FullSpanFraction), scaleX);
         double x = _isInterlude
             ? 0
@@ -731,19 +767,19 @@ public sealed class PanelMelodyStage : FrameworkElement
         var nodeGlintBrush = _c1NodeGlintBrush!;
 
         // Pre-sample levels to compute local melodic crest articulation
+        var envelopes = EnsureFilamentEnvelopes(count);
         Span<double> sampled = stackalloc double[count];
         for (int i = 0; i < count; i++)
         {
-            double u = count > 1 ? i / (double)(count - 1) : 0.5;
-            sampled[i] = SampleContinuousLight(levels, u);
+            sampled[i] = SampleContinuousLight(levels, envelopes[i].U);
         }
 
         for (int i = 0; i < count; i++)
         {
-            double u = count > 1 ? i / (double)(count - 1) : 0.5;
-            double arch = Math.Sin(u * Math.PI);
+            ref readonly var env = ref envelopes[i];
+            double u = env.U;
             // Generous musical wing freedom so bass hits & treble overtones sing while outer ends taper gracefully
-            double edgeWeight = Lerp(0.46 + 0.54 * Math.Pow(arch, 0.40), 0.40 + 0.60 * Math.Pow(arch, 0.36), response);
+            double edgeWeight = Lerp(0.46 + 0.54 * env.ArchPow040, 0.40 + 0.60 * env.ArchPow036, response);
 
             double level = sampled[i];
             double slow = SampleContinuous(slowGlow, u);
@@ -752,17 +788,17 @@ public sealed class PanelMelodyStage : FrameworkElement
             double localCrest = Math.Clamp((level - neighborAvg) * 1.55, -0.18, 0.38);
 
             double reachLevel = Math.Clamp(level * Lerp(1.0, 1.24, response) + onset * 0.46 + localCrest * 0.34 * response, 0.0, 1.0);
-            double focus = Math.Exp(-Math.Pow((u - _melodicFocus) / 0.21, 2));
+            double focusDelta = (u - _melodicFocus) / 0.21;
+            double focus = Math.Exp(-(focusDelta * focusDelta));
 
             // Seamless bloom from resting pearl dot out into vibrating acoustic filament
-            double restRadius = Lerp(0.72 + 0.58 * Math.Pow(arch, 0.90), 0.68 + 0.32 * arch, _interludeBlend);
+            double restRadius = Lerp(0.72 + 0.58 * env.ArchPow090, 0.68 + 0.32 * env.Arch, _interludeBlend);
             double reach = reachLevel * maxHalf * edgeWeight * (0.86 + 0.26 * focus);
             double top = restRadius + reach * 1.07;
             double bottom = restRadius + reach * 0.85;
 
             double centerX = Snap((i + 0.5) * pitch, scaleX);
-            double distanceFromEnd = Math.Clamp(Math.Min(u, 1.0 - u) / 0.14, 0, 1);
-            double endFade = 0.72 + 0.28 * distanceFromEnd * (2.0 - distanceFromEnd);
+            double endFade = env.EndFade;
 
             // Harmonic register sheath width + concentric fine silk thread width
             double sheathWidth = Math.Min(pitch * 0.60, 1.85 + 0.42 * focus * level + 0.70 * reachLevel * response);
@@ -895,11 +931,11 @@ public sealed class PanelMelodyStage : FrameworkElement
         Span<Point> reflectTrough = stackalloc Point[stations];
 
         // Pre-sample for local harmonic peak articulation so real musical notes carve sharp readable hills
+        var stationEnvelopes = EnsureFrostedEnvelopes(stations);
         Span<double> rawFast = stackalloc double[stations];
         for (int i = 0; i < stations; i++)
         {
-            double u = i / (double)(stations - 1);
-            rawFast[i] = SampleContinuousLight(levels, u);
+            rawFast[i] = SampleContinuousLight(levels, stationEnvelopes[i].U);
         }
 
         double restCrest = Lerp(2.2, 1.25, _interludeBlend);
@@ -909,14 +945,11 @@ public sealed class PanelMelodyStage : FrameworkElement
         double reflectionScale = Lerp(0.52, 0.36, _interludeBlend);
         for (int i = 0; i < stations; i++)
         {
-            double u = i / (double)(stations - 1);
+            ref readonly var env = ref stationEnvelopes[i];
+            double u = env.U;
             double x = u * width;
-            double arch = Math.Sin(u * Math.PI);
-            // Smooth end-taper leaving generous width across the whole musical spectrum
-            double endDist = Math.Clamp(Math.Min(u, 1.0 - u) / 0.14, 0.0, 1.0);
-            double endSmooth = endDist * endDist * (3.0 - 2.0 * endDist);
-            double envelope = endSmooth * (0.58 + 0.42 * Math.Pow(arch, 0.36));
-            double tipPin = (i == 0 || i == stations - 1) ? 0.0 : 1.0;
+            double envelope = env.Envelope;
+            double tipPin = env.TipPin;
 
             double fast = rawFast[i];
             double slow = SampleContinuous(slowGlow, u);
@@ -927,13 +960,13 @@ public sealed class PanelMelodyStage : FrameworkElement
             // Rear translucent glass sheet lags slightly rightward/leftward & holds harmonic memory + bass swell
             double rearSample = 0.58 * SampleContinuous(slowGlow, Math.Clamp(u - 0.045, 0, 1))
                               + 0.42 * SampleContinuous(slowGlow, Math.Clamp(u + 0.025, 0, 1));
-            double rearDrive = Math.Clamp(0.76 * rearSample + 0.24 * slow + 0.14 * _bassPulse * Math.Pow(1.0 - u, 1.35), 0, 1);
+            double rearDrive = Math.Clamp(0.76 * rearSample + 0.24 * slow + 0.14 * _bassPulse * env.BassDecayPow135, 0, 1);
 
             // Front primary frosted glass wave tracks crisp melodic peaks & transients with zero blurry fog distortion
             double frontDrive = Math.Clamp(fast * 0.92 + (onset * 0.44 + localCrest * 0.36) * response, 0, 1);
             double reflectDrive = Math.Clamp(0.56 * fast + 0.44 * slow + onset * 0.14 * response, 0, 1);
 
-            double restH = restCrest * Math.Pow(arch, 0.78) * tipPin;
+            double restH = restCrest * env.RestPow078 * tipPin;
 
             double rH = (restH * 0.85 + travel * (0.86 * rearDrive) * envelope) * tipPin;
             double fH = (restH + travel * frontDrive * envelope) * tipPin;
@@ -1360,14 +1393,58 @@ public sealed class PanelMelodyStage : FrameworkElement
         SpecularTone: MixLinear(a.SpecularTone, b.SpecularTone, t),
         HairlineTone: MixLinear(a.HairlineTone, b.HairlineTone, t));
 
+    private FilamentChannelEnvelope[] EnsureFilamentEnvelopes(int count)
+    {
+        if (_filamentEnvelopes is { Length: var cached } && cached == count)
+            return _filamentEnvelopes;
+
+        var table = new FilamentChannelEnvelope[count];
+        for (int i = 0; i < count; i++)
+        {
+            double u = count > 1 ? i / (double)(count - 1) : 0.5;
+            double arch = Math.Sin(u * Math.PI);
+            double distanceFromEnd = Math.Clamp(Math.Min(u, 1.0 - u) / 0.14, 0, 1);
+            double endFade = 0.72 + 0.28 * distanceFromEnd * (2.0 - distanceFromEnd);
+            table[i] = new FilamentChannelEnvelope(
+                U: u,
+                Arch: arch,
+                ArchPow040: Math.Pow(arch, 0.40),
+                ArchPow036: Math.Pow(arch, 0.36),
+                ArchPow090: Math.Pow(arch, 0.90),
+                EndFade: endFade);
+        }
+
+        _filamentEnvelopes = table;
+        return table;
+    }
+
+    private FrostedStationEnvelope[] EnsureFrostedEnvelopes(int stations)
+    {
+        if (_frostedEnvelopes is { Length: var cached } && cached == stations)
+            return _frostedEnvelopes;
+
+        var table = new FrostedStationEnvelope[stations];
+        for (int i = 0; i < stations; i++)
+        {
+            double u = i / (double)(stations - 1);
+            double arch = Math.Sin(u * Math.PI);
+            double endDist = Math.Clamp(Math.Min(u, 1.0 - u) / 0.14, 0.0, 1.0);
+            double endSmooth = endDist * endDist * (3.0 - 2.0 * endDist);
+            table[i] = new FrostedStationEnvelope(
+                U: u,
+                Envelope: endSmooth * (0.58 + 0.42 * Math.Pow(arch, 0.36)),
+                RestPow078: Math.Pow(arch, 0.78),
+                BassDecayPow135: Math.Pow(1.0 - u, 1.35),
+                TipPin: (i == 0 || i == stations - 1) ? 0.0 : 1.0);
+        }
+
+        _frostedEnvelopes = table;
+        return table;
+    }
+
     private static Color MixLinear(Color a, Color b, double t)
     {
         t = Math.Clamp(t, 0, 1);
-        static double ToLin(byte c)
-        {
-            double s = c / 255.0;
-            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
-        }
         static byte ToSrgb(double lin)
         {
             lin = Math.Clamp(lin, 0, 1);
@@ -1375,9 +1452,9 @@ public sealed class PanelMelodyStage : FrameworkElement
             return (byte)Math.Clamp(Math.Round(s * 255.0), 0, 255);
         }
         return Color.FromRgb(
-            ToSrgb(ToLin(a.R) + (ToLin(b.R) - ToLin(a.R)) * t),
-            ToSrgb(ToLin(a.G) + (ToLin(b.G) - ToLin(a.G)) * t),
-            ToSrgb(ToLin(a.B) + (ToLin(b.B) - ToLin(a.B)) * t));
+            ToSrgb(OklchColor.SrgbByteToLinear(a.R) + (OklchColor.SrgbByteToLinear(b.R) - OklchColor.SrgbByteToLinear(a.R)) * t),
+            ToSrgb(OklchColor.SrgbByteToLinear(a.G) + (OklchColor.SrgbByteToLinear(b.G) - OklchColor.SrgbByteToLinear(a.G)) * t),
+            ToSrgb(OklchColor.SrgbByteToLinear(a.B) + (OklchColor.SrgbByteToLinear(b.B) - OklchColor.SrgbByteToLinear(a.B)) * t));
     }
 
     private static double EaseInOutCubic(double t)

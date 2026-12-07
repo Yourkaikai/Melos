@@ -132,6 +132,31 @@ public sealed class TaskbarVerticalAndLeftAlignTests
         Assert.AreEqual(TaskbarBarPosition.Start,
             TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, centeredRanges, 260));
 
+        // Crowded Win11 centered taskbar where many pinned icons + tray shrink the right gap below the capsule width:
+        // only the left-edge range fits -> MUST stay Start (far-left edge), never flip to End and glue onto the Start button.
+        IReadOnlyList<TaskbarPrimaryRange> crowdedCenteredRanges = [new(11, 714), new(2570, 2670)];
+        Assert.AreEqual(TaskbarBarPosition.Start,
+            TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, crowdedCenteredRanges, 632));
+
+        // Crowded Win11 centered taskbar with Widgets occupying the far left ([0..280]) and a narrow non-fitting right gap:
+        // candidate sits left of the centered icon cluster -> stays Start beside Widgets rather than gluing to Start button.
+        IReadOnlyList<TaskbarPrimaryRange> crowdedCenteredWithWidgets = [new(291, 960), new(2570, 2670)];
+        Assert.AreEqual(TaskbarBarPosition.Start,
+            TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, crowdedCenteredWithWidgets, 632));
+
+        // Crowded Win11 centered taskbar with Widgets occupying the far left ([0..280]) and ZERO right gap left:
+        // candidate ends entirely in the left half of the 3840px taskbar -> stays Start beside Widgets.
+        Assert.AreEqual(TaskbarBarPosition.Start,
+            TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, [new(291, 960)], 632, primaryLength: 3840));
+
+        // Centered Win11 taskbar where left gap is too narrow and ONLY the right gap beside the tray fits -> End (hugs tray cleanly).
+        Assert.AreEqual(TaskbarBarPosition.End,
+            TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, [new(220, 480), new(1220, 1680)], 400, primaryLength: 1920));
+
+        // Crowded Win11 centered taskbar where even the left range is shorter than desired width (longest falls back to left range) -> stays Start.
+        Assert.AreEqual(TaskbarBarPosition.Start,
+            TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, [new(11, 500), new(2570, 2670)], 632, primaryLength: 3840));
+
         // Win11 centered empty secondary taskbar (single full-width range starting near 0) -> Start.
         Assert.AreEqual(TaskbarBarPosition.Start,
             TaskbarAutoPositionPolicy.Resolve(TaskbarBarPosition.Auto, TaskbarEdge.Bottom, isTaskbarCentered: true, [new(20, 1900)], 260));

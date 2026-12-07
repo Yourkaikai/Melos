@@ -44,7 +44,32 @@ public sealed class LyricLinePresenter
         }
 
         var lines = document.Lines;
-        var index = LyricLineIndexPolicy.FindIndex(lines, position);
+        int index;
+        if (!sourceChanged && _lastIndex >= -1 && _lastIndex < lines.Count)
+        {
+            // O(1) cursor fast-path: 99%+ of 30–60Hz ticks stay in the current line or step to the immediate next line.
+            // Strict '<' against the next line preserves upper-bound semantics when multiple lines share a timestamp.
+            bool atOrAfterCurrent = _lastIndex < 0 || lines[_lastIndex].Start <= position;
+            if (atOrAfterCurrent && (_lastIndex + 1 >= lines.Count || position < lines[_lastIndex + 1].Start))
+            {
+                index = _lastIndex;
+            }
+            else if (atOrAfterCurrent &&
+                     _lastIndex + 1 < lines.Count &&
+                     lines[_lastIndex + 1].Start <= position &&
+                     (_lastIndex + 2 >= lines.Count || position < lines[_lastIndex + 2].Start))
+            {
+                index = _lastIndex + 1;
+            }
+            else
+            {
+                index = LyricLineIndexPolicy.FindIndex(lines, position);
+            }
+        }
+        else
+        {
+            index = LyricLineIndexPolicy.FindIndex(lines, position);
+        }
         var currentLine = index >= 0 ? lines[index] : null;
         var nextLine = index >= 0 && index + 1 < lines.Count ? lines[index + 1] : null;
         var nextText = nextLine?.Text ?? string.Empty;

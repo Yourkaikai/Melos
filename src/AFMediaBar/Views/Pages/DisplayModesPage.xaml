@@ -258,6 +258,195 @@
                                     <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.FixedTaskbarLengthDip, StringFormat={}{0:0} DIP}" />
                                 </StackPanel>
                             </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}"
+                                Icon="{ui:SymbolIcon Color24}"
+                                Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
+                                <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                                    <UniformGrid Columns="4" MinWidth="320">
+                                        <RadioButton
+                                            x:Name="CapsuleBackgroundTransparentOption"
+                                            Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}"
+                                            GroupName="CapsuleBackgroundMode"
+                                            IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                        <RadioButton
+                                            x:Name="CapsuleBackgroundFrostedOption"
+                                            Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}"
+                                            GroupName="CapsuleBackgroundMode"
+                                            IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FrostedGlass}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                        <RadioButton
+                                            x:Name="CapsuleBackgroundAlbumColorOption"
+                                            Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}"
+                                            GroupName="CapsuleBackgroundMode"
+                                            IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                        <RadioButton
+                                            x:Name="CapsuleBackgroundSolidColorOption"
+                                            Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}"
+                                            GroupName="CapsuleBackgroundMode"
+                                            IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=SolidColor}"
+                                            Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                    </UniformGrid>
+                                </Border>
+                            </components:SettingsRow>
+
+                            <!-- 哑光磨砂胶囊精调条：15–90% 磨砂浓度滑杆 -->
+                            <Border
+                                x:Name="CapsuleFrostedPanel"
+                                Margin="0,4,0,4"
+                                Padding="14,10"
+                                Background="{DynamicResource AfSettingsWellBrush}"
+                                BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Visibility="{Binding ViewModel.IsFrostedCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Slider
+                                            x:Name="CapsuleFrostedIntensitySlider"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}"
+                                            IsSnapToTickEnabled="True"
+                                            Maximum="90"
+                                            Minimum="15"
+                                            Style="{StaticResource RowSliderStyle}"
+                                            TickFrequency="1"
+                                            Value="{Binding ViewModel.CapsuleFrostedIntensityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleFrostedIntensityText}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 封面取色胶囊精调条：25–100% 封面不透明度滑杆 -->
+                            <Border
+                                x:Name="CapsuleAlbumPanel"
+                                Margin="0,4,0,4"
+                                Padding="14,10"
+                                Background="{DynamicResource AfSettingsWellBrush}"
+                                BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Visibility="{Binding ViewModel.IsAlbumCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumOpacity}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Slider
+                                            x:Name="CapsuleAlbumOpacitySlider"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumOpacity}"
+                                            IsSnapToTickEnabled="True"
+                                            Maximum="100"
+                                            Minimum="25"
+                                            Style="{StaticResource RowSliderStyle}"
+                                            TickFrequency="1"
+                                            Value="{Binding ViewModel.CapsuleAlbumOpacityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleAlbumOpacityText}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 自定义纯色胶囊精调条：8 组精选色块 + Hex 色值实时校验 + 20–100% 不透明度滑杆 -->
+                            <Border
+                                x:Name="CapsuleSolidColorPanel"
+                                Margin="0,4,0,4"
+                                Padding="14,12"
+                                Background="{DynamicResource AfSettingsWellBrush}"
+                                BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Visibility="{Binding ViewModel.IsSolidCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <StackPanel>
+                                    <TextBlock
+                                        Margin="0,0,0,8"
+                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidPalette}" />
+                                    <WrapPanel x:Name="CapsuleSolidSwatchPanel" Orientation="Horizontal">
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#181C24" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#181C24" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#232A38" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#232A38" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#121C2E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#121C2E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#162620" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#162620" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#2B1820" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2B1820" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#F2F4F8" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#F2F4F8" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" />
+                                        <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#0C0D10" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#0C0D10" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" />
+                                        <Button Width="26" Height="26" Margin="0,0,0,4" Padding="0" Background="#2A241E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2A241E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" />
+                                    </WrapPanel>
+
+                                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border
+                                            x:Name="CapsuleSolidColorPreviewDot"
+                                            Width="20"
+                                            Height="20"
+                                            Margin="0,0,8,0"
+                                            VerticalAlignment="Center"
+                                            Background="{Binding ViewModel.CapsuleSolidPreviewBrush}"
+                                            BorderBrush="{DynamicResource AfSettingsStrokeHoverBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                            Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHex}" />
+                                        <TextBox
+                                            x:Name="CapsuleSolidColorInput"
+                                            Width="112"
+                                            Margin="8,0,0,0"
+                                            AutomationProperties.HelpText="{Binding ElementName=CapsuleSolidColorFeedback, Path=Text}"
+                                            LostKeyboardFocus="OnCapsuleSolidColorLostFocus"
+                                            PreviewKeyDown="OnCapsuleSolidColorKeyDown"
+                                            Text="{Binding ViewModel.CapsuleSolidColorHex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+
+                                    <TextBlock
+                                        x:Name="CapsuleSolidColorFeedback"
+                                        Margin="0,6,0,0"
+                                        AutomationProperties.LiveSetting="Polite"
+                                        Style="{StaticResource AfSettingsHintTextStyle}"
+                                        Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHexInvalid}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{Binding ViewModel.ShowCapsuleSolidColorError, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                            Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Slider
+                                                x:Name="CapsuleSolidOpacitySlider"
+                                                AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}"
+                                                IsSnapToTickEnabled="True"
+                                                Maximum="100"
+                                                Minimum="20"
+                                                Style="{StaticResource RowSliderStyle}"
+                                                TickFrequency="1"
+                                                Value="{Binding ViewModel.CapsuleSolidOpacityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleSolidOpacityText}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </components:SettingsGroup>
 
@@ -635,161 +824,6 @@
                                             <ComboBoxItem Content="{DynamicResource Loc.Common.AlignRight}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Right}" />
                                         </ComboBox>
                                     </components:SettingsRow>
-
-                                    <components:SettingsRow
-                                        Description="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}"
-                                        Icon="{ui:SymbolIcon Color24}"
-                                        Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
-                                        <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
-                                            <UniformGrid Columns="4" MinWidth="296">
-                                                <RadioButton
-                                                    x:Name="CapsuleBackgroundTransparentOption"
-                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}"
-                                                    GroupName="CapsuleBackgroundMode"
-                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}"
-                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
-                                                <RadioButton
-                                                    x:Name="CapsuleBackgroundFrostedOption"
-                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}"
-                                                    GroupName="CapsuleBackgroundMode"
-                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FrostedGlass}"
-                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
-                                                <RadioButton
-                                                    x:Name="CapsuleBackgroundAlbumColorOption"
-                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}"
-                                                    GroupName="CapsuleBackgroundMode"
-                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}"
-                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
-                                                <RadioButton
-                                                    x:Name="CapsuleBackgroundSolidColorOption"
-                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}"
-                                                    GroupName="CapsuleBackgroundMode"
-                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=SolidColor}"
-                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
-                                            </UniformGrid>
-                                        </Border>
-                                    </components:SettingsRow>
-
-                                    <!-- 磨砂玻璃胶囊精调条：20–100% 磨砂浓度滑杆 -->
-                                    <Border
-                                        x:Name="CapsuleFrostedPanel"
-                                        Margin="14,4,14,10"
-                                        Padding="14,10"
-                                        Background="{DynamicResource AfSettingsWellBrush}"
-                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="12"
-                                        Visibility="{Binding ViewModel.IsFrostedCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock
-                                                Grid.Column="0"
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}" />
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Slider
-                                                    x:Name="CapsuleFrostedIntensitySlider"
-                                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}"
-                                                    IsSnapToTickEnabled="True"
-                                                    Maximum="100"
-                                                    Minimum="20"
-                                                    Style="{StaticResource RowSliderStyle}"
-                                                    TickFrequency="2"
-                                                    Value="{Binding ViewModel.CapsuleFrostedIntensityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                                <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleFrostedIntensityText}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-
-                                    <!-- 自定义纯色胶囊精调条：8 组精选色块 + Hex 色值实时校验 + 20–100% 不透明度滑杆 -->
-                                    <Border
-                                        x:Name="CapsuleSolidColorPanel"
-                                        Margin="14,4,14,10"
-                                        Padding="14,12"
-                                        Background="{DynamicResource AfSettingsWellBrush}"
-                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="12"
-                                        Visibility="{Binding ViewModel.IsSolidCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                        <StackPanel>
-                                            <TextBlock
-                                                Margin="0,0,0,8"
-                                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidPalette}" />
-                                            <WrapPanel x:Name="CapsuleSolidSwatchPanel" Orientation="Horizontal">
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#181C24" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#181C24" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#232A38" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#232A38" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#121C2E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#121C2E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#162620" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#162620" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#2B1820" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2B1820" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#F2F4F8" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#F2F4F8" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" />
-                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#0C0D10" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#0C0D10" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" />
-                                                <Button Width="26" Height="26" Margin="0,0,0,4" Padding="0" Background="#2A241E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2A241E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" />
-                                            </WrapPanel>
-
-                                            <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Border
-                                                    x:Name="CapsuleSolidColorPreviewDot"
-                                                    Width="20"
-                                                    Height="20"
-                                                    Margin="0,0,8,0"
-                                                    VerticalAlignment="Center"
-                                                    Background="{Binding ViewModel.CapsuleSolidPreviewBrush}"
-                                                    BorderBrush="{DynamicResource AfSettingsStrokeHoverBrush}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="10" />
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                                    Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHex}" />
-                                                <TextBox
-                                                    x:Name="CapsuleSolidColorInput"
-                                                    Width="112"
-                                                    Margin="8,0,0,0"
-                                                    AutomationProperties.HelpText="{Binding ElementName=CapsuleSolidColorFeedback, Path=Text}"
-                                                    LostKeyboardFocus="OnCapsuleSolidColorLostFocus"
-                                                    PreviewKeyDown="OnCapsuleSolidColorKeyDown"
-                                                    Text="{Binding ViewModel.CapsuleSolidColorHex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                            </StackPanel>
-
-                                            <TextBlock
-                                                x:Name="CapsuleSolidColorFeedback"
-                                                Margin="0,6,0,0"
-                                                AutomationProperties.LiveSetting="Polite"
-                                                Style="{StaticResource AfSettingsHintTextStyle}"
-                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHexInvalid}"
-                                                TextWrapping="Wrap"
-                                                Visibility="{Binding ViewModel.ShowCapsuleSolidColorError, Converter={StaticResource BooleanToVisibilityConverter}}" />
-
-                                            <Grid Margin="0,10,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock
-                                                    Grid.Column="0"
-                                                    VerticalAlignment="Center"
-                                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
-                                                    Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}" />
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Slider
-                                                        x:Name="CapsuleSolidOpacitySlider"
-                                                        AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}"
-                                                        IsSnapToTickEnabled="True"
-                                                        Maximum="100"
-                                                        Minimum="20"
-                                                        Style="{StaticResource RowSliderStyle}"
-                                                        TickFrequency="2"
-                                                        Value="{Binding ViewModel.CapsuleSolidOpacityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleSolidOpacityText}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
 
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Row.CapsuleRimLight.Description}"

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -781,12 +783,45 @@ public static partial class PanelColorFieldPolicy
         IReadOnlyList<Pigment>? Pigments = null,
         Color RightEdge = default);
 
+    private sealed class CachedCoverAnalysis
+    {
+        public bool HasAlbumLights;
+        public bool AlbumLightsValid;
+        public CoverSample AlbumLightsSample;
+        public bool HasLegacy;
+        public bool LegacyValid;
+        public CoverSample LegacySample;
+    }
+
+    private static readonly ConditionalWeakTable<BitmapSource, CachedCoverAnalysis> FrozenCoverCache = new();
+
     private static bool TryAnalyzeCover(ImageSource? image, bool useAlbumLights, out CoverSample result)
     {
         result = default;
         if (image is not BitmapSource bitmap || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
             return false;
 
+        bool isFrozen = bitmap.IsFrozen;
+        CachedCoverAnalysis? cacheEntry = null;
+        if (isFrozen)
+        {
+            cacheEntry = FrozenCoverCache.GetOrCreateValue(bitmap);
+            lock (cacheEntry)
+            {
+                if (useAlbumLights && cacheEntry.HasAlbumLights)
+                {
+                    result = cacheEntry.AlbumLightsSample;
+                    return cacheEntry.AlbumLightsValid;
+                }
+                if (!useAlbumLights && cacheEntry.HasLegacy)
+                {
+                    result = cacheEntry.LegacySample;
+                    return cacheEntry.LegacyValid;
+                }
+            }
+        }
+
+        byte[]? rentedPixels = null;
         try
         {
             BitmapSource source = bitmap.Format == PixelFormats.Bgra32
@@ -798,12 +833,14 @@ public static partial class PanelColorFieldPolicy
             int width = source.PixelWidth;
             int height = source.PixelHeight;
             int stride = width * 4;
-            var pixels = new byte[stride * height];
-            source.CopyPixels(pixels, stride, 0);
+            int byteCount = stride * height;
+            rentedPixels = ArrayPool<byte>.Shared.Rent(byteCount);
+            source.CopyPixels(rentedPixels, stride, 0);
+            var pixels = rentedPixels.AsSpan(0, byteCount);
 
-            var buckets = new Bucket[24];
-            var accentBuckets = new Bucket[24];
-            var fallbackAccentBuckets = new Bucket[24];
+            Span<Bucket> buckets = stackalloc Bucket[24];
+            Span<Bucket> accentBuckets = stackalloc Bucket[24];
+            Span<Bucket> fallbackAccentBuckets = stackalloc Bucket[24];
             var overall = new Bucket();
             var rightEdge = new Bucket();
             var brightBackdrop = new Bucket();
@@ -816,13 +853,20 @@ public static partial class PanelColorFieldPolicy
             double totalLuma = 0;
             double totalChromaticWeight = 0;
 
+            int topThirdLimit = height / 3;
+            int perimTop = (int)(height * 0.18);
+            int perimBottom = (int)(height * 0.82);
+            int rightEdgeStart = (int)(width * 0.72);
+            int perimLeft = (int)(width * 0.18);
+
             for (int y = 0; y < height; y++)
             {
-                bool isTopThird = y < height / 3;
-                bool isPerimeterY = y < (int)(height * 0.18) || y >= (int)(height * 0.82);
+                bool isTopThird = y < topThirdLimit;
+                bool isPerimeterY = y < perimTop || y >= perimBottom;
+                int rowOffset = y * stride;
                 for (int x = 0; x < width; x++)
                 {
-                    int idx = y * stride + x * 4;
+                    int idx = rowOffset + x * 4;
                     byte a = pixels[idx + 3];
                     if (a < 128) continue;
 
@@ -838,8 +882,8 @@ public static partial class PanelColorFieldPolicy
                     totalLuma += luma;
                     overall.Add(color, w);
 
-                    bool isRightEdge = x >= (int)(width * 0.72);
-                    bool isPerimeter = isRightEdge || isPerimeterY || x < (int)(width * 0.18);
+                    bool isRightEdge = x >= rightEdgeStart;
+                    bool isPerimeter = isRightEdge || isPerimeterY || x < perimLeft;
                     bool isCenterPortraitZone = !isPerimeter;
 
                     if (isRightEdge)
@@ -882,7 +926,7 @@ public static partial class PanelColorFieldPolicy
                     double skinFactor = isCentralSkinTone ? 0.52 : 1.0;
 
                     double weight = w * (0.24 + chromaWeight) * midtoneWeight * spatialWeight * skinFactor;
-                    (buckets[bin] ??= new Bucket()).Add(color, weight);
+                    buckets[bin].Add(color, weight);
                     totalChromaticWeight += weight;
 
                     // Accent buckets for light-gallery watercolor orbs: separate fresh graphic/foliage/sky accents
@@ -892,13 +936,19 @@ public static partial class PanelColorFieldPolicy
                     if (accentWeight > 0.03)
                     {
                         bool isSkinOrange = hue >= 10 && hue <= 35;
-                        var targetBuckets = isSkinOrange ? fallbackAccentBuckets : accentBuckets;
-                        (targetBuckets[bin] ??= new Bucket()).Add(color, accentWeight);
+                        if (isSkinOrange)
+                            fallbackAccentBuckets[bin].Add(color, accentWeight);
+                        else
+                            accentBuckets[bin].Add(color, accentWeight);
                     }
                 }
             }
 
-            if (visible == 0) return false;
+            if (visible == 0)
+            {
+                CacheResult(cacheEntry, useAlbumLights, valid: false, default);
+                return false;
+            }
 
             double avgLuma = totalLuma / visible;
             double brightRatio = (double)brightNeutralPixels / visible;
@@ -939,6 +989,7 @@ public static partial class PanelColorFieldPolicy
                 var pigments = paper.HasValue ? Array.Empty<Pigment>() : ExtractPigments(pixels, width, height, visible);
                 result = new CoverSample(overall.Average, paperAccent, isLightGallery, pigments.Length > 0,
                     PaperTint: paper, Pigments: pigments, RightEdge: rightColor);
+                CacheResult(cacheEntry, useAlbumLights: true, valid: true, result);
                 return true;
             }
 
@@ -964,35 +1015,63 @@ public static partial class PanelColorFieldPolicy
                     IsChromatic: false,
                     Tertiary: accent2,
                     DominanceRatio: 1.0);
+                CacheResult(cacheEntry, useAlbumLights: false, valid: true, result);
                 return true;
             }
 
-            if (best is not null)
+            if (best is { } bestBucket)
             {
-                double dominance = totalChromaticWeight > 0 ? Math.Clamp(best.Weight / totalChromaticWeight, 0.2, 1.0) : 1.0;
+                double dominance = totalChromaticWeight > 0 ? Math.Clamp(bestBucket.Weight / totalChromaticWeight, 0.2, 1.0) : 1.0;
                 result = new CoverSample(
-                    Dominant: best.Average,
+                    Dominant: bestBucket.Average,
                     Secondary: second?.Average,
                     IsLightGalleryCover: false,
                     IsChromatic: true,
                     Tertiary: third?.Average,
                     DominanceRatio: dominance);
+                CacheResult(cacheEntry, useAlbumLights: false, valid: true, result);
                 return true;
             }
 
             result = new CoverSample(overall.Average, null, IsLightGalleryCover: false, IsChromatic: false);
+            CacheResult(cacheEntry, useAlbumLights: false, valid: true, result);
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or NotSupportedException)
         {
             return false;
         }
+        finally
+        {
+            if (rentedPixels is not null)
+                ArrayPool<byte>.Shared.Return(rentedPixels);
+        }
     }
 
-    private static Color? ResolvePaperTint(byte[] pixels, int visible, Color paper, double maxColoredAreaRatio, out Color? accentTint)
+    private static void CacheResult(CachedCoverAnalysis? entry, bool useAlbumLights, bool valid, CoverSample sample)
+    {
+        if (entry is null) return;
+        lock (entry)
+        {
+            if (useAlbumLights)
+            {
+                entry.AlbumLightsSample = sample;
+                entry.AlbumLightsValid = valid;
+                entry.HasAlbumLights = true;
+            }
+            else
+            {
+                entry.LegacySample = sample;
+                entry.LegacyValid = valid;
+                entry.HasLegacy = true;
+            }
+        }
+    }
+
+    private static Color? ResolvePaperTint(ReadOnlySpan<byte> pixels, int visible, Color paper, double maxColoredAreaRatio, out Color? accentTint)
     {
         accentTint = null;
-        var ink = new Bucket[24];
+        Span<Bucket> ink = stackalloc Bucket[24];
         double coloredArea = 0;
         for (int i = 0; i < pixels.Length; i += 4)
         {
@@ -1008,14 +1087,14 @@ public static partial class PanelColorFieldPolicy
             ToHsl(color, out double hue, out _, out double lightness);
             if (lightness >= 0.95) continue;
             int bin = (int)(hue / 15.0) % ink.Length;
-            (ink[bin] ??= new Bucket()).Add(color, 1);
+            ink[bin].Add(color, 1);
         }
 
         if (coloredArea >= visible * maxColoredAreaRatio) return null;
         var printedInk = PickDistinctBuckets(ink, Math.Max(3, (int)(visible * 0.025))).First;
-        if (printedInk is not null)
+        if (printedInk is { } printedBucket)
         {
-            var inkColor = printedInk.Average;
+            var inkColor = printedBucket.Average;
             var inkOk = OklchColor.FromColor(inkColor);
             var paperOk = OklchColor.FromColor(paper);
             if (inkOk.C >= 0.040 && (paperOk.C < 0.015 || OklchColor.HueDistance(inkOk.H, paperOk.H) >= 12.0 || inkOk.C >= paperOk.C * 2.2))
@@ -1025,38 +1104,53 @@ public static partial class PanelColorFieldPolicy
         return printedInk?.Average ?? paper;
     }
 
-    private static (Bucket? First, Bucket? Second, Bucket? Third) PickDistinctBuckets(Bucket?[] buckets, int minCount)
+    private static (Bucket? First, Bucket? Second, Bucket? Third) PickDistinctBuckets(ReadOnlySpan<Bucket> buckets, int minCount)
     {
         int n = buckets.Length;
-        var candidates = new List<(int Bin, Bucket Bucket, double NeighborhoodScore)>();
+        Span<int> candBins = stackalloc int[n];
+        Span<double> candScores = stackalloc double[n];
+        int candCount = 0;
+
         for (int i = 0; i < n; i++)
         {
-            if (buckets[i] is not { } b || b.Count < minCount) continue;
-            double prev = buckets[(i - 1 + n) % n]?.Weight ?? 0;
-            double next = buckets[(i + 1) % n]?.Weight ?? 0;
-            candidates.Add((i, b, b.Weight + (prev + next) * 0.55));
+            ref readonly var b = ref buckets[i];
+            if (b.Count < minCount) continue;
+            double prev = buckets[(i - 1 + n) % n].Weight;
+            double next = buckets[(i + 1) % n].Weight;
+            double score = b.Weight + (prev + next) * 0.55;
+
+            int insertAt = candCount;
+            while (insertAt > 0 && score > candScores[insertAt - 1])
+            {
+                candBins[insertAt] = candBins[insertAt - 1];
+                candScores[insertAt] = candScores[insertAt - 1];
+                insertAt--;
+            }
+            candBins[insertAt] = i;
+            candScores[insertAt] = score;
+            candCount++;
         }
-        candidates.Sort((a, b) => b.NeighborhoodScore.CompareTo(a.NeighborhoodScore));
 
         Bucket? first = null, second = null, third = null;
         int firstBin = -1, secondBin = -1;
-        foreach (var (bin, bucket, _) in candidates)
+        for (int idx = 0; idx < candCount; idx++)
         {
+            int bin = candBins[idx];
             if (first is null)
             {
-                first = bucket;
+                first = buckets[bin];
                 firstBin = bin;
             }
-            else if (second is null && CircularBinDistance(bin, firstBin, buckets.Length) >= 2)
+            else if (second is null && CircularBinDistance(bin, firstBin, n) >= 2)
             {
-                second = bucket;
+                second = buckets[bin];
                 secondBin = bin;
             }
             else if (third is null &&
-                     CircularBinDistance(bin, firstBin, buckets.Length) >= 2 &&
-                     CircularBinDistance(bin, secondBin, buckets.Length) >= 2)
+                     CircularBinDistance(bin, firstBin, n) >= 2 &&
+                     CircularBinDistance(bin, secondBin, n) >= 2)
             {
-                third = bucket;
+                third = buckets[bin];
                 break;
             }
         }
@@ -1075,13 +1169,13 @@ public static partial class PanelColorFieldPolicy
         return sat;
     }
 
-    private sealed class Bucket
+    private struct Bucket
     {
         public int Count { get; private set; }
         public double Weight { get; private set; }
         private double _r, _g, _b;
 
-        public Color Average => Weight <= 0
+        public readonly Color Average => Weight <= 0
             ? Colors.Transparent
             : Color.FromRgb(
                 (byte)Math.Clamp(Math.Round(_r / Weight), 0, 255),

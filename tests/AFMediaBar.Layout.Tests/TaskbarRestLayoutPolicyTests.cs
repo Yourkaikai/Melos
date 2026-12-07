@@ -1,4 +1,7 @@
+using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -285,10 +288,12 @@ public sealed class TaskbarRestLayoutPolicyTests
     }
 
     /// <summary>
-    /// 只有来源提供器明确报过"没有可读的媒体"时才走在线取词兜底。
-    /// 网易云正常工作时由内存读取供词（逐字歌词 + 精确进度），此时再取一次只会每首歌白发一次请求。
-    /// The online-lyric fallback applies only once the source provider has explicitly reported having no readable media.
-    /// While NetEase works, memory reading supplies the lyrics (word level, plus an exact position) and fetching again would waste one request per track.
+    /// 只有来源提供器明确报过"没有可读的媒体"或未成功并入当前基线时才走在线取词兜底。
+    /// 网易云原生桌面端（cloudmusic.exe）正常由内存读取供词，但网页版/商店版 AUMID 不受原生提供器接管，
+    /// 必须由 MediaSnapshotBuilder 直接拉取在线歌词而不再被误判跳过。
+    /// The online-lyric fallback applies only when the source provider reported but did not enrich the baseline.
+    /// Native desktop cloudmusic.exe defers to NetEaseMediaProvider, while web/Store NetEase AUMIDs are not owned
+    /// by the native provider and must fetch online lyrics immediately without being locked out.
     /// </summary>
     [TestMethod]
     public void OnlineLyricFallbackOnlyAppliesWhenTheProviderReportsNothing()
@@ -298,6 +303,25 @@ public sealed class TaskbarRestLayoutPolicyTests
         Assert.IsFalse(MediaEnrichmentFallbackPolicy.ShouldRequestOnlineLyrics(true, true, true, "  "));
         Assert.IsFalse(MediaEnrichmentFallbackPolicy.ShouldRequestOnlineLyrics(false, true, true, "Get High"));
         Assert.IsFalse(MediaEnrichmentFallbackPolicy.ShouldRequestOnlineLyrics(true, false, true, "Get High"));
+
+        var requested = new List<LyricsRequest>();
+        var builder = new MediaSnapshotBuilder(new LyricsService(new StubLyricsProvider(requested)));
+        builder.GetLyrics("s1", "cloudmusic.exe", "Song", "Artist", "", 10, 200, false);
+        Assert.AreEqual(0, requested.Count, "Native cloudmusic.exe should defer initial lyric lookup to NetEaseMediaProvider.");
+
+        builder.GetLyrics("s2", "NetEase.CloudMusic_Web!App", "Song", "Artist", "", 10, 200, false);
+        Assert.AreEqual(1, requested.Count, "Non-native NetEase AUMIDs must not be suppressed from online lyrics.");
+    }
+
+    private sealed class StubLyricsProvider(List<LyricsRequest> requests) : ILyricsProvider
+    {
+        public string SourceName => LyricsSourceCatalog.QQMusic;
+
+        public Task<LyricsResult?> GetLyricsAsync(LyricsRequest request, CancellationToken cancellationToken)
+        {
+            requests.Add(request);
+            return Task.FromResult<LyricsResult?>(null);
+        }
     }
 
     /// <summary>

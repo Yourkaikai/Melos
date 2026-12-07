@@ -16,6 +16,11 @@ public partial class TaskbarFullPanelWindow
     private (double Start, double End) _melodyInterval;
     private PanelMelodyStageMode _melodyMode = PanelMelodyStageMode.Hidden;
     private PanelMelodyStyle _melodyEffectiveStyle = PanelMelodyStyle.VelvetFilaments;
+    private PanelMelodyStyle _melodyStyleCacheConfigured = (PanelMelodyStyle)(-1);
+    private string? _melodyStyleCacheTitle;
+    private string? _melodyStyleCacheArtist;
+    private bool _melodyLastPlaying;
+    private bool _melodyLastHighContrast;
     private bool _melodyRenderingSubscribed;
     private bool _melodyAudioAvailable = true;
     private long _melodyLastFrame;
@@ -58,15 +63,46 @@ public partial class TaskbarFullPanelWindow
         _melodyMode = mode;
 
         var configured = PanelPreferences.MelodyStyle;
-        var resolvedStyle = PanelMelodyPolicy.ResolveEffectiveStyle(configured, _snapshot.Title, _snapshot.Artist);
+        var title = _snapshot.Title;
+        var artist = _snapshot.Artist;
+        PanelMelodyStyle resolvedStyle;
+        if (configured == _melodyStyleCacheConfigured &&
+            string.Equals(title, _melodyStyleCacheTitle, StringComparison.Ordinal) &&
+            string.Equals(artist, _melodyStyleCacheArtist, StringComparison.Ordinal))
+        {
+            resolvedStyle = _melodyEffectiveStyle;
+        }
+        else
+        {
+            resolvedStyle = PanelMelodyPolicy.ResolveEffectiveStyle(configured, title, artist);
+            _melodyStyleCacheConfigured = configured;
+            _melodyStyleCacheTitle = title;
+            _melodyStyleCacheArtist = artist;
+        }
+        bool styleChanged = resolvedStyle != _melodyEffectiveStyle;
         _melodyEffectiveStyle = resolvedStyle;
 
-        var motion = ResolvePanelMotion();
         bool highContrast = SystemParameters.HighContrast;
-        bool allowTransitions = animate && IsVisible && motion.UseTransitions && !highContrast;
-        bool allowContinuous = motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool active = ShowsMelody;
+
+        // 20Hz steady-state fast path when lyrics are actively showing and melody stage is collapsed/idle.
+        if (!modeChanged && !styleChanged && !active && !wasVisible &&
+            !_melodyFadeOutPendingCollapse &&
+            _melodyLastPlaying == playing &&
+            _melodyLastHighContrast == highContrast &&
+            !_melodyRenderingSubscribed &&
+            MelodyStage.Visibility == Visibility.Collapsed &&
+            (MelodyHoverHintButton is null || MelodyHoverHintButton.Visibility == Visibility.Collapsed))
+        {
+            return;
+        }
+        _melodyLastPlaying = playing;
+        _melodyLastHighContrast = highContrast;
+
+        var motion = ResolvePanelMotion();
+        bool allowTransitions = animate && IsVisible && motion.UseTransitions && !highContrast;
+        bool allowContinuous = motion.UseContinuousMotion && PanelMotionStrength > 0 && !highContrast;
 
         MelodyStage.SetHighContrastMode(highContrast);
         // Only animate internal spring/blend values when the continuous loop can actually tick them

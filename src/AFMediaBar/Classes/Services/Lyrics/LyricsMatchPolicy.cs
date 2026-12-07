@@ -9,7 +9,7 @@ using Lyricify.Lyrics.Searchers.Helpers;
 namespace AFMediaBar.Classes.Services.Lyrics;
 
 /// <summary>按歌曲、艺人和录音版本匹配歌词候选。 / Matches lyric candidates by track, artist, and recording version.</summary>
-public static class LyricsMatchPolicy
+public static partial class LyricsMatchPolicy
 {
     public static CompareHelper.MatchType ToMinimumMatch(LyricsMatchStrictness strictness) => strictness switch
     {
@@ -20,33 +20,48 @@ public static class LyricsMatchPolicy
 
     // Credits can move between the title and the artist field in different catalogs.
     // Other bracketed or trailing text stays in the title, including the venue or remix name.
-    private static readonly Regex FeaturedCredit = new(
+    [GeneratedRegex(
         @"(?:[\(\[【]\s*(?:feat(?:uring)?\.?|ft\.?|with)\s+(?<guest>[^)\]】]+)[)\]】]|\s+(?:-\s*)?(?:feat(?:uring)?\.?|ft\.?)\s+(?<guest>[^\(\[【]+)$)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex SoundtrackNote = new(
-        @"[\(\[【]\s*(?:电影|电视剧|网剧|动漫)?《[^》]+》(?:片头曲|片尾曲|片尾主题曲|主题曲|插曲|推广曲)\s*[)\]】]",
-        RegexOptions.Compiled);
-    private static readonly Regex TitleSeparators = new(@"\s*[\(\)\[\]【】]\s*|\s+[-–—]\s+|\s+", RegexOptions.Compiled);
-    private static readonly Regex AliasSuffix = new(@"^(.+?)\s*[\(\[【]([^\(\)\[\]【】]+)[\)\]】]$", RegexOptions.Compiled);
-    private static readonly Regex VersionLabel = new(
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FeaturedCreditRegex();
+
+    [GeneratedRegex(@"[\(\[【]\s*(?:电影|电视剧|网剧|动漫)?《[^》]+》(?:片头曲|片尾曲|片尾主题曲|主题曲|插曲|推广曲)\s*[)\]】]")]
+    private static partial Regex SoundtrackNoteRegex();
+
+    [GeneratedRegex(@"\s*[\(\)\[\]【】]\s*|\s+[-–—]\s+|\s+")]
+    private static partial Regex TitleSeparatorsRegex();
+
+    [GeneratedRegex(@"^(.+?)\s*[\(\[【]([^\(\)\[\]【】]+)[\)\]】]$")]
+    private static partial Regex AliasSuffixRegex();
+
+    [GeneratedRegex(
         @"现场|現場|演唱会|演唱會|伴奏|纯音乐|純音樂|翻唱|混音|重制|重製|倍速|版|试听|試聽|カラオケ|\b(?:live|remix|cover|acoustic|instrumental|inst|karaoke|tv\s?size|short|demo|remaster(?:ed)?|ver|version|edit|mix)\b",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex Cjk = new(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]", RegexOptions.Compiled);
-    private static readonly Regex LiveRelease = new(
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex VersionLabelRegex();
+
+    [GeneratedRegex(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]")]
+    private static partial Regex CjkRegex();
+
+    [GeneratedRegex(
         @"演唱[会會]|[现現][场場]|\blive(?=\s*(?:$|[)\]】]|\d{4}\b|\b(?:at|in|from|on|tour|concert|sessions?|album|recordings?|version)\b))|\bunplugged\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex InstrumentalRelease = new(
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LiveReleaseRegex();
+
+    [GeneratedRegex(
         @"伴奏|[纯純][音樂乐]+|カラオケ|\b(?:instrumentals?|karaoke|off vocal)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex GenericVersion = new(
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InstrumentalReleaseRegex();
+
+    [GeneratedRegex(
         @"(?:\s*[\(\[【]\s*(?<version>live|现场版?|現場版?|伴奏版?|instrumental)\s*[)\]】]|\s+[-–—]\s+(?<version>live|现场版?|現場版?|伴奏版?|instrumental))$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex ReleaseSuffix = new(
-        @"(?:\s*[\(\[【](?<label>[^\(\)\[\]【】]+)[\)\]】]|\s+[-–—]\s+(?<label>[^\(\)\[\]【】]+))$",
-        RegexOptions.Compiled);
-    private static readonly Regex AlbumRating = new(
-        @"\s*(?:\((?<rating>explicit|clean)\)|\[(?<rating>explicit|clean)\])$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GenericVersionRegex();
+
+    [GeneratedRegex(@"(?:\s*[\(\[【](?<label>[^\(\)\[\]【】]+)[\)\]】]|\s+[-–—]\s+(?<label>[^\(\)\[\]【】]+))$")]
+    private static partial Regex ReleaseSuffixRegex();
+
+    [GeneratedRegex(@"\s*(?:\((?<rating>explicit|clean)\)|\[(?<rating>explicit|clean)\])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AlbumRatingRegex();
 
     /// <summary>Score the original recording, retaining duration, version and all credited performers on every query.</summary>
     internal static CompareHelper.MatchType Evaluate(
@@ -139,20 +154,20 @@ public static class LyricsMatchPolicy
 
     internal static string WithoutTitleTranslation(string title)
     {
-        var match = AliasSuffix.Match(title.Normalize(NormalizationForm.FormKC).Trim());
-        if (match.Success && !VersionLabel.IsMatch(match.Groups[2].Value) &&
-            Cjk.IsMatch(match.Groups[1].Value) != Cjk.IsMatch(match.Groups[2].Value))
+        var match = AliasSuffixRegex().Match(title.Normalize(NormalizationForm.FormKC).Trim());
+        if (match.Success && !VersionLabelRegex().IsMatch(match.Groups[2].Value) &&
+            CjkRegex().IsMatch(match.Groups[1].Value) != CjkRegex().IsMatch(match.Groups[2].Value))
             return match.Groups[1].Value.Trim();
         return title;
     }
 
     private static string TitleKey(string title) =>
-        SoundtrackNote.Replace(FeaturedCredit.Replace(TrackMetadataNormalizer.StripVideoNoise(title), ""), "");
+        SoundtrackNoteRegex().Replace(FeaturedCreditRegex().Replace(TrackMetadataNormalizer.StripVideoNoise(title), ""), "");
 
     private static (string Name, string? Rating) AlbumAndRating(string? text)
     {
         var album = text?.Trim().Normalize(NormalizationForm.FormKC) ?? "";
-        var match = AlbumRating.Match(album);
+        var match = AlbumRatingRegex().Match(album);
         return match.Success
             ? (album[..match.Index].Trim(), match.Groups["rating"].Value.ToLowerInvariant())
             : (album, null);
@@ -165,10 +180,10 @@ public static class LyricsMatchPolicy
         string? BaseTitle(string title)
         {
             title = TitleKey(title).Trim();
-            var generic = GenericVersion.Match(title);
+            var generic = GenericVersionRegex().Match(title);
             if (generic.Success && ReleaseEdition(generic.Groups["version"].Value) == "live")
                 return title[..generic.Index];
-            var suffix = ReleaseSuffix.Match(title);
+            var suffix = ReleaseSuffixRegex().Match(title);
             if (!suffix.Success || suffix.Index == 0)
                 return null;
             var label = suffix.Groups["label"].Value.Trim();
@@ -184,14 +199,14 @@ public static class LyricsMatchPolicy
     private static string? ReleaseEdition(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        if (InstrumentalRelease.IsMatch(text)) return "instrumental";
-        return LiveRelease.IsMatch(text) ? "live" : null;
+        if (InstrumentalReleaseRegex().IsMatch(text)) return "instrumental";
+        return LiveReleaseRegex().IsMatch(text) ? "live" : null;
     }
 
     private static string TitleOnRelease(string title, string? edition)
     {
         var translated = WithoutTitleTranslation(TitleKey(title));
-        var marker = GenericVersion.Match(translated);
+        var marker = GenericVersionRegex().Match(translated);
         return marker.Success && ReleaseEdition(marker.Groups["version"].Value) == edition
             ? translated[..marker.Index] : translated;
     }
@@ -200,7 +215,7 @@ public static class LyricsMatchPolicy
         string.Equals(TextKey(left), TextKey(right), StringComparison.OrdinalIgnoreCase);
 
     private static string TextKey(string value) =>
-        TitleSeparators.Replace(NormalizeText(value), " ").Trim();
+        TitleSeparatorsRegex().Replace(NormalizeText(value), " ").Trim();
 
     private static string NormalizeText(string text) =>
         text.Normalize(NormalizationForm.FormKC).Replace('’', '\'').Trim().ToSC(true);
@@ -208,7 +223,7 @@ public static class LyricsMatchPolicy
     private static List<HashSet<string>> Credits(
         IEnumerable<string> artists, string title, IReadOnlyList<string>? separators)
     {
-        var guests = FeaturedCredit.Matches(title).Select(match => match.Groups["guest"].Value);
+        var guests = FeaturedCreditRegex().Matches(title).Select(match => match.Groups["guest"].Value);
         var result = new List<HashSet<string>>();
         foreach (var name in artists.Select(TrackMetadataNormalizer.CleanArtistChannelNoise)
                      .Concat(guests)
@@ -216,7 +231,7 @@ public static class LyricsMatchPolicy
         {
             var normalized = NormalizeText(name);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalized };
-            var alias = AliasSuffix.Match(normalized);
+            var alias = AliasSuffixRegex().Match(normalized);
             if (alias.Success)
             {
                 names.Add(alias.Groups[1].Value.Trim());

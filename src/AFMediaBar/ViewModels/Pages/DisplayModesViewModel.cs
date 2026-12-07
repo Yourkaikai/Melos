@@ -191,17 +191,17 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { RhythmModeEnabled = value });
     }
 
-    /// <summary>任务栏胶囊背景填充模式（透明兼容 TranslucentTB / 磨砂玻璃 / 跟随封面取色 / 自定义纯色）。 / Background fill mode for the taskbar capsule (transparent, frosted glass, album-color adaptive, or custom solid color).</summary>
+    /// <summary>任务栏胶囊材质填充模式（全透明兼容 TranslucentTB / 哑光磨砂 / 封面取色 / 自定义纯色）。 / Material fill mode for the taskbar capsule (clear transparent, matte frosted, album-color adaptive, or custom solid color).</summary>
     public CapsuleBackgroundMode CapsuleBackgroundMode
     {
         get => SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleBackgroundMode = value });
     }
 
-    /// <summary>当前是否选中磨砂玻璃背景模式。 / Whether the frosted-glass capsule background mode is selected.</summary>
+    /// <summary>当前是否选中哑光磨砂背景模式。 / Whether the matte frosted capsule background mode is selected.</summary>
     public bool IsFrostedCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.FrostedGlass;
 
-    /// <summary>磨砂玻璃胶囊背景的浓度百分比（20–100%）。 / Frost density percentage (20–100%) for the frosted-glass capsule background.</summary>
+    /// <summary>哑光磨砂胶囊背景的浓度百分比（15–90%）。 / Frost density percentage (15–90%) for the matte frosted capsule background.</summary>
     public int CapsuleFrostedIntensityPercent
     {
         get => SettingsManager.Current.TaskbarExperience.Normalize().CapsuleFrostedIntensityPercent;
@@ -215,8 +215,28 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
-    /// <summary>磨砂玻璃背景浓度文本表示。 / Display text for the frosted-glass density percentage.</summary>
+    /// <summary>哑光磨砂背景浓度文本表示。 / Display text for the matte frosted density percentage.</summary>
     public string CapsuleFrostedIntensityText => $"{CapsuleFrostedIntensityPercent}%";
+
+    /// <summary>当前是否选中封面取色背景模式。 / Whether the album-color capsule background mode is selected.</summary>
+    public bool IsAlbumCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
+
+    /// <summary>封面取色胶囊背景的不透明度百分比（25–100%）。 / Opacity percentage (25–100%) for the album-color capsule background.</summary>
+    public int CapsuleAlbumOpacityPercent
+    {
+        get => SettingsManager.Current.TaskbarExperience.Normalize().CapsuleAlbumOpacityPercent;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                TaskbarExperienceSettings.MinimumCapsuleAlbumOpacityPercent,
+                TaskbarExperienceSettings.MaximumCapsuleAlbumOpacityPercent);
+            UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleAlbumOpacityPercent = clamped });
+        }
+    }
+
+    /// <summary>封面取色背景不透明度文本表示。 / Display text for the album-color opacity percentage.</summary>
+    public string CapsuleAlbumOpacityText => $"{CapsuleAlbumOpacityPercent}%";
 
     /// <summary>当前是否选中自定义纯色背景模式。 / Whether the custom solid-color capsule background mode is selected.</summary>
     public bool IsSolidCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor;
@@ -1192,6 +1212,9 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFrostedCapsuleBackground));
         OnPropertyChanged(nameof(CapsuleFrostedIntensityPercent));
         OnPropertyChanged(nameof(CapsuleFrostedIntensityText));
+        OnPropertyChanged(nameof(IsAlbumCapsuleBackground));
+        OnPropertyChanged(nameof(CapsuleAlbumOpacityPercent));
+        OnPropertyChanged(nameof(CapsuleAlbumOpacityText));
         OnPropertyChanged(nameof(IsSolidCapsuleBackground));
         OnPropertyChanged(nameof(CapsuleSolidColorHex));
         OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));

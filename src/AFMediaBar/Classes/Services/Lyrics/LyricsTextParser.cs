@@ -1,3 +1,4 @@
+using System.Buffers;
 using AFMediaBar.Classes.Models;
 using Lyricify.Lyrics.Helpers;
 using Lyricify.Lyrics.Helpers.Optimization;
@@ -184,17 +185,39 @@ public static class LyricsTextParser
         return data;
     }
 
+    private static readonly SearchValues<char> SecondaryPlaceholderTrimChars =
+        SearchValues.Create("/／\\-—–·•~～_ \u3000");
+
     private static string? FindNearbyText(IReadOnlyList<(double Start, string Text)> fragments, double start)
     {
-        if (fragments.Count == 0)
+        int count = fragments.Count;
+        if (count == 0)
         {
             return null;
         }
 
+        // fragments is sorted ascending by Start; binary-search the lower bound of [start - tol, start + tol].
+        // Pad window bounds by 1e-9 so IEEE 754 rounding never skips a fragment whose Math.Abs(diff) <= tol.
+        double minStart = start - TranslationMatchToleranceSeconds - 1e-9;
+        int lo = 0, hi = count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (fragments[mid].Start < minStart)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+
         var bestDifference = TranslationMatchToleranceSeconds;
         string? bestText = null;
-        foreach (var fragment in fragments)
+        double maxStart = start + TranslationMatchToleranceSeconds + 1e-9;
+        for (int i = lo; i < count; i++)
         {
+            var fragment = fragments[i];
+            if (fragment.Start > maxStart)
+                break;
+
             var difference = Math.Abs(fragment.Start - start);
             if (difference <= bestDifference)
             {
@@ -264,9 +287,11 @@ public static class LyricsTextParser
         if (string.IsNullOrWhiteSpace(value))
             return null;
 
-        var trimmed = value.Trim();
-        var stripped = trimmed.Trim('/', '／', '\\', '-', '—', '–', '·', '•', '~', '～', '_', ' ', '\u3000');
-        return stripped.Length == 0 ? null : trimmed;
+        var trimmed = value.AsSpan().Trim();
+        if (trimmed.IndexOfAnyExcept(SecondaryPlaceholderTrimChars) < 0)
+            return null;
+
+        return trimmed.Length == value.Length ? value : trimmed.ToString();
     }
 
     private static bool[] ResolveDropMask(List<ILineInfo> lines, ITrackMetadata track)

@@ -971,7 +971,29 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
 
     private static bool HasXamlTaskbarHost(IntPtr taskbarHandle) =>
         taskbarHandle != IntPtr.Zero &&
-        FindWindowEx(taskbarHandle, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null) != IntPtr.Zero;
+        HasDescendantWithClass(taskbarHandle, "Windows.UI.Composition.DesktopWindowContentBridge", maxDepth: 6);
+
+    private static bool HasDescendantWithClass(IntPtr parent, string className, int maxDepth)
+    {
+        if (parent == IntPtr.Zero || maxDepth <= 0)
+            return false;
+
+        if (FindWindowEx(parent, IntPtr.Zero, className, null) != IntPtr.Zero)
+            return true;
+
+        if (maxDepth == 1)
+            return false;
+
+        for (var child = FindWindowEx(parent, IntPtr.Zero, null, null);
+             child != IntPtr.Zero;
+             child = FindWindowEx(parent, child, null, null))
+        {
+            if (HasDescendantWithClass(child, className, maxDepth - 1))
+                return true;
+        }
+
+        return false;
+    }
 
     private static bool IsWindowCloaked(IntPtr hwnd)
     {

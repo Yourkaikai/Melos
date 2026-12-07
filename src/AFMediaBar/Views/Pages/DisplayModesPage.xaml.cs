@@ -111,6 +111,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         if (string.IsNullOrEmpty(e.PropertyName) ||
             e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode)
                 or nameof(DisplayModesViewModel.CapsuleFrostedIntensityPercent)
+                or nameof(DisplayModesViewModel.CapsuleAlbumOpacityPercent)
                 or nameof(DisplayModesViewModel.CapsuleSolidColorHex)
                 or nameof(DisplayModesViewModel.CapsuleSolidOpacityPercent)
                 or nameof(DisplayModesViewModel.CapsuleRimLightEnabled))
@@ -238,15 +239,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                                   (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveLightSurface);
             _lastPreviewLightSurface = effectiveLightSurface;
 
-            var frostedBg = new LinearGradientBrush(
-                new GradientStopCollection
-                {
-                    new(frosted.TopFill, 0.0),
-                    new(frosted.MidFill, 0.52),
-                    new(frosted.BottomFill, 1.0)
-                },
-                new Point(0, 0),
-                new Point(0, 1));
+            var frostedBg = new SolidColorBrush(frosted.MidFill);
             frostedBg.Freeze();
             var frostedBorder = new LinearGradientBrush(
                 new GradientStopCollection
@@ -265,12 +258,21 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             var frostedBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
             frostedBarBrush.Freeze();
 
+            WidthPreview.Background = Brushes.Transparent;
             WidthPreviewAlbumBackdrop.Background = frostedBg;
             if (WidthPreviewFrostedSheen is not null)
             {
-                WidthPreviewFrostedSheen.Background = TaskBarMediaControl.CreateFrostedSheenBrush(effectiveLightSurface);
-                WidthPreviewFrostedSheen.Opacity = frosted.SheenOpacity;
-                WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
+                if (frosted.SheenOpacity <= 0.001)
+                {
+                    WidthPreviewFrostedSheen.Visibility = Visibility.Collapsed;
+                    WidthPreviewFrostedSheen.Opacity = 0;
+                }
+                else
+                {
+                    WidthPreviewFrostedSheen.Background = TaskBarMediaControl.CreateFrostedSheenBrush(effectiveLightSurface);
+                    WidthPreviewFrostedSheen.Opacity = frosted.SheenOpacity;
+                    WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
+                }
             }
             if (WidthPreviewFrostedGrain is not null)
             {
@@ -313,6 +315,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             var solidBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
             solidBarBrush.Freeze();
 
+            WidthPreview.Background = Brushes.Transparent;
             WidthPreviewAlbumBackdrop.Background = solidBg;
             WidthPreview.BorderBrush = solidBorder;
             PreviewTrackTitle.Foreground = inkBrush;
@@ -334,6 +337,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             _lastPreviewLightSurface = targetLightSurface;
 
             AnimatePreviewBackdropOpacity(0.0, allowFade);
+            WidthPreview.SetResourceReference(Border.BackgroundProperty, "AfSettingsCapsuleBrush");
             WidthPreview.SetResourceReference(Border.BorderBrushProperty, "AfSettingsSelectionStrokeBrush");
             PreviewTrackTitle.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
             PreviewTrackArtist.SetResourceReference(TextBlock.ForegroundProperty, "AfSettingsSelectedTextBrush");
@@ -344,11 +348,21 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             return;
         }
 
+        int albumOpacityPercent = ViewModel.CapsuleAlbumOpacityPercent;
+        double albumPreviewOpacity = Math.Clamp(albumOpacityPercent / 100.0, 0.22, 0.98);
         var (backdrop, border, ink, barBrush, isLightSurface) = BuildAlbumPreviewPalette(Preview.PreviewArtwork, appIsDark);
+        bool effectiveAlbumLightSurface = albumOpacityPercent >= 45 ? isLightSurface : !appIsDark;
+        if (effectiveAlbumLightSurface != isLightSurface)
+        {
+            var fallbackInk = new SolidColorBrush(effectiveAlbumLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF));
+            fallbackInk.Freeze();
+            ink = fallbackInk;
+        }
         bool canFade = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
-                       (_lastPreviewLightSurface is null || _lastPreviewLightSurface == isLightSurface);
-        _lastPreviewLightSurface = isLightSurface;
+                       (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveAlbumLightSurface);
+        _lastPreviewLightSurface = effectiveAlbumLightSurface;
 
+        WidthPreview.Background = Brushes.Transparent;
         WidthPreviewAlbumBackdrop.Background = backdrop;
         WidthPreview.BorderBrush = border;
         PreviewTrackTitle.Foreground = ink;
@@ -358,7 +372,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             bar.Background = barBrush;
         }
 
-        AnimatePreviewBackdropOpacity(1.0, canFade);
+        AnimatePreviewBackdropOpacity(albumPreviewOpacity, canFade);
     }
 
     private void AnimatePreviewBackdropOpacity(double targetOpacity, bool animate)

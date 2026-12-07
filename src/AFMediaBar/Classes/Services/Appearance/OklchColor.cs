@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -8,11 +10,15 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 internal readonly record struct OklchColor(double L, double C, double H)
 {
+    private static readonly double[] SrgbToLinearLut = CreateSrgbToLinearLut();
+
+    internal static double SrgbByteToLinear(byte channel) => SrgbToLinearLut[channel];
+
     public static OklchColor FromColor(Color color)
     {
-        double r = SrgbToLinear(color.R / 255.0);
-        double g = SrgbToLinear(color.G / 255.0);
-        double b = SrgbToLinear(color.B / 255.0);
+        double r = SrgbToLinearLut[color.R];
+        double g = SrgbToLinearLut[color.G];
+        double b = SrgbToLinearLut[color.B];
 
         double l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
         double m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
@@ -128,8 +134,16 @@ internal readonly record struct OklchColor(double L, double C, double H)
         g >= -1e-5 && g <= 1.0 + 1e-5 &&
         b >= -1e-5 && b <= 1.0 + 1e-5;
 
-    private static double SrgbToLinear(double c) =>
-        c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+    private static double[] CreateSrgbToLinearLut()
+    {
+        var lut = new double[256];
+        for (int i = 0; i < 256; i++)
+        {
+            double c = i / 255.0;
+            lut[i] = c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+        return lut;
+    }
 
     private static byte LinearToSrgbByte(double linear)
     {
@@ -229,12 +243,24 @@ internal static class ArtworkColorSampler
     private const int SampleSide = 36;
     private const int BinCount = 36;
 
+    private sealed record CachedArtworkSample(bool HasSample, ArtworkColorSample Sample);
+
+    private static readonly ConditionalWeakTable<BitmapSource, CachedArtworkSample> FrozenCache = new();
+
     public static bool TrySample(ImageSource? artwork, out ArtworkColorSample sample)
     {
         sample = default;
         if (artwork is not BitmapSource bitmap || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
             return false;
 
+        bool isFrozen = bitmap.IsFrozen;
+        if (isFrozen && FrozenCache.TryGetValue(bitmap, out var cached))
+        {
+            sample = cached.Sample;
+            return cached.HasSample;
+        }
+
+        byte[]? rentedPixels = null;
         try
         {
             BitmapSource source = bitmap.Format == PixelFormats.Bgra32
@@ -246,14 +272,16 @@ internal static class ArtworkColorSampler
             int width = source.PixelWidth;
             int height = source.PixelHeight;
             int stride = width * 4;
-            var pixels = new byte[stride * height];
-            source.CopyPixels(pixels, stride, 0);
+            int byteCount = stride * height;
+            rentedPixels = ArrayPool<byte>.Shared.Rent(byteCount);
+            source.CopyPixels(rentedPixels, stride, 0);
+            var pixels = rentedPixels.AsSpan(0, byteCount);
 
-            var binWeights = new double[BinCount];
-            var binR = new double[BinCount];
-            var binG = new double[BinCount];
-            var binB = new double[BinCount];
-            var binPixels = new int[BinCount];
+            Span<double> binWeights = stackalloc double[BinCount];
+            Span<double> binR = stackalloc double[BinCount];
+            Span<double> binG = stackalloc double[BinCount];
+            Span<double> binB = stackalloc double[BinCount];
+            Span<int> binPixels = stackalloc int[BinCount];
             double neutralW = 0, neutralR = 0, neutralG = 0, neutralB = 0, lightnessSum = 0;
             int visibleCount = 0;
 
@@ -263,9 +291,10 @@ internal static class ArtworkColorSampler
             for (int y = 0; y < height; y++)
             {
                 double ny = (y - halfH) / halfH;
+                int rowOffset = y * stride;
                 for (int x = 0; x < width; x++)
                 {
-                    int idx = y * stride + x * 4;
+                    int idx = rowOffset + x * 4;
                     byte a = pixels[idx + 3];
                     if (a < 128)
                         continue;
@@ -315,7 +344,11 @@ internal static class ArtworkColorSampler
             }
 
             if (visibleCount == 0)
+            {
+                if (isFrozen)
+                    FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(false, default));
                 return false;
+            }
 
             double coverLightness = neutralW > 0 ? Math.Clamp(lightnessSum / neutralW, 0.0, 1.0) : 0.5;
             Color neutralAvg = neutralW > 0
@@ -325,7 +358,7 @@ internal static class ArtworkColorSampler
                     (byte)Math.Clamp((int)Math.Round(neutralB / neutralW), 0, 255))
                 : Color.FromRgb(0xB8, 0xBE, 0xC6);
 
-            var smoothed = new double[BinCount];
+            Span<double> smoothed = stackalloc double[BinCount];
             for (int i = 0; i < BinCount; i++)
             {
                 int prev = (i + BinCount - 1) % BinCount;
@@ -354,32 +387,20 @@ internal static class ArtworkColorSampler
             if (primaryBin < 0 || primaryScore <= 0)
             {
                 sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness);
+                if (isFrozen)
+                    FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
                 return true;
             }
 
-            Color ClusterColor(int center)
-            {
-                int prev = (center + BinCount - 1) % BinCount;
-                int next = (center + 1) % BinCount;
-                double tw = binWeights[center] + 0.35 * (binWeights[prev] + binWeights[next]);
-                if (tw <= 0)
-                    return neutralAvg;
-                double rr = binR[center] + 0.35 * (binR[prev] + binR[next]);
-                double gg = binG[center] + 0.35 * (binG[prev] + binG[next]);
-                double bb = binB[center] + 0.35 * (binB[prev] + binB[next]);
-                return Color.FromRgb(
-                    (byte)Math.Clamp((int)Math.Round(rr / tw), 0, 255),
-                    (byte)Math.Clamp((int)Math.Round(gg / tw), 0, 255),
-                    (byte)Math.Clamp((int)Math.Round(bb / tw), 0, 255));
-            }
-
-            var primaryColor = ClusterColor(primaryBin);
+            var primaryColor = ComputeClusterColor(primaryBin, binWeights, binR, binG, binB, neutralAvg);
             int pSpread = Math.Max(primaryColor.R, Math.Max(primaryColor.G, primaryColor.B)) -
                           Math.Min(primaryColor.R, Math.Min(primaryColor.G, primaryColor.B));
             var primaryOk = OklchColor.FromColor(primaryColor);
             if (pSpread < 11 || OpticalColorCurve.IsNeutralChroma(primaryOk.C))
             {
                 sample = new ArtworkColorSample(neutralAvg, neutralAvg, IsChromatic: false, coverLightness);
+                if (isFrozen)
+                    FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
                 return true;
             }
 
@@ -396,7 +417,7 @@ internal static class ArtworkColorSampler
                 if (clusterPixels < minPixels)
                     continue;
 
-                var candidate = ClusterColor(i);
+                var candidate = ComputeClusterColor(i, binWeights, binR, binG, binB, neutralAvg);
                 var candOk = OklchColor.FromColor(candidate);
                 if (candOk.C < 0.035)
                     continue;
@@ -412,13 +433,44 @@ internal static class ArtworkColorSampler
                 }
             }
 
-            var secondaryColor = secondaryBin >= 0 ? ClusterColor(secondaryBin) : primaryColor;
+            var secondaryColor = secondaryBin >= 0
+                ? ComputeClusterColor(secondaryBin, binWeights, binR, binG, binB, neutralAvg)
+                : primaryColor;
             sample = new ArtworkColorSample(primaryColor, secondaryColor, IsChromatic: true, coverLightness);
+            if (isFrozen)
+                FrozenCache.AddOrUpdate(bitmap, new CachedArtworkSample(true, sample));
             return true;
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or NotSupportedException)
         {
             return false;
         }
+        finally
+        {
+            if (rentedPixels is not null)
+                ArrayPool<byte>.Shared.Return(rentedPixels);
+        }
+    }
+
+    private static Color ComputeClusterColor(
+        int center,
+        ReadOnlySpan<double> binWeights,
+        ReadOnlySpan<double> binR,
+        ReadOnlySpan<double> binG,
+        ReadOnlySpan<double> binB,
+        Color neutralAvg)
+    {
+        int prev = (center + BinCount - 1) % BinCount;
+        int next = (center + 1) % BinCount;
+        double tw = binWeights[center] + 0.35 * (binWeights[prev] + binWeights[next]);
+        if (tw <= 0)
+            return neutralAvg;
+        double rr = binR[center] + 0.35 * (binR[prev] + binR[next]);
+        double gg = binG[center] + 0.35 * (binG[prev] + binG[next]);
+        double bb = binB[center] + 0.35 * (binB[prev] + binB[next]);
+        return Color.FromRgb(
+            (byte)Math.Clamp((int)Math.Round(rr / tw), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(gg / tw), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(bb / tw), 0, 255));
     }
 }

@@ -2618,7 +2618,8 @@ public partial class TaskbarWindow : Window
             CurrentTaskbarEdge,
             _isSystemTaskbarCentered,
             ranges,
-            requiredPixels);
+            requiredPixels,
+            primaryLength);
         // A native button move corroborates the new probe. Other expansions must be
         // confirmed before exposing more of the bar where UIA may have missed icons.
         var selected = TaskbarFreeRangeCalculator.SelectStable(ranges, effectivePosition, requiredPixels,

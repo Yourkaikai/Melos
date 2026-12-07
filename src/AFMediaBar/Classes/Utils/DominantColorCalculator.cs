@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Windows.Media;
 
 namespace AFMediaBar.Classes.Utils;
@@ -8,6 +9,10 @@ namespace AFMediaBar.Classes.Utils;
 /// </summary>
 public static class DominantColorCalculator
 {
+    private readonly record struct RgbSample(byte R, byte G, byte B);
+
+    private static readonly double[] Linear22Lut = CreateLinear22Lut();
+
     /// <summary>
     /// 计算给定 BGRA 像素缓冲区的主色。
     /// Calculates dominant colors for the supplied BGRA pixel buffer.
@@ -34,10 +39,11 @@ public static class DominantColorCalculator
         }
 
         var pixelCount = checked(width * height);
-        var rng = new Random();
+        var rng = Random.Shared;
         // Small test-sized images need all samples; normal artwork keeps the historical ~10% sampling cost.
         var sampleAllPixels = pixelCount <= 100;
-        var samples = new List<int[]>();
+        var estimatedCapacity = sampleAllPixels ? pixelCount : Math.Max(16, pixelCount / 9);
+        var samples = new List<RgbSample>(estimatedCapacity);
         for (var pixelIndex = 0; pixelIndex < pixelCount; pixelIndex++)
         {
             var offset = pixelIndex * 4;
@@ -51,7 +57,7 @@ public static class DominantColorCalculator
                 continue;
             }
 
-            samples.Add([r, g, b]);
+            samples.Add(new RgbSample(r, g, b));
         }
 
         // The former inline histogram returned the center of bin zero when no opaque/sampled
@@ -61,134 +67,177 @@ public static class DominantColorCalculator
             return [];
         }
 
-        List<Color> result;
         if (colorCount == 1)
         {
-            result = [FindHistogramPeak(samples)];
+            return [AdjustForTheme(FindHistogramPeak(samples), darkTheme)];
         }
-        else
+
+        var clusterCount = Math.Min(colorCount, samples.Count);
+        var centroidR = new double[clusterCount];
+        var centroidG = new double[clusterCount];
+        var centroidB = new double[clusterCount];
+
+        // Partial Fisher-Yates selection of distinct initial centroids without LINQ/OrderBy allocation.
+        var sampleCount = samples.Count;
+        var rentedIndices = ArrayPool<int>.Shared.Rent(sampleCount);
+        try
         {
-            var clusterCount = Math.Min(colorCount, samples.Count);
-            var centroids = samples
-                .OrderBy(_ => rng.Next())
-                .Take(clusterCount)
-                .Select(p => new double[] { p[0], p[1], p[2] })
-                .ToList();
+            for (var i = 0; i < sampleCount; i++)
+                rentedIndices[i] = i;
 
-            for (var iteration = 0; iteration < maxIterations; iteration++)
+            for (var i = 0; i < clusterCount; i++)
             {
-                var clusters = Enumerable.Range(0, clusterCount)
-                    .Select(_ => new List<int[]>())
-                    .ToList();
+                int pick = rng.Next(i, sampleCount);
+                (rentedIndices[i], rentedIndices[pick]) = (rentedIndices[pick], rentedIndices[i]);
+                var chosen = samples[rentedIndices[i]];
+                centroidR[i] = chosen.R;
+                centroidG[i] = chosen.G;
+                centroidB[i] = chosen.B;
+            }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(rentedIndices);
+        }
 
-                foreach (var pixel in samples)
-                {
-                    var best = 0;
-                    var bestDistance = double.MaxValue;
-                    for (var index = 0; index < clusterCount; index++)
-                    {
-                        var dr = pixel[0] - centroids[index][0];
-                        var dg = pixel[1] - centroids[index][1];
-                        var db = pixel[2] - centroids[index][2];
-                        var distance = dr * dr + dg * dg + db * db;
-                        if (distance < bestDistance)
-                        {
-                            bestDistance = distance;
-                            best = index;
-                        }
-                    }
+        var sumR = new double[clusterCount];
+        var sumG = new double[clusterCount];
+        var sumB = new double[clusterCount];
+        var counts = new int[clusterCount];
 
-                    clusters[best].Add(pixel);
-                }
+        for (var iteration = 0; iteration < maxIterations; iteration++)
+        {
+            Array.Clear(sumR);
+            Array.Clear(sumG);
+            Array.Clear(sumB);
+            Array.Clear(counts);
 
-                var converged = true;
+            for (var s = 0; s < sampleCount; s++)
+            {
+                var pixel = samples[s];
+                var best = 0;
+                var bestDistance = double.MaxValue;
                 for (var index = 0; index < clusterCount; index++)
                 {
-                    if (clusters[index].Count == 0)
+                    var dr = pixel.R - centroidR[index];
+                    var dg = pixel.G - centroidG[index];
+                    var db = pixel.B - centroidB[index];
+                    var distance = dr * dr + dg * dg + db * db;
+                    if (distance < bestDistance)
                     {
-                        continue;
+                        bestDistance = distance;
+                        best = index;
                     }
-
-                    var newR = clusters[index].Average(p => p[0]);
-                    var newG = clusters[index].Average(p => p[1]);
-                    var newB = clusters[index].Average(p => p[2]);
-                    var dr = newR - centroids[index][0];
-                    var dg = newG - centroids[index][1];
-                    var db = newB - centroids[index][2];
-                    if (dr * dr + dg * dg + db * db > 1.0)
-                    {
-                        converged = false;
-                    }
-
-                    centroids[index][0] = newR;
-                    centroids[index][1] = newG;
-                    centroids[index][2] = newB;
                 }
 
-                if (converged)
-                {
-                    break;
-                }
+                sumR[best] += pixel.R;
+                sumG[best] += pixel.G;
+                sumB[best] += pixel.B;
+                counts[best]++;
             }
 
-            result = [.. centroids.Select(c => Color.FromArgb(255, (byte)c[0], (byte)c[1], (byte)c[2]))];
+            var converged = true;
+            for (var index = 0; index < clusterCount; index++)
+            {
+                int count = counts[index];
+                if (count == 0)
+                {
+                    continue;
+                }
+
+                var newR = sumR[index] / count;
+                var newG = sumG[index] / count;
+                var newB = sumB[index] / count;
+                var dr = newR - centroidR[index];
+                var dg = newG - centroidG[index];
+                var db = newB - centroidB[index];
+                if (dr * dr + dg * dg + db * db > 1.0)
+                {
+                    converged = false;
+                }
+
+                centroidR[index] = newR;
+                centroidG[index] = newG;
+                centroidB[index] = newB;
+            }
+
+            if (converged)
+            {
+                break;
+            }
         }
 
-        return [.. result.Select(color => AdjustForTheme(color, darkTheme))];
+        var output = new Color[clusterCount];
+        for (var i = 0; i < clusterCount; i++)
+        {
+            var raw = Color.FromArgb(255, (byte)centroidR[i], (byte)centroidG[i], (byte)centroidB[i]);
+            output[i] = AdjustForTheme(raw, darkTheme);
+        }
+
+        return output;
     }
 
-    private static Color FindHistogramPeak(IReadOnlyList<int[]> samples)
+    private static Color FindHistogramPeak(List<RgbSample> samples)
     {
         const int quantBits = 4;
         const int bins = 1 << quantBits;
-        var histogram = new int[bins * bins * bins];
-
-        foreach (var pixel in samples)
+        const int histogramLength = bins * bins * bins;
+        var histogram = ArrayPool<int>.Shared.Rent(histogramLength);
+        Array.Clear(histogram, 0, histogramLength);
+        try
         {
-            var r = pixel[0] / 255f;
-            var g = pixel[1] / 255f;
-            var b = pixel[2] / 255f;
-            var max = MathF.Max(r, MathF.Max(g, b));
-            var min = MathF.Min(r, MathF.Min(g, b));
-            var chroma = max - min;
-            var lightness = (max + min) / 2f;
-            if (chroma < 0.15f || lightness < 0.15f || lightness > 0.85f)
+            for (var i = 0; i < samples.Count; i++)
             {
-                continue;
+                var pixel = samples[i];
+                var r = pixel.R / 255f;
+                var g = pixel.G / 255f;
+                var b = pixel.B / 255f;
+                var max = MathF.Max(r, MathF.Max(g, b));
+                var min = MathF.Min(r, MathF.Min(g, b));
+                var chroma = max - min;
+                var lightness = (max + min) / 2f;
+                if (chroma < 0.15f || lightness < 0.15f || lightness > 0.85f)
+                {
+                    continue;
+                }
+
+                var weight = chroma * chroma;
+                var ri = pixel.R >> (8 - quantBits);
+                var gi = pixel.G >> (8 - quantBits);
+                var bi = pixel.B >> (8 - quantBits);
+                histogram[ri * bins * bins + gi * bins + bi] += (int)(weight * 100);
             }
 
-            var weight = chroma * chroma;
-            var ri = pixel[0] >> (8 - quantBits);
-            var gi = pixel[1] >> (8 - quantBits);
-            var bi = pixel[2] >> (8 - quantBits);
-            histogram[ri * bins * bins + gi * bins + bi] += (int)(weight * 100);
-        }
-
-        var peakIndex = 0;
-        for (var index = 1; index < histogram.Length; index++)
-        {
-            if (histogram[index] > histogram[peakIndex])
+            var peakIndex = 0;
+            for (var index = 1; index < histogramLength; index++)
             {
-                peakIndex = index;
+                if (histogram[index] > histogram[peakIndex])
+                {
+                    peakIndex = index;
+                }
             }
-        }
 
-        var peakR = peakIndex / (bins * bins);
-        var peakG = (peakIndex / bins) % bins;
-        var peakB = peakIndex % bins;
-        var halfBin = 1 << (8 - quantBits - 1);
-        return Color.FromArgb(
-            255,
-            (byte)((peakR << (8 - quantBits)) + halfBin),
-            (byte)((peakG << (8 - quantBits)) + halfBin),
-            (byte)((peakB << (8 - quantBits)) + halfBin));
+            var peakR = peakIndex / (bins * bins);
+            var peakG = (peakIndex / bins) % bins;
+            var peakB = peakIndex % bins;
+            var halfBin = 1 << (8 - quantBits - 1);
+            return Color.FromArgb(
+                255,
+                (byte)((peakR << (8 - quantBits)) + halfBin),
+                (byte)((peakG << (8 - quantBits)) + halfBin),
+                (byte)((peakB << (8 - quantBits)) + halfBin));
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(histogram);
+        }
     }
 
     private static Color AdjustForTheme(Color color, bool darkTheme)
     {
-        var r = ToLinear(color.R);
-        var g = ToLinear(color.G);
-        var b = ToLinear(color.B);
+        var r = Linear22Lut[color.R];
+        var g = Linear22Lut[color.G];
+        var b = Linear22Lut[color.B];
         if (darkTheme)
         {
             var luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -207,7 +256,13 @@ public static class DominantColorCalculator
         return Color.FromArgb(color.A, ToGamma(r), ToGamma(g), ToGamma(b));
     }
 
-    private static double ToLinear(byte value) => Math.Pow(value / 255.0, 2.2);
+    private static double[] CreateLinear22Lut()
+    {
+        var lut = new double[256];
+        for (int i = 0; i < 256; i++)
+            lut[i] = Math.Pow(i / 255.0, 2.2);
+        return lut;
+    }
 
     private static byte ToGamma(double value) =>
         (byte)Math.Clamp(Math.Pow(value, 1.0 / 2.2) * 255.0, 0, 255);

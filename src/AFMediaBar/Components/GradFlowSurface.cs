@@ -219,10 +219,9 @@ public sealed partial class GradFlowSurface : Decorator
         IsRunning = false; _lastFrame = 0;
         if (_shader is null) return;
         // A hidden panel must not retain color-transition clocks either.
-        foreach (var property in new[] { GradFlowEffect.Color1Property, GradFlowEffect.Color2Property, GradFlowEffect.Color3Property })
-        {
-            _shader.BeginAnimation(property,null);
-        }
+        _shader.BeginAnimation(GradFlowEffect.Color1Property, null);
+        _shader.BeginAnimation(GradFlowEffect.Color2Property, null);
+        _shader.BeginAnimation(GradFlowEffect.Color3Property, null);
     }
 
     /// <summary>
@@ -261,7 +260,10 @@ public sealed partial class GradFlowSurface : Decorator
         _shader.Layout = new Point4D(ActualWidth/ActualHeight,
             _material.Scale,_capsule ? 1 : 0,
             Math.Min(_capsule ? ActualHeight/2 : 19,ActualHeight/2)/ActualHeight);
-        Clip = new RectangleGeometry(new Rect(RenderSize),_capsule ? ActualHeight/2 : 19,_capsule ? ActualHeight/2 : 19);
+        double radius = _capsule ? ActualHeight / 2 : 19;
+        var clip = new RectangleGeometry(new Rect(RenderSize), radius, radius);
+        clip.Freeze();
+        Clip = clip;
         if (!HardwareSupported || _referenceFrame)
             ShowSoftwareFrame(CurrentTime);
         else if (!ReferenceEquals(Child, _gpu))

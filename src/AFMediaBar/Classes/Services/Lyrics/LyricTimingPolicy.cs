@@ -203,15 +203,38 @@ public static class LyricTimingPolicy
 
         double advance = offsetTenths / 10d;
         // Keep timings before audio zero intact so the opening syllable can already be partly sung.
-        var lines = source.Document.Lines.Select(line => new LyricLine(line.Start - advance, line.End - advance, line.Text)
+        var sourceLines = source.Document.Lines;
+        var lines = new LyricLine[sourceLines.Count];
+        for (int i = 0; i < sourceLines.Count; i++)
         {
-            HasExplicitEnd = line.HasExplicitEnd,
-            Words = line.Words.Count == 0 ? line.Words : line.Words.Select(word =>
-                word with { Start = word.Start - advance, End = word.End - advance }).ToArray(),
-            Translation = line.Translation,
-            Romanization = line.Romanization,
-            IsBackground = line.IsBackground
-        }).ToArray();
+            var line = sourceLines[i];
+            IReadOnlyList<LyricWord> shiftedWords;
+            if (line.Words.Count == 0)
+            {
+                shiftedWords = line.Words;
+            }
+            else
+            {
+                var srcWords = line.Words;
+                var dstWords = new LyricWord[srcWords.Count];
+                for (int w = 0; w < srcWords.Count; w++)
+                {
+                    var word = srcWords[w];
+                    dstWords[w] = new LyricWord(word.Start - advance, word.End - advance, word.Text);
+                }
+                shiftedWords = dstWords;
+            }
+
+            lines[i] = new LyricLine(line.Start - advance, line.End - advance, line.Text)
+            {
+                HasExplicitEnd = line.HasExplicitEnd,
+                Words = shiftedWords,
+                Translation = line.Translation,
+                Romanization = line.Romanization,
+                IsBackground = line.IsBackground
+            };
+        }
+
         return source with { Document = source.Document with { Lines = lines } };
     }
 
@@ -237,13 +260,24 @@ public static class LyricTimingPolicy
 
         // 空白行不占呈现位置，但它仍参与了下一行起点的计算，因此只在这里丢弃，不参与"结束时间补齐"之外的处理。
         // Blank lines take no display slot, yet they still take part in the next-line start that completes the timing.
-        var ordered = drafts
-            .Where(static draft => double.IsFinite(draft.Start))
-            .OrderBy(static draft => draft.Start)
-            .ToList();
+        var ordered = new List<LyricLineDraft>(drafts.Count);
+        bool alreadySorted = true;
+        double previousStart = double.NegativeInfinity;
+        for (int i = 0; i < drafts.Count; i++)
+        {
+            var draft = drafts[i];
+            if (!double.IsFinite(draft.Start)) continue;
+            if (draft.Start < previousStart) alreadySorted = false;
+            previousStart = draft.Start;
+            ordered.Add(draft);
+        }
         if (ordered.Count == 0)
         {
             return [];
+        }
+        if (!alreadySorted)
+        {
+            ordered = ordered.OrderBy(static draft => draft.Start).ToList();
         }
 
         var lines = new List<LyricLine>(ordered.Count);
@@ -281,13 +315,25 @@ public static class LyricTimingPolicy
             return [];
         }
 
-        var ordered = words
-            .Where(static word => !string.IsNullOrEmpty(word.Text) && double.IsFinite(word.Start) && double.IsFinite(word.End))
-            .OrderBy(static word => word.Start)
-            .ToList();
+        var ordered = new List<LyricWord>(words.Count);
+        bool alreadySorted = true;
+        double previousStart = double.NegativeInfinity;
+        for (int i = 0; i < words.Count; i++)
+        {
+            var word = words[i];
+            if (string.IsNullOrEmpty(word.Text) || !double.IsFinite(word.Start) || !double.IsFinite(word.End))
+                continue;
+            if (word.Start < previousStart) alreadySorted = false;
+            previousStart = word.Start;
+            ordered.Add(word);
+        }
         if (ordered.Count == 0)
         {
             return [];
+        }
+        if (!alreadySorted)
+        {
+            ordered = ordered.OrderBy(static word => word.Start).ToList();
         }
 
         // QRC 一类的逐字文本把音节时间写成相对行起的偏移：整条音节时间轴落在行起之前且自身有长度时，
