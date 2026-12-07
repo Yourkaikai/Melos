@@ -1,39 +1,39 @@
 {
-  "version": "V1.3",
-  "title": "Melos V1.3",
-  "installerFilename": "Melos-Setup-V1.3.exe",
-  "portableFilename": "Melos-V1.3-win-x64.zip",
-  "sourceFilename": "Melos-V1.3-source.zip",
+  "version": "V1.4",
+  "title": "Melos V1.4",
+  "installerFilename": "Melos-Setup-V1.4.exe",
+  "portableFilename": "Melos-V1.4-win-x64.zip",
+  "sourceFilename": "Melos-V1.4-source.zip",
   "changelog": [
-    "全新 3D 光学圆柱歌词滚筒与细腻抗色带光场：胶囊光圈自然羽化过渡，待机无音乐换用精致黑胶唱盘图标。",
-    "新增独立桌面音乐卡片与黑曜钛金更新提示卡片：支持桌面自由悬浮与锁位，软件内升级仪式克制高级。",
-    "专注模式全面进化：窗口态彻底去除顶部白边实现无边框融合，支持多屏选择滑入副屏或留主屏，动态光影画廊秒开不卡顿。",
-    "Windows 10 深度兼容与自恢复：打磨 1809+ 任务栏与高 DPI 适配、Explorer 重启自恢复及 WebView2 缺失引导。",
-    "新增波点音乐与 foobar2000 完整适配，补齐 6 平台红心收藏与网易云扫码登录，并清理 6 MB 历史冗余素材。"
+    "长稳性能与内存深度瘦身：根治长跑线程/句柄增长与 240 Hz 任务栏重绘开销，新增关窗 60 秒深度回收、桌面卡片零阴影 0 Hz 休眠与零分配配色歌词引擎。",
+    "新增「极简（30 Hz 省电）」性能档位：5 档性能模式明示刷新率上限，核显轻薄本与低配电脑零负担常驻。",
+    "纯平哑光磨砂胶囊 & 顶卡材质直出：彻底去除顶部油腻反光带，在「显示模式」主卡一键切换全透明 / 哑光磨砂 / 封面取色 / 纯色与独立透明度。",
+    "网易云音乐 3.1.44 完整根治：修复多歌手曲目无进度无歌词、本地歌曲报错与后台拖进度弹主窗口，灵动岛点击不再误弹源播放器。",
+    "修复 Win11 居中任务栏图标较多时自动停靠误右贴「开始」按钮的问题，并加固副屏探测与专注模式稳定性。"
   ],
   "englishChangelog": [
-    "3D optical cylinder lyric drum & anti-banding color field with feathered capsule halo and refined vinyl disc idle state.",
-    "New floating Desktop Music Card with drag & position lock, plus redesigned smoked-obsidian & liquid-silver update card.",
-    "Focus Mode overhaul: frameless windowed fusion with hover controls, multi-display picker, and near-instant shader gallery switching.",
-    "Full Windows 10 1809+ compatibility with DPI polish, automatic Explorer-restart recovery, and clear WebView2 runtime guidance.",
-    "Added native Bodian Music & foobar2000 adapters, NetEase QR login and 6-platform favorites polish, and trimmed ~6 MB of unused assets."
+    "Long-session stability, memory & 240 Hz overhaul: fixed thread/handle accumulation and high-refresh taskbar drain, added 60s post-panel deep reclaim, 0 Hz idle Desktop Card, and zero-alloc color/lyric hot paths.",
+    "New Minimal (30 Hz power saver) performance tier: 5 explicit tiers with clear FPS ceilings for thin-and-light laptops and lower-spec PCs.",
+    "Flat Matte Frosted Capsule & top-card material selector: removed glossy top sheen and promoted Clear / Matte / Album / Solid controls with live opacity sliders.",
+    "NetEase Cloud Music 3.1.44 full fix: restored multi-artist SMTC merge & lyrics, fixed localTrack crashes, enabled silent background seeking, and fixed Dynamic Island clicks.",
+    "Accurate Win11 centered taskbar Auto docking under crowded icon layouts, recursive secondary-monitor XAML host detection, and Focus Mode resilience polish."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-Setup-V1.3.exe",
-      "size": 124701543,
-      "sha256": "1ff6c04124dac61c7e843c53853c3b6f82360d018fa971cdfd9867fa43e8dd31"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe",
+      "size": 125006705,
+      "sha256": "0d23ac31336fcba9dfc27af6650c20f4080890ede2afdf915007db3edb7a689b"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-V1.3-win-x64.zip",
-      "size": 149560508,
-      "sha256": "ac41beedaa14bf4a1bc917149caa5ac4cab530972082c9d4276d96350be7fb13"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-win-x64.zip",
+      "size": 147457367,
+      "sha256": "23de4324b08221d779689151e3b1b843aaf3ffb924eb39135773f59e0491e119"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.3/Melos-V1.3-source.zip",
-      "size": 76555695,
-      "sha256": "54619c765e29d703a3e2e70a9b8f0eb0666f420b8dfa8631fad9df20b8b8854f"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-V1.4-source.zip",
+      "size": 77248965,
+      "sha256": "34a60ef9fa22b80437419b306d0dce9b4adc4e26a82b0b4c10ab914c9588d66f"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.3/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/SHA256SUMS.txt"
   }
 }
