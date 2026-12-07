@@ -24,6 +24,7 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] AimpIdFragments = ["aimp"];
     internal static readonly string[] FoobarIdFragments = ["foobar"];
     internal static readonly string[] MusicBeeIdFragments = ["musicbee"];
+    internal static readonly string[] MusicPlayer2IdFragments = ["musicplayer2"];
     internal static readonly string[] SaltPlayerIdFragments = ["saltplayer", "moriafly"];
     internal static readonly string[] AppleMusicIdFragments = ["applemusic", "appleinc.applemusic", "music.apple"];
     internal static readonly string[] YesPlayMusicIdFragments = ["yesplaymusic"];
@@ -110,6 +111,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, AimpIdFragments)) return "aimp";
         if (MatchesSourceId(sourceId, FoobarIdFragments)) return "foobar2000";
         if (MatchesSourceId(sourceId, MusicBeeIdFragments)) return "musicbee";
+        if (MusicPlayer2ClientControls.IsMusicPlayer2Source(sourceId)) return "musicplayer2";
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
         if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";

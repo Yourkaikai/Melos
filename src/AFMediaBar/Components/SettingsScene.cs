@@ -17,7 +17,13 @@ public sealed class SettingsScene : Decorator
     private const double PhaseRate = 0.24;
     private const double BlurSigma = 16;
     private const double Overscan = BlurSigma * 3;
-    private static readonly Lazy<BitmapSource> Still = new(RenderStill);
+    private const int StillWidth = 320;
+    private const int StillHeight = 200;
+    private const int StillBlurSigma = 4;
+    private static readonly object StillGate = new();
+    private static readonly Brush InstantFallbackBackdrop = CreateInstantFallbackBackdrop();
+    private static BitmapSource? s_cachedStill;
+    private static Task<BitmapSource>? s_stillTask;
 
     // Keep an input surface for hardware rasterization. A software compositor
     // that skips the effect sees only this nearly transparent fill over the still.
@@ -25,12 +31,13 @@ public sealed class SettingsScene : Decorator
     {
         Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
     };
-    private readonly Grid _layers = new();
+    private readonly Grid _layers = new() { Background = InstantFallbackBackdrop };
     private readonly Border _blurLayer;
     private readonly Image _still = new() { Stretch = Stretch.Fill, Margin = new Thickness(-Overscan) };
     private readonly DispatcherTimer _clock;
     private Window? _window;
     private long _lastFrame;
+    private bool _stillBindQueued;
 
     public SettingsScene()
     {
@@ -57,8 +64,11 @@ public sealed class SettingsScene : Decorator
 
     protected override Size MeasureOverride(Size constraint)
     {
-        if (!SystemParameters.HighContrast)
-            _still.Source ??= Still.Value;
+        // 绝不在布局 Measure 阶段同步在 UI 线程渲染静态丝绸位图，避免打开设置窗首帧卡顿。
+        // Never synchronously render the static silk bitmap on the UI thread during MeasureOverride.
+        if (!SystemParameters.HighContrast && s_cachedStill is { } cached && _still.Source is null)
+            _still.Source = cached;
+
         _layers.Measure(new Size(double.IsFinite(constraint.Width) ? constraint.Width : 0,
             double.IsFinite(constraint.Height) ? constraint.Height : 0));
         return default;
@@ -77,6 +87,7 @@ public sealed class SettingsScene : Decorator
             _window.StateChanged += OnPlaybackConditionChanged;
         RenderCapability.TierChanged += OnPlaybackConditionChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
         RefreshPlayback();
     }
 
@@ -87,10 +98,19 @@ public sealed class SettingsScene : Decorator
         _window = null;
         RenderCapability.TierChanged -= OnPlaybackConditionChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
         _clock.Stop();
     }
 
     private void OnPlaybackConditionChanged(object? sender, EventArgs args) => RefreshPlayback();
+
+    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs args)
+    {
+        if (Dispatcher.CheckAccess())
+            RefreshPlayback();
+        else if (!Dispatcher.HasShutdownStarted)
+            Dispatcher.BeginInvoke(RefreshPlayback, DispatcherPriority.Background);
+    }
 
     private void OnSystemParameterChanged(object? sender, PropertyChangedEventArgs args)
     {
@@ -115,15 +135,19 @@ public sealed class SettingsScene : Decorator
             return;
         }
 
-        _still.Source ??= Still.Value;
-        bool animate = SystemParameters.ClientAreaAnimation && MotionPolicy.SupportsPixelShader3(this);
+        bool allowLive = HardwarePerformanceTierPolicy.CurrentBudget.AllowLiveSettingsScene;
+        bool animate = allowLive && SystemParameters.ClientAreaAnimation && MotionPolicy.SupportsPixelShader3(this);
 
         if (!animate)
         {
             _clock.Stop();
             _blurLayer.Visibility = Visibility.Collapsed;
+            EnsureStillAsync();
             return;
         }
+
+        if (s_cachedStill is { } cached && _still.Source is null)
+            _still.Source = cached;
 
         _canvas.Effect ??= new SilkEffect();
         _blurLayer.Effect ??= new BlurEffect
@@ -138,6 +162,83 @@ public sealed class SettingsScene : Decorator
             _lastFrame = Stopwatch.GetTimestamp();
             _clock.Start();
         }
+    }
+
+    private void EnsureStillAsync()
+    {
+        if (_still.Source is not null)
+            return;
+
+        if (s_cachedStill is { } cached)
+        {
+            _still.Source = cached;
+            return;
+        }
+
+        if (_stillBindQueued)
+            return;
+
+        _stillBindQueued = true;
+        Task<BitmapSource> renderTask;
+        lock (StillGate)
+        {
+            if (s_cachedStill is { } ready)
+            {
+                _stillBindQueued = false;
+                _still.Source = ready;
+                return;
+            }
+
+            s_stillTask ??= Task.Run(() =>
+            {
+                var bitmap = RenderStill();
+                lock (StillGate)
+                {
+                    s_cachedStill = bitmap;
+                }
+
+                return bitmap;
+            });
+            renderTask = s_stillTask;
+        }
+
+        _ = ApplyRenderedStillAsync(renderTask);
+    }
+
+    private async Task ApplyRenderedStillAsync(Task<BitmapSource> renderTask)
+    {
+        try
+        {
+            var bitmap = await renderTask.ConfigureAwait(false);
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                return;
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _stillBindQueued = false;
+                if (IsLoaded && !SystemParameters.HighContrast)
+                    _still.Source = bitmap;
+            }, DispatcherPriority.Background);
+        }
+        catch
+        {
+            _stillBindQueued = false;
+        }
+    }
+
+    private static Brush CreateInstantFallbackBackdrop()
+    {
+        var brush = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new GradientStop(Color.FromRgb(12, 19, 34), 0.0),
+                new GradientStop(Color.FromRgb(25, 42, 62), 0.55),
+                new GradientStop(Color.FromRgb(16, 26, 43), 1.0),
+            },
+            new Point(0.0, 0.0),
+            new Point(1.0, 1.0));
+        brush.Freeze();
+        return brush;
     }
 
     private void AdvanceScene(object? sender, EventArgs args)
@@ -183,12 +284,12 @@ public sealed class SettingsScene : Decorator
         }
     }
 
-    // Sample the same silk material at phase zero for software rendering and reduced
-    // motion. The pre-blurred bitmap stays frozen after first use.
+    // Sample the same silk material at phase zero off the UI thread for Balanced/Efficiency tiers,
+    // software rendering, and reduced motion. The pre-blurred bitmap stays frozen after first use.
     private static BitmapSource RenderStill()
     {
-        const int width = 540;
-        const int height = 360;
+        const int width = StillWidth;
+        const int height = StillHeight;
         var source = new Vector3[width * height];
         for (int y = 0; y < height; y++)
         {
@@ -253,8 +354,8 @@ public sealed class SettingsScene : Decorator
 
     private static Vector3[] Blur(Vector3[] source, int width, int height, int stride, bool horizontal)
     {
-        // The reference workspace has two DIPs per sample.
-        const int sigma = (int)BlurSigma / 2;
+        // Proportional sigma for the 320x200 off-thread still keeps the same velvet blur at ~1/10th CPU cost.
+        const int sigma = StillBlurSigma;
         const int radius = sigma * 3;
         var weights = new float[radius * 2 + 1];
         float weightSum = 0;

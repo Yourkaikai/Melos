@@ -50,22 +50,31 @@ public partial class FullPanelPreferencesWindow
 
     private void PlaceChoiceIndicator(Grid choices, bool animate)
     {
-        var indicator = choices == LayoutChoices ? LayoutIndicator : ThemeIndicator;
-        var track = choices == LayoutChoices ? LayoutIndicatorTrack : ThemeIndicatorTrack;
+        var indicator = choices == LayoutChoices
+            ? LayoutIndicator
+            : choices == LyricLanguageChoices
+                ? LyricLanguageIndicator
+                : ThemeIndicator;
+        var track = choices == LayoutChoices
+            ? LayoutIndicatorTrack
+            : choices == LyricLanguageChoices
+                ? LyricLanguageIndicatorTrack
+                : ThemeIndicatorTrack;
         if (indicator == null || track == null) return;
 
         var selected = choices.Children.OfType<RadioButton>()
             .FirstOrDefault(button => button.IsChecked == true);
+        bool usesDualLabelPill = choices == LayoutChoices || choices == LyricLanguageChoices;
         if (selected is not { ActualWidth: > 0 })
         {
-            if (choices == LayoutChoices)
+            if (usesDualLabelPill)
                 SyncLayoutChoiceLabels(choices, null, false);
             return;
         }
 
         var motion = ControlMotion();
         bool travel = animate && choices.IsLoaded && motion.UseDecorativeEffects && indicator.Width > 0;
-        var slideDuration = TimeSpan.FromMilliseconds(choices == LayoutChoices ? 150 : 155);
+        var slideDuration = TimeSpan.FromMilliseconds(usesDualLabelPill ? 150 : 155);
         var offset = EnsureTransform<TranslateTransform>(indicator);
         double left = selected.TranslatePoint(new Point(), track).X;
         GlassControlMotion.Animate(offset, TranslateTransform.XProperty, left, slideDuration, travel, easing: ChoiceSlideEase);
@@ -74,7 +83,7 @@ public partial class FullPanelPreferencesWindow
         else
             GlassControlMotion.Animate(indicator, FrameworkElement.WidthProperty, selected.ActualWidth, TimeSpan.Zero, false);
 
-        if (choices == LayoutChoices)
+        if (usesDualLabelPill)
             SyncLayoutChoiceLabels(choices, selected, travel);
     }
 

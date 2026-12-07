@@ -33,13 +33,24 @@
         <GradientStop Color="#A89DA5AF" Offset="0" />
         <GradientStop Color="#D0C4CEDB" Offset="1" />
     </LinearGradientBrush>
-    <LinearGradientBrush x:Key="HiFiProgressGlowBrush" StartPoint="0,0" EndPoint="1,0" Opacity="0.88">
-        <GradientStop Color="#66B6CCE2" Offset="0" />
-        <GradientStop Color="#BCE4F0FF" Offset="1" />
+    <LinearGradientBrush x:Key="HiFiProgressGlowBrush" StartPoint="0,0" EndPoint="0,1" ColorInterpolationMode="ScRgbLinearInterpolation" Opacity="0.88">
+        <GradientStop Color="#00CFE2F8" Offset="0.00" />
+        <GradientStop Color="#4ECFE2F8" Offset="0.26" />
+        <GradientStop Color="#A8E4F0FF" Offset="0.50" />
+        <GradientStop Color="#4ECFE2F8" Offset="0.74" />
+        <GradientStop Color="#00CFE2F8" Offset="1.00" />
     </LinearGradientBrush>
-    <LinearGradientBrush x:Key="HiFiProgressWideGlowBrush" StartPoint="0,0" EndPoint="1,0" Opacity="0.46">
-        <GradientStop Color="#38A8C0DC" Offset="0" />
-        <GradientStop Color="#84D8EAFF" Offset="1" />
+    <LinearGradientBrush x:Key="HiFiProgressWideGlowBrush" StartPoint="0,0" EndPoint="0,1" ColorInterpolationMode="ScRgbLinearInterpolation" Opacity="0.46">
+        <GradientStop Color="#00B6CCE2" Offset="0.00" />
+        <GradientStop Color="#22B6CCE2" Offset="0.24" />
+        <GradientStop Color="#56D8EAFF" Offset="0.50" />
+        <GradientStop Color="#22B6CCE2" Offset="0.76" />
+        <GradientStop Color="#00B6CCE2" Offset="1.00" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HiFiProgressTrackLightBrush" StartPoint="0,0" EndPoint="0,1" ColorInterpolationMode="ScRgbLinearInterpolation">
+        <GradientStop Color="#00D8EAFF" Offset="0.00" />
+        <GradientStop Color="#8CE4F0FF" Offset="0.50" />
+        <GradientStop Color="#00D8EAFF" Offset="1.00" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="HiFiProgressTipSheenBrush" StartPoint="0,0" EndPoint="1,0">
         <GradientStop Color="#00C4CEDB" Offset="0" />
@@ -222,36 +233,31 @@
                 <Grid x:Name="RailSurface" Margin="6,0" VerticalAlignment="Center" Height="2.6" RenderTransformOrigin="0.5,0.5" ClipToBounds="False">
                     <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
                     <Border CornerRadius="1.3" Background="{DynamicResource HiFiProgressTrackBrush}" />
-                    <!-- Wide soft optical light-slit bloom illuminating lyrics above & below -->
+                    <!-- Zero-VRAM wide soft vertical feathered optical light-slit bloom -->
                     <Border x:Name="ProgressWideHalo"
                             Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
                             HorizontalAlignment="Left"
-                            Margin="-2,-2.5,-2,-2.5"
-                            CornerRadius="3"
+                            Margin="-1,-5.5,-1,-5.5"
+                            CornerRadius="5"
                             IsHitTestVisible="False"
-                            Background="{DynamicResource HiFiProgressWideGlowBrush}">
-                        <Border.Effect><BlurEffect Radius="11.5" KernelType="Gaussian" /></Border.Effect>
-                    </Border>
-                    <!-- Tight inner luminous filament halo matching TaskbarRestProgress PART_Glow -->
+                            Background="{DynamicResource HiFiProgressWideGlowBrush}" />
+                    <!-- Zero-VRAM tight inner luminous filament halo matching TaskbarRestProgress -->
                     <Border x:Name="ProgressOuterGlow"
                             Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
                             HorizontalAlignment="Left"
-                            Margin="0,-0.9,0,-0.9"
-                            CornerRadius="2"
+                            Margin="0,-2.6,0,-2.6"
+                            CornerRadius="3"
                             IsHitTestVisible="False"
-                            Background="{DynamicResource HiFiProgressGlowBrush}">
-                        <Border.Effect><BlurEffect Radius="4.5" KernelType="Gaussian" /></Border.Effect>
-                    </Border>
-                    <!-- Interactive hover/drag luminous lift driven by GlassSliderMotion -->
+                            Background="{DynamicResource HiFiProgressGlowBrush}" />
+                    <!-- Zero-VRAM interactive hover/drag luminous lift driven by GlassSliderMotion -->
                     <Border x:Name="TrackLight"
                             Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
                             HorizontalAlignment="Left"
-                            CornerRadius="1.3"
-                            Background="{DynamicResource HiFiProgressGlow}"
+                            Margin="0,-1.8,0,-1.8"
+                            CornerRadius="2.4"
+                            Background="{DynamicResource HiFiProgressTrackLightBrush}"
                             Opacity="0.14"
-                            IsHitTestVisible="False">
-                        <Border.Effect><BlurEffect Radius="3.5" /></Border.Effect>
-                    </Border>
+                            IsHitTestVisible="False" />
                     <!-- Razor-crisp bright pearl-tinted optical light-slit core -->
                     <Border x:Name="PART_SelectionRange"
                             CornerRadius="1.3"
@@ -471,7 +477,7 @@
         </ControlTemplate></Setter.Value></Setter>
     </Style>
 
-    <!-- One-click lyric visibility beside the playback clock. -->
+    <!-- One-click lyric visibility beside the playback clock: crisp filled luminous glyph when active vs quiet outline when off (zero dot). -->
     <Style x:Key="HiFiLyricsToggle" TargetType="CheckBox">
         <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
         <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.07" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.94" />
@@ -479,39 +485,45 @@
         <Setter Property="Foreground" Value="{DynamicResource HiFiDockInkBrush}" /><Setter Property="Cursor" Value="Hand" /><Setter Property="ClipToBounds" Value="False" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource HiFiRoundFocusVisual}" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-            <Border x:Name="Surface" CornerRadius="12" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
+            <Border x:Name="Surface" CornerRadius="14" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="11" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
-                    <Viewbox x:Name="LyricsIconHost" Width="13" Height="13" Margin="0,0,0,1.8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Border x:Name="CheckedPill" Margin="1.5" CornerRadius="12" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="13" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
+                    <Viewbox x:Name="LyricsIconHost" Width="13.5" Height="13.5" Margin="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                         <Canvas Width="24" Height="24">
+                            <!-- Unchecked quiet outline state -->
                             <Path x:Name="LyricsBubble"
                                   Data="M 6,4.2 H 18 A 3,3 0 0 1 21,7.2 V 14.2 A 3,3 0 0 1 18,17.2 H 10.6 L 6.9,20.0 C 6.4,20.38 5.7,20.02 5.7,19.4 V 17.2 C 4.15,17.08 3,15.78 3,14.2 V 7.2 A 3,3 0 0 1 6,4.2 Z"
-                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.65"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="0.62" />
+                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="0.54" />
                             <Path x:Name="LyricsLines"
                                   Data="M 7.8,9.2 H 16.2 M 7.8,12.8 H 13.4"
-                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.65"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.62" />
+                                  Stroke="{DynamicResource HiFiDockInkBrush}" StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.54" />
+                            <!-- Checked luminous filled speech-lyric silhouette (EvenOdd cutouts let album color field shine through) -->
+                            <Path x:Name="LyricsFilledGlyph"
+                                  Visibility="Collapsed"
+                                  Fill="{DynamicResource HiFiDockInkStrongBrush}"
+                                  Opacity="0.96"
+                                  Data="F0 M 6,3.8 H 18 A 3.4,3.4 0 0 1 21.4,7.2 V 14.2 A 3.4,3.4 0 0 1 18,17.6 H 10.8 L 6.8,20.6 C 6.18,21.05 5.3,20.62 5.3,19.85 V 17.5 C 3.72,17.22 2.6,15.84 2.6,14.2 V 7.2 A 3.4,3.4 0 0 1 6,3.8 Z M 8.1,8.2 H 15.9 A 0.9,0.9 0 0 1 15.9,10.0 H 8.1 A 0.9,0.9 0 0 1 8.1,8.2 Z M 8.1,11.9 H 12.9 A 0.9,0.9 0 0 1 12.9,13.7 H 8.1 A 0.9,0.9 0 0 1 8.1,11.9 Z" />
                         </Canvas>
                     </Viewbox>
-                    <Ellipse x:Name="Dot" Width="2.0" Height="2.0" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                             Margin="0,0,0,2.2" Fill="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.88" Visibility="Collapsed" IsHitTestVisible="False" />
                 </Grid>
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsChecked" Value="True">
-                    <Setter TargetName="LyricsBubble" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="0.94" />
-                    <Setter TargetName="LyricsLines" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsLines" Property="Opacity" Value="0.94" />
-                    <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="CheckedPill" Property="Opacity" Value="0.46" />
+                    <Setter TargetName="LyricsBubble" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="LyricsLines" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="LyricsFilledGlyph" Property="Visibility" Value="Visible" />
                 </Trigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="LyricsBubble" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="1.0" />
+                    <Setter TargetName="LyricsBubble" Property="Opacity" Value="0.96" />
                     <Setter TargetName="LyricsLines" Property="Stroke" Value="{DynamicResource HiFiDockInkStrongBrush}" />
-                    <Setter TargetName="LyricsLines" Property="Opacity" Value="1.0" />
+                    <Setter TargetName="LyricsLines" Property="Opacity" Value="0.96" />
+                    <Setter TargetName="LyricsFilledGlyph" Property="Opacity" Value="1.0" />
                 </Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
             </ControlTemplate.Triggers>
@@ -552,6 +564,17 @@
         <GradientStop Color="#44FFFFFF" Offset="1" />
     </LinearGradientBrush>
     <SolidColorBrush x:Key="HiFiEdgeProgressGlow" Color="#84C4C6C8" />
+    <LinearGradientBrush x:Key="HiFiEdgeProgressGlowBrush" StartPoint="0,0" EndPoint="0,1" ColorInterpolationMode="ScRgbLinearInterpolation">
+        <GradientStop Color="#00C4C6C8" Offset="0.00" />
+        <GradientStop Color="#36C4C6C8" Offset="0.40" />
+        <GradientStop Color="#88C4C6C8" Offset="0.80" />
+        <GradientStop Color="#52C4C6C8" Offset="1.00" />
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="HiFiEdgeThumbHaloBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5" ColorInterpolationMode="ScRgbLinearInterpolation">
+        <GradientStop Color="#8CC4C6C8" Offset="0.00" />
+        <GradientStop Color="#34C4C6C8" Offset="0.52" />
+        <GradientStop Color="#00C4C6C8" Offset="1.00" />
+    </RadialGradientBrush>
     <SolidColorBrush x:Key="HiFiEdgeHoverPreviewBrush" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="HiFiEdgeHoverTipBrush" Color="#4CFFFFFF" />
     <SolidColorBrush x:Key="HiFiEdgeThumbBrush" Color="#F8FAFF" />
@@ -628,20 +651,18 @@
         </ControlTemplate></Setter.Value></Setter>
     </Style>
 
-    <!-- Scheme 1 Signature Bottom-Edge Optical Progress Slit (2.4px at rest -> 3.6px hover / 4.2px drag) -->
+    <!-- Scheme 1 Signature Bottom-Edge Optical Progress Slit (zero-VRAM feathered gradients, 2.4px at rest -> 3.6px hover / 4.2px drag) -->
     <Style x:Key="HiFiEdgeProgressThumb" TargetType="Thumb">
         <Setter Property="Width" Value="0" /><Setter Property="Height" Value="12" /><Setter Property="ClipToBounds" Value="False" />
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
             <Grid x:Name="ThumbSurface" Width="16" Height="12" Margin="-8,0" Opacity="0" Background="Transparent" ClipToBounds="False">
-                <Ellipse x:Name="ThumbHalo" Width="10" Height="8" Fill="{DynamicResource HiFiEdgeProgressGlow}" Opacity="0" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,-1.5" IsHitTestVisible="False">
-                    <Ellipse.Effect><BlurEffect Radius="4.0" KernelType="Gaussian" /></Ellipse.Effect>
-                </Ellipse>
-                <Border x:Name="ThumbHead" Width="2.4" Height="5.8" CornerRadius="1.2"
+                <Ellipse x:Name="ThumbHalo" Width="14" Height="11" Fill="{DynamicResource HiFiEdgeThumbHaloBrush}" Opacity="0" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,-2.5" IsHitTestVisible="False" />
+                <Border x:Name="ThumbHead" Width="2.6" Height="6.0" CornerRadius="1.3"
                         Background="{DynamicResource HiFiEdgeThumbBrush}"
+                        BorderBrush="#32000000" BorderThickness="0.45"
                         VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0"
                         RenderTransformOrigin="0.5,1" IsHitTestVisible="False" SnapsToDevicePixels="False">
                     <Border.RenderTransform><ScaleTransform ScaleX="0.85" ScaleY="0.60" /></Border.RenderTransform>
-                    <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="3.5" ShadowDepth="0" Opacity="0.22" /></Border.Effect>
                 </Border>
             </Grid>
         </ControlTemplate></Setter.Value></Setter>
@@ -662,22 +683,19 @@
                     <Border x:Name="ProgressOuterGlow"
                             Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
                             HorizontalAlignment="Left"
-                            Margin="0,-1.0,0,0"
-                            CornerRadius="1.2"
+                            Margin="0,-4.8,0,0"
+                            CornerRadius="2.2"
                             IsHitTestVisible="False"
-                            Background="{DynamicResource HiFiEdgeProgressGlow}"
-                            Opacity="0.36">
-                        <Border.Effect><BlurEffect Radius="3.8" KernelType="Gaussian" /></Border.Effect>
-                    </Border>
+                            Background="{DynamicResource HiFiEdgeProgressGlowBrush}"
+                            Opacity="0.36" />
                     <Border x:Name="TrackLight"
                             Width="{Binding ActualWidth, ElementName=PART_SelectionRange}"
                             HorizontalAlignment="Left"
-                            CornerRadius="1.2"
-                            Background="{DynamicResource HiFiEdgeProgressGlow}"
+                            Margin="0,-2.2,0,0"
+                            CornerRadius="1.6"
+                            Background="{DynamicResource HiFiEdgeProgressGlowBrush}"
                             Opacity="0.08"
-                            IsHitTestVisible="False">
-                        <Border.Effect><BlurEffect Radius="2.2" /></Border.Effect>
-                    </Border>
+                            IsHitTestVisible="False" />
                     <Border x:Name="PART_SelectionRange"
                             CornerRadius="1.2"
                             HorizontalAlignment="Left"

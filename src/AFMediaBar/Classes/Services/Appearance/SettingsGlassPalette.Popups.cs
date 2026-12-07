@@ -1,9 +1,206 @@
 using System.Windows;
 using System.Windows.Media;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
 
 namespace AFMediaBar.Classes.Services;
+
+/// <summary>
+/// 卡片自定义纯色主题（<see cref="PlayerVisualTheme.SolidColor"/>）的纯函数色板与明暗对比度解析器：
+/// 供展开卡片、独立桌面音乐卡片与偏好面板共用，确保任意十六进制底色均自动切换高可读前景墨色并保持零着色器开销。
+/// Pure palette and luminance-contrast resolver for <see cref="PlayerVisualTheme.SolidColor"/> shared by
+/// the expanded panel, standalone desktop card, and preferences sheet.
+/// </summary>
+public static class SolidCardThemePalette
+{
+    /// <summary>浅底纯色卡片使用的深炭墨主前景色。 / Crisp dark ink foreground for light solid card surfaces.</summary>
+    public static readonly Color LightSurfaceInk = Color.FromRgb(0x18, 0x1C, 0x24);
+
+    /// <summary>深底纯色卡片使用的纯净白主前景色。 / Crisp white foreground for dark solid card surfaces.</summary>
+    public static readonly Color DarkSurfaceInk = Colors.White;
+
+    /// <summary>一条内置精选纯色色卡条目。 / One curated solid background swatch entry.</summary>
+    /// <param name="Id">色卡唯一标识（对应本地化键后缀）。 / Unique swatch identifier matching the localization key suffix.</param>
+    /// <param name="Hex">标准 <c>#RRGGBB</c> 十六进制色值。 / Canonical <c>#RRGGBB</c> hex color.</param>
+    /// <param name="LocalizationKey">完整本地化键（不含 <c>Loc.</c> 前缀）。 / Localization key without the <c>Loc.</c> prefix.</param>
+    public readonly record struct CuratedSwatch(string Id, string Hex, string LocalizationKey);
+
+    /// <summary>8 款精选卡片纯色色板（深黑曜、纯粹黑、深岩灰、午夜蓝、幽林绿、醇酒红、暖炭灰、象牙白）。 / Eight curated solid background swatches.</summary>
+    public static IReadOnlyList<CuratedSwatch> CuratedSwatches { get; } =
+    [
+        new("Obsidian", "#171B24", "Panel.Preferences.SolidColor.Swatch.Obsidian"),
+        new("PureBlack", "#0C0D10", "Panel.Preferences.SolidColor.Swatch.PureBlack"),
+        new("Slate", "#222938", "Panel.Preferences.SolidColor.Swatch.Slate"),
+        new("Midnight", "#111C2E", "Panel.Preferences.SolidColor.Swatch.Midnight"),
+        new("Forest", "#142620", "Panel.Preferences.SolidColor.Swatch.Forest"),
+        new("Burgundy", "#2B1720", "Panel.Preferences.SolidColor.Swatch.Burgundy"),
+        new("WarmGray", "#2B2927", "Panel.Preferences.SolidColor.Swatch.WarmGray"),
+        new("Ivory", "#F2F4F8", "Panel.Preferences.SolidColor.Swatch.Ivory")
+    ];
+
+    /// <summary>
+    /// 归一化自定义纯色十六进制字符串为标准 <c>#RRGGBB</c>；非法或空值自动回退默认色 <c>#171B24</c>。
+    /// Normalizes a custom solid hex color to canonical <c>#RRGGBB</c>, falling back to <c>#171B24</c>.
+    /// </summary>
+    public static string NormalizeHex(string? rawHex) =>
+        ColorHex.TryParse(rawHex, out var parsed)
+            ? ColorHex.Format(parsed)
+            : FullPanelPresentationSettings.DefaultSolidBackgroundColorHex;
+
+    /// <summary>
+    /// 解析自定义纯色底色（始终不透明），无效输入回退默认黑曜石底色 <c>#171B24</c>。
+    /// Parses a custom solid background color as opaque RGB, falling back to <c>#171B24</c>.
+    /// </summary>
+    public static Color ParseSolidColor(string? rawHex)
+    {
+        if (ColorHex.TryParse(rawHex, out var parsed))
+            return Color.FromRgb(parsed.R, parsed.G, parsed.B);
+
+        return ColorHex.TryParse(FullPanelPresentationSettings.DefaultSolidBackgroundColorHex, out var fallback)
+            ? Color.FromRgb(fallback.R, fallback.G, fallback.B)
+            : Color.FromRgb(0x17, 0x1B, 0x24);
+    }
+
+    /// <summary>
+    /// 按 WCAG 2.1 sRGB 定义计算相对亮度（范围 [0, 1]）。
+    /// Computes WCAG 2.1 sRGB relative luminance in [0, 1].
+    /// </summary>
+    public static double ComputeRelativeLuminance(Color color)
+    {
+        static double Linearize(byte channel)
+        {
+            double s = channel / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Linearize(color.R) + 0.7152 * Linearize(color.G) + 0.0722 * Linearize(color.B);
+    }
+
+    /// <summary>
+    /// 判断纯色底面是否应使用浅色表面模式（深墨前景 <c>#181C24</c>）：直接比较深炭墨与纯白对底色的 WCAG 对比度，
+    /// 保证 24-bit sRGB 全色域内每个颜色都落在更高对比度一侧。
+    /// Classifies whether a solid background should use light-surface dark ink (<c>#181C24</c>) by picking
+    /// whichever ink yields strictly higher WCAG contrast against the surface.
+    /// </summary>
+    public static bool IsLightSurface(Color background)
+    {
+        var opaque = Color.FromRgb(background.R, background.G, background.B);
+        double darkInkContrast = PanelArtworkPalettePolicy.ContrastRatio(LightSurfaceInk, opaque);
+        double whiteInkContrast = PanelArtworkPalettePolicy.ContrastRatio(DarkSurfaceInk, opaque);
+        return darkInkContrast > whiteInkContrast;
+    }
+
+    /// <summary>返回适合当前纯色底面的主前景色（深墨 <c>#181C24</c> 或纯白 <c>#FFFFFF</c>）。 / Returns the primary foreground ink for the solid surface.</summary>
+    public static Color ResolvePrimaryInk(Color background) =>
+        IsLightSurface(background) ? LightSurfaceInk : DarkSurfaceInk;
+
+    /// <summary>
+    /// 为纯色背景构建完整的卡片配色（底色平直纯净无杂光，歌词、图标、播放按钮与进度条自动按明暗对比度适配）。
+    /// Builds a complete card palette for a custom solid color background with automatic light/dark contrast adaptation.
+    /// </summary>
+    public static PanelColorFieldPolicy.ColorFieldPalette BuildColorFieldPalette(string? rawHex) =>
+        BuildColorFieldPalette(ParseSolidColor(rawHex));
+
+    /// <inheritdoc cref="BuildColorFieldPalette(string?)"/>
+    public static PanelColorFieldPolicy.ColorFieldPalette BuildColorFieldPalette(Color solidColor)
+    {
+        var surface = Color.FromRgb(solidColor.R, solidColor.G, solidColor.B);
+        bool light = IsLightSurface(surface);
+        var ok = OklchColor.FromColor(surface);
+        bool chromatic = ok.C >= 0.024;
+
+        if (light)
+        {
+            var ink = LightSurfaceInk;
+            var accentDark = chromatic
+                ? new OklchColor(0.28, Math.Min(0.11, ok.C * 1.15), ok.H).ToColor()
+                : Color.FromRgb(0x28, 0x30, 0x3E);
+            if (PanelArtworkPalettePolicy.ContrastRatio(accentDark, surface) < 5.0)
+                accentDark = ink;
+
+            var trackAlpha = PanelArtworkPalettePolicy.ContrastRatio(ink, surface) >= 10.0 ? (byte)0x22 : (byte)0x2E;
+            var outerAura = Color.FromArgb(0x26, 0x18, 0x1C, 0x24);
+            return new PanelColorFieldPolicy.ColorFieldPalette(
+                IsLightSurface: true,
+                FieldStart: surface,
+                FieldMid: surface,
+                FieldEnd: surface,
+                SeamColor: surface,
+                Orb1Core: surface,
+                Orb2Core: surface,
+                Orb3Core: surface,
+                OuterAura: outerAura,
+                CardBorder: Color.FromArgb(0x26, 0x18, 0x1C, 0x24),
+                CardTopSheen: Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
+                LyricSung: ink,
+                LyricPeak: accentDark,
+                LyricUnsung: Color.FromArgb(0x7C, ink.R, ink.G, ink.B),
+                LyricContext: Color.FromArgb(0xB4, 0x1E, 0x23, 0x2D),
+                LyricHalo: Color.FromArgb(0x20, accentDark.R, accentDark.G, accentDark.B),
+                DockBackground: Color.FromArgb(0x00, surface.R, surface.G, surface.B),
+                DockBorder: Color.FromArgb(0x20, ink.R, ink.G, ink.B),
+                DockInk: Color.FromArgb(0xCC, ink.R, ink.G, ink.B),
+                DockInkStrong: ink,
+                DockHover: Color.FromArgb(0x16, ink.R, ink.G, ink.B),
+                OrbButtonStart: Color.FromArgb(0x18, ink.R, ink.G, ink.B),
+                OrbButtonEnd: Color.FromArgb(0x0E, ink.R, ink.G, ink.B),
+                OrbButtonBorder: Color.FromArgb(0x28, ink.R, ink.G, ink.B),
+                OrbButtonInk: ink,
+                ProgressTrack: Color.FromArgb(trackAlpha, ink.R, ink.G, ink.B),
+                ProgressTail: Color.FromArgb(0xCC, accentDark.R, accentDark.G, accentDark.B),
+                ProgressTip: ink,
+                ProgressGlow: Color.FromArgb(0x36, accentDark.R, accentDark.G, accentDark.B),
+                HeartActive: Color.FromRgb(0xD9, 0x3F, 0x4C));
+        }
+
+        var whiteInk = DarkSurfaceInk;
+        var softPeak = chromatic
+            ? new OklchColor(0.92, Math.Min(0.065, ok.C * 0.72), ok.H).ToColor()
+            : Color.FromRgb(0xF0, 0xF4, 0xFC);
+        if (PanelArtworkPalettePolicy.ContrastRatio(softPeak, surface) < 6.0)
+            softPeak = whiteInk;
+
+        var dockSoft = chromatic
+            ? new OklchColor(0.92, Math.Min(0.025, ok.C * 0.35), ok.H).ToColor()
+            : Color.FromRgb(0xEA, 0xF0, 0xFA);
+        var auraTint = chromatic
+            ? new OklchColor(Math.Clamp(ok.L + 0.14, 0.24, 0.44), Math.Min(0.09, ok.C * 0.85), ok.H).ToColor()
+            : Color.FromRgb(0x36, 0x40, 0x52);
+
+        return new PanelColorFieldPolicy.ColorFieldPalette(
+            IsLightSurface: false,
+            FieldStart: surface,
+            FieldMid: surface,
+            FieldEnd: surface,
+            SeamColor: surface,
+            Orb1Core: surface,
+            Orb2Core: surface,
+            Orb3Core: surface,
+            OuterAura: Color.FromArgb(0x3E, auraTint.R, auraTint.G, auraTint.B),
+            CardBorder: Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF),
+            CardTopSheen: Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
+            LyricSung: whiteInk,
+            LyricPeak: softPeak,
+            LyricUnsung: Color.FromArgb(0x96, dockSoft.R, dockSoft.G, dockSoft.B),
+            LyricContext: Color.FromArgb(0xE6, dockSoft.R, dockSoft.G, dockSoft.B),
+            LyricHalo: Color.FromArgb(0x3C, softPeak.R, softPeak.G, softPeak.B),
+            DockBackground: Color.FromArgb(0x00, surface.R, surface.G, surface.B),
+            DockBorder: Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
+            DockInk: Color.FromArgb(0xDC, dockSoft.R, dockSoft.G, dockSoft.B),
+            DockInkStrong: whiteInk,
+            DockHover: Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF),
+            OrbButtonStart: Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF),
+            OrbButtonEnd: Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF),
+            OrbButtonBorder: Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF),
+            OrbButtonInk: whiteInk,
+            ProgressTrack: Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF),
+            ProgressTail: Color.FromArgb(0xCC, softPeak.R, softPeak.G, softPeak.B),
+            ProgressTip: whiteInk,
+            ProgressGlow: Color.FromArgb(0x64, softPeak.R, softPeak.G, softPeak.B),
+            HeartActive: Color.FromRgb(0xF5, 0x67, 0x76));
+    }
+}
 
 internal static partial class SettingsGlassPalette
 {
@@ -93,13 +290,23 @@ internal static partial class SettingsGlassPalette
         var preferences = SettingsManager.Current.FullPanelPresentation;
         var theme = preferences.VisualTheme;
         var material = preferences.GetMaterial();
-        bool follow = theme == PlayerVisualTheme.Default || material.FollowArtwork;
+        bool isSolidTheme = theme == PlayerVisualTheme.SolidColor;
+        bool follow = !isSolidTheme && (theme == PlayerVisualTheme.Default || material.FollowArtwork);
 
         Color? coverAccent = follow && artwork is not null ? PanelArtworkPalettePolicy.Resolve(artwork).Accent : null;
         bool isLightCard = false;
+        string? solidHex = null;
         Color pigment, detail;
 
-        if (theme == PlayerVisualTheme.Default)
+        if (isSolidTheme)
+        {
+            solidHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
+            var solidColor = SolidCardThemePalette.ParseSolidColor(solidHex);
+            isLightCard = SolidCardThemePalette.IsLightSurface(solidColor);
+            pigment = solidColor;
+            detail = solidColor;
+        }
+        else if (theme == PlayerVisualTheme.Default)
         {
             if (artwork is null)
             {
@@ -147,9 +354,11 @@ internal static partial class SettingsGlassPalette
             ? ResolveCardPopupDarkMode(isLightCard)
             : ResolveAppDarkMode();
 
-        var sourceKey = (follow ? artwork : null, theme, follow, follow ? null : material.Color1,
-            follow ? null : material.Color2, follow ? null : material.Color3,
-            theme == PlayerVisualTheme.Default ? 1 : material.Scale, preferences.UseFocusPalette, isDark);
+        var sourceKey = isSolidTheme
+            ? ((ImageSource?)null, theme, false, solidHex, (string?)null, (string?)null, 1d, preferences.UseFocusPalette, isDark)
+            : (follow ? artwork : null, theme, follow, follow ? null : material.Color1,
+                follow ? null : material.Color2, follow ? null : material.Color3,
+                theme == PlayerVisualTheme.Default ? 1 : material.Scale, preferences.UseFocusPalette, isDark);
         if (_lastThemeSource == sourceKey)
             return _cachedTheme;
 

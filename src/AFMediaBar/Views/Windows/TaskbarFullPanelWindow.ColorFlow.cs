@@ -49,6 +49,7 @@ public partial class TaskbarFullPanelWindow
         if (ColorFieldDitherGrain is null) return;
 
         bool enableDither = !SystemParameters.HighContrast &&
+                            HardwarePerformanceTierPolicy.CurrentBudget.AllowBlueNoiseDither &&
                             PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
         if (!enableDither)
         {

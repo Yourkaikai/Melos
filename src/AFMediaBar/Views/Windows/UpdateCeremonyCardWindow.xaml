@@ -444,9 +444,14 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
                                 <!-- Sculpted warm champagne-pearl hardware indicator LED -->
-                                <Grid Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Grid Grid.Column="0" Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False">
                                     <Ellipse x:Name="StatusDotPulse" Width="14" Height="14" RenderTransformOrigin="0.5,0.5" Opacity="0.62">
                                         <Ellipse.RenderTransform>
                                             <ScaleTransform x:Name="StatusDotPulseScale" ScaleX="1" ScaleY="1" />
@@ -471,7 +476,8 @@
                                 </Grid>
 
                                 <!-- Version transition pill -->
-                                <Border CornerRadius="11"
+                                <Border Grid.Column="1"
+                                        CornerRadius="11"
                                         Padding="10,3.5"
                                         Background="#0EFFFFFF"
                                         BorderBrush="#22FFFFFF"
@@ -499,12 +505,13 @@
 
                                 <!-- Release date / preview meta -->
                                 <TextBlock x:Name="ReleaseMetaText"
+                                           Grid.Column="2"
                                            Margin="10,0,0,0"
                                            FontSize="11.5"
                                            Foreground="#7F828A"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
+                            </Grid>
 
                             <!-- Whisper close button -->
                             <Button x:Name="CloseButton"

@@ -67,7 +67,16 @@ public sealed partial class GradFlowSurface : Decorator
         double time = CurrentTime;
         bool changed = theme != Theme || _shader is null;
         Theme = theme; _accent = accent; _capsule = capsule; _configured = true;
-        if (theme == PlayerVisualTheme.Default) { Stop(); Visibility = Visibility.Collapsed; return; }
+        if (theme is PlayerVisualTheme.Default or PlayerVisualTheme.SolidColor || !GradFlowEffect.SupportsShader(theme))
+        {
+            Stop();
+            _shader = null;
+            _gpu.Effect = null;
+            if (!ReferenceEquals(Child, _gpu))
+                Child = _gpu;
+            Visibility = Visibility.Collapsed;
+            return;
+        }
         Visibility = Visibility.Visible;
         if (changed)
         {
@@ -99,6 +108,7 @@ public sealed partial class GradFlowSurface : Decorator
             var shader = _shader;
             var transition = new Point3DAnimation(current, target, TimeSpan.FromMilliseconds(560))
             { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop };
+            DisplayRefreshRatePolicy.ApplyDesiredFrameRate(transition);
             transition.Completed += (_, _) =>
             {
                 if (_paletteVersion != version || !ReferenceEquals(shader, _shader)) return;
@@ -170,10 +180,20 @@ public sealed partial class GradFlowSurface : Decorator
         if (_shader is not null) _shader.Strength = Math.Clamp(strength,0,1);
         UpdateClock();
     }
+    private bool CanAnimate =>
+        Theme is not (PlayerVisualTheme.Default or PlayerVisualTheme.SolidColor) &&
+        GradFlowEffect.SupportsShader(Theme) &&
+        _shader is not null &&
+        !_material.Paused &&
+        !_referenceFrame &&
+        IsLoaded &&
+        IsVisible &&
+        HardwareSupported &&
+        !SystemParameters.HighContrast;
+
     private void UpdateClock()
     {
-        bool want = ((_requestedPlayback && _material.Speed > 0) || PointerNeedsFrame) && !_material.Paused && !_referenceFrame && IsLoaded && IsVisible &&
-            Theme != PlayerVisualTheme.Default && HardwareSupported && !SystemParameters.HighContrast;
+        bool want = ((_requestedPlayback && _material.Speed > 0) || PointerNeedsFrame) && CanAnimate;
         if (want == IsRunning) return;
         if (!want) { Stop(); return; }
         IsRunning = true; _lastFrame = Stopwatch.GetTimestamp();
@@ -181,7 +201,7 @@ public sealed partial class GradFlowSurface : Decorator
     }
     private void Frame(object? sender, EventArgs args)
     {
-        if (!IsVisible || !IsLoaded || SystemParameters.HighContrast) { Stop(); return; }
+        if (!CanAnimate) { Stop(); return; }
         long now = Stopwatch.GetTimestamp();
         double elapsed = (now-_lastFrame)/(double)Stopwatch.Frequency;
         if (elapsed < 1d/30) return;
@@ -212,7 +232,7 @@ public sealed partial class GradFlowSurface : Decorator
 
     private void UpdateGeometry()
     {
-        if (_shader is null || ActualWidth < 1 || ActualHeight < 1) return;
+        if (!GradFlowEffect.SupportsShader(Theme) || _shader is null || ActualWidth < 1 || ActualHeight < 1) return;
         _shader.Layout = new Point4D(ActualWidth/ActualHeight,
             _material.Scale,_capsule ? 1 : 0,
             Math.Min(_capsule ? ActualHeight/2 : 19,ActualHeight/2)/ActualHeight);

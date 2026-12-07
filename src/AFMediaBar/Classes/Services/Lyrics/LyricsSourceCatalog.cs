@@ -56,6 +56,60 @@ public static class LyricsSourceCatalog
         !string.IsNullOrWhiteSpace(sourceId) && DefaultOrder.Contains(sourceId.Trim(), StringComparer.Ordinal);
 
     /// <summary>
+    /// 判断媒体来源标识是否为 Apple Music（桌面端或网页版 <c>music.apple.com</c>）。
+    /// Determines whether a media source identifier belongs to Apple Music (desktop app or <c>music.apple.com</c> web player).
+    /// </summary>
+    /// <param name="sourceAppId">媒体来源标识（SMTC AUMId 或播放器名）。/ Media source identifier (SMTC AUMId or player name).</param>
+    public static bool IsAppleMusicSource(string? sourceAppId) =>
+        !string.IsNullOrWhiteSpace(sourceAppId) &&
+        (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.AppleMusicIdFragments) ||
+         sourceAppId.Contains("Apple Music", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// 按播放来源返回推荐的歌词源优先级顺序：Apple Music（含网页版）会将 <see cref="Lrclib"/> 提升至主源梯队
+    /// （紧邻 <see cref="QQMusic"/>，若无 QQ 音乐则置顶），避免美区或海外曲目因 LRCLIB 沉底而错过匹配。
+    /// Returns the recommended lyric source priority order for the given player source: for Apple Music (desktop and web),
+    /// boosts <see cref="Lrclib"/> alongside primary sources (immediately after <see cref="QQMusic"/>, or first when QQ Music
+    /// is absent) instead of leaving it last.
+    /// </summary>
+    /// <param name="sourceAppId">媒体来源标识。/ Media source identifier.</param>
+    /// <param name="baseOrder">基础来源顺序；省略时使用 <see cref="DefaultOrder"/>。/ Base source order; defaults to <see cref="DefaultOrder"/>.</param>
+    public static IReadOnlyList<string> GetPreferredOrderForSource(
+        string? sourceAppId,
+        IReadOnlyList<string>? baseOrder = null)
+    {
+        var order = (baseOrder ?? DefaultOrder).ToList();
+        if (!IsAppleMusicSource(sourceAppId) || order.Count <= 1)
+        {
+            return order;
+        }
+
+        var lrclibIndex = order.FindIndex(id => string.Equals(id, Lrclib, StringComparison.Ordinal));
+        if (lrclibIndex <= 0)
+        {
+            return order;
+        }
+
+        var qqIndex = order.FindIndex(id => string.Equals(id, QQMusic, StringComparison.Ordinal));
+        var targetIndex = qqIndex >= 0 ? Math.Min(qqIndex + 1, order.Count - 1) : 0;
+        if (lrclibIndex > targetIndex)
+        {
+            order.RemoveAt(lrclibIndex);
+            order.Insert(targetIndex, Lrclib);
+        }
+
+        return order;
+    }
+
+    /// <summary>
+    /// 清洗歌词检索标题中的网页与播放器后缀（如 <c>- Apple Music</c>、<c>| Apple Music</c>、<c>(Web Player)</c>）。
+    /// Strips browser and player suffixes (such as <c>- Apple Music</c>, <c>| Apple Music</c>, <c>(Web Player)</c>) from a lyric lookup title.
+    /// </summary>
+    /// <param name="title">原始曲目标题。/ Raw track title.</param>
+    public static string CleanLookupTitle(string? title) =>
+        TrackMetadataNormalizer.StripVideoNoise(title);
+
+    /// <summary>
     /// 取来源的显示名。
     /// Resolves a source's display name.
     ///

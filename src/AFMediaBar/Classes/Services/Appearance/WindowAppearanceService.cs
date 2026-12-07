@@ -52,6 +52,7 @@ public sealed class WindowAppearanceService : IDisposable
         _appIconService = appIconService;
         SettingsManager.AppearanceSettingsChanged += OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed += OnApplicationThemeChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
 
         // 图标也一样：主题变了就得换一套，否则深色主题上会留着深色图形。
         // The icon follows as well: a theme change has to swap the artwork, or the dark theme keeps dark artwork on a dark surface.
@@ -258,6 +259,8 @@ public sealed class WindowAppearanceService : IDisposable
 
     private void OnApplicationThemeChanged(ApplicationTheme theme, System.Windows.Media.Color accent) => QueueApplyAll();
 
+    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) => QueueApplyAll();
+
     private void OnApplicationIconChanged() => QueueApplyAll();
 
     private void QueueApplyAll()
@@ -317,7 +320,8 @@ public sealed class WindowAppearanceService : IDisposable
             SystemParameters.HighContrast,
             OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000),
             OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621));
-        if (!MotionPolicy.ResolveCurrent().UseDecorativeEffects)
+        if (!MotionPolicy.ResolveCurrent().UseDecorativeEffects ||
+            !HardwarePerformanceTierPolicy.CurrentBudget.AllowTranslucentBackdrop)
             mode = ApplicationBackdropMode.FluentSolid;
         var dark = ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Dark;
         if (_customRoundedWindows.Contains(window) && window.AllowsTransparency)
@@ -462,6 +466,7 @@ public sealed class WindowAppearanceService : IDisposable
         _disposed = true;
         SettingsManager.AppearanceSettingsChanged -= OnAppearanceSettingsChanged;
         ApplicationThemeManager.Changed -= OnApplicationThemeChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
         _appIconService.IconChanged -= OnApplicationIconChanged;
 
         foreach (var window in _windows.ToArray())

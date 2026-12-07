@@ -44,12 +44,13 @@ public sealed class AppearanceFontFamilyTests
     }
 
     [TestMethod]
-    public void PlayerTypographyUsesBundledInterAndNotoWithSystemFallback()
+    public void PlayerTypographyUsesBundledInterAndNotoWithSystemFallbackWhenSyncDisabled()
     {
         var legacy = AppearanceSettings.Default with
         {
             LatinFont = LatinFontPreset.SegoeUi,
             CjkFont = CjkFontPreset.MicrosoftYaHei,
+            ApplyFontsToPlayerAndLyrics = false,
         };
 
         var source = legacy.ResolvePlayerFontFamilySource("Microsoft YaHei UI");
@@ -60,6 +61,35 @@ public sealed class AppearanceFontFamilyTests
         var noto = source.IndexOf("#Noto Sans SC", StringComparison.Ordinal);
         var yahei = source.IndexOf("Microsoft YaHei UI", StringComparison.Ordinal);
         Assert.IsTrue(inter < noto && noto < yahei, $"Player stack lost its CJK font or fallback: {source}");
+    }
+
+    [TestMethod]
+    public void PlayerTypographyAppliesCustomUserFontsWhenSyncEnabledAndPreservesCuratedDefaults()
+    {
+        var custom = AppearanceSettings.Default with
+        {
+            LatinFont = LatinFontPreset.Consolas,
+            CjkFont = CjkFontPreset.KaiTi,
+            ApplyFontsToPlayerAndLyrics = true,
+        };
+
+        var customSource = custom.ResolvePlayerFontFamilySource("Microsoft YaHei UI");
+        var consolas = customSource.IndexOf("Consolas", StringComparison.Ordinal);
+        var kaiti = customSource.IndexOf("KaiTi", StringComparison.Ordinal);
+        var inter = customSource.IndexOf("#Inter", StringComparison.Ordinal);
+        Assert.IsTrue(consolas >= 0 && kaiti > consolas && inter > kaiti, $"Custom fonts should precede bundled fallback: {customSource}");
+        StringAssert.Contains(custom.ResolveFocusFontFamilyCss(), "KaiTi");
+
+        var systemCjk = AppearanceSettings.Default with
+        {
+            LatinFont = LatinFontPreset.Inter,
+            CjkFont = CjkFontPreset.SystemDefault,
+            ApplyFontsToPlayerAndLyrics = true,
+        };
+        var defaultSource = systemCjk.ResolvePlayerFontFamilySource("Microsoft YaHei UI");
+        Assert.IsTrue(defaultSource.StartsWith(AppearanceSettings.BundledInterFamilySource, StringComparison.Ordinal), defaultSource);
+        StringAssert.Contains(defaultSource, AppearanceSettings.BundledNotoSansScFamilySource);
+        Assert.AreEqual(string.Empty, systemCjk.ResolveFocusFontFamilyCss());
     }
 
     [TestMethod]

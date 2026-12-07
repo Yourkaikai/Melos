@@ -7,7 +7,7 @@
   <link rel="icon" href="data:,">
   <title>Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261207-frameless">
+  <link rel="stylesheet" href="stage.css?v=20261207-bilingual-v4">
 </head>
 <body data-polarity="dark">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制">
@@ -35,6 +35,9 @@
       <canvas id="bg-canvas"></canvas>
     </div>
     <canvas id="lyric-canvas" aria-hidden="true"></canvas>
+    <div class="focus-bilingual" id="focus-bilingual" aria-hidden="true" hidden>
+      <span class="focus-bilingual__text" id="focus-bilingual-text"></span>
+    </div>
     <div class="focus-empty" id="focus-empty" aria-hidden="true" hidden>
       <strong id="focus-title"></strong>
       <span id="focus-detail"></span>
@@ -208,6 +211,9 @@
     <div class="dock__group" role="group" aria-label="彩蛋与氛围">
       <button id="preview-exit" type="button" title="退出试播 (Esc)" hidden>退出试播</button>
       <button id="lab-trigger" popovertarget="lyric-lab" title="试一句歌词彩蛋 (L)">试一句</button>
+      <button id="bilingual-toggle" type="button" class="is-icon dock__bilingual" aria-pressed="false" title="切换双语译文显示 (T)" aria-label="双语歌词">
+        <span class="dock__bilingual-glyph" id="bilingual-glyph" aria-hidden="true">译</span>
+      </button>
       <button id="studio-trigger" class="is-icon" popovertarget="studio-popover" title="切换视觉氛围 (A)" aria-label="切换视觉氛围">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
       </button>
@@ -261,7 +267,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261207-v13';
+          script.src = name + '?v=20261207-v16';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

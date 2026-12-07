@@ -1,5 +1,6 @@
 using AFMediaBar.Classes.Models;
 using System.IO;
+using System.Text.Json.Serialization;
 
 namespace AFMediaBar.Classes.Settings;
 
@@ -194,6 +195,7 @@ public enum SpectrumStyle
 }
 
 /// <summary>任务栏频谱组件设置。 / Taskbar spectrum component settings.</summary>
+[method: JsonConstructor]
 public readonly record struct SpectrumComponentSettings(int BandCount, int RefreshRateHz, int SensitivityPercent)
 {
     /// <summary>
@@ -466,7 +468,13 @@ public enum CapsuleBackgroundMode
     Transparent = 0,
 
     /// <summary>跟随封面取色：胶囊底色随当前歌曲专辑封面主色动态渐变，切歌平滑过渡。 / Album-color adaptive: fills the capsule with a smooth gradient tinted by the active artwork palette.</summary>
-    AlbumColor = 1
+    AlbumColor = 1,
+
+    /// <summary>自定义纯色背景：使用用户选定的纯色与不透明度填充胶囊底色。 / Custom solid-color background: fills the capsule with a user-selected solid color and opacity.</summary>
+    SolidColor = 2,
+
+    /// <summary>磨砂玻璃：半透明雾面玻璃底色搭配顶部高光倒角与细腻微晶颗粒，随深浅任务栏自适应。 / Frosted glass: translucent frosted glass fill with top specular bevel and fine micro-grain, adapting cleanly to dark and light taskbars.</summary>
+    FrostedGlass = 3
 }
 
 /// <summary>任务栏胶囊的动效引擎模式。 / Motion engine mode for the taskbar capsule.</summary>
@@ -480,6 +488,7 @@ public enum CapsuleMotionMode
 }
 
 /// <summary>任务栏三层体验设置。 / Settings for the three-layer taskbar experience.</summary>
+[method: JsonConstructor]
 public readonly record struct TaskbarExperienceSettings(
     bool HoverLayerEnabled,
     bool FullLayerEnabled,
@@ -514,8 +523,44 @@ public readonly record struct TaskbarExperienceSettings(
 
     public bool RhythmModeEnabled { get; init; }
 
-    /// <summary>任务栏胶囊的背景填充模式（透明或跟随歌曲封面动态换色）。 / Background fill mode for the taskbar capsule (transparent or album-color adaptive).</summary>
+    /// <summary>任务栏胶囊的背景填充模式（透明、磨砂玻璃、跟随歌曲封面动态换色或自定义纯色）。 / Background fill mode for the taskbar capsule (transparent, frosted glass, album-color adaptive, or custom solid color).</summary>
     public CapsuleBackgroundMode CapsuleBackgroundMode { get; init; } = CapsuleBackgroundMode.Transparent;
+
+    /// <summary>任务栏胶囊磨砂玻璃背景的浓度百分比（20–100%）。 / Frost density percentage (20–100%) for the frosted-glass taskbar capsule background.</summary>
+    public int CapsuleFrostedIntensityPercent { get; init; } = DefaultCapsuleFrostedIntensityPercent;
+
+    /// <summary>任务栏胶囊自定义纯色背景的十六进制颜色（#RRGGBB）。 / Hex color (#RRGGBB) for the taskbar capsule custom solid background.</summary>
+    public string CapsuleSolidColor { get; init; } = DefaultCapsuleSolidColorHex;
+
+    /// <summary>任务栏胶囊自定义纯色背景的不透明度百分比（20–100%）。 / Opacity percentage (20–100%) for the taskbar capsule custom solid background.</summary>
+    public int CapsuleSolidOpacityPercent { get; init; } = DefaultCapsuleSolidOpacityPercent;
+
+    /// <summary>是否开启任务栏胶囊边缘微光（含顶部/底部高光弧与声光边缘扫光）。 / Whether the taskbar capsule rim light (edge sheen and kinetic rim sweep) is enabled.</summary>
+    public bool CapsuleRimLightEnabled { get; init; } = true;
+
+    /// <summary>是否允许在任务栏胶囊底部进度条上直接悬停与拖拽跳转进度。 / Whether hovering and dragging directly on the taskbar capsule bottom progress rail seeks playback.</summary>
+    public bool CapsuleProgressSeekEnabled { get; init; } = true;
+
+    /// <summary>任务栏胶囊磨砂浓度下限百分比。 / Minimum frosted-glass capsule density percentage.</summary>
+    public const int MinimumCapsuleFrostedIntensityPercent = 20;
+
+    /// <summary>任务栏胶囊磨砂浓度上限百分比。 / Maximum frosted-glass capsule density percentage.</summary>
+    public const int MaximumCapsuleFrostedIntensityPercent = 100;
+
+    /// <summary>任务栏胶囊磨砂浓度默认百分比。 / Default frosted-glass capsule density percentage.</summary>
+    public const int DefaultCapsuleFrostedIntensityPercent = 68;
+
+    /// <summary>任务栏胶囊自定义纯色背景默认值。 / Default hex color for the custom solid capsule background.</summary>
+    public const string DefaultCapsuleSolidColorHex = "#1C2029";
+
+    /// <summary>任务栏胶囊纯色不透明度下限百分比。 / Minimum solid capsule background opacity percentage.</summary>
+    public const int MinimumCapsuleSolidOpacityPercent = 20;
+
+    /// <summary>任务栏胶囊纯色不透明度上限百分比。 / Maximum solid capsule background opacity percentage.</summary>
+    public const int MaximumCapsuleSolidOpacityPercent = 100;
+
+    /// <summary>任务栏胶囊纯色不透明度默认百分比。 / Default solid capsule background opacity percentage.</summary>
+    public const int DefaultCapsuleSolidOpacityPercent = 86;
 
     /// <summary>胶囊动效引擎模式（原版静谧或高动感多频声光剧场）。 / Motion engine mode for the taskbar capsule (original Quiet or high-energy Kinetic Stage).</summary>
     public CapsuleMotionMode CapsuleMotionMode { get; init; } = CapsuleMotionMode.Quiet;
@@ -660,6 +705,15 @@ public readonly record struct TaskbarExperienceSettings(
             RestComponentOrder = NormalizeComponentList(RestComponentOrder),
             IdleComponents = NormalizeComponentList(IdleComponents),
             CapsuleBackgroundMode = Enum.IsDefined(CapsuleBackgroundMode) ? CapsuleBackgroundMode : defaults.CapsuleBackgroundMode,
+            CapsuleFrostedIntensityPercent = CapsuleFrostedIntensityPercent <= 0
+                ? DefaultCapsuleFrostedIntensityPercent
+                : Math.Clamp(CapsuleFrostedIntensityPercent, MinimumCapsuleFrostedIntensityPercent, MaximumCapsuleFrostedIntensityPercent),
+            CapsuleSolidColor = Classes.Utils.ColorHex.TryParse(CapsuleSolidColor, out var capsuleSolid)
+                ? Classes.Utils.ColorHex.Format(capsuleSolid)
+                : DefaultCapsuleSolidColorHex,
+            CapsuleSolidOpacityPercent = CapsuleSolidOpacityPercent <= 0
+                ? DefaultCapsuleSolidOpacityPercent
+                : Math.Clamp(CapsuleSolidOpacityPercent, MinimumCapsuleSolidOpacityPercent, MaximumCapsuleSolidOpacityPercent),
             CapsuleMotionMode = Enum.IsDefined(CapsuleMotionMode) ? CapsuleMotionMode : defaults.CapsuleMotionMode,
             CapsuleMotionIntensityPercent = NormalizeCapsuleMotionIntensityPercent(CapsuleMotionIntensityPercent)
         };

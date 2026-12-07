@@ -95,7 +95,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
             VolumeSlider.Visibility = Visibility.Visible;
         }
         _isUpdating = false;
-        ShowMode(TaskbarCompactFlyoutMode.Volume, anchor, loading || volume.HasValue ? 100 : 200);
+        ShowMode(TaskbarCompactFlyoutMode.Volume, anchor, loading || volume.HasValue ? 132 : 200);
     }
 
     /// <summary>更新滚轮预览的输出设备。 / Updates the wheel-previewed output device.</summary>
@@ -112,7 +112,7 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         _isUpdating = true;
         ApplyVolume(volume);
         VolumeStatusText.Visibility = Visibility.Collapsed;
-        Width = 100;
+        Width = 132;
         _isUpdating = false;
     }
 

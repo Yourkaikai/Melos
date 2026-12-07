@@ -198,6 +198,21 @@ public static class GlobalWheelGesturePolicy
         };
     }
 
+    /// <summary>
+    /// 合并 WPF 线程键盘态与 Win32 物理异步按键态判断 Shift 是否按住；任务栏胶囊为不激活窗口，前台位于其他程序或高权限窗口时需靠异步按键态兜底。
+    /// Combines WPF thread keyboard state with Win32 asynchronous key state to detect whether Shift is held; the taskbar capsule never activates,
+    /// so asynchronous key state prevents missed Shift chords when focus sits in another or elevated window.
+    /// </summary>
+    public static bool IsShiftHeld(bool wpfShiftDown, bool asyncShiftDown) => wpfShiftDown || asyncShiftDown;
+
+    /// <summary>
+    /// 把驱动或触控板将 Shift+滚轮转换来的横向滚轮增量折算回纵向滚轮方向（向左为上一首正增量，向右为下一首负增量）。
+    /// Maps horizontal wheel delta synthesized by mouse drivers or touchpads for Shift+Wheel back to vertical wheel polarity
+    /// (tilt/scroll left -> positive previous-track delta; right -> negative next-track delta).
+    /// </summary>
+    public static int NormalizeShiftHorizontalWheelDelta(int horizontalDelta) =>
+        horizontalDelta == int.MinValue ? int.MaxValue : -horizontalDelta;
+
     /// <summary>解析同一修饰键下的托盘滚轮绑定。 / Resolves tray-wheel binding using the shared modifier.</summary>
     public static TrayWheelBehavior ResolveTray(
         GlobalInteractionSettings settings,

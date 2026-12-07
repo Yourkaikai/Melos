@@ -8,9 +8,9 @@
   // - Preserved the 6 handoff originals and added Sea to the curated collection.
 
   const FONT_STACKS = {
-    serif: '"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif',
-    sans: '"Noto Sans SC","Microsoft YaHei","PingFang SC",sans-serif',
-    star: '"Microsoft YaHei","Noto Sans SC","PingFang SC",sans-serif',
+    serif: '"Georgia","Cambria","Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif',
+    sans: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
+    star: '"Inter","SF Pro Display","Segoe UI Variable Display","Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif',
   };
 
   const TEXTURE_NAMES = {

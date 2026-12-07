@@ -75,6 +75,53 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="PlayerDefaultPillButtonStyle" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
+            <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AfPanelRecessedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                SnapsToDevicePixels="False">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlHoverBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSubtleTextBrush}" />
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.52" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <StackPanel Margin="0,1,0,0">
@@ -177,6 +224,74 @@
                 <TextBlock x:Name="LyricTimingStatusText" VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"
                            Foreground="{DynamicResource AfSettingsMutedTextBrush}" AutomationProperties.LiveSetting="Polite" />
             </DockPanel>
+            <StackPanel x:Name="PlayerDefaultContainer" Visibility="Collapsed" Margin="0,6,0,0">
+                <Border Height="1" Margin="0,0,0,6" Opacity="0.65"
+                        Background="{DynamicResource AfSettingsPopupDividerBrush}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SetPlayerDefaultButton"
+                            Grid.Column="0"
+                            Style="{StaticResource PlayerDefaultPillButtonStyle}"
+                            Click="SetPlayerDefaultButton_Click">
+                        <TextBlock x:Name="SetPlayerDefaultText"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Button>
+                    <Border x:Name="PlayerDefaultActiveBadge"
+                            Grid.Column="0"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Left"
+                            MinHeight="24"
+                            Padding="8,2"
+                            CornerRadius="7"
+                            BorderThickness="1"
+                            Background="{DynamicResource AfAccentTintBrush}"
+                            BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                            SnapsToDevicePixels="False">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="5" Height="5" Margin="0,0,6,0" VerticalAlignment="Center"
+                                     Fill="{DynamicResource AfAccentBrush}" />
+                            <TextBlock x:Name="PlayerDefaultActiveText"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       FontWeight="Medium"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource AfSettingsSelectedTextBrush}" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PlayerDefaultOverriddenBadge"
+                            Grid.Column="0"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Left"
+                            MinHeight="24"
+                            Padding="8,2"
+                            CornerRadius="7"
+                            BorderThickness="1"
+                            Background="{DynamicResource AfPanelRecessedBrush}"
+                            BorderBrush="{DynamicResource AfPanelHairlineBrush}"
+                            SnapsToDevicePixels="False">
+                        <TextBlock x:Name="PlayerDefaultOverriddenText"
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   FontWeight="Normal"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource AfSettingsMutedTextBrush}" />
+                    </Border>
+                    <Button x:Name="ClearPlayerDefaultButton"
+                            Grid.Column="1"
+                            Margin="6,0,0,0"
+                            MinHeight="22"
+                            Padding="6,1"
+                            FontSize="11"
+                            Visibility="Collapsed"
+                            Style="{DynamicResource QuietAction}"
+                            Content="{DynamicResource Loc.Panel.LyricTiming.ClearPlayerDefault}"
+                            AutomationProperties.Name="{DynamicResource Loc.Panel.LyricTiming.ClearPlayerDefault}"
+                            Click="ClearPlayerDefaultButton_Click" />
+                </Grid>
+            </StackPanel>
         </StackPanel>
     </StackPanel>
 </UserControl>

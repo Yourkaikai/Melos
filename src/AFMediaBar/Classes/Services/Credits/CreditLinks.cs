@@ -36,7 +36,7 @@ public static class CreditLinks
     /// ⚠️ Still to be supplied by the user: once filled in, that entry in "support me" takes effect immediately; while it is an
     /// empty string the page shows a "to be supplied" note instead of a dead link.
     /// </summary>
-    public const string AfdianUrl = "https://ifdian.net/a/amorfate";
+    public const string AfdianUrl = "";
 
     /// <summary>微信收款码的包内路径（用户后续放入 <c>Assets/Sponsor/</c>）。/ Pack path of the WeChat payment code, to be placed in <c>Assets/Sponsor/</c> later.</summary>
     public const string WeChatQrCodeAssetPath = "Assets/Sponsor/wechat-pay.png";

@@ -24,6 +24,7 @@
     <Page.Resources>
         <Style TargetType="ComboBox" BasedOn="{StaticResource AfSettingsSelectStyle}" />
         <Style TargetType="ComboBoxItem" BasedOn="{StaticResource AfSettingsSelectItemStyle}" />
+        <Style TargetType="TextBox" BasedOn="{StaticResource AfSettingsInputStyle}" />
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
 
         <!--
@@ -145,6 +146,16 @@
                                             <Border x:Name="WidthPreviewAlbumBackdrop"
                                                     CornerRadius="34"
                                                     Opacity="0"
+                                                    IsHitTestVisible="False" />
+                                            <Border x:Name="WidthPreviewFrostedSheen"
+                                                    CornerRadius="34"
+                                                    Opacity="0"
+                                                    Visibility="Collapsed"
+                                                    IsHitTestVisible="False" />
+                                            <Border x:Name="WidthPreviewFrostedGrain"
+                                                    CornerRadius="34"
+                                                    Opacity="0"
+                                                    Visibility="Collapsed"
                                                     IsHitTestVisible="False" />
                                             <Grid Margin="8,0,18,0">
                                             <Grid.ColumnDefinitions>
@@ -310,20 +321,244 @@
                                         </ComboBox>
                                     </components:SettingsRow>
 
-                                    <components:SettingsRow
-                                        Description="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Description}"
-                                        Icon="{ui:SymbolIcon DesktopArrowRight24}"
-                                        Title="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Title}">
-                                        <ComboBox
-                                            MinWidth="174"
-                                            SelectedValue="{Binding ViewModel.TaskbarPosition, Mode=TwoWay}"
-                                            SelectedValuePath="Tag">
-                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Auto}" Tag="{x:Static settings:TaskbarBarPosition.Auto}" />
-                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Start}" Tag="{x:Static settings:TaskbarBarPosition.Start}" />
-                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.Center}" Tag="{x:Static settings:TaskbarBarPosition.Center}" />
-                                            <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Placement.Position.End}" Tag="{x:Static settings:TaskbarBarPosition.End}" />
-                                        </ComboBox>
-                                    </components:SettingsRow>
+                                    <!-- 三分区可视化任务栏停靠选择器（左区 / 智能自动 / 右区），兼容旧配置中的 Center -->
+                                    <Border
+                                        Margin="0,4,0,4"
+                                        Padding="14,12,14,14"
+                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                        BorderThickness="0,1,0,1">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <ui:SymbolIcon
+                                                    Grid.Column="0"
+                                                    Margin="0,2,12,0"
+                                                    VerticalAlignment="Top"
+                                                    FontSize="18"
+                                                    Foreground="{DynamicResource AfSettingsMutedTextBrush}"
+                                                    Symbol="DesktopArrowRight24" />
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock
+                                                        Style="{StaticResource AfSettingsRowTitleStyle}"
+                                                        Text="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Title}" />
+                                                    <TextBlock
+                                                        Margin="0,2,0,0"
+                                                        Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                                        Text="{DynamicResource Loc.DisplayModes.Placement.Row.Position.Description}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <UniformGrid Columns="3" Margin="-5,0,-5,0">
+                                                <!-- 左区（Start） -->
+                                                <RadioButton
+                                                    x:Name="TaskbarDockStartOption"
+                                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Placement.Zone.Start}"
+                                                    GroupName="TaskbarDockZone"
+                                                    IsChecked="{Binding ViewModel.TaskbarPosition, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Start}"
+                                                    Style="{StaticResource AfSettingsVisualOptionStyle}">
+                                                    <StackPanel>
+                                                        <Grid Width="92" Height="46" HorizontalAlignment="Center">
+                                                            <Border Background="{DynamicResource AfSettingsWellBrush}" CornerRadius="8" />
+                                                            <Border
+                                                                Height="15"
+                                                                VerticalAlignment="Bottom"
+                                                                Background="#181C26"
+                                                                CornerRadius="0,0,8,8">
+                                                                <Grid Margin="4,0">
+                                                                    <Border
+                                                                        Width="25"
+                                                                        Height="8"
+                                                                        HorizontalAlignment="Left"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="{DynamicResource AfSettingsAccentIndicatorBrush}"
+                                                                        CornerRadius="4">
+                                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
+                                                                            <Ellipse Width="4.5" Height="4.5" Fill="#FFFFFFFF" />
+                                                                            <Border Width="11" Height="2" Margin="2.5,0,0,0" Background="#D8FFFFFF" CornerRadius="1" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#6EDCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                    </StackPanel>
+                                                                    <Border
+                                                                        Width="10"
+                                                                        Height="4"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="#40DCE6F5"
+                                                                        CornerRadius="2" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
+                                                        </Grid>
+                                                        <TextBlock
+                                                            Margin="0,8,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.Start}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            Margin="0,2,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            FontSize="11"
+                                                            FontWeight="Normal"
+                                                            Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.Start.Hint}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </RadioButton>
+
+                                                <!-- 智能自动（Auto） -->
+                                                <RadioButton
+                                                    x:Name="TaskbarDockAutoOption"
+                                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Placement.Zone.Auto}"
+                                                    GroupName="TaskbarDockZone"
+                                                    IsChecked="{Binding ViewModel.TaskbarPosition, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Auto}"
+                                                    Style="{StaticResource AfSettingsVisualOptionStyle}">
+                                                    <StackPanel>
+                                                        <Grid Width="92" Height="46" HorizontalAlignment="Center">
+                                                            <Border Background="{DynamicResource AfSettingsWellBrush}" CornerRadius="8" />
+                                                            <Border
+                                                                Margin="0,7,0,0"
+                                                                Padding="6,1.5"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Top"
+                                                                Background="{DynamicResource AfSettingsAccentIndicatorBrush}"
+                                                                CornerRadius="6">
+                                                                <TextBlock
+                                                                    FontSize="8.5"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="#FFFFFFFF"
+                                                                    Text="AUTO" />
+                                                            </Border>
+                                                            <Border
+                                                                Height="15"
+                                                                VerticalAlignment="Bottom"
+                                                                Background="#181C26"
+                                                                CornerRadius="0,0,8,8">
+                                                                <Grid Margin="4,0">
+                                                                    <Border
+                                                                        Width="20"
+                                                                        Height="8"
+                                                                        HorizontalAlignment="Left"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="{DynamicResource AfSettingsAccentIndicatorBrush}"
+                                                                        CornerRadius="4"
+                                                                        Opacity="0.92" />
+                                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#6EDCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                    </StackPanel>
+                                                                    <Border
+                                                                        Width="16"
+                                                                        Height="8"
+                                                                        Margin="0,0,12,0"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center"
+                                                                        BorderBrush="{DynamicResource AfSettingsAccentIndicatorBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="4"
+                                                                        Opacity="0.65" />
+                                                                    <Border
+                                                                        Width="8"
+                                                                        Height="4"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="#40DCE6F5"
+                                                                        CornerRadius="2" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
+                                                        </Grid>
+                                                        <TextBlock
+                                                            Margin="0,8,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.Auto}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            Margin="0,2,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            FontSize="11"
+                                                            FontWeight="Normal"
+                                                            Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.Auto.Hint}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </RadioButton>
+
+                                                <!-- 右区（End） -->
+                                                <RadioButton
+                                                    x:Name="TaskbarDockEndOption"
+                                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Placement.Zone.End}"
+                                                    GroupName="TaskbarDockZone"
+                                                    IsChecked="{Binding ViewModel.TaskbarPosition, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=End}"
+                                                    Style="{StaticResource AfSettingsVisualOptionStyle}">
+                                                    <StackPanel>
+                                                        <Grid Width="92" Height="46" HorizontalAlignment="Center">
+                                                            <Border Background="{DynamicResource AfSettingsWellBrush}" CornerRadius="8" />
+                                                            <Border
+                                                                Height="15"
+                                                                VerticalAlignment="Bottom"
+                                                                Background="#181C26"
+                                                                CornerRadius="0,0,8,8">
+                                                                <Grid Margin="4,0">
+                                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#6EDCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                        <Border Width="4.5" Height="4.5" Margin="1.2,0" Background="#52DCE6F5" CornerRadius="1.2" />
+                                                                    </StackPanel>
+                                                                    <Border
+                                                                        Width="25"
+                                                                        Height="8"
+                                                                        Margin="0,0,12,0"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="{DynamicResource AfSettingsAccentIndicatorBrush}"
+                                                                        CornerRadius="4">
+                                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
+                                                                            <Ellipse Width="4.5" Height="4.5" Fill="#FFFFFFFF" />
+                                                                            <Border Width="11" Height="2" Margin="2.5,0,0,0" Background="#D8FFFFFF" CornerRadius="1" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <Border
+                                                                        Width="8"
+                                                                        Height="4"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="#40DCE6F5"
+                                                                        CornerRadius="2" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <Border BorderBrush="{DynamicResource AfSettingsStrokeBrush}" BorderThickness="1" CornerRadius="8" />
+                                                        </Grid>
+                                                        <TextBlock
+                                                            Margin="0,8,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.End}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            Margin="0,2,0,0"
+                                                            HorizontalAlignment="Center"
+                                                            FontSize="11"
+                                                            FontWeight="Normal"
+                                                            Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                            Text="{DynamicResource Loc.DisplayModes.Placement.Zone.End.Hint}"
+                                                            TextAlignment="Center"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </RadioButton>
+                                            </UniformGrid>
+                                        </StackPanel>
+                                    </Border>
 
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Placement.Row.AvoidIcons.Description}"
@@ -406,7 +641,7 @@
                                         Icon="{ui:SymbolIcon Color24}"
                                         Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
                                         <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
-                                            <UniformGrid Columns="2" MinWidth="176">
+                                            <UniformGrid Columns="4" MinWidth="296">
                                                 <RadioButton
                                                     x:Name="CapsuleBackgroundTransparentOption"
                                                     Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}"
@@ -414,21 +649,168 @@
                                                     IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}"
                                                     Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                                 <RadioButton
+                                                    x:Name="CapsuleBackgroundFrostedOption"
+                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}"
+                                                    GroupName="CapsuleBackgroundMode"
+                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FrostedGlass}"
+                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                                <RadioButton
                                                     x:Name="CapsuleBackgroundAlbumColorOption"
                                                     Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}"
                                                     GroupName="CapsuleBackgroundMode"
                                                     IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}"
                                                     Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                                <RadioButton
+                                                    x:Name="CapsuleBackgroundSolidColorOption"
+                                                    Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}"
+                                                    GroupName="CapsuleBackgroundMode"
+                                                    IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=SolidColor}"
+                                                    Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                             </UniformGrid>
                                         </Border>
+                                    </components:SettingsRow>
+
+                                    <!-- 磨砂玻璃胶囊精调条：20–100% 磨砂浓度滑杆 -->
+                                    <Border
+                                        x:Name="CapsuleFrostedPanel"
+                                        Margin="14,4,14,10"
+                                        Padding="14,10"
+                                        Background="{DynamicResource AfSettingsWellBrush}"
+                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Visibility="{Binding ViewModel.IsFrostedCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                VerticalAlignment="Center"
+                                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Slider
+                                                    x:Name="CapsuleFrostedIntensitySlider"
+                                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedIntensity}"
+                                                    IsSnapToTickEnabled="True"
+                                                    Maximum="100"
+                                                    Minimum="20"
+                                                    Style="{StaticResource RowSliderStyle}"
+                                                    TickFrequency="2"
+                                                    Value="{Binding ViewModel.CapsuleFrostedIntensityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleFrostedIntensityText}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- 自定义纯色胶囊精调条：8 组精选色块 + Hex 色值实时校验 + 20–100% 不透明度滑杆 -->
+                                    <Border
+                                        x:Name="CapsuleSolidColorPanel"
+                                        Margin="14,4,14,10"
+                                        Padding="14,12"
+                                        Background="{DynamicResource AfSettingsWellBrush}"
+                                        BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Visibility="{Binding ViewModel.IsSolidCapsuleBackground, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <StackPanel>
+                                            <TextBlock
+                                                Margin="0,0,0,8"
+                                                Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidPalette}" />
+                                            <WrapPanel x:Name="CapsuleSolidSwatchPanel" Orientation="Horizontal">
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#181C24" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#181C24" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Obsidian}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#232A38" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#232A38" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Slate}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#121C2E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#121C2E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Midnight}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#162620" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#162620" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Forest}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#2B1820" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2B1820" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Wine}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#F2F4F8" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#F2F4F8" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.Ivory}" />
+                                                <Button Width="26" Height="26" Margin="0,0,6,4" Padding="0" Background="#0C0D10" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#0C0D10" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.PureBlack}" />
+                                                <Button Width="26" Height="26" Margin="0,0,0,4" Padding="0" Background="#2A241E" Command="{Binding ViewModel.SetCapsuleSolidColorCommand}" CommandParameter="#2A241E" Style="{StaticResource AfSettingsColorSwatchStyle}" ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.Swatch.WarmSand}" />
+                                            </WrapPanel>
+
+                                            <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border
+                                                    x:Name="CapsuleSolidColorPreviewDot"
+                                                    Width="20"
+                                                    Height="20"
+                                                    Margin="0,0,8,0"
+                                                    VerticalAlignment="Center"
+                                                    Background="{Binding ViewModel.CapsuleSolidPreviewBrush}"
+                                                    BorderBrush="{DynamicResource AfSettingsStrokeHoverBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10" />
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                                    Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHex}" />
+                                                <TextBox
+                                                    x:Name="CapsuleSolidColorInput"
+                                                    Width="112"
+                                                    Margin="8,0,0,0"
+                                                    AutomationProperties.HelpText="{Binding ElementName=CapsuleSolidColorFeedback, Path=Text}"
+                                                    LostKeyboardFocus="OnCapsuleSolidColorLostFocus"
+                                                    PreviewKeyDown="OnCapsuleSolidColorKeyDown"
+                                                    Text="{Binding ViewModel.CapsuleSolidColorHex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            </StackPanel>
+
+                                            <TextBlock
+                                                x:Name="CapsuleSolidColorFeedback"
+                                                Margin="0,6,0,0"
+                                                AutomationProperties.LiveSetting="Polite"
+                                                Style="{StaticResource AfSettingsHintTextStyle}"
+                                                Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidHexInvalid}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{Binding ViewModel.ShowCapsuleSolidColorError, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                                            <Grid Margin="0,10,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource AfSettingsRowDescriptionStyle}"
+                                                    Text="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}" />
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Slider
+                                                        x:Name="CapsuleSolidOpacitySlider"
+                                                        AutomationProperties.Name="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidOpacity}"
+                                                        IsSnapToTickEnabled="True"
+                                                        Maximum="100"
+                                                        Minimum="20"
+                                                        Style="{StaticResource RowSliderStyle}"
+                                                        TickFrequency="2"
+                                                        Value="{Binding ViewModel.CapsuleSolidOpacityPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleSolidOpacityText}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Row.CapsuleRimLight.Description}"
+                                        Icon="{ui:SymbolIcon Sparkle24}"
+                                        Title="{DynamicResource Loc.DisplayModes.Row.CapsuleRimLight.Title}">
+                                        <ui:ToggleSwitch
+                                            x:Name="CapsuleRimLightToggle"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Row.CapsuleRimLight.Title}"
+                                            Style="{StaticResource AfSettingsToggleStyle}"
+                                            IsChecked="{Binding ViewModel.CapsuleRimLightEnabled, Mode=TwoWay}" />
                                     </components:SettingsRow>
 
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Description}"
                                         Icon="{ui:SymbolIcon Sparkle24}"
+                                        IsEnabled="{Binding ViewModel.CapsuleRimLightEnabled}"
+                                        IsNested="True"
                                         Title="{DynamicResource Loc.DisplayModes.CapsuleMotion.Mode.Title}">
                                         <ComboBox
                                             x:Name="CapsuleMotionModeCombo"
+                                            IsEnabled="{Binding ViewModel.CapsuleRimLightEnabled}"
                                             MinWidth="174"
                                             SelectedValue="{Binding ViewModel.CapsuleMotionMode, Mode=TwoWay}"
                                             SelectedValuePath="Tag">
@@ -441,6 +823,7 @@
                                         Description="{DynamicResource Loc.DisplayModes.Rhythm.Description}"
                                         Icon="{ui:SymbolIcon MusicNote224}"
                                         IsEnabled="{Binding ViewModel.IsQuietCapsuleMode}"
+                                        IsNested="True"
                                         Title="{DynamicResource Loc.DisplayModes.Rhythm.Title}">
                                         <ui:ToggleSwitch x:Name="RhythmModeToggle" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rhythm.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RhythmModeEnabled, Mode=TwoWay}" />
                                     </components:SettingsRow>
@@ -449,6 +832,7 @@
                                         Description="{DynamicResource Loc.DisplayModes.CapsuleMotion.Intensity.Description}"
                                         Icon="{ui:SymbolIcon TopSpeed24}"
                                         IsEnabled="{Binding ViewModel.IsKineticStageMode}"
+                                        IsNested="True"
                                         Title="{DynamicResource Loc.DisplayModes.CapsuleMotion.Intensity.Title}">
                                         <StackPanel Orientation="Horizontal">
                                             <Slider
@@ -469,6 +853,19 @@
                                         Icon="{ui:SymbolIcon Play24}"
                                         Title="{DynamicResource Loc.DisplayModes.Rest.Row.Progress.Title}">
                                         <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.RestProgressVisible, Mode=TwoWay}" />
+                                    </components:SettingsRow>
+
+                                    <components:SettingsRow
+                                        Description="{DynamicResource Loc.DisplayModes.Row.CapsuleProgressSeek.Description}"
+                                        Icon="{ui:SymbolIcon CursorClick24}"
+                                        IsEnabled="{Binding ViewModel.RestProgressVisible}"
+                                        IsNested="True"
+                                        Title="{DynamicResource Loc.DisplayModes.Row.CapsuleProgressSeek.Title}">
+                                        <ui:ToggleSwitch
+                                            x:Name="CapsuleProgressSeekToggle"
+                                            AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Row.CapsuleProgressSeek.Title}"
+                                            Style="{StaticResource AfSettingsToggleStyle}"
+                                            IsChecked="{Binding ViewModel.CapsuleProgressSeekEnabled, Mode=TwoWay}" />
                                     </components:SettingsRow>
 
                                     <components:SettingsRow
@@ -767,8 +1164,24 @@
                                 Title="{DynamicResource Loc.DesktopCard.Settings.Open.Title}">
                                 <ui:ToggleSwitch
                                     x:Name="DesktopCardOpenToggle"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
                                     Checked="DesktopCardToggle_Changed"
                                     Unchecked="DesktopCardToggle_Changed" />
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DesktopCard.Settings.Style.Description}"
+                                Icon="{ui:SymbolIcon Grid24}"
+                                Title="{DynamicResource Loc.DesktopCard.Settings.Style.Title}">
+                                <ComboBox
+                                    x:Name="DesktopCardStyleCombo"
+                                    MinWidth="174"
+                                    SelectedValuePath="Tag"
+                                    SelectionChanged="DesktopCardStyleCombo_SelectionChanged">
+                                    <ComboBoxItem Content="{DynamicResource Loc.DesktopCard.Style.FlagshipWidescreen}" Tag="{x:Static settings:DesktopCardStyle.FlagshipWidescreen}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DesktopCard.Style.PortraitVinyl}" Tag="{x:Static settings:DesktopCardStyle.PortraitVinyl}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DesktopCard.Style.MinimalLyricBar}" Tag="{x:Static settings:DesktopCardStyle.MinimalLyricBar}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DesktopCard.Style.SquareSleeve}" Tag="{x:Static settings:DesktopCardStyle.SquareSleeve}" />
+                                </ComboBox>
                             </components:SettingsRow>
                             <components:SettingsRow
                                 Description="{DynamicResource Loc.DesktopCard.Settings.Topmost.Description}"
@@ -776,6 +1189,7 @@
                                 Title="{DynamicResource Loc.DesktopCard.Settings.Topmost.Title}">
                                 <ui:ToggleSwitch
                                     x:Name="DesktopCardTopmostToggle"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
                                     Checked="DesktopCardToggle_Changed"
                                     Unchecked="DesktopCardToggle_Changed" />
                             </components:SettingsRow>
@@ -785,8 +1199,19 @@
                                 Title="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}">
                                 <ui:ToggleSwitch
                                     x:Name="DesktopCardLyricsToggle"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
                                     Checked="DesktopCardToggle_Changed"
                                     Unchecked="DesktopCardToggle_Changed" />
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Row.DesktopCardFullscreenSecondary.Description}"
+                                Icon="{ui:SymbolIcon FullScreenMaximize24}"
+                                Title="{DynamicResource Loc.DisplayModes.Row.DesktopCardFullscreenSecondary.Title}">
+                                <ui:ToggleSwitch
+                                    x:Name="DesktopCardFullscreenSecondaryToggle"
+                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Row.DesktopCardFullscreenSecondary.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.DesktopCardAutoShowOnSecondaryFullscreen, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow
                                 Description="{DynamicResource Loc.DesktopCard.Settings.ResetPosition.Description}"
@@ -843,27 +1268,6 @@
 
                             <RadioButton
                                 GroupName="DisplayMode"
-                                IsChecked="{Binding ViewModel.IsDynamicIslandMode, Mode=OneWay}"
-                                Command="{Binding ViewModel.SwitchToDynamicIslandModeCommand}"
-                                Style="{StaticResource ModeChoiceStyle}">
-                                <StackPanel>
-                                    <WrapPanel>
-                                        <TextBlock
-                                            Style="{StaticResource ModeTitleStyle}"
-                                            Text="{DynamicResource Loc.Common.DynamicIsland}" />
-                                        <ContentControl
-                                            Content="{DynamicResource Loc.Common.NotImplemented}"
-                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
-                                    </WrapPanel>
-                                    <TextBlock
-                                        Margin="0,8,0,0"
-                                        Style="{StaticResource ModeCaptionStyle}"
-                                        Text="{DynamicResource Loc.DisplayModes.Mode.DynamicIsland.Caption}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton
-                                GroupName="DisplayMode"
                                 IsChecked="{Binding ViewModel.IsDesktopCardMode, Mode=OneWay}"
                                 Command="{Binding ViewModel.SwitchToDesktopCardModeCommand}"
                                 Style="{StaticResource ModeChoiceStyle}">
@@ -883,34 +1287,7 @@
                                         Text="{DynamicResource Loc.DisplayModes.Mode.DesktopCard.Caption}" />
                                 </StackPanel>
                             </RadioButton>
-
-                            <RadioButton
-                                GroupName="DisplayMode"
-                                IsChecked="{Binding ViewModel.IsFloatingBallMode, Mode=OneWay}"
-                                Command="{Binding ViewModel.SwitchToFloatingBallModeCommand}"
-                                Style="{StaticResource ModeChoiceStyle}">
-                                <StackPanel>
-                                    <WrapPanel>
-                                        <TextBlock
-                                            Style="{StaticResource ModeTitleStyle}"
-                                            Text="{DynamicResource Loc.DisplayModes.Mode.FloatingBall}" />
-                                        <ContentControl
-                                            Content="{DynamicResource Loc.Common.NotImplemented}"
-                                            Style="{StaticResource AfSettingsBadgeNeutralStyle}" />
-                                    </WrapPanel>
-                                    <TextBlock
-                                        Margin="0,8,0,0"
-                                        Style="{StaticResource ModeCaptionStyle}"
-                                        Text="{DynamicResource Loc.DisplayModes.Mode.FloatingBall.Caption}" />
-                                </StackPanel>
-                            </RadioButton>
                         </UniformGrid>
-
-                        <components:SettingsCallout
-                            Margin="0,4,0,0"
-                            IsAccent="False"
-                            Symbol="Info24"
-                            Text="{DynamicResource Loc.DisplayModes.Mode.PreviewNotice}" />
                     </StackPanel>
                 </components:SettingsGroup>
 

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.Http;
 using System.Text;
@@ -9,9 +8,7 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
-using Lyricify.Lyrics.Providers.Web.QQMusic;
 using Lyricify.Lyrics.Searchers;
-using Lyricify.Lyrics.Searchers.Helpers;
 
 namespace AFMediaBar.Classes.Services.QQMusic;
 
@@ -47,7 +44,6 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
     private readonly MediaSessionService _mediaSessions;
     private readonly Dispatcher _dispatcher;
     private readonly HttpClient _http;
-    private readonly Api _catalogApi = new();
     private readonly object _gate = new();
 
     private QQMusicFavoriteState _state = QQMusicFavoriteState.Disabled;
@@ -467,27 +463,77 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             }
 
             var playingFromQq = QQMusicFavoriteResolveKey.IsQqMusicSource(request.SourceAppId);
-            var (qq, ambiguous) = playingFromQq
-                ? await FindNativeTrackAsync(request, cancellationToken)
-                : (await SearchTracksAsync(request, cancellationToken), false);
 
-            if (qq is null)
+            List<QQMusicFavoriteLikedTrack> likedSnapshot;
+            HashSet<string>? likedMidsSnapshot;
+            HashSet<long>? likedIdsSnapshot;
+            lock (_gate)
             {
-                AppLogService.Current?.Info("QQMusicLike",
-                    $"曲目未匹配 / no match: \"{title}\" - \"{artist}\" ambiguous={ambiguous}");
-                Publish(generation, QQMusicFavoritePhase.NoMatch);
-                if (!ambiguous)
-                {
-                    ScheduleNoMatchDeferredRetry(key, generation, cancellationToken);
-                }
-                return;
+                likedSnapshot = _likedTracks.Count == 0 ? [] : _likedTracks.ToList();
+                likedMidsSnapshot = _likedMids.Count == 0 ? null : new HashSet<string>(_likedMids, StringComparer.OrdinalIgnoreCase);
+                likedIdsSnapshot = _likedIds.Count == 0 ? null : new HashSet<long>(_likedIds);
             }
 
-            int.TryParse(qq.Id, out var songId);
-            var resolvedMid = qq.Mid;
-            var resolvedId = qq.Id;
-            var matchedTitle = string.IsNullOrEmpty(qq.Title) ? title : qq.Title;
-            var matchedArtist = string.Join(", ", qq.Artists ?? []);
+            // 阶段 0：优先在已拉取的「我喜欢」曲库缓存中直接寻找唯一高置信命中，跳过在线搜索与限流风险。
+            // Stage 0: check the already-fetched "I like" playlist cache first for a unique high-confidence hit.
+            QQMusicTrackCandidate? resolvedCandidate = null;
+            var resolvedFromLikedCache = false;
+            var matchSummary = string.Empty;
+
+            if (QQMusicFavoriteLikedAliasPolicy.FindDirectMatch(
+                    likedSnapshot, title, artist, request.DurationSeconds, request.ArtistSeparators) is { } directLiked)
+            {
+                resolvedCandidate = new QQMusicTrackCandidate(
+                    Mid: directLiked.Mid,
+                    Id: directLiked.Id,
+                    Title: string.IsNullOrEmpty(directLiked.Title) ? title : directLiked.Title,
+                    Artists: string.IsNullOrWhiteSpace(directLiked.Artist)
+                        ? []
+                        : directLiked.Artist.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                    Album: null,
+                    DurationMs: directLiked.IntervalSeconds is > 0 ? directLiked.IntervalSeconds.Value * 1000 : null);
+                resolvedFromLikedCache = true;
+                matchSummary = "stage0=liked-cache";
+                AppLogService.Current?.Info(
+                    "QQMusicLike",
+                    $"已喜欢曲库直达命中 / direct hit from liked cache: \"{title}\" - \"{artist}\" => mid={directLiked.Mid}, id={directLiked.Id}");
+            }
+            else
+            {
+                // 阶段 1 + 2：多通道查询瀑布（直连 DoSearchForQQMusicMobile + Smartbox 详情补全 + SDK 兜底）+ 四维评分消歧。
+                // Stage 1 + 2: multi-channel query waterfall (direct mobile search + smartbox hydration + SDK fallback) + four-dimension scorer.
+                var report = await QQMusicCatalogSearcher.SearchAsync(
+                    _http,
+                    request,
+                    playingFromQq,
+                    likedMidsSnapshot,
+                    likedIdsSnapshot,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (report.Selection.Best is not { Id: > 0 and <= int.MaxValue } matched)
+                {
+                    AppLogService.Current?.Info(
+                        "QQMusicLike",
+                        $"曲目未匹配 / no match: \"{title}\" - \"{artist}\" ambiguous={report.Selection.IsAmbiguous} candidates={report.CandidateCount} queries={report.QueriesTried.Count} reason={report.Selection.Reason}");
+                    Publish(generation, QQMusicFavoritePhase.NoMatch);
+                    if (!report.Selection.IsAmbiguous)
+                    {
+                        ScheduleNoMatchDeferredRetry(key, generation, cancellationToken);
+                    }
+                    return;
+                }
+
+                resolvedCandidate = matched;
+                matchSummary = $"ch={report.Channel} q={report.QueriesTried.Count} cand={report.CandidateCount} score={report.Selection.BestScore?.TotalScore:F1}({report.Selection.BestScore?.Confidence})";
+            }
+
+            var songId = (int)resolvedCandidate.Id;
+            var resolvedMid = resolvedCandidate.Mid;
+            var resolvedId = songId.ToString(CultureInfo.InvariantCulture);
+            var matchedTitle = string.IsNullOrEmpty(resolvedCandidate.Title) ? title : resolvedCandidate.Title;
+            var matchedArtist = resolvedCandidate.Artists.Count > 0
+                ? string.Join(", ", resolvedCandidate.Artists)
+                : artist;
 
             // 红心态优先走 IsSongFanByMid（与网页/App 红心同读口）；失败再退回本地歌单缓存。
             // 登录是否有效已由上方 EnsureFavoritesCacheAsync（CgiGetDiss）裁决——IsSongFan 偶发 1000/500003
@@ -527,11 +573,10 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                 }
             }
 
-            // 同名多版本：搜索 mid 未红心时，在「我喜欢」里按曲名+歌手回绑用户真正收藏的那条。
-            // Duplicate catalog versions: when the search mid is not hearted, remap onto the liked entry by title+artist.
-            if (!isLiked)
+            // 同名多版本：搜索 mid 未红心时，在「我喜欢」里按曲名+歌手+版本回绑用户真正收藏的那条。
+            // Duplicate catalog versions: when the search mid is not hearted, remap onto the liked entry by title+artist+edition.
+            if (!isLiked && !resolvedFromLikedCache)
             {
-                List<QQMusicFavoriteLikedTrack> likedSnapshot;
                 lock (_gate)
                 {
                     likedSnapshot = _likedTracks.Count == 0
@@ -539,10 +584,18 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                         : _likedTracks.ToList();
                 }
 
-                QQMusicFavoriteLikedTrack? alias;
-                if (playingFromQq)
+                QQMusicFavoriteLikedTrack? alias = null;
+                if (playingFromQq && resolvedCandidate.DurationMs is > 0)
                 {
-                    var (nativeAlias, ambiguousAlias) = FindNativeAlias(request, qq, likedSnapshot);
+                    var searchProjection = new QQMusicSearchResult(
+                        resolvedCandidate.Title,
+                        resolvedCandidate.Artists.ToArray(),
+                        resolvedCandidate.Album ?? string.Empty,
+                        null,
+                        resolvedCandidate.DurationMs.Value,
+                        resolvedId,
+                        resolvedMid);
+                    var (nativeAlias, ambiguousAlias) = FindNativeAlias(request, searchProjection, likedSnapshot);
                     if (ambiguousAlias)
                     {
                         Publish(generation, QQMusicFavoritePhase.NoMatch);
@@ -550,11 +603,15 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                     }
                     alias = nativeAlias;
                 }
-                else
-                {
-                    alias = QQMusicFavoriteLikedAliasPolicy.FindBestAlias(likedSnapshot, title, artist, request.DurationSeconds)
-                        ?? QQMusicFavoriteLikedAliasPolicy.FindBestAlias(likedSnapshot, matchedTitle, matchedArtist, request.DurationSeconds);
-                }
+
+                var effectiveDuration = request.DurationSeconds is > 0
+                    ? request.DurationSeconds
+                    : (resolvedCandidate.DurationMs is > 0 ? resolvedCandidate.DurationMs.Value / 1000d : (double?)null);
+
+                alias ??= QQMusicFavoriteLikedAliasPolicy.FindBestAlias(
+                        likedSnapshot, title, artist, effectiveDuration, request.ArtistSeparators)
+                    ?? QQMusicFavoriteLikedAliasPolicy.FindBestAlias(
+                        likedSnapshot, matchedTitle, matchedArtist, effectiveDuration, request.ArtistSeparators);
 
                 if (alias is { Id: > 0 and <= int.MaxValue }
                     && !string.Equals(alias.Mid, resolvedMid, StringComparison.OrdinalIgnoreCase))
@@ -590,7 +647,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
 
             AppLogService.Current?.Info(
                 "QQMusicLike",
-                $"曲目已识别 / track resolved: \"{title}\" - \"{artist}\" => liked={isLiked}, mid={resolvedMid}, id={resolvedId}");
+                $"曲目已识别 / track resolved: \"{title}\" - \"{artist}\" => liked={isLiked}, mid={resolvedMid}, id={resolvedId} ({matchSummary})");
         }
 
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -605,63 +662,6 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             ScheduleNoMatchDeferredRetry(key, generation, cancellationToken);
         }
     }
-
-    private async Task<(QQMusicSearchResult? Candidate, bool Ambiguous)> FindNativeTrackAsync(
-        LyricsRequest request, CancellationToken cancellationToken)
-    {
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(3));
-        var minimum = QQMusicFavoriteMatchPolicy.ToMinimumMatch(request.MatchStrictness);
-
-        try
-        {
-            var (candidate, ambiguous) = await QQMusicCatalogLookup.FindWithStatusAsync(_catalogApi, request, budget.Token);
-            if (ambiguous)
-            {
-                return (null, true);
-            }
-            if (CanResolveTrack(candidate, minimum))
-            {
-                return (candidate, false);
-            }
-
-            var search = LyricsSearch.MatchAsync(LyricsSearch.ToTrackMetadata(request), Searchers.QQMusic, minimum, budget.Token);
-            candidate = await search.WaitAsync(budget.Token) as QQMusicSearchResult;
-            return (CanResolveTrack(candidate, minimum) && QQMusicCatalogLookup.MatchesRecording(request, candidate)
-                ? candidate : null, false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return (null, false);
-        }
-    }
-
-    private static async Task<QQMusicSearchResult?> SearchTracksAsync(
-        LyricsRequest request, CancellationToken cancellationToken)
-    {
-        var minimum = QQMusicFavoriteMatchPolicy.ToMinimumMatch(request.MatchStrictness);
-        var track = LyricsSearch.ToTrackMetadata(request);
-        for (var attempt = 1; ; attempt++)
-        {
-            var match = await LyricsSearch.MatchWithFallbackAsync(
-                track, Searchers.QQMusic, minimum, cancellationToken, request.ArtistSeparators);
-            if (match is QQMusicSearchResult candidate)
-            {
-                return CanResolveTrack(candidate, minimum) ? candidate : null;
-            }
-            if (!QQMusicFavoriteResolveRetryPolicy.ShouldRetryImmediately(attempt))
-            {
-                return null;
-            }
-
-            await Task.Delay(QQMusicFavoriteResolveRetryPolicy.ImmediateRetryDelay, cancellationToken);
-        }
-    }
-
-    private static bool CanResolveTrack(
-        [NotNullWhen(true)] QQMusicSearchResult? candidate, CompareHelper.MatchType minimum) =>
-        candidate is { Mid.Length: > 0 } && int.TryParse(candidate.Id, out var id) && id > 0
-        && QQMusicFavoriteMatchPolicy.IsAcceptable(candidate.MatchType, minimum);
 
     internal static (QQMusicFavoriteLikedTrack? Alias, bool Ambiguous) FindNativeAlias(
         LyricsRequest request, QQMusicSearchResult candidate, IReadOnlyList<QQMusicFavoriteLikedTrack> liked)
@@ -861,7 +861,7 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
                 var mid = ReadString(item, "mid") ?? ReadString(item, "songmid");
                 if (string.IsNullOrEmpty(mid) || !mids.Add(mid)) continue;
                 var id = ReadLong(item, "id") ?? ReadLong(item, "songid") ?? 0;
-                var title = ReadString(item, "name") ?? ReadString(item, "songname") ?? ReadString(item, "title") ?? "";
+                var title = ReadNonEmptyString(item, "title") ?? ReadNonEmptyString(item, "name") ?? ReadNonEmptyString(item, "songname") ?? "";
                 tracks.Add(new QQMusicFavoriteLikedTrack(mid, id, title, ReadSingerNames(item), ReadInt(item, "interval")));
             }
 
@@ -1394,6 +1394,12 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
         }
 
         return null;
+    }
+
+    private static string? ReadNonEmptyString(JsonElement element, string propertyName)
+    {
+        var value = ReadString(element, propertyName);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
     private static string? ReadString(JsonElement element, string propertyName)

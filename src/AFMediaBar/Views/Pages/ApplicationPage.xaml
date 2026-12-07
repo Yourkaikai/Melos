@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:components="clr-namespace:AFMediaBar.Components"
     xmlns:localization="clr-namespace:AFMediaBar.Classes.Services.Localization"
+    xmlns:services="clr-namespace:AFMediaBar.Classes.Services"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
     FontFamily="{DynamicResource AfSettingsTypeface}"
@@ -65,6 +66,26 @@
                                 <ComboBoxItem Content="{DynamicResource Loc.About.Language.SimplifiedChinese}" Tag="{x:Static localization:InterfaceLanguage.SimplifiedChinese}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.About.Language.TraditionalChinese}" Tag="{x:Static localization:InterfaceLanguage.TraditionalChinese}" />
                                 <ComboBoxItem Content="{DynamicResource Loc.About.Language.English}" Tag="{x:Static localization:InterfaceLanguage.English}" />
+                            </ComboBox>
+                        </components:SettingsRow>
+
+                        <!--
+                            硬件自适应性能模式：默认自动识别本机显卡/内存/核心与供电状态，也可手动切换档位。
+                            Hardware-adaptive performance mode: auto-detects host GPU, RAM, CPU cores, and power state by default,
+                            with explicit user override support.
+                        -->
+                        <components:SettingsRow
+                            x:Name="PerformanceModeRow"
+                            Icon="{ui:SymbolIcon TopSpeed24}">
+                            <ComboBox
+                                x:Name="PerformanceModeComboBox"
+                                MinWidth="172"
+                                SelectedValuePath="Tag"
+                                SelectionChanged="PerformanceModeComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="PerformanceModeAutoItem" Tag="{x:Static services:PerformanceTierPreference.Auto}" />
+                                <ComboBoxItem x:Name="PerformanceModeHighItem" Tag="{x:Static services:PerformanceTierPreference.High}" />
+                                <ComboBoxItem x:Name="PerformanceModeBalancedItem" Tag="{x:Static services:PerformanceTierPreference.Balanced}" />
+                                <ComboBoxItem x:Name="PerformanceModeEfficiencyItem" Tag="{x:Static services:PerformanceTierPreference.Efficiency}" />
                             </ComboBox>
                         </components:SettingsRow>
 

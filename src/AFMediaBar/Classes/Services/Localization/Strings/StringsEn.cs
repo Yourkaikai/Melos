@@ -213,7 +213,15 @@ internal static class StringsEn
         table.Add("Appearance.Backdrop.MicaAlt", "Mica Alt");
         table.Add("Appearance.Backdrop.Solid", "Solid");
         table.Add("Appearance.BackdropTint.Hint", "Only applies where the application paints the material itself: windows on Windows 10, and the track notification, which never takes focus (the system materials need a foreground window, and a notification never activates, so its blur is painted by the application). Mica and Acrylic on Windows 11 are painted by the system and ignore this value. Lower is more transparent; very high values approach a solid surface.");
+        table.Add("Appearance.CjkFont.DengXian", "DengXian");
+        table.Add("Appearance.CjkFont.FangSong", "FangSong");
         table.Add("Appearance.CjkFont.FollowSystem", "Follow the system");
+        table.Add("Appearance.CjkFont.KaiTi", "KaiTi");
+        table.Add("Appearance.CjkFont.MicrosoftYaHei", "Microsoft YaHei");
+        table.Add("Appearance.CjkFont.NotoSansSc", "Noto Sans SC (Built-in)");
+        table.Add("Appearance.CjkFont.SimHei", "SimHei");
+        table.Add("Appearance.CjkFont.SimSun", "SimSun");
+        table.Add("Appearance.LatinFont.Inter", "Inter (Built-in)");
         table.Add("Appearance.Header.Subtitle", "Fonts, theme, window backdrop, and media-bar text");
         table.Add("Appearance.Motion.Detail.Full", "Keeps expansion, feedback, and spectrum transitions");
         table.Add("Appearance.Motion.Detail.Instant", "Follows the system setting to avoid transition latency");
@@ -237,7 +245,7 @@ internal static class StringsEn
         table.Add("Appearance.Row.FontWeight.Title", "Font weight");
         table.Add("Appearance.Row.LatinFont.Description", "The font used for letters and digits");
         table.Add("Appearance.Row.LatinFont.Title", "Latin font");
-        table.Add("Appearance.Row.MediaFontSize.Description", "Scales the rest layer's title, artist, and lyrics type size by a percentage (80%–125%)");
+        table.Add("Appearance.Row.MediaFontSize.Description", "Scales the taskbar capsule's title, artist, and lyrics type size by a percentage (80%–125%)");
         table.Add("Appearance.Row.MediaFontSize.Title", "Media text size");
         table.Add("Appearance.Row.Motion.Title", "Interaction motion");
         table.Add("Appearance.Row.TextColor.Description", "The automatic mode picks light or dark from the color actually behind the text");
@@ -296,7 +304,7 @@ internal static class StringsEn
         table.Add("Common.Group.Application", "Application");
         table.Add("Common.Group.ChooseDisplayMode", "Display mode");
         table.Add("Common.Group.Fonts", "Fonts");
-        table.Add("Common.Group.InAppRestLayer", "In the application (rest layer)");
+        table.Add("Common.Group.InAppRestLayer", "Taskbar capsule clicks & wheel");
         table.Add("Common.Group.IslandAppearance", "Dynamic island appearance");
         table.Add("Common.Group.Licenses", "Open-source licenses");
         table.Add("Common.Group.LyricsAlignment", "Lyric alignment");
@@ -305,7 +313,7 @@ internal static class StringsEn
         table.Add("Common.Group.MediaBarText", "Media bar text");
         table.Add("Common.Group.MediaBarWidth", "Width");
         table.Add("Common.Group.QuickLaunch", "Open music apps");
-        table.Add("Common.Group.RestLayerComponents", "Rest-layer components");
+        table.Add("Common.Group.RestLayerComponents", "Taskbar live spectrum");
         table.Add("Common.Group.ScreenAndPlacement", "Position");
         table.Add("Common.Group.SettingsFile", "Settings file");
         table.Add("Common.Group.SharedModifier", "Shared modifier");
@@ -322,7 +330,7 @@ internal static class StringsEn
         table.Add("Common.NotBound", "Not bound");
         table.Add("Common.NotImplemented", "Not implemented");
         table.Add("Common.OpenFolder", "Open folder");
-        table.Add("Common.OpenFullPanel", "Open the full panel");
+        table.Add("Common.OpenFullPanel", "Open expanded card");
         table.Add("Common.OutputDevice", "Output device");
         table.Add("Common.Page.About", "About & updates");
         table.Add("Common.Page.Application", "Application");
@@ -365,9 +373,9 @@ internal static class StringsEn
         table.Add("Diagram.LayerFull.Label.Performance", "Performance");
         table.Add("Diagram.LayerFull.Label.Playback", "Playback");
         table.Add("Diagram.LayerHover.Caption", "Hovering reveals playback, switching, output device, volume, and progress controls, each with its own switch on the next page.");
-        table.Add("Diagram.LayerRest.Caption", "Cover and title are always shown; the spectrum component sits on the right and is switched in \"Media and notifications → Rest-layer components\".");
+        table.Add("Diagram.LayerRest.Caption", "Cover and title are always shown; the live spectrum sits on the right and is configured under \"Media and notifications → Taskbar live spectrum\".");
         table.Add("Diagram.LyricsAlignment.Caption", "It only decides which side the lyrics take; title and artist alignment is a separate setting on the \"Display mode\" page.");
-        table.Add("Diagram.LyricsTwoLine.Caption", "The first line is the current line; the second is the next line or a translation and is hidden when the rest layer runs out of room.");
+        table.Add("Diagram.LyricsTwoLine.Caption", "The first line is the current line; the second is the next line or a translation and hides automatically when the capsule runs out of room.");
         table.Add("Diagram.LyricsTwoLine.Label.FirstLine", "First line");
         table.Add("Diagram.LyricsTwoLine.Label.SecondLine", "Second line");
         table.Add("Diagram.NotificationPlacement.Caption", "Six positions are available and the highlighted square is the current one; switching monitor only changes where it appears.");
@@ -390,13 +398,13 @@ internal static class StringsEn
 
         // ---- DisplayModes ----
         table.Add("DisplayModes.Full.Expander.Description", "Chooses the sections the panel contains; at least one stays enabled");
-        table.Add("DisplayModes.Full.Expander.Title", "Full-panel content");
+        table.Add("DisplayModes.Full.Expander.Title", "Expanded card content");
         table.Add("DisplayModes.Full.Group.Description", "The full control panel expanded from the media bar");
         table.Add("DisplayModes.Full.Preset.Compact", "Compact");
         table.Add("DisplayModes.Full.Preset.Custom", "Custom");
         table.Add("DisplayModes.Full.Preset.Full", "Full");
         table.Add("DisplayModes.Full.Row.Enable.Description", "Expands the full control panel when the media bar is clicked");
-        table.Add("DisplayModes.Full.Row.Enable.Title", "Enable the full panel");
+        table.Add("DisplayModes.Full.Row.Enable.Title", "Enable expanded card");
         table.Add("DisplayModes.Full.Row.MediaControls.Title", "Playback controls");
         table.Add("DisplayModes.Full.Row.MediaInfo.Title", "Media information");
         table.Add("DisplayModes.Full.Row.Performance.Title", "Performance information");
@@ -404,10 +412,10 @@ internal static class StringsEn
         table.Add("DisplayModes.Full.Row.Preset.Title", "Apply a preset");
         table.Add("DisplayModes.Header.Subtitle", "Adjust where the capsule sits, what it shows, and which controls appear in the expanded player.");
         table.Add("DisplayModes.Hover.Expander.Description", "Chooses which controls appear on hover");
-        table.Add("DisplayModes.Hover.Expander.Title", "Hover-layer controls");
+        table.Add("DisplayModes.Hover.Expander.Title", "Hover quick controls");
         table.Add("DisplayModes.Hover.Group.Description", "Quick controls that appear when the pointer enters the media bar");
         table.Add("DisplayModes.Hover.Row.Enable.Description", "Shows the quick-control buttons when the pointer enters the media bar");
-        table.Add("DisplayModes.Hover.Row.Enable.Title", "Enable the hover layer");
+        table.Add("DisplayModes.Hover.Row.Enable.Title", "Show quick controls on hover");
         table.Add("DisplayModes.Hover.Row.Progress.Title", "Progress bar");
         table.Add("DisplayModes.Island.Group.Description", "The dynamic island's own appearance, independent of the taskbar");
         table.Add("DisplayModes.Island.Notice", "The dynamic island mode is not implemented yet, so the options below are read-only for now and changes do not affect the running taskbar media bar.");
@@ -428,7 +436,7 @@ internal static class StringsEn
         table.Add("DisplayModes.Mode.FloatingBall.Caption", "Expands the controls from a compact floating entry point");
         table.Add("DisplayModes.Mode.PreviewNotice", "The running mode stays the taskbar. Choosing another mode only changes what this page shows; it does not switch the running window.");
         table.Add("DisplayModes.Mode.Taskbar", "Taskbar");
-        table.Add("DisplayModes.Mode.Taskbar.Caption", "Runs in the Windows taskbar and provides the rest layer, the hover layer, and the full panel");
+        table.Add("DisplayModes.Mode.Taskbar.Caption", "Docks on the Windows taskbar with click-to-expand card and hover quick controls");
         table.Add("DisplayModes.Monitor.DisconnectedSuffix", " (not connected)");
         table.Add("DisplayModes.Placement.Group.Description", "The monitor holding the media bar, and its position on the taskbar");
         table.Add("DisplayModes.Placement.Orientation.Auto", "Automatic (follow the taskbar)");
@@ -472,43 +480,45 @@ internal static class StringsEn
         table.Add("DisplayModes.Rest.Density.Balanced", "Balanced");
         table.Add("DisplayModes.Rest.Density.Information", "Information first");
         table.Add("DisplayModes.Rest.Density.Minimal", "Minimal");
-        table.Add("DisplayModes.Rest.Group.Description", "The always-visible base layer that carries the artwork, the title, and the lyrics");
+        table.Add("DisplayModes.Rest.Group.Description", "The always-visible taskbar capsule carrying the artwork, title, and lyrics");
         table.Add("DisplayModes.Rest.Group.Status", "Always on");
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "Which components stay on the media bar while no media source exists; with nothing checked the whole bar is hidden");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "Shown without media");
         table.Add("DisplayModes.Rest.Idle.Notice", "The artwork and the media text are not listed here: with no media they have nothing to display and are therefore never shown. Keeping only the note still lets a player be picked by wheeling over it.");
-        table.Add("DisplayModes.Rest.Notice", "The spectrum component is switched and tuned under \"Media and notifications → Rest-layer components\"; the media text size is under \"Appearance → Media bar text\". The spectrum captures everything the current output device plays.");
+        table.Add("DisplayModes.Rest.Notice", "The spectrum is switched and tuned under \"Media and notifications → Taskbar live spectrum\"; the media text size is under \"Appearance → Media bar text\". The spectrum captures everything the current output device plays.");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "The order is the left-to-right arrangement inside the bar; the artwork and the media text are pinned to the front and the other four can move up and down");
-        table.Add("DisplayModes.Rest.Order.Expander.Title", "Rest-layer component order");
+        table.Add("DisplayModes.Rest.Order.Expander.Title", "Capsule component order");
         table.Add("DisplayModes.Rest.Order.Notice", "The artwork and the media text are pinned to the front of the bar and take no part in ordering (their two rows carry no move buttons).");
-        table.Add("DisplayModes.Rest.Order.Reset.Description", "Spectrum, performance monitor, output-device button, volume button");
+        table.Add("DisplayModes.Rest.Order.Reset.Description", "Spectrum, media controls, output-device button, volume button");
         table.Add("DisplayModes.Rest.Order.Reset.Title", "Restore the default order");
         table.Add("DisplayModes.Rest.Row.Alignment.Description", "Sets how the media text is aligned inside the media bar");
         table.Add("DisplayModes.Rest.Row.Alignment.Title", "Title and artist alignment");
-        table.Add("DisplayModes.Rest.Row.Density.Description", "Adjusts the spacing between the buttons and the progress bar inside the rest layer");
-        table.Add("DisplayModes.Rest.Row.Density.Title", "Rest-layer spacing");
+        table.Add("DisplayModes.Rest.Row.Density.Description", "Adjusts the spacing between buttons and the progress bar inside the capsule");
+        table.Add("DisplayModes.Rest.Row.Density.Title", "Capsule spacing density");
         table.Add("DisplayModes.Rest.Row.DeviceButton.Description", "Opens the output-device menu on click and switches devices on the wheel; keeping it there takes room from the media text");
-        table.Add("DisplayModes.Rest.Row.DeviceButton.Title", "Show the output-device button in the rest layer");
-        table.Add("DisplayModes.Rest.Row.Entry.Description", "Opens the full panel when the pointer enters the media bar or the thin bar above the text area is clicked");
-        table.Add("DisplayModes.Rest.Row.Entry.Title", "Show the full-panel entry");
+        table.Add("DisplayModes.Rest.Row.DeviceButton.Title", "Always show output-device button");
+        table.Add("DisplayModes.Rest.Row.Entry.Description", "Opens the expanded card when hovering the capsule or clicking the thin top handle over the text");
+        table.Add("DisplayModes.Rest.Row.Entry.Title", "Show expanded-card handle");
         table.Add("DisplayModes.Rest.Row.Layout.Description", "Puts the title and the artist on one line side by side, or stacks them");
         table.Add("DisplayModes.Rest.Row.Layout.Title", "Content layout");
         table.Add("DisplayModes.Rhythm.Title", "Beat lighting in Quiet mode");
         table.Add("DisplayModes.Rhythm.Description", "Bass hits briefly brighten the rim.");
         table.Add("DisplayModes.CapsuleBackground.Title", "Capsule background");
-        table.Add("DisplayModes.CapsuleBackground.Description", "Transparent mode stays clear for TranslucentTB and similar taskbar tools; album-color mode smoothly tints the capsule from the active cover art");
+        table.Add("DisplayModes.CapsuleBackground.Description", "Transparent stays clear for TranslucentTB; Frosted adds a translucent frosted glass fill; Album smoothly tints from cover art; Solid lets you pick a custom color and opacity");
         table.Add("DisplayModes.CapsuleBackground.Transparent", "Transparent");
-        table.Add("DisplayModes.CapsuleBackground.AlbumColor", "Album color");
+        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "Frosted");
+        table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "Frost density");
+        table.Add("DisplayModes.CapsuleBackground.AlbumColor", "Album");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "Capsule motion");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "In Stage mode the capsule pulses with the beat and light moves along its rim.");
         table.Add("DisplayModes.CapsuleMotion.Mode.Quiet", "Quiet");
         table.Add("DisplayModes.CapsuleMotion.Mode.KineticStage", "Acoustic Kinetic Stage");
         table.Add("DisplayModes.CapsuleMotion.Intensity.Title", "Stage intensity");
         table.Add("DisplayModes.CapsuleMotion.Intensity.Description", "Adjust the strength of the pulse and rim lighting.");
-        table.Add("DisplayModes.Rest.Row.Progress.Description", "A read-only progress bar along the bottom of the rest layer; it stays hidden while the media reports no duration");
+        table.Add("DisplayModes.Rest.Row.Progress.Description", "A playback progress bar along the bottom of the capsule; it stays hidden while the media reports no duration");
         table.Add("DisplayModes.Rest.Row.Progress.Title", "Show playback progress");
         table.Add("DisplayModes.Rest.Row.VolumeButton.Description", "Opens the volume menu on click and adjusts the current source's volume on the wheel; keeping it there takes room from the media text");
-        table.Add("DisplayModes.Rest.Row.VolumeButton.Title", "Show the volume button in the rest layer");
+        table.Add("DisplayModes.Rest.Row.VolumeButton.Title", "Always show volume button");
         table.Add("DisplayModes.Status.Current", "Current: {0}");
         table.Add("DisplayModes.Unimplemented.DesktopCard", "The desktop card mode is not implemented yet, so there are no settings to change for now. Every mode will get its own settings page.");
         table.Add("DisplayModes.Unimplemented.FloatingBall", "The floating ball mode is not implemented yet, so there are no settings to change for now. Every mode will get its own settings page.");
@@ -524,7 +534,7 @@ internal static class StringsEn
 
         // ---- Interaction ----
         table.Add("Interaction.Header.Subtitle", "The result of each interaction on the media bar and the tray icon");
-        table.Add("Interaction.InApp.Group.Description", "The result of a click on the rest layer");
+        table.Add("Interaction.InApp.Group.Description", "Actions when clicking the taskbar capsule");
         table.Add("Interaction.Row.ArtworkClick.Description", "Set independently of the next row");
         table.Add("Interaction.Row.ArtworkClick.Title", "Artwork click");
         table.Add("Interaction.Row.ChordWheel.Description", "Hold the modifier above while scrolling the wheel");
@@ -587,8 +597,8 @@ internal static class StringsEn
 
         // ---- Lyrics ----
         table.Add("Lyrics.Callout.Display", "With lyrics available the media bar shows the lyrics; without them it shows the title and artist.");
-        table.Add("Lyrics.Header.Subtitle", "The current lyrics in the taskbar rest layer");
-        table.Add("Lyrics.Row.Alignment.Description", "How the lyrics are aligned in the rest layer; title and artist alignment is a separate setting on the display mode page");
+        table.Add("Lyrics.Header.Subtitle", "Show synced lyrics on the taskbar capsule and music cards");
+        table.Add("Lyrics.Row.Alignment.Description", "How lyrics are aligned inside the taskbar capsule; title and artist alignment is a separate setting on the display mode page");
         table.Add("Lyrics.Row.Alignment.Title", "Lyric alignment");
         table.Add("Lyrics.Row.InfoLines.Description", "Hides credit lines such as writer, composer, and producer");
         table.Add("Lyrics.Row.InfoLines.Title", "Filter credit lines");
@@ -748,7 +758,7 @@ internal static class StringsEn
         table.Add("Media.Performance.RefreshInterval.Description", "Sampling interval; a smaller value reacts sooner (0.5–5 seconds)");
         table.Add("Media.Performance.RefreshInterval.Title", "Refresh interval");
         table.Add("Media.Performance.RefreshInterval.Value", "{0:0.#} s");
-        table.Add("Media.Performance.Visible.Description", "Cycles through the selected metrics on the right side of the rest layer");
+        table.Add("Media.Performance.Visible.Description", "Cycles through the selected metrics on the right side of the taskbar capsule");
         table.Add("Media.Performance.Visible.Title", "Show performance component");
         table.Add("Media.QuickLaunch.Browse", "Browse for an application or shortcut");
         table.Add("Media.QuickLaunch.Entries.Description", "Reordering affects only the launch priority of this list");
@@ -760,7 +770,7 @@ internal static class StringsEn
         table.Add("Media.QuickLaunch.MoveDown", "Move down one position");
         table.Add("Media.QuickLaunch.MoveUp", "Move up one position");
         table.Add("Media.QuickLaunch.Remove", "Remove from list");
-        table.Add("Media.RestComponents.Description", "The live spectrum component overlaid on the right side of the rest layer");
+        table.Add("Media.RestComponents.Description", "Live audio spectrum displayed on the right side of the taskbar capsule");
         table.Add("Media.SourceFilter.Description", "Only applications in the list are accepted; the list is kept while this is off");
         table.Add("Media.BrowserAutoFollow.Title", "Auto-follow browser media");
         table.Add("Media.BrowserAutoFollow.Description", "Follow playing browser audio when desktop players pause (includes web videos); installing music sites as a browser PWA is recommended");
@@ -789,7 +799,7 @@ internal static class StringsEn
         table.Add("Media.Spectrum.Style.PixelBars", "Pixel bars");
         table.Add("Media.Spectrum.Style.Title", "Style");
         table.Add("Media.Spectrum.Style.Waveform", "Waveform");
-        table.Add("Media.Spectrum.Visible.Description", "A live audio spectrum on the right side of the rest layer");
+        table.Add("Media.Spectrum.Visible.Description", "A live audio spectrum on the right side of the taskbar capsule");
         table.Add("Media.Spectrum.Visible.Title", "Show spectrum");
         table.Add("Media.Status.AddedToQuickLaunch", "Added to Open music apps.");
         table.Add("Media.Status.AlreadyFirst", "The entry is already first in the list.");
@@ -836,7 +846,7 @@ internal static class StringsEn
         table.Add("Panel.CompactMenu.WindowTitle", "Taskbar quick menu");
         table.Add("Panel.Connect.AllowSingleSource", "Allow {0}");
         table.Add("Panel.Connect.BackToPlayer", "Back to player");
-        table.Add("Panel.Connect.ChooseSourceHeadline", "Which source should Melos follow?");
+        table.Add("Panel.Connect.ChooseSourceHeadline", "Another audio source is playing · Click to switch");
         table.Add("Panel.Connect.CopiedFlagsUrl", "Copied — paste into address bar");
         table.Add("Panel.Connect.CopyFlagsUrl", "Copy Chrome flags URL");
         table.Add("Panel.Connect.FilteredHeadline", "{0} is excluded by your source filter");
@@ -928,7 +938,7 @@ internal static class StringsEn
         table.Add("Search.Appearance.Fonts.Description", "Latin font, Chinese font, and font weight");
         table.Add("Search.Appearance.MediaBarText.Description", "Color and size of the text on the media bar");
         table.Add("Search.Appearance.ThemeAndBackdrop.Description", "Light or dark appearance, and the window backdrop material");
-        table.Add("Search.DisplayModes.ChooseDisplayMode.Description", "Display mode used by the media bar: taskbar, dynamic island, desktop card, or floating ball");
+        table.Add("Search.DisplayModes.ChooseDisplayMode.Description", "Switch between the taskbar capsule and the floating desktop music card");
         table.Add("Search.DisplayModes.FullLayer.Description", "Choose whether clicking the media bar opens the player");
         table.Add("Search.PanelPreferences.Description", "Choose a player layout or theme and adjust lyric timing");
         table.Add("Search.DisplayModes.HoverLayer.Description", "Quick controls shown when the pointer enters the media bar");
@@ -936,15 +946,15 @@ internal static class StringsEn
         table.Add("Search.DisplayModes.MediaBarWidth.Description", "Fit content automatically or set a fixed width");
         table.Add("Search.DisplayModes.RestLayer.Description", "Components, order, spacing, and alignment");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "Monitor, position lock, and offset");
-        table.Add("Search.Interaction.InAppRestLayer.Description", "Result of clicking the rest layer: artwork click, text click, and wheel");
+        table.Add("Search.Interaction.InAppRestLayer.Description", "Taskbar capsule actions: artwork click, text click, and wheel");
         table.Add("Search.Interaction.SharedModifier.Description", "Chord-wheel modifier shared by the media bar and the tray");
         table.Add("Search.Interaction.TrayIcon.Description", "Click and wheel behavior of the tray icon");
         table.Add("Search.Lyrics.Alignment.Description", "Left, center, or right alignment of the lyrics");
-        table.Add("Search.Lyrics.Display.Description", "Show lyrics and highlight them as sung");
+        table.Add("Search.Lyrics.Display.Description", "Show lyrics, syllable highlight, language mode, 3D lyric drum, and next-line preview");
         table.Add("Search.Lyrics.Sources.Description", "Source priority and matching rules");
         table.Add("Search.MediaAndNotifications.MediaSource.Description", "Source allow list and detected sources");
         table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "Launch favorite music apps from the connection panel or tray menu");
-        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "Live spectrum component overlaid on the right of the rest layer");
+        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "Live audio spectrum displayed on the right of the taskbar capsule");
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "Showing the current track when a new track starts playing");
 
         // ---- Service ----
@@ -1123,7 +1133,7 @@ internal static class StringsEn
         table.Add("Sponsor.Afdian.Action", "Open Afdian");
         table.Add("Sponsor.Afdian.Badge", "Name credit");
         table.Add("Sponsor.Afdian.Description", "Want your name on the thank-you list or to follow monthly updates? Afdian works great too.");
-        table.Add("Sponsor.Afdian.OpenFailed", "Could not open your browser automatically. Visit https://ifdian.net/a/amorfate manually.");
+        table.Add("Sponsor.Afdian.OpenFailed", "Could not open your browser automatically. Please try again later.");
         table.Add("Sponsor.Afdian.Title", "Support on Afdian");
         table.Add("Sponsor.Hero.Badge", "Polite Cyber Tip Jar");
         table.Add("Sponsor.Hero.Body", "Melos is free forever — zero ads, zero paywalls. Consider this a polite cyber busking bowl with zero pressure; still, if Melos feels so good that you simply insist on buying the dev a milk tea or iced Americano, I suppose I can reluctantly accept the compliment.");
@@ -1168,16 +1178,35 @@ internal static class StringsEn
         table.Add("DesktopCard.Unpin", "Unpin card");
         table.Add("DesktopCard.WindowTitle", "Melos Desktop Music Card");
         table.Add("DesktopCard.Settings.GroupTitle", "Floating Desktop Card");
-        table.Add("DesktopCard.Settings.GroupDescription", "A portrait translucent album card you can drag anywhere on your desktop alongside the taskbar capsule.");
+        table.Add("DesktopCard.Settings.GroupDescription", "A cohesive 4-style desktop card family extending Melos's living album color-field and frameless transport — drag any edge or corner to resize freely, alongside the taskbar capsule.");
         table.Add("DesktopCard.Settings.Open.Title", "Show floating desktop card");
         table.Add("DesktopCard.Settings.Open.Description", "Open a standalone mini player with living album light, favorites, and synced lyrics; also toggleable from the taskbar capsule menu.");
+        table.Add("DesktopCard.Settings.Style.Title", "Card style");
+        table.Add("DesktopCard.Settings.Style.Description", "Switch between Widescreen Flagship, Portrait Vinyl, Minimal Lyric Bar, and Square Sleeve — also available right from the card toolbar.");
+        table.Add("DesktopCard.Settings.Size.Title", "Card size");
+        table.Add("DesktopCard.Settings.Size.Description", "Scale the floating card to suit your desk space and display resolution (Small / Medium / Large).");
         table.Add("DesktopCard.Settings.Topmost.Title", "Always on top");
         table.Add("DesktopCard.Settings.Topmost.Description", "Keep the desktop card floating above ordinary windows while you work.");
         table.Add("DesktopCard.Settings.Lyrics.Title", "Show synced lyrics");
-        table.Add("DesktopCard.Settings.Lyrics.Description", "Display three smoothly rolling lyric lines below the cover; click previous or next lines to seek.");
-        table.Add("DesktopCard.Settings.ResetPosition.Title", "Reset default position");
-        table.Add("DesktopCard.Settings.ResetPosition.Description", "Bring the floating card back to its default bottom-right desktop resting spot.");
-        table.Add("DesktopCard.Settings.ResetPosition.Action", "Reset position");
+        table.Add("DesktopCard.Settings.Lyrics.Description", "Display synced lyrics and bilingual translations inside the card (following global lyric language mode); click context lines to seek.");
+        table.Add("DesktopCard.Settings.ResetPosition.Title", "Reset position & size");
+        table.Add("DesktopCard.Settings.ResetPosition.Description", "Bring the floating card back to its default bottom-right spot and 100% scale.");
+        table.Add("DesktopCard.Settings.ResetPosition.Action", "Reset");
+        table.Add("DesktopCard.Style.ButtonTooltip", "Switch desktop card style");
+        table.Add("DesktopCard.Style.PopoverTitle", "Card Style");
+        table.Add("DesktopCard.Style.ResizeHint", "Drag any edge or corner to resize · Double-click corner for 100%");
+        table.Add("DesktopCard.Style.SizeLabel", "Size");
+        table.Add("DesktopCard.Style.FlagshipWidescreen", "Widescreen");
+        table.Add("DesktopCard.Style.FlagshipWidescreen.Hint", "Full jacket · 3D bilingual lyrics");
+        table.Add("DesktopCard.Style.PortraitVinyl", "Portrait Vinyl");
+        table.Add("DesktopCard.Style.PortraitVinyl.Hint", "Collector sleeve · 3-line lyrics");
+        table.Add("DesktopCard.Style.MinimalLyricBar", "Lyric Strip");
+        table.Add("DesktopCard.Style.MinimalLyricBar.Hint", "Slim floating lyric bar");
+        table.Add("DesktopCard.Style.SquareSleeve", "Square Sleeve");
+        table.Add("DesktopCard.Style.SquareSleeve.Hint", "1:1 art · hover controls");
+        table.Add("DesktopCard.Size.Small", "Small");
+        table.Add("DesktopCard.Size.Medium", "Medium");
+        table.Add("DesktopCard.Size.Large", "Large");
 
         // ---- Wheel ----
         table.Add("Wheel.Action.CurrentMediaVolume", "Current media volume");
@@ -1186,6 +1215,82 @@ internal static class StringsEn
         table.Add("Wheel.Hint.Plain", "Plain wheel: {0}");
         table.Add("Wheel.Hint.WithValue", "{0} (now: {1})");
         table.Add("Wheel.Line.WithValue", "{0}: {1}");
+
+        // ---- Lyric Drum & Quick Card Controls ----
+        table.Add("Panel.Preferences.LyricLanguage", "Lyric language");
+        table.Add("Panel.Preferences.LyricLanguage.Bilingual", "Bilingual");
+        table.Add("Panel.Preferences.LyricLanguage.OriginalOnly", "Original");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirst", "Chinese first");
+        table.Add("Panel.Preferences.LyricLanguage.BilingualHint", "Show original lyrics on the primary line with translation rolling together on the 3D drum");
+        table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "Hide translation sub-lines for a clean single-language layout");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "Prefer translated Chinese lyrics on the primary line across capsule and card, falling back to original");
+        table.Add("Panel.Preferences.LyricDrum", "3D lyric drum");
+        table.Add("Panel.Preferences.LyricDrumHint", "Enable the expanded card's 3D curved optical lyric wheel; turn off for flat vertical scroll");
+        table.Add("Panel.Preferences.CapsuleNextLine", "Next-line preview");
+        table.Add("Panel.Preferences.CapsuleNextLineHint", "Preview the next lyric line in dimmed text inside the taskbar capsule; turn off to show only the current line");
+        table.Add("Lyrics.Row.LanguageMode.Title", "Lyric language");
+        table.Add("Lyrics.Row.LanguageMode.Description", "Choose bilingual display, original only, or translation-first across the taskbar capsule and expanded card.");
+        table.Add("Lyrics.Row.LyricDrum.Title", "Expanded card 3D lyric drum");
+        table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyric transitions along a curved 3D optical cylinder with depth-of-field blur; turn off for crisp flat scrolling.");
+        table.Add("Lyrics.Row.CapsuleNextLine.Title", "Taskbar next-line preview");
+        table.Add("Lyrics.Row.CapsuleNextLine.Description", "Append a dimmed inline preview of the upcoming line when taskbar space allows; turn off to show only the active line.");
+
+        // ---- Performance Mode & Community Diagnostics ----
+        table.Add("About.PerformanceMode.Title", "Performance mode");
+        table.Add("About.PerformanceMode.Auto", "Auto (Recommended)");
+        table.Add("About.PerformanceMode.High", "High");
+        table.Add("About.PerformanceMode.Balanced", "Balanced");
+        table.Add("About.PerformanceMode.Efficiency", "Efficiency");
+        table.Add("About.PerformanceMode.StatusWithHardware", "Active: {0} ({1} Hz) · {2}");
+        table.Add("About.PerformanceMode.StatusNoHardware", "Active: {0} (up to {1} Hz)");
+        table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows \"Animation effects\" is turned off, so taskbar ambient glow and syllable highlighting are automatically disabled. Turn on \"Animation effects\" in Windows Settings → Accessibility → Visual effects to restore them.");
+        table.Add("Lyrics.SystemAnimationDisabled.Action", "Open Visual Effects");
+        table.Add("About.Action.OpenLogFolder", "Open Diagnostic Logs Folder");
+
+        // ---- Stage 4: Focus Bilingual, Per-Player Lyric Offset, Font Sync, Solid Themes & Taskbar Overhaul ----
+        table.Add("Focus.Bilingual.Glyph", "Bi");
+        table.Add("Focus.Bilingual.Label", "Bilingual lyrics");
+        table.Add("Focus.Bilingual.Tooltip", "Toggle bilingual translation (T)");
+        table.Add("Panel.LyricTiming.SetPlayerDefault", "Set as {0} default");
+        table.Add("Panel.LyricTiming.PlayerDefaultActive", "Default for {0}");
+        table.Add("Panel.LyricTiming.ClearPlayerDefault", "Clear player default");
+        table.Add("Panel.LyricTiming.PlayerDefaultOverriddenFormat", "{0} default {1} · 0.0s for track");
+        table.Add("Panel.LyricTiming.ResetToPlayerDefault", "Reset to default");
+        table.Add("Appearance.Row.ApplyFontsToPlayerAndLyrics.Title", "Sync fonts to player & lyrics");
+        table.Add("Appearance.Row.ApplyFontsToPlayerAndLyrics.Description", "Apply custom fonts to the taskbar capsule, music cards, and Focus Mode; defaults or off preserve curated Inter + Noto Sans SC");
+        table.Add("DisplayModes.Placement.Zone.Start", "Left Zone");
+        table.Add("DisplayModes.Placement.Zone.Start.Hint", "Left of centered icons");
+        table.Add("DisplayModes.Placement.Zone.Auto", "Smart Auto");
+        table.Add("DisplayModes.Placement.Zone.Auto.Hint", "Adapts to taskbar layout");
+        table.Add("DisplayModes.Placement.Zone.End", "Right Zone");
+        table.Add("DisplayModes.Placement.Zone.End.Hint", "Next to system tray");
+        table.Add("DisplayModes.CapsuleBackground.SolidColor", "Solid");
+        table.Add("DisplayModes.CapsuleBackground.SolidPalette", "Curated solid colors");
+        table.Add("DisplayModes.CapsuleBackground.SolidHex", "Hex color");
+        table.Add("DisplayModes.CapsuleBackground.SolidHexInvalid", "Enter a 6-digit hex color, e.g. #1C2029");
+        table.Add("DisplayModes.CapsuleBackground.SolidOpacity", "Solid opacity");
+        table.Add("DisplayModes.Row.CapsuleRimLight.Title", "Capsule rim light");
+        table.Add("DisplayModes.Row.CapsuleRimLight.Description", "Show top/bottom edge sheen and kinetic rim sweep; turn off for a clean pill and lower GPU/CPU use");
+        table.Add("DisplayModes.Row.CapsuleProgressSeek.Title", "Drag progress bar to seek");
+        table.Add("DisplayModes.Row.CapsuleProgressSeek.Description", "Hover the bottom progress rail to expand and preview time, then click or drag to seek directly");
+        table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "Auto-show on secondary display during fullscreen");
+        table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "Automatically show the desktop card on a secondary monitor when the primary monitor enters fullscreen during playback, and retract it on exit");
+        table.Add("Panel.Preferences.ThemeSolidColor", "Solid");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "Clean custom solid background with adaptive text contrast and zero shader load.");
+        table.Add("Panel.Preferences.SolidColor.Title", "Solid background");
+        table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "Enter #RRGGBB");
+        table.Add("Panel.Preferences.SolidColor.Apply", "Apply");
+        table.Add("Panel.Preferences.SolidColor.InvalidHex", "Enter a 6-digit hex color, e.g. #171B24");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Obsidian", "Obsidian (#171B24)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.PureBlack", "Pure Black (#0C0D10)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Slate", "Slate (#222938)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Midnight", "Midnight (#111C2E)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Forest", "Forest (#142620)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Burgundy", "Burgundy (#2B1720)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.WarmGray", "Warm Gray (#2B2927)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "Ivory (#F2F4F8)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "Wine (#2B1820)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "Warm Sand (#2A241E)");
     }
 }
 

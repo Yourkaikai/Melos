@@ -1,0 +1,320 @@
+using System.Diagnostics;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AFMediaBar.Layout.Tests;
+
+/// <summary>
+/// 硬件自适应三档性能分级策略、资源预算不变量、刷新率上限联动、设置持久化与实时探针的单元测试。
+/// Unit tests for hardware-adaptive tier resolution, budget invariants, refresh-rate ceilings, settings persistence, and live probing.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class HardwarePerformanceTierTests
+{
+    private static readonly HardwareCapabilitySnapshot HighSpecDgpu = new(
+        AdapterName: "NVIDIA GeForce RTX 4070",
+        DedicatedVramMiB: 12_288,
+        SharedSystemMemoryMiB: 16_384,
+        IsSoftwareAdapter: false,
+        TotalRamGiB: 32.0,
+        LogicalCoreCount: 16,
+        WpfRenderTier: 2,
+        SupportsPixelShader3: true,
+        IsSoftwareRendering: false,
+        VendorId: 0x10DE,
+        DxgiAvailable: true);
+
+    private static readonly HardwareCapabilitySnapshot ModernIgpuLaptop = new(
+        AdapterName: "Intel(R) Iris(R) Xe Graphics",
+        DedicatedVramMiB: 128,
+        SharedSystemMemoryMiB: 8_192,
+        IsSoftwareAdapter: false,
+        TotalRamGiB: 16.0,
+        LogicalCoreCount: 12,
+        WpfRenderTier: 2,
+        SupportsPixelShader3: true,
+        IsSoftwareRendering: false,
+        VendorId: 0x8086,
+        DxgiAvailable: true);
+
+    private static readonly HardwareCapabilitySnapshot LowSpecIgpuLaptop = new(
+        AdapterName: "Intel(R) UHD Graphics 620",
+        DedicatedVramMiB: 128,
+        SharedSystemMemoryMiB: 4_096,
+        IsSoftwareAdapter: false,
+        TotalRamGiB: 8.0,
+        LogicalCoreCount: 4,
+        WpfRenderTier: 2,
+        SupportsPixelShader3: true,
+        IsSoftwareRendering: false,
+        VendorId: 0x8086,
+        DxgiAvailable: true);
+
+    private static readonly PowerProfileSnapshot AcLocal = new(
+        IsOnBattery: false,
+        IsBatterySaverActive: false,
+        IsRemoteSession: false);
+
+    [TestMethod]
+    public void AutoTier_HighSpecDgpuOnAc_ResolvesHigh()
+    {
+        var tier = HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Auto);
+        Assert.AreEqual(HardwarePerformanceTier.High, tier);
+
+        // Edge case: 16 GB machine with hardware-reserved memory reports ~15.4 GiB and 2 GB dGPU (~2048 MiB).
+        var entryDgpu = HighSpecDgpu with { DedicatedVramMiB = 1536, TotalRamGiB = 15.0, LogicalCoreCount = 8 };
+        Assert.AreEqual(
+            HardwarePerformanceTier.High,
+            HardwarePerformanceTierPolicy.ResolveTier(entryDgpu, AcLocal, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
+    public void AutoTier_HighSpecLaptopOnBattery_DropsToBalanced()
+    {
+        var onBattery = new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: false, IsRemoteSession: false);
+        var tier = HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, onBattery, PerformanceTierPreference.Auto);
+        Assert.AreEqual(HardwarePerformanceTier.Balanced, tier);
+    }
+
+    [TestMethod]
+    public void AutoTier_ModernIgpuLaptop_ResolvesBalanced()
+    {
+        var tier = HardwarePerformanceTierPolicy.ResolveTier(ModernIgpuLaptop, AcLocal, PerformanceTierPreference.Auto);
+        Assert.AreEqual(HardwarePerformanceTier.Balanced, tier);
+
+        // Even on battery (without Battery Saver), a 16 GB / 12-core modern iGPU stays Balanced.
+        var onBattery = new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: false, IsRemoteSession: false);
+        Assert.AreEqual(
+            HardwarePerformanceTier.Balanced,
+            HardwarePerformanceTierPolicy.ResolveTier(ModernIgpuLaptop, onBattery, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
+    public void AutoTier_LowSpecIgpu_ResolvesEfficiency()
+    {
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(LowSpecIgpuLaptop, AcLocal, PerformanceTierPreference.Auto));
+
+        // 8 GiB RAM + 8 cores + iGPU (<512 MiB VRAM) -> Efficiency
+        var eightGigManyCoreIgpu = ModernIgpuLaptop with { TotalRamGiB = 8.0, LogicalCoreCount = 8 };
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(eightGigManyCoreIgpu, AcLocal, PerformanceTierPreference.Auto));
+
+        // 16 GiB RAM + 4 cores + iGPU (<512 MiB VRAM) -> Efficiency
+        var quadCoreIgpu = ModernIgpuLaptop with { TotalRamGiB = 16.0, LogicalCoreCount = 4 };
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(quadCoreIgpu, AcLocal, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
+    public void AutoTier_LowRamOrDualCore_ResolvesEfficiencyEvenWithDedicatedVram()
+    {
+        var lowRam = HighSpecDgpu with { TotalRamGiB = 4.0 };
+        var dualCore = HighSpecDgpu with { LogicalCoreCount = 2 };
+
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(lowRam, AcLocal, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(dualCore, AcLocal, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
+    public void AutoTier_BatterySaverRdpAndSoftwarePaths_ResolveEfficiency()
+    {
+        var batterySaver = new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: true, IsRemoteSession: false);
+        var rdp = new PowerProfileSnapshot(IsOnBattery: false, IsBatterySaverActive: false, IsRemoteSession: true);
+
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, batterySaver, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, rdp, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { WpfRenderTier = 1 }, AcLocal, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { IsSoftwareRendering = true }, AcLocal, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { SupportsPixelShader3 = false }, AcLocal, PerformanceTierPreference.Auto));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu with { IsSoftwareAdapter = true }, AcLocal, PerformanceTierPreference.Auto));
+    }
+
+    [TestMethod]
+    public void ExplicitUserOverrides_HonorChoice_AndKeepSoftwareShaderSafetyGuard()
+    {
+        var swHw = LowSpecIgpuLaptop with { IsSoftwareRendering = true, SupportsPixelShader3 = false };
+        var rdp = new PowerProfileSnapshot(false, false, IsRemoteSession: true);
+
+        Assert.AreEqual(
+            HardwarePerformanceTier.High,
+            HardwarePerformanceTierPolicy.ResolveTier(swHw, rdp, PerformanceTierPreference.High));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Balanced,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Balanced));
+        Assert.AreEqual(
+            HardwarePerformanceTier.Efficiency,
+            HardwarePerformanceTierPolicy.ResolveTier(HighSpecDgpu, AcLocal, PerformanceTierPreference.Efficiency));
+
+        // Even if the user forces High on a software-rendered machine, hardware-only PS 3.0 shaders stay guarded off.
+        var guardedHighBudget = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.High, swHw, AcLocal);
+        Assert.AreEqual(240, guardedHighBudget.MaxAnimationFrameRateHz);
+        Assert.IsFalse(guardedHighBudget.AllowLiveSettingsScene, "Must keep hardware-only silk shader disabled under SW render.");
+        Assert.IsFalse(guardedHighBudget.AllowBlueNoiseDither, "Must keep PS 3.0 dither disabled when PS 3.0 is unavailable.");
+        Assert.IsFalse(guardedHighBudget.AllowTranslucentBackdrop, "Must fall back to solid backdrop under SW render.");
+    }
+
+    [TestMethod]
+    public void ResolveBudget_ConcreteInvariants_MatchTierContract()
+    {
+        var high = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.High);
+        var balanced = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Balanced);
+        var efficiencyLocal = HardwarePerformanceTierPolicy.ResolveBudget(HardwarePerformanceTier.Efficiency);
+        var efficiencyRdp = HardwarePerformanceTierPolicy.ResolveBudget(
+            HardwarePerformanceTier.Efficiency,
+            isRemoteSession: true,
+            isSoftwareRendering: false);
+        var efficiencySw = HardwarePerformanceTierPolicy.ResolveBudget(
+            HardwarePerformanceTier.Efficiency,
+            isRemoteSession: false,
+            isSoftwareRendering: true);
+
+        // High
+        Assert.AreEqual(240, high.MaxAnimationFrameRateHz);
+        Assert.IsTrue(high.AllowAmbientOrbDrift);
+        Assert.AreEqual(30, high.AmbientOrbTargetFps);
+        Assert.IsTrue(high.AllowBlueNoiseDither);
+        Assert.IsTrue(high.AllowCapsuleSurfaceReflection);
+        Assert.IsTrue(high.AllowLiveSettingsScene);
+        Assert.IsTrue(high.AllowTranslucentBackdrop);
+        Assert.AreEqual(72, high.MelodyTargetFps);
+        Assert.AreEqual(30, high.SpectrumMaxHz);
+        Assert.IsTrue(high.KeepLoopbackForAmbientGlow);
+        Assert.AreEqual(4_500, high.BackgroundSampleIntervalMs);
+        Assert.AreEqual(256, high.ArtworkDecodePixelWidth);
+        Assert.AreEqual(1.0, high.MediaPollIntervalMultiplier);
+        Assert.AreEqual("high", high.FocusTierName);
+
+        // Balanced
+        Assert.AreEqual(120, balanced.MaxAnimationFrameRateHz);
+        Assert.IsTrue(balanced.AllowAmbientOrbDrift);
+        Assert.AreEqual(20, balanced.AmbientOrbTargetFps);
+        Assert.IsTrue(balanced.AllowBlueNoiseDither);
+        Assert.IsTrue(balanced.AllowCapsuleSurfaceReflection);
+        Assert.IsFalse(balanced.AllowLiveSettingsScene);
+        Assert.IsTrue(balanced.AllowTranslucentBackdrop);
+        Assert.AreEqual(45, balanced.MelodyTargetFps);
+        Assert.AreEqual(24, balanced.SpectrumMaxHz);
+        Assert.IsTrue(balanced.KeepLoopbackForAmbientGlow);
+        Assert.AreEqual(6_000, balanced.BackgroundSampleIntervalMs);
+        Assert.AreEqual(256, balanced.ArtworkDecodePixelWidth);
+        Assert.AreEqual(1.0, balanced.MediaPollIntervalMultiplier);
+        Assert.AreEqual("balanced", balanced.FocusTierName);
+
+        // Efficiency — always preserves smooth 60 Hz core animation floor
+        Assert.AreEqual(60, efficiencyLocal.MaxAnimationFrameRateHz);
+        Assert.IsFalse(efficiencyLocal.AllowAmbientOrbDrift);
+        Assert.AreEqual(0, efficiencyLocal.AmbientOrbTargetFps);
+        Assert.IsFalse(efficiencyLocal.AllowBlueNoiseDither);
+        Assert.IsFalse(efficiencyLocal.AllowCapsuleSurfaceReflection);
+        Assert.IsFalse(efficiencyLocal.AllowLiveSettingsScene);
+        Assert.IsTrue(efficiencyLocal.AllowTranslucentBackdrop);
+        Assert.IsFalse(efficiencyRdp.AllowTranslucentBackdrop);
+        Assert.IsFalse(efficiencySw.AllowTranslucentBackdrop);
+        Assert.AreEqual(30, efficiencyLocal.MelodyTargetFps);
+        Assert.AreEqual(18, efficiencyLocal.SpectrumMaxHz);
+        Assert.IsFalse(efficiencyLocal.KeepLoopbackForAmbientGlow);
+        Assert.AreEqual(10_000, efficiencyLocal.BackgroundSampleIntervalMs);
+        Assert.AreEqual(160, efficiencyLocal.ArtworkDecodePixelWidth);
+        Assert.AreEqual(1.5, efficiencyLocal.MediaPollIntervalMultiplier);
+        Assert.AreEqual("efficiency", efficiencyLocal.FocusTierName);
+    }
+
+    [TestMethod]
+    public void DisplayRefreshRatePolicy_RespectsTierCeiling()
+    {
+        Assert.AreEqual(240, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 240], 240));
+        Assert.AreEqual(120, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 165], 120));
+        Assert.AreEqual(60, DisplayRefreshRatePolicy.ResolveDesiredFrameRate([60, 165, 240], 60));
+        Assert.AreEqual(60, DisplayRefreshRatePolicy.ResolveDesiredFrameRate(144, 30), "Ceiling must never drop below 60 Hz core animation floor.");
+    }
+
+    [TestMethod]
+    public void PerformanceModeSetting_PersistsRoundTripAndNormalizesCorruptValues()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "AFMediaBarTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var writer = new SettingsPersistenceService(directory))
+            {
+                writer.Initialize();
+                Assert.AreEqual(PerformanceTierPreference.Auto, SettingsManager.Current.PerformanceMode);
+                SettingsManager.SetPerformanceMode(PerformanceTierPreference.Efficiency);
+                writer.Flush();
+            }
+
+            SettingsManager.ResetAll();
+            Assert.AreEqual(PerformanceTierPreference.Auto, SettingsManager.Current.PerformanceMode);
+
+            using (var reader = new SettingsPersistenceService(directory))
+            {
+                reader.Initialize();
+                Assert.AreEqual(PerformanceTierPreference.Efficiency, SettingsManager.Current.PerformanceMode);
+                StringAssert.Contains(File.ReadAllText(reader.SettingsPath), "\"Efficiency\"");
+            }
+
+            // Corrupt enum value must normalize cleanly back to Auto without quarantining the file.
+            File.WriteAllText(
+                Path.Combine(directory, "settings.json"),
+                $"{{\"schemaVersion\":{SettingsPersistenceService.CurrentSchemaVersion},\"settings\":{{\"performanceMode\":\"nonexistent\"}}}}");
+            using (var recovery = new SettingsPersistenceService(directory))
+            {
+                recovery.Initialize();
+                Assert.AreEqual(PerformanceTierPreference.Auto, SettingsManager.Current.PerformanceMode);
+            }
+        }
+        finally
+        {
+            SettingsManager.ResetAll();
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void HardwareCapabilityProbe_LiveProbe_IsFastAndSafe()
+    {
+        var sw = Stopwatch.StartNew();
+        var hw = HardwareCapabilityProbe.Probe();
+        var power = PowerStateMonitor.ReadCurrentPowerProfile();
+        sw.Stop();
+
+        Assert.IsTrue(hw.TotalRamGiB >= 1.0, $"Expected positive RAM GiB, got {hw.TotalRamGiB}.");
+        Assert.IsTrue(hw.LogicalCoreCount >= 1, $"Expected positive logical cores, got {hw.LogicalCoreCount}.");
+        Assert.IsTrue(sw.ElapsedMilliseconds < 2_000, $"One-shot probe should stay lightweight, took {sw.ElapsedMilliseconds} ms.");
+
+        var resolvedTier = HardwarePerformanceTierPolicy.ResolveTier(hw, power, PerformanceTierPreference.Auto);
+        var budget = HardwarePerformanceTierPolicy.ResolveBudget(resolvedTier, hw, power);
+        Assert.IsTrue(budget.MaxAnimationFrameRateHz >= 60);
+
+        var summary = HardwarePerformanceTierPolicy.FormatHardwareSummary(
+            HighSpecDgpu,
+            new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: true, IsRemoteSession: false));
+        StringAssert.Contains(summary, "RTX 4070");
+        StringAssert.Contains(summary, "12 GB VRAM");
+        StringAssert.Contains(summary, "32 GB RAM");
+        StringAssert.Contains(summary, "16T");
+        StringAssert.Contains(summary, "Battery Saver");
+    }
+}

@@ -75,6 +75,11 @@ public static class MediaSourceNameFormatter
     public static string GetDisplayName(string? sourceId, string unknownSourceName)
     {
         var value = sourceId?.Trim() ?? string.Empty;
+        if (MusicPlayer2ClientControls.IsMusicPlayer2Source(value))
+        {
+            return MusicPlayer2ClientControls.DisplayName;
+        }
+
         foreach (var mapping in SourceNames)
         {
             if (MediaSourceKindPolicy.MatchesSourceId(value, mapping.Tokens))

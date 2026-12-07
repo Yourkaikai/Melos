@@ -67,6 +67,7 @@ public partial class TaskBarMediaControl
 
     private bool CanPresentCapsuleLight => _currentMode == WindowMode.Taskbar && _isConnected &&
         IsLoaded && IsVisible && !SystemParameters.HighContrast &&
+        SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled &&
         ArtworkAuroraPulsePolicy.ShouldPulse(true, CurrentMotion.UseContinuousMotion, IsAdvancePruned);
 
     private bool ShouldRunCapsuleLight => CanPresentCapsuleLight && BelievedPlaying;
@@ -81,6 +82,14 @@ public partial class TaskBarMediaControl
         if (_currentMode != WindowMode.Taskbar || !_isConnected)
         {
             StopArtworkAuroraPulseForUnload();
+            return;
+        }
+        if (!SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
+        {
+            StopCapsuleMusicLight(animate: false);
+            UpdateCapsuleVisualTheme();
+            ArtworkAuroraGlow.BeginAnimation(OpacityProperty, null);
+            ArtworkAuroraGlow.Opacity = 0;
             return;
         }
         UpdateCapsuleVisualTheme();
@@ -106,6 +115,13 @@ public partial class TaskBarMediaControl
         }
     }
 
+    /// <summary>
+    /// 按硬件性能档位帧率上限解析胶囊流光重绘帧率上限，避免 144–240 Hz 显示器每个 VSync 都重建矢量几何。
+    /// Resolves the capsule music-light redraw cap from the active tier budget so 144–240 Hz displays do not rebuild comet geometry every VSync.
+    /// </summary>
+    internal static int ResolveCapsuleMusicLightCapHz(int maxAnimationFrameRateHz) =>
+        Math.Clamp(maxAnimationFrameRateHz, 30, 60);
+
     private void CapsuleMusicLight_Frame(object? sender, EventArgs e)
     {
         if (!CanPresentCapsuleLight)
@@ -114,7 +130,17 @@ public partial class TaskBarMediaControl
             return;
         }
         long now = Stopwatch.GetTimestamp();
-        double seconds = Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalSeconds;
+        int capHz = ResolveCapsuleMusicLightCapHz(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz);
+        double minFrameMs = (1000.0 / capHz) - 0.8;
+        if (_capsuleLightLastFrame != 0)
+        {
+            double elapsedMs = Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalMilliseconds;
+            if (elapsedMs < minFrameMs)
+                return;
+        }
+        double seconds = _capsuleLightLastFrame == 0
+            ? 1.0 / capHz
+            : Stopwatch.GetElapsedTime(_capsuleLightLastFrame, now).TotalSeconds;
         _capsuleLightLastFrame = now;
         bool fresh = _capsuleLightLastSample != 0 &&
             (now - _capsuleLightLastSample) / (double)Stopwatch.Frequency < 0.25;
@@ -263,7 +289,7 @@ public partial class TaskBarMediaControl
             UpdateProgressReflection(TaskbarRestProgress, vocalGain, progressEnergy: snap.ProgressEnergy * intensity);
             UpdateProgressReflection(TaskbarHoverProgress, vocalGain, progressEnergy: snap.ProgressEnergy * intensity);
 
-            if (Resources["TaskbarRestProgressGlowBrush"] is Brush railGlow && !railGlow.IsFrozen && !SystemParameters.HighContrast)
+            if (ResolveProgressGlowBrush() is Brush railGlow && !railGlow.IsFrozen && !SystemParameters.HighContrast)
             {
                 double baseGlow = CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(
                     BelievedPlaying, InteractionSurface.IsMouseOver || IsKeyboardFocusWithin, _isDarkAppearance);
@@ -311,7 +337,9 @@ public partial class TaskBarMediaControl
         _innerPalette.Set(AuroraGlowGradFade, aurora.Fade, animate);
         CapsuleKineticStageLayer.SetPalette(stage.Primary, stage.Secondary, stage.Core, stage.Scrim, _isDarkAppearance, animate);
         _innerPalette.Set(_beatTint, stage.Primary, animate);
-        CapsuleBeatAccent.Fill = _beatTint;
+        _innerPalette.Set(CapsuleBeatAccentStop0, Color.FromArgb(0xFF, stage.Primary.R, stage.Primary.G, stage.Primary.B), animate);
+        _innerPalette.Set(CapsuleBeatAccentStop1, Color.FromArgb(0x60, stage.Primary.R, stage.Primary.G, stage.Primary.B), animate);
+        _innerPalette.Set(CapsuleBeatAccentStop2, Color.FromArgb(0x00, stage.Primary.R, stage.Primary.G, stage.Primary.B), animate);
     }
 
     private void StopCapsuleInnerPaletteTransition()
@@ -333,7 +361,7 @@ public partial class TaskBarMediaControl
         }
         DiscBeatScale.ScaleX = DiscBeatScale.ScaleY = 1;
 
-        if (Resources["TaskbarRestProgressGlowBrush"] is Brush railGlow && !railGlow.IsFrozen && !railGlow.HasAnimatedProperties)
+        if (ResolveProgressGlowBrush() is Brush railGlow && !railGlow.IsFrozen && !railGlow.HasAnimatedProperties)
         {
             double targetRailGlow = SystemParameters.HighContrast || !CurrentMotion.UseDecorativeEffects
                 ? 0.0
@@ -343,9 +371,31 @@ public partial class TaskBarMediaControl
         }
     }
 
+    private Border? _cachedRestProgressReflection;
+    private Border? _cachedHoverProgressReflection;
+    private Brush? _cachedRestProgressGlowBrush;
+
+    private Brush? ResolveProgressGlowBrush()
+    {
+        if (_cachedRestProgressGlowBrush is { } cached && ReferenceEquals(Resources["TaskbarRestProgressGlowBrush"], cached))
+            return cached;
+        _cachedRestProgressGlowBrush = Resources["TaskbarRestProgressGlowBrush"] as Brush;
+        return _cachedRestProgressGlowBrush;
+    }
+
+    private Border? ResolveProgressReflection(ProgressBar? rail)
+    {
+        if (rail is null) return null;
+        if (ReferenceEquals(rail, TaskbarRestProgress))
+            return _cachedRestProgressReflection ??= rail.Template?.FindName("ProgressReflection", rail) as Border;
+        if (ReferenceEquals(rail, TaskbarHoverProgress))
+            return _cachedHoverProgressReflection ??= rail.Template?.FindName("ProgressReflection", rail) as Border;
+        return rail.Template?.FindName("ProgressReflection", rail) as Border;
+    }
+
     private void UpdateProgressReflection(ProgressBar rail, double entrance, bool fadeOut = false, double? progressEnergy = null)
     {
-        if (rail?.Template?.FindName("ProgressReflection", rail) is not Border reflection) return;
+        if (ResolveProgressReflection(rail) is not Border reflection) return;
         double gain = 0;
         if (entrance > 0 && CapsuleRimGlow.VocalFlow > 0 && rail.IsVisible && rail.Value > rail.Minimum && reflection.ActualWidth > 0)
         {
@@ -361,6 +411,7 @@ public partial class TaskBarMediaControl
             {
                 FillBehavior = FillBehavior.Stop
             };
+            DisplayRefreshRatePolicy.ApplyDesiredFrameRate(fade);
             reflection.Opacity = 0;
             reflection.BeginAnimation(OpacityProperty, fade);
             return;
@@ -429,7 +480,7 @@ public partial class TaskBarMediaControl
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(StopArtworkAuroraPulseForUnload); return; }
         StopCapsuleMusicLight(animate: false);
-        CapsuleGradFlow.Stop();
+        CapsuleGradFlow.Configure(PlayerVisualTheme.Default, null, capsule: true);
         ArtworkAuroraGlow.BeginAnimation(OpacityProperty, null);
         ArtworkAuroraGlow.Opacity = 0;
     }

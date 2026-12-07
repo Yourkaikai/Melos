@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 
@@ -19,17 +20,11 @@ public partial class TaskbarFullPanelWindow
     private double _trackSwellImpulse;
     private double _smoothedTrackSwell;
     private double _cardContourCurrentOpacity = 0.55;
-    private RadialGradientBrush? _colorOrb1Brush;
-    private RadialGradientBrush? _colorOrbSilkBrush;
     private ScaleTransform? _colorOrbSilkScale;
     private FrameworkElement? _cardTopSheenHost;
-    private RadialGradientBrush? _cardTopSheenBrush;
 
     private void EnsureOrbDynamicHelpers()
     {
-        _colorOrb1Brush ??= ColorOrb1?.Fill as RadialGradientBrush;
-        _colorOrbSilkBrush ??= ColorOrbSilk?.Fill as RadialGradientBrush;
-
         if (_colorOrbSilkScale is null && ColorOrbSilk?.RenderTransform is TransformGroup silkGroup)
         {
             _colorOrbSilkScale = new ScaleTransform(1, 1);
@@ -45,7 +40,6 @@ public partial class TaskbarFullPanelWindow
                     sheenBrush.GradientStops.Contains(CardTopSheenStop))
                 {
                     _cardTopSheenHost = border;
-                    _cardTopSheenBrush = sheenBrush;
                     break;
                 }
             }
@@ -72,8 +66,10 @@ public partial class TaskbarFullPanelWindow
 
     private void TriggerColorFieldTrackSwell()
     {
+        var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
         if (_surfaceDisposed || _isClosing || !IsVisible ||
             PanelPreferences.VisualTheme != PlayerVisualTheme.Default ||
+            !perfBudget.AllowAmbientOrbDrift || perfBudget.AmbientOrbTargetFps <= 0 ||
             !ResolvePanelMotion().UseContinuousMotion || PanelMotionStrength <= 0 ||
             SystemParameters.HighContrast)
         {
@@ -146,10 +142,12 @@ public partial class TaskbarFullPanelWindow
     private void UpdateMusicLightSubscription()
     {
         var motion = ResolvePanelMotion();
+        var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
         bool activeSurface = !_surfaceDisposed && !_isClosing && IsVisible &&
                              PanelPreferences.VisualTheme == PlayerVisualTheme.Default;
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool wanted = activeSurface && motion.UseContinuousMotion && PanelMotionStrength > 0 &&
+                      perfBudget.AllowAmbientOrbDrift && perfBudget.AmbientOrbTargetFps > 0 &&
                       !SystemParameters.HighContrast &&
                       (playing || _musicLightSubscribed || _trackSwellImpulse > 0 || _smoothedTrackSwell > 0);
 
@@ -173,14 +171,16 @@ public partial class TaskbarFullPanelWindow
         if (now < _musicLightNextFrame) return;
 
         var preferences = PanelPreferences;
+        var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
         if (_surfaceDisposed || !IsVisible || preferences.VisualTheme != PlayerVisualTheme.Default ||
+            !perfBudget.AllowAmbientOrbDrift || perfBudget.AmbientOrbTargetFps <= 0 ||
             !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast || (RenderCapability.Tier >> 16) <= 0)
         {
             StopMusicLight();
             return;
         }
 
-        long frameInterval = Stopwatch.Frequency / 30;
+        long frameInterval = Stopwatch.Frequency / Math.Max(1, perfBudget.AmbientOrbTargetFps);
         _musicLightNextFrame = Math.Max(_musicLightNextFrame + frameInterval, now + frameInterval / 4);
         double dt = Math.Clamp((now - _musicLightLastFrame) / (double)Stopwatch.Frequency, 0, 0.08);
         _musicLightLastFrame = now;
@@ -267,13 +267,11 @@ public partial class TaskbarFullPanelWindow
         double bass = energy * activity * strength;
         double swell = _smoothedTrackSwell * strength;
 
-        // Secondary harmonic color-temperature glow weaving along an orthogonal diagonal.
+        // Secondary harmonic color-temperature glow weaving along an orthogonal diagonal (pure GPU matrix transforms, zero brush re-upload).
         ColorOrb1Shift.X = width * (-0.26 * counter - 0.09 * primary);
         ColorOrb1Shift.Y = height * (0.24 * cross + 0.12 * primaryQuad);
         ColorOrb1Scale.ScaleX = 1 + 0.20 * cross + 0.08 * bass + 0.04 * swell;
         ColorOrb1Scale.ScaleY = 1 + 0.16 * drift + 0.06 * bass + 0.04 * swell;
-        if (_colorOrb1Brush is not null)
-            _colorOrb1Brush.GradientOrigin = new Point(0.5 + 0.14 * primary - 0.08 * drift, 0.5 - 0.11 * counter + 0.07 * cross);
         ColorOrb1.Opacity = Math.Clamp(_colorOrb1BaseOpacity * (1 + 0.16 * shimmer + 0.08 * bass + 0.07 * swell), 0, 1);
 
         // Primary luminous album bloom sweeping figure-eight across the lyric stage.
@@ -282,7 +280,6 @@ public partial class TaskbarFullPanelWindow
         ColorOrb2Scale.ScaleX = 1 + 0.24 * drift + 0.11 * bass + 0.07 * swell;
         ColorOrb2Scale.ScaleY = 1 - 0.18 * drift + 0.09 * bass + 0.06 * swell;
         ColorOrb2Shear.AngleX = -16 + 24 * primary + 10 * cross;
-        ColorOrb2Brush.GradientOrigin = new Point(0.5 + 0.16 * cross + 0.12 * primary, 0.5 + 0.15 * primary - 0.07 * primaryQuad);
         ColorOrb2.Opacity = Math.Clamp(_colorOrb2BaseOpacity * (1 + 0.14 * cross + 0.10 * bass + 0.08 * swell), 0, 1);
 
         // Counter-flowing deep shadow pocket moving opposite the primary bloom for tidal light-and-dark depth.
@@ -291,7 +288,6 @@ public partial class TaskbarFullPanelWindow
         ColorOrb3Scale.ScaleX = 1 - 0.20 * drift;
         ColorOrb3Scale.ScaleY = 1 + 0.22 * drift - 0.06 * bass;
         ColorOrb3Shear.AngleX = 14 - 20 * counter + 8 * cross;
-        ColorOrb3Brush.GradientOrigin = new Point(0.5 - 0.14 * primary + 0.09 * counter, 0.5 + 0.13 * counterQuad);
         ColorOrb3.Opacity = Math.Clamp(_colorOrb3BaseOpacity * (1 - 0.10 * cross + 0.08 * drift), 0, 1);
 
         // Slender diagonal silk veil sweeping slowly across the field with axial scale breathing.
@@ -303,16 +299,11 @@ public partial class TaskbarFullPanelWindow
             _colorOrbSilkScale.ScaleY = 1 - 0.08 * cross + 0.05 * bass + 0.05 * swell;
         }
         ColorOrbSilkRotate.Angle = -18 + 16 * primary + 9 * counter;
-        if (_colorOrbSilkBrush is not null)
-            _colorOrbSilkBrush.GradientOrigin = new Point(0.5 + 0.14 * primary, 0.5 - 0.10 * cross);
         ColorOrbSilk.Opacity = Math.Clamp(_colorOrbSilkBaseOpacity * (1 + 0.18 * shimmer - 0.10 * drift + 0.12 * bass + 0.10 * swell), 0, 1);
 
         // Upper-right specular sheen & outer album halo breathe gently in phase with the internal clouds.
-        if (_cardTopSheenBrush is not null && _cardTopSheenHost is not null)
+        if (_cardTopSheenHost is not null)
         {
-            var sheenFocus = new Point(0.90 + 0.07 * primary - 0.04 * counter, -0.20);
-            _cardTopSheenBrush.Center = sheenFocus;
-            _cardTopSheenBrush.GradientOrigin = sheenFocus;
             _cardTopSheenHost.Opacity = Math.Clamp(1.0 - 0.08 * primaryQuad + 0.08 * shimmer + 0.06 * bass + 0.07 * swell, 0.72, 1.0);
         }
         if (CardContourGlow is not null)

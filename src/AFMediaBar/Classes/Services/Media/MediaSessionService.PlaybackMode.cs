@@ -35,13 +35,60 @@ public sealed partial class MediaSessionService
 
     private void OnSpotifyConnectionChanged() => _dispatcher.BeginInvoke(() =>
     {
-        if (_isDisposed || CurrentSnapshot is not { } snapshot || !SpotifyTransport.IsDesktopSource(snapshot.SourceId)) return;
-        _spotifyTrack = null;
-        _spotifySeekClock = null;
-        _spotifyReadAt = default;
-        PublishDisplay(_lastResolvedSnapshot);
+        PublishDisplayResult result;
+        lock (_publishGate)
+        {
+            if (_isDisposed || CurrentSnapshot is not { } snapshot || !SpotifyTransport.IsDesktopSource(snapshot.SourceId)) return;
+            _spotifyTrack = null;
+            _spotifySeekClock = null;
+            _spotifyReadAt = default;
+            result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
+        }
+
+        FinalizePublishDisplay(result);
         _ = RefreshPlaybackModeAsync();
     });
+
+    private bool TryAcquireKugouToken(out CancellationTokenSource context, out CancellationToken token)
+    {
+        lock (_publishGate)
+        {
+            return TryAcquireTokenLocked(_kugouContext, out context, out token);
+        }
+    }
+
+    private bool TryAcquireTokenLocked(
+        CancellationTokenSource? source,
+        out CancellationTokenSource context,
+        out CancellationToken token)
+    {
+        if (_isDisposed || source is null)
+        {
+            context = null!;
+            token = default;
+            return false;
+        }
+
+        try
+        {
+            token = source.Token;
+            if (token.IsCancellationRequested)
+            {
+                context = null!;
+                token = default;
+                return false;
+            }
+
+            context = source;
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            context = null!;
+            token = default;
+            return false;
+        }
+    }
 
     // The panel polls only while its mode button is visible. Never let a poll queue behind
     // a click or an earlier read. A click always reads the resulting state from the client.
@@ -102,15 +149,16 @@ public sealed partial class MediaSessionService
             if (_isDisposed || CurrentSnapshot is not { CanChangeRepeat: true } latest || latest.SourceId != displayedSource) return;
             if (KugouClientControls.IsSource(displayedSource))
             {
-                if (displayed is null || !IsDisplayedRecording(displayed) || _kugouContext is null ||
-                    !_catalog.HasUniqueNativeSession(KugouClientControls.IsSource)) return;
-                var token = _kugouContext.Token;
+                if (displayed is null || !IsDisplayedRecording(displayed) ||
+                    !_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                    !TryAcquireKugouToken(out _, out var token)) return;
                 try
                 {
                     await KugouClientControls.CycleModeAsync(displayed, token);
                     if (!token.IsCancellationRequested) await ReadKugouStateAsync(displayed);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (ObjectDisposedException) { }
                 return;
             }
             if (SpotifyTransport.IsDesktopSource(displayedSource))
@@ -133,19 +181,27 @@ public sealed partial class MediaSessionService
 
     private async Task ReadKugouStateAsync(MediaSnapshot snapshot)
     {
-        if (_kugouContext is null) return;
-        var token = _kugouContext.Token;
+        if (!TryAcquireKugouToken(out var kugouContext, out var token)) return;
         try
         {
             var state = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource)
                 ? await KugouClientControls.ReadAsync(snapshot, token) : null;
-            if (token.IsCancellationRequested || !IsDisplayedRecording(snapshot)) return;
-            _kugouState = state;
-            _kugouReadAt = DateTimeOffset.UtcNow;
-            _nativeMode = state?.RepeatMode ?? MediaRepeatMode.Unavailable;
-            PublishDisplay(_lastResolvedSnapshot);
+            PublishDisplayResult result;
+            lock (_publishGate)
+            {
+                if (_isDisposed || token.IsCancellationRequested ||
+                    !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
+                    return;
+                _kugouState = state;
+                _kugouReadAt = DateTimeOffset.UtcNow;
+                _nativeMode = state?.RepeatMode ?? MediaRepeatMode.Unavailable;
+                result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
+            }
+
+            FinalizePublishDisplay(result);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task RefreshFoobarTimelineAsync(bool force)
@@ -157,32 +213,46 @@ public sealed partial class MediaSessionService
 
         try
         {
-            var baseline = _lastResolvedSnapshot;
-            if (!baseline.IsConnected ||
-                !FoobarClientTimeline.IsSource(baseline.SourceId) ||
-                baseline.Duration > 0 ||
-                _foobarTimelineContext is not { } context)
+            MediaSnapshot baseline;
+            CancellationTokenSource foobarContext;
+            CancellationToken token;
+            lock (_publishGate)
             {
-                return;
+                baseline = _lastResolvedSnapshot;
+                if (_isDisposed ||
+                    !baseline.IsConnected ||
+                    !FoobarClientTimeline.IsSource(baseline.SourceId) ||
+                    baseline.Duration > 0 ||
+                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < TimeSpan.FromMilliseconds(900)) ||
+                    !TryAcquireTokenLocked(_foobarTimelineContext, out foobarContext, out token))
+                {
+                    return;
+                }
             }
 
-            if (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < TimeSpan.FromMilliseconds(900))
-            {
-                return;
-            }
-
-            var token = context.Token;
             var state = await FoobarClientTimeline.ReadAsync(baseline, token);
-            if (_isDisposed || token.IsCancellationRequested || !IsDisplayedRecording(baseline))
+            PublishDisplayResult result;
+            lock (_publishGate)
             {
-                return;
+                if (_isDisposed ||
+                    token.IsCancellationRequested ||
+                    !ReferenceEquals(_foobarTimelineContext, foobarContext) ||
+                    !IsDisplayedRecording(baseline))
+                {
+                    return;
+                }
+
+                _foobarTimelineState = state;
+                _foobarTimelineReadAt = DateTimeOffset.UtcNow;
+                result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
 
-            _foobarTimelineState = state;
-            _foobarTimelineReadAt = DateTimeOffset.UtcNow;
-            PublishDisplay(_lastResolvedSnapshot);
+            FinalizePublishDisplay(result);
         }
         catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
         {
         }
         finally
@@ -202,8 +272,14 @@ public sealed partial class MediaSessionService
     private async Task RefreshSpotifySeekAfterGraceAsync(SpotifyTrackState confirmed)
     {
         await Task.Delay(PanelSeekConfirmation.ConfirmationTimeout);
-        if (!_isDisposed && ReferenceEquals(_spotifySeekClock, confirmed))
-            PublishDisplay(_lastResolvedSnapshot);
+        PublishDisplayResult result;
+        lock (_publishGate)
+        {
+            if (_isDisposed || !ReferenceEquals(_spotifySeekClock, confirmed)) return;
+            result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
+        }
+
+        FinalizePublishDisplay(result);
     }
 
     internal static bool KeepSpotifySeekClock(MediaSnapshot system, SpotifyTrackState confirmed, DateTimeOffset now)
@@ -218,13 +294,16 @@ public sealed partial class MediaSessionService
 
     private void PublishSpotifyTrack(MediaSnapshot expected, SpotifyTrackState? actual)
     {
+        PublishDisplayResult result;
         lock (_publishGate)
         {
             if (!IsDisplayedRecording(expected)) return;
             _spotifyTrack = actual;
             _spotifyReadAt = DateTimeOffset.UtcNow;
-            PublishDisplay(_lastResolvedSnapshot);
+            result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
         }
+
+        FinalizePublishDisplay(result);
     }
 
     private async Task<MediaRepeatMode> ReadNativeModeAsync(string source)
@@ -232,14 +311,17 @@ public sealed partial class MediaSessionService
         var mode = MediaRepeatAvailability.IsQQMusic(source)
             ? await QQMusicPlaybackMode.ReadAsync()
             : await NetEasePlaybackMode.ReadAsync();
+        PublishDisplayResult result = default;
         lock (_publishGate)
         {
             if (!_isDisposed && CurrentSnapshot?.SourceId == source && _nativeMode != mode)
             {
                 _nativeMode = mode;
-                PublishDisplay(_lastResolvedSnapshot);
+                result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
         }
+
+        FinalizePublishDisplay(result);
         return mode;
     }
 }

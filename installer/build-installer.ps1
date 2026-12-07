@@ -258,14 +258,25 @@ if (-not $SkipPublish) {
     )
 }
 
-# The published executable contains the runtime. Focus backgrounds and licenses remain external files.
+# The published executable bundles managed assemblies while sibling Microsoft-signed native DLLs stay alongside it
+# (IncludeNativeLibrariesForSelfExtract=false) so runtime never drops DLLs into %TEMP%\.net\AFMediaBar.
 if (-not (Test-Path -LiteralPath $publishPath)) {
     throw "Publish directory '$publishPath' does not exist. Run without -SkipPublish first."
 }
 $publishedFiles = @(Get-ChildItem -LiteralPath $publishPath -File)
 $expectedFiles = @($exeName, 'COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt')
-if (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject @($publishedFiles | ForEach-Object Name)) {
-    throw "Unexpected files in '$publishPath'. Expected: $($expectedFiles -join ', '). Found: $($publishedFiles.Name -join ', ')."
+$nonDllFiles = @($publishedFiles | Where-Object { $_.Extension -ine '.dll' } | ForEach-Object Name)
+if ($nonDllFiles.Count -eq 0 -or (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $nonDllFiles)) {
+    throw "Unexpected non-DLL files in '$publishPath'. Expected: $($expectedFiles -join ', '). Found: $($nonDllFiles -join ', ')."
+}
+$nativeDllFiles = @($publishedFiles | Where-Object { $_.Extension -ieq '.dll' } | ForEach-Object Name)
+if ($nativeDllFiles -icontains 'AFMediaBar.dll') {
+    throw "Managed assembly 'AFMediaBar.dll' leaked outside the single-file bundle in '$publishPath'."
+}
+foreach ($requiredNativeDll in @('wpfgfx_cor3.dll', 'WebView2Loader.dll')) {
+    if ($nativeDllFiles -inotcontains $requiredNativeDll) {
+        throw "Required sibling native runtime DLL '$requiredNativeDll' is missing from '$publishPath'. Found DLLs: $($nativeDllFiles -join ', ')."
+    }
 }
 $publishedFolders = @(Get-ChildItem -LiteralPath $publishPath -Directory | ForEach-Object Name)
 if (Compare-Object -ReferenceObject @('Assets', 'Licenses') -DifferenceObject $publishedFolders) {

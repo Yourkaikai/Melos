@@ -33,13 +33,30 @@ namespace AFMediaBar.Views.Windows;
 /// </summary>
 public partial class TaskbarWindow : Window
 {
-    // physical px offsets from the taskbar edges
-    private const int EdgePadding = 20;
+    // Crisp collision-safe edge breathing margin (6 DIP, scaled by taskbar DPI)
+    internal const double EdgePaddingDip = 6.0;
+
+    internal static int ResolveEdgePaddingPixels(double dpiScale) =>
+        Math.Max(6, (int)Math.Round(EdgePaddingDip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0)));
+
+    /// <summary>
+    /// 关闭图标避让时解锁整条任务栏的可用主轴区间（仅保留 6 DIP 边缘呼吸留白）。
+    /// Unlocks the full usable taskbar primary span (minus crisp 6-DIP edge padding) when icon avoidance is turned off.
+    /// </summary>
+    internal static TaskbarPrimaryRange ResolveFullUsableRange(int primaryLength, double dpiScale)
+    {
+        if (primaryLength <= 0)
+            return default;
+
+        var edgePadding = ResolveEdgePaddingPixels(dpiScale);
+        var start = Math.Min(edgePadding, primaryLength);
+        var end = Math.Max(start, primaryLength - edgePadding);
+        return new TaskbarPrimaryRange(start, end);
+    }
     private static readonly TimeSpan EnvironmentChangeProbeCooldown = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan TaskbarMotionProbeCooldown = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan TaskbarMotionSampleInterval = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan TaskbarHiddenTrimDelay = TimeSpan.FromSeconds(30);
-    private static readonly long MusicLightSamplePeriod = Stopwatch.Frequency / 30;
 
     private readonly ITaskbarDockService _taskBarService;
     private readonly WindowAppearanceService _appearanceService;
@@ -198,6 +215,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged += MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested += MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested += MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
 
         _taskBarService = taskBarService;
         _occupiedAreaService = occupiedAreaService;
@@ -253,10 +271,11 @@ public partial class TaskbarWindow : Window
         // 帧与渲染节拍同步，帧间隔用 Stopwatch 实测，不再依赖 16 ms DispatcherTimer 的节拍对齐。
         // The size tween is driven by CompositionTarget.Rendering (see StartSizeAnimation / AdvanceSizeAnimation):
         // frames land on the render cadence and the frame delta is measured with a Stopwatch instead of assuming a 16 ms tick.
-        _spectrumTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1d / SpectrumComponentSettings.Default.RefreshRateHz) };
+        _spectrumTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(16, (int)Math.Round(1000d / ResolveEffectiveSpectrumHz()))) };
         _spectrumTimer.Tick += SampleTaskbarAudio;
         MediaControl.AudioPresentationChanged += OnAudioPresentationChanged;
         IsVisibleChanged += OnAudioHostVisibilityChanged;
+        HardwarePerformanceTierPolicy.TierChanged += HardwarePerformanceTierPolicy_TierChanged;
         UpdateAudioSampling();
 
         // 窗口也可能在档位已经生效时被创建（屏幕关闭期间 Explorer 重建了任务栏）：那时不能等下一次档位变化，
@@ -577,12 +596,30 @@ public partial class TaskbarWindow : Window
         // The expanded paint region includes light only. Keep its margin transparent to input.
         if (msg == 0x0084 && !_isDragging) // WM_NCHITTEST
         {
+            if (_isClosing || PresentationSource.FromVisual(MediaControl) is null)
+                return IntPtr.Zero;
+
             long packed = lParam.ToInt64();
-            var point = MediaControl.PointFromScreen(new Point((short)(packed & 0xFFFF), (short)((packed >> 16) & 0xFFFF)));
+            var point = MediaControl.PointFromScreen(new Point(
+                unchecked((short)(packed & 0xFFFF)),
+                unchecked((short)((packed >> 16) & 0xFFFF))));
             if (point.X < 0 || point.Y < 0 || point.X >= MediaControl.ActualWidth || point.Y >= MediaControl.ActualHeight)
             {
                 handled = true;
                 return new IntPtr(-1); // HTTRANSPARENT
+            }
+        }
+        if (msg == NativeMethods.WM_MOUSEHWHEEL && !_isClosing)
+        {
+            long packedWheel = wParam.ToInt64();
+            var horizontalDelta = unchecked((short)((packedWheel >> 16) & 0xFFFF));
+            var shiftHeld = GlobalWheelGesturePolicy.IsShiftHeld(
+                (packedWheel & NativeMethods.MK_SHIFT) != 0,
+                (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0);
+            if (horizontalDelta != 0 && shiftHeld && MediaControl.TryHandleShiftHorizontalWheel(horizontalDelta))
+            {
+                handled = true;
+                return IntPtr.Zero;
             }
         }
         if (msg == WM_NCDESTROY)
@@ -597,6 +634,7 @@ public partial class TaskbarWindow : Window
             _timer.Stop();
             StopSizeAnimation();
             _spectrumTimer.Stop();
+            _fullscreenProbeTimer?.Stop();
             _taskbarMotionSettleTimer.Stop();
             _taskbarHiddenTrimTimer.Stop();
             UnregisterTaskbarLocationHook();
@@ -704,9 +742,11 @@ public partial class TaskbarWindow : Window
         }
 
         UpdatePosition();
-        // 周期背景采样降频至约 4.5 秒一次（每 3 拍一次）；窗口加载、移动或主题切换仍立即触发采样。
-        // Throttle periodic backdrop re-sampling to every 3rd tick (~4.5 s); load, resize, and theme changes still sample immediately.
-        if (++_foregroundSampleTickCounter >= 3)
+        // 周期背景采样按性能档位预算节流（High ~4.5s / Balanced ~6s / Efficiency ~10s）；窗口加载、移动或主题切换仍立即采样。
+        // Throttle periodic backdrop re-sampling to the active tier budget; load, resize, and theme changes still sample immediately.
+        int ticksPerBackgroundSample = Math.Max(1, (int)Math.Round(
+            HardwarePerformanceTierPolicy.CurrentBudget.BackgroundSampleIntervalMs / 1500.0));
+        if (++_foregroundSampleTickCounter >= ticksPerBackgroundSample)
         {
             _foregroundSampleTickCounter = 0;
             _foregroundSamplingSession.RequestRefresh();
@@ -918,7 +958,8 @@ public partial class TaskbarWindow : Window
             _lengthConstraints.Remove(this);
         double currentPrimary = orientation == LayoutOrientation.Horizontal ? barWidth : barHeight;
         double fittedPrimary = Math.Min(currentPrimary, maximumPrimary);
-        if (!animationFrame && !_isDragging && DateTime.UtcNow >= _skipOccupiedAreaProbeUntilUtc &&
+        bool probeSettled = !SettingsManager.Current.TaskbarBarAvoidIcons || DateTime.UtcNow >= _skipOccupiedAreaProbeUntilUtc;
+        if (!animationFrame && !_isDragging && probeSettled &&
             _lastDesiredSizeRequest is { } request && request.Orientation == orientation &&
             (_sizeDeferredForSafeRange ||
              Math.Min(maximumPrimary, RequestedCapsuleLength(request, orientation)) > _capsuleResize.RequestedLength + 0.01))
@@ -963,6 +1004,7 @@ public partial class TaskbarWindow : Window
         int crossLength = isVertical ? taskbarWidth : taskbarHeight;
         int crossSize = isVertical ? physicalWidth : physicalHeight;
 
+        var edgePadding = ResolveEdgePaddingPixels(dpiScale);
         var placement = TaskbarBarPlacementCalculator.Calculate(
             primaryLength,
             primarySize,
@@ -973,7 +1015,7 @@ public partial class TaskbarWindow : Window
             SettingsManager.Current.TaskbarBarManualPadding,
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip,
             dpiScale,
-            EdgePadding);
+            edgePadding);
         var primaryPos = placement.Primary;
         var crossPos = placement.Cross;
 
@@ -1564,6 +1606,9 @@ public partial class TaskbarWindow : Window
     private void MediaControl_OpenFullPanelRequested(object? sender, EventArgs e) =>
         OpenFullPanelRequested?.Invoke(this, _mediaBarLeftReleaseId);
 
+    private void MediaControl_ProgressSeekRequested(object? sender, double targetSeconds) =>
+        ExecuteWithParameter(_viewModel.SeekCommand, targetSeconds);
+
     private async void MediaControl_WheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
     {
         var interaction = SettingsManager.Current.Interaction.Normalize();
@@ -1993,15 +2038,54 @@ public partial class TaskbarWindow : Window
 
     private void SettingsManager_ExtraFeaturesSettingsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(ApplyExtraFeaturesSettings);
 
+    private void HardwarePerformanceTierPolicy_TierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
+    {
+        if (_isClosing) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing) return;
+            ApplyExtraFeaturesSettings();
+            UpdateAudioSampling();
+        }, DispatcherPriority.Background);
+    }
+
     private void OnAudioPresentationChanged(object? sender, EventArgs e) => UpdateAudioSampling();
 
     private void OnAudioHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateAudioSampling();
 
+    private static int ResolveEffectiveSpectrumHz()
+    {
+        var spectrum = SettingsManager.Current.SpectrumComponent.Normalize();
+        int capHz = Math.Max(1, HardwarePerformanceTierPolicy.CurrentBudget.SpectrumMaxHz);
+        return Math.Clamp(spectrum.RefreshRateHz, 1, capHz);
+    }
+
+    private static int ResolveEffectiveMusicLightHz()
+    {
+        int capHz = Math.Max(1, HardwarePerformanceTierPolicy.CurrentBudget.SpectrumMaxHz);
+        return Math.Clamp(30, 1, capHz);
+    }
+
+    private bool ShouldSampleMusicLight() =>
+        MediaControl.NeedsMusicLightSamples &&
+        (HardwarePerformanceTierPolicy.CurrentBudget.KeepLoopbackForAmbientGlow || MediaControl.NeedsKineticStageSamples);
+
+    private static TimeSpan ResolveSteadyAudioTimerInterval(bool presentLight, bool presentSpectrum)
+    {
+        int hz = presentLight && presentSpectrum
+            ? Math.Max(ResolveEffectiveMusicLightHz(), ResolveEffectiveSpectrumHz())
+            : presentLight
+                ? ResolveEffectiveMusicLightHz()
+                : ResolveEffectiveSpectrumHz();
+        return TimeSpan.FromMilliseconds(Math.Max(16, (int)Math.Round(1000d / hz)));
+    }
+
     private void UpdateAudioSampling()
     {
+        bool presentLight = ShouldSampleMusicLight();
+        bool presentSpectrum = _appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented;
         bool needsSamples = IsVisible && !_isClosing && !_isEnvironmentSuspended && !IsBackgroundPruned &&
-            !IsTaskbarPresentationSuspended && (MediaControl.NeedsMusicLightSamples ||
-                (_appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented));
+            !IsTaskbarPresentationSuspended && (presentLight || presentSpectrum);
         if (!needsSamples)
         {
             _spectrumTimer.Stop();
@@ -2009,9 +2093,18 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        // A newly visible band or light gets its first sample on the next dispatcher tick.
-        _spectrumTimer.Interval = TimeSpan.FromMilliseconds(1);
-        _spectrumTimer.Start();
+        // 使用稳态周期并在实际变化时才改写 Interval，避免每次 Tick 销毁/重建 Win32 计时器。
+        // Keep a steady timer interval and only mutate Interval when the target period actually changes.
+        var desired = ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
+        if (_spectrumTimer.Interval != desired)
+            _spectrumTimer.Interval = desired;
+
+        if (!_spectrumTimer.IsEnabled)
+        {
+            _spectrumTimer.Start();
+            // A newly visible band or light still gets its first sample promptly without setting a 1 ms timer interval.
+            Dispatcher.BeginInvoke(() => SampleTaskbarAudio(null, EventArgs.Empty), DispatcherPriority.Background);
+        }
     }
 
     private void SampleTaskbarAudio(object? sender, EventArgs e)
@@ -2020,12 +2113,13 @@ public partial class TaskbarWindow : Window
             return;
 
         long now = Stopwatch.GetTimestamp();
-        bool presentLight = MediaControl.NeedsMusicLightSamples;
+        bool presentLight = ShouldSampleMusicLight();
         // Loopback includes games, browsers and players without media sessions.
         bool presentSpectrum = _appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented;
+        long lightPeriod = Stopwatch.Frequency / ResolveEffectiveMusicLightHz();
         if (!presentLight)
             _nextMusicLightSample = 0;
-        else if (TakeAudioSampleSlot(now, MusicLightSamplePeriod, ref _nextMusicLightSample))
+        else if (TakeAudioSampleSlot(now, lightPeriod, ref _nextMusicLightSample))
         {
             bool available = _audioMonitorService.GetMusicBands(out var bands);
             if (MediaControl.NeedsKineticStageSamples)
@@ -2047,16 +2141,16 @@ public partial class TaskbarWindow : Window
             MediaControl.ApplySpectrum(_spectrumBands.AsSpan(0, bandCount));
         }
 
-        // One timer services both deadlines. Slowing the spectrum cannot slow the beat detector.
+        // One timer services both deadlines. Only update Interval when target cadence genuinely changes.
         if (!presentLight && !presentSpectrum)
         {
             UpdateAudioSampling();
             return;
         }
-        long next = presentLight && presentSpectrum ? Math.Min(_nextMusicLightSample, _nextSpectrumSample)
-            : presentLight ? _nextMusicLightSample : _nextSpectrumSample;
-        double remainingMilliseconds = (next - Stopwatch.GetTimestamp()) * 1000d / Stopwatch.Frequency;
-        _spectrumTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(remainingMilliseconds)));
+
+        var desired = ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
+        if (_spectrumTimer.Interval != desired)
+            _spectrumTimer.Interval = desired;
     }
 
     private static bool TakeAudioSampleSlot(long now, long period, ref long next)
@@ -2071,15 +2165,23 @@ public partial class TaskbarWindow : Window
 
     private void ApplyExtraFeaturesSettings()
     {
-        var spectrum = SettingsManager.Current.SpectrumComponent.Normalize();
-        long period = Stopwatch.Frequency / spectrum.RefreshRateHz;
+        int effectiveSpectrumHz = ResolveEffectiveSpectrumHz();
+        long period = Stopwatch.Frequency / effectiveSpectrumHz;
         if (_spectrumSamplePeriod != period)
         {
             _spectrumSamplePeriod = period;
             _nextSpectrumSample = 0;
-            var interval = TimeSpan.FromSeconds(1d / spectrum.RefreshRateHz);
-            if (_spectrumTimer.Interval > interval)
-                _spectrumTimer.Interval = interval;
+            if (_spectrumTimer.IsEnabled)
+            {
+                bool presentLight = ShouldSampleMusicLight();
+                bool presentSpectrum = _appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented;
+                if (presentLight || presentSpectrum)
+                {
+                    var desired = ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
+                    if (_spectrumTimer.Interval != desired)
+                        _spectrumTimer.Interval = desired;
+                }
+            }
         }
         var performance = SettingsManager.Current.PerformanceComponent.Normalize();
         MediaControl.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
@@ -2271,12 +2373,13 @@ public partial class TaskbarWindow : Window
             (dragIsVertical ? dragCanvas?.Height ?? 168 : dragCanvas?.Width ?? 300) * dragDpiScale);
         var safeRanges = GetAvailableSafeRangesForDrag(dragTaskbarRect, dragOrientation, dragDpiScale);
         if (safeRanges.Count == 0) return;
+        var dragEdgePadding = ResolveEdgePaddingPixels(dragDpiScale);
         var dragPlacement = TaskbarBarPlacementCalculator.ResolveDragPlacement(
             targetPrimary,
             safeRanges,
             dragPrimarySize,
             dragPrimaryLength,
-            EdgePadding);
+            dragEdgePadding);
 
         SettingsManager.Current.Position = dragPlacement.Position;
         SettingsManager.Current.TaskbarBarManualPadding = dragPlacement.ManualPadding;
@@ -2357,15 +2460,14 @@ public partial class TaskbarWindow : Window
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
-        var fallback = new TaskbarPrimaryRange(
-            Math.Min(EdgePadding, primaryLength),
-            Math.Max(Math.Min(EdgePadding, primaryLength), primaryLength - EdgePadding));
+        var edgePadding = ResolveEdgePaddingPixels(dpiScale);
+        var fallback = ResolveFullUsableRange(primaryLength, dpiScale);
         if (!SettingsManager.Current.TaskbarBarAvoidIcons)
             return [fallback];
         if (_lastTaskbarHandle == IntPtr.Zero) return [];
 
         if (_occupiedAreaService.TryGetSafePrimaryRanges(
-                _lastTaskbarHandle, taskbarRect, orientation, dpiScale, EdgePadding, out var ranges))
+                _lastTaskbarHandle, taskbarRect, orientation, dpiScale, edgePadding, out var ranges))
         {
             return ranges;
         }
@@ -2430,9 +2532,8 @@ public partial class TaskbarWindow : Window
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
-        var fallback = new TaskbarPrimaryRange(
-            Math.Min(EdgePadding, primaryLength),
-            Math.Max(Math.Min(EdgePadding, primaryLength), primaryLength - EdgePadding));
+        var edgePadding = ResolveEdgePaddingPixels(dpiScale);
+        var fallback = ResolveFullUsableRange(primaryLength, dpiScale);
         var configuredPosition = SettingsManager.Current.Position;
 
         if (!SettingsManager.Current.TaskbarBarAvoidIcons)
@@ -2459,9 +2560,9 @@ public partial class TaskbarWindow : Window
             return fallback;
         }
 
-        // 自动隐藏后会短暂冻结占用区探测；这时不能把媒体栏退回整条任务栏的保守区间，否则 Start 定位会立即跳到左侧 20 px，
+        // 自动隐藏后会短暂冻结占用区探测；这时不能把媒体栏退回整条任务栏的保守区间，否则 Start 定位会立即跳到左边缘，
         // 然后只能等下一次 1.5 s 定位轮询才回到原位。同一任务栏、主轴长度、DPI、方向和位置偏好下，上一个已发布的安全区间比保守回退更安全。
-        // Auto-hide briefly freezes occupied-area probing. Falling back to the whole taskbar here would immediately move Start placement to the left 20 px
+        // Auto-hide briefly freezes occupied-area probing. Falling back to the whole taskbar here would immediately move Start placement to the left edge
         // and leave it there until the next 1.5 s position tick. For the same taskbar, primary length, DPI, orientation, and position preference, the last
         // published safe range is safer than that fallback.
         bool hasPrevious = TryReuseStableSafeRange(primaryLength, orientation, dpiScale, configuredPosition, out var previousRange, out var previousResolvedPosition);
@@ -2470,7 +2571,7 @@ public partial class TaskbarWindow : Window
         if (_hostActions.IsEnvironmentRecovering || IsTaskbarPresentationSuspended || animationFrame ||
             DateTime.UtcNow < _skipOccupiedAreaProbeUntilUtc ||
             !_occupiedAreaService.TryGetSafePrimaryRanges(_lastTaskbarHandle, taskbarRect, orientation,
-                dpiScale, EdgePadding, out var ranges))
+                dpiScale, edgePadding, out var ranges))
         {
             _resolvedPosition = hasPrevious
                 ? previousResolvedPosition
@@ -2633,6 +2734,9 @@ public partial class TaskbarWindow : Window
     /// </summary>
     private void ProbeFullscreenForeground()
     {
+        if (_isClosing)
+            return;
+
         try
         {
             var hwnd = NativeMethods.GetForegroundWindow();
@@ -2723,6 +2827,7 @@ public partial class TaskbarWindow : Window
         DisposeCapsuleMotion();
         MediaControl.AudioPresentationChanged -= OnAudioPresentationChanged;
         IsVisibleChanged -= OnAudioHostVisibilityChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= HardwarePerformanceTierPolicy_TierChanged;
         _spectrumTimer.Stop();
         _taskbarMotionSettleTimer.Stop();
         _taskbarHiddenTrimTimer.Stop();
@@ -2751,6 +2856,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested -= MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested -= MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
         _compactFlyout?.Dispose();
         base.OnClosed(e);
     }

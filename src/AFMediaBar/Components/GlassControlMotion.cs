@@ -7,9 +7,17 @@ using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Components;
 
-/// <summary>Interruptible glass-button feedback without layout changes or permanent clocks.</summary>
+/// <summary>可打断的玻璃按钮反馈动效，不触发布局变更也不常驻动画时钟。 / Interruptible glass-button feedback without layout changes or permanent clocks.</summary>
 public static class GlassControlMotion
 {
+    private static readonly CubicEase DefaultEaseOut = CreateDefaultEaseOut();
+
+    private static CubicEase CreateDefaultEaseOut()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
     public static readonly DependencyProperty EnabledProperty = DependencyProperty.RegisterAttached(
         "Enabled", typeof(bool), typeof(GlassControlMotion), new PropertyMetadata(false, OnEnabledChanged));
     public static readonly DependencyProperty HoverScaleProperty = DependencyProperty.RegisterAttached(
@@ -88,9 +96,10 @@ public static class GlassControlMotion
         var animation = new DoubleAnimation(current, value, duration)
         {
             BeginTime = delay ?? TimeSpan.Zero,
-            EasingFunction = easing ?? new CubicEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = easing ?? DefaultEaseOut,
             FillBehavior = FillBehavior.Stop
         };
+        Timeline.SetDesiredFrameRate(animation, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
         animation.Completed += (_, _) =>
         {
             if (versions[property] != version) return;

@@ -47,6 +47,30 @@ public partial class LyricsViewModel : ObservableObject
 
     public bool LyricsEnabled { get => SettingsManager.Current.LyricsEnabled; set { SettingsManager.SetLyricsEnabled(value); RaiseAll(); } }
     public bool TwoLineLyricsEnabled { get => SettingsManager.Current.TwoLineLyricsEnabled; set { SettingsManager.SetTwoLineLyricsEnabled(value); RaiseAll(); } }
+    /// <summary>是否在任务栏横向胶囊中显示浅色下句预告。/ Whether the horizontal taskbar capsule shows the dimmed inline next-line preview.</summary>
+    public bool CapsuleNextLinePreviewEnabled
+    {
+        get => SettingsManager.Current.CapsuleNextLinePreviewEnabled;
+        set { SettingsManager.SetCapsuleNextLinePreviewEnabled(value); OnPropertyChanged(); }
+    }
+    /// <summary>歌词语言显示模式（双语同显 / 仅原文 / 优先中文翻译）。/ Lyric language display mode across capsule and expanded card.</summary>
+    public LyricsLanguageMode LanguageMode
+    {
+        get => SettingsManager.Current.LyricsLanguageMode;
+        set { SettingsManager.SetLyricsLanguageMode(value); OnPropertyChanged(); }
+    }
+    /// <summary>是否在展开卡片中启用 3D 光学柱面歌词滚轮。/ Whether the expanded card 3D optical cylinder lyric drum is enabled.</summary>
+    public bool LyricDrumEnabled
+    {
+        get => SettingsManager.Current.FullPanelPresentation.LyricDrumEnabled;
+        set
+        {
+            var current = SettingsManager.Current.FullPanelPresentation;
+            if (current.LyricDrumEnabled == value) return;
+            SettingsManager.SetFullPanelPresentationSettings(current with { LyricDrumEnabled = value });
+            OnPropertyChanged();
+        }
+    }
     /// <summary>第二行顺序的可读描述（"翻译 → 音译 → 下一句"），与列表内容同步更新。/ A readable description of the second-line order ("translation, romanization, next line"), kept in step with the list.</summary>
     public string SecondaryLineOrderText => string.Join(
         " → ",
@@ -149,6 +173,14 @@ public partial class LyricsViewModel : ObservableObject
         {
             RefreshSeparatorEntries();
         }
+
+        if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.CapsuleNextLinePreviewEnabled)
+            or nameof(AppSettings.FullPanelPresentation))
+        {
+            OnPropertyChanged(nameof(LanguageMode));
+            OnPropertyChanged(nameof(CapsuleNextLinePreviewEnabled));
+            OnPropertyChanged(nameof(LyricDrumEnabled));
+        }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -160,6 +192,8 @@ public partial class LyricsViewModel : ObservableObject
     private void RaiseAll()
     {
         OnPropertyChanged(nameof(LyricsEnabled)); OnPropertyChanged(nameof(TwoLineLyricsEnabled));
+        OnPropertyChanged(nameof(CapsuleNextLinePreviewEnabled)); OnPropertyChanged(nameof(LanguageMode));
+        OnPropertyChanged(nameof(LyricDrumEnabled));
         OnPropertyChanged(nameof(TextAlignment));
         OnPropertyChanged(nameof(SyllableHighlightEnabled)); OnPropertyChanged(nameof(UnsungOpacityPercent));
         OnPropertyChanged(nameof(UnsungOpacityText)); OnPropertyChanged(nameof(PreviewUnsungOpacity));

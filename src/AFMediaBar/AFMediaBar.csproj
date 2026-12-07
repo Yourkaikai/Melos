@@ -33,8 +33,17 @@
 
 <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64'">
   <PublishSingleFile>true</PublishSingleFile>
-    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
-  <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  <!--
+    托管程序集保持单文件内嵌于 AFMediaBar.exe，但将约 10 个微软签名的原生 WPF/WebView2 DLL 直接平铺在同目录：
+    彻底消除运行时向 %TEMP%\.net\AFMediaBar 自解压释放 DLL 的行为，从根因上解决安全软件误报释放器（Dropper）
+    及旧版 Win10 因临时目录解压损坏/杀软锁文件引发的 Unknown Hard Error (STATUS_DLL_INIT_FAILED)。
+    Keep managed assemblies bundled in the single-file executable while placing the ~10 Microsoft-signed native
+    WPF/WebView2 DLLs directly alongside AFMediaBar.exe. This eliminates runtime %TEMP%\.net\AFMediaBar DLL
+    dropping, resolving both the #1 antivirus self-extracting-dropper false positive and legacy Win10
+    Unknown Hard Error / STATUS_DLL_INIT_FAILED failures from corrupted temp extraction or AV file locking.
+  -->
+  <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
   <!-- The installer and portable ZIP compress delivery. Leave managed assemblies
        mappable from the installed bundle for fast startup and lower private memory. -->
   <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>

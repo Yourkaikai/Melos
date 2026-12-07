@@ -107,7 +107,53 @@
                 x:Name="PageRoot"
                 Margin="0,0,0,0"
                 MaxWidth="{StaticResource AfSettingsContentMaxWidth}"
-                Loaded="OnPageLoaded">
+                Loaded="OnPageLoaded"
+                Unloaded="OnPageUnloaded">
+
+                <!--
+                    Windows 关闭系统「动画效果」时的条件提示条：默认折叠，仅在 SystemParameters.ClientAreaAnimation 为 false 时显示。
+                    Conditional warning banner when Windows "Animation effects" is disabled: collapsed by default and visible only when SystemParameters.ClientAreaAnimation is false.
+                -->
+                <Border
+                    x:Name="SystemAnimationWarningCard"
+                    Margin="0,0,0,14"
+                    Padding="14,12"
+                    Background="{DynamicResource AfSettingsCalloutFillBrush}"
+                    BorderBrush="{DynamicResource AfSettingsDividerBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:SymbolIcon
+                            Margin="0,1,10,0"
+                            VerticalAlignment="Top"
+                            FontSize="17"
+                            Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                            Symbol="Warning24" />
+                        <TextBlock
+                            x:Name="SystemAnimationWarningText"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            LineHeight="18"
+                            LineStackingStrategy="BlockLineHeight"
+                            Foreground="{DynamicResource AfSettingsPopupTextBrush}"
+                            TextWrapping="Wrap" />
+                        <ui:Button
+                            x:Name="OpenVisualEffectsSettingsButton"
+                            Grid.Column="2"
+                            Margin="12,0,0,0"
+                            VerticalAlignment="Center"
+                            Click="OpenVisualEffectsSettingsButton_Click"
+                            Icon="{ui:SymbolIcon Settings24}"
+                            Style="{StaticResource AfSettingsButtonStyle}" />
+                    </Grid>
+                </Border>
 
                 <components:SettingsGroup
                     Margin="0,0,0,16"
@@ -176,6 +222,48 @@
                             Icon="{ui:SymbolIcon TextColor24}"
                             Title="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Title}">
                             <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="SyllableHighlightToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.SyllableHighlight.Title}" IsChecked="{Binding ViewModel.SyllableHighlightEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.LanguageMode.Description}"
+                            Icon="{ui:SymbolIcon Translate24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.LanguageMode.Title}">
+                            <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
+                                <UniformGrid Columns="3" MinWidth="222">
+                                    <RadioButton
+                                        x:Name="LanguageBilingualOption"
+                                        Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.Bilingual}"
+                                        GroupName="LyricsLanguageMode"
+                                        IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Bilingual}"
+                                        Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                    <RadioButton
+                                        x:Name="LanguageOriginalOption"
+                                        Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.OriginalOnly}"
+                                        GroupName="LyricsLanguageMode"
+                                        IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=OriginalOnly}"
+                                        Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                    <RadioButton
+                                        x:Name="LanguageTranslationFirstOption"
+                                        Content="{DynamicResource Loc.Panel.Preferences.LyricLanguage.TranslationFirst}"
+                                        GroupName="LyricsLanguageMode"
+                                        IsChecked="{Binding ViewModel.LanguageMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=TranslationFirst}"
+                                        Style="{StaticResource AfSettingsCompactOptionStyle}" />
+                                </UniformGrid>
+                            </Border>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.LyricDrum.Description}"
+                            Icon="{ui:SymbolIcon Sparkle24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.LyricDrum.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="LyricDrumToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.LyricDrum.Title}" IsChecked="{Binding ViewModel.LyricDrumEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Lyrics.Row.CapsuleNextLine.Description}"
+                            Icon="{ui:SymbolIcon TextBulletListSquare24}"
+                            Title="{DynamicResource Loc.Lyrics.Row.CapsuleNextLine.Title}">
+                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" x:Name="CapsuleNextLineToggle" AutomationProperties.Name="{DynamicResource Loc.Lyrics.Row.CapsuleNextLine.Title}" IsChecked="{Binding ViewModel.CapsuleNextLinePreviewEnabled, Mode=TwoWay}" />
                         </components:SettingsRow>
                     </StackPanel>
                 </components:SettingsGroup>

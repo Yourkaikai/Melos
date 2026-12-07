@@ -3,7 +3,7 @@ using AFMediaBar.Classes.Services;
 namespace AFMediaBar.Classes.Settings;
 
 /// <summary>播放器可选的视觉主题。 / Available visual themes for the player.</summary>
-public enum PlayerVisualTheme { Default = 0, Caustics = 1, Aurora = 2 }
+public enum PlayerVisualTheme { Default = 0, Caustics = 1, Aurora = 2, SolidColor = 3 }
 
 /// <summary>无歌词与间奏旋律舞台风格。 / Visual style for the no-lyrics and instrumental interlude melody stage.</summary>
 public enum PanelMelodyStyle
@@ -34,6 +34,17 @@ public readonly record struct FullPanelPresentationSettings
     public bool StayOpen { get; init; }
     public bool SquareSleeve { get; init; }
     public bool LyricsVisible { get; init; } = true;
+    /// <summary>卡片自定义纯色主题的默认颜色（#RRGGBB）。 / Default custom solid background hex color (#RRGGBB) for cards.</summary>
+    public const string DefaultSolidBackgroundColorHex = "#171B24";
+
+    /// <summary>当视觉主题为 <see cref="PlayerVisualTheme.SolidColor"/> 时，展开卡片与桌面卡片使用的自定义纯色底色（#RRGGBB）。 / Custom solid background hex color (#RRGGBB) used by expanded and desktop cards when <see cref="PlayerVisualTheme.SolidColor"/> is selected.</summary>
+    public string SolidBackgroundColor { get; init; } = DefaultSolidBackgroundColorHex;
+
+    /// <summary>专注模式是否显示双语译文副行（默认关闭以保持纯净影院排版）。 / Whether Focus Mode displays bilingual translation sub-lines (off by default to preserve cinema minimalism).</summary>
+    public bool FocusBilingualEnabled { get; init; }
+
+    /// <summary>是否在展开卡片中启用 3D 光学柱面歌词滚轮特效（关闭时退回平面顺滑滚动）。 / Enables the 3D optical cylinder lyric drum effect on the expanded card (falls back to flat vertical glide when off).</summary>
+    public bool LyricDrumEnabled { get; init; } = true;
 
     public static FullPanelPresentationSettings Default { get; } = new();
 
@@ -45,6 +56,9 @@ public readonly record struct FullPanelPresentationSettings
         CausticsMaterial = CausticsMaterial.Normalize(),
         AuroraMaterial = AuroraMaterial.Normalize(),
         VisualTheme = Enum.IsDefined(VisualTheme) ? VisualTheme : PlayerVisualTheme.Default,
+        SolidBackgroundColor = Classes.Utils.ColorHex.TryParse(SolidBackgroundColor, out var solidColor)
+            ? Classes.Utils.ColorHex.Format(solidColor)
+            : DefaultSolidBackgroundColorHex,
         MelodyStyle = Enum.IsDefined(MelodyStyle) ? MelodyStyle : PanelMelodyStyle.Auto,
         CoverRevolutionSeconds = double.IsFinite(CoverRevolutionSeconds)
             ? Math.Clamp(Math.Round(CoverRevolutionSeconds), 12, 60) : Default.CoverRevolutionSeconds,

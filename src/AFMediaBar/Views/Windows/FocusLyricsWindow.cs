@@ -13,6 +13,8 @@ using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using Microsoft.Web.WebView2.Core;
@@ -61,6 +63,52 @@ public sealed class FocusLyricsWindow : Window
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
     private static FocusLyricsWindow? _current;
+
+    /// <summary>当前是否已有专注歌词窗口打开。/ Whether a Focus lyrics window is currently open.</summary>
+    public static bool IsOpen => _current is { _closed: false };
+
+    /// <summary>当前专注歌词页是否已完成前端首帧就绪。/ Whether the active Focus lyrics page has reported ready.</summary>
+    internal static bool IsReadyForReveal => _current is { _closed: false, _ready: true };
+
+    /// <summary>专注页完成初始化并就绪时触发，供跨屏过渡幕布精确衔接淡出。/ Raised when the Focus page reports ready so the flight curtain can cross-fade cleanly.</summary>
+    internal static event Action? StageReady;
+
+    /// <summary>
+    /// 若专注歌词窗口已打开，直接激活（并在指定了不同目标屏时平滑切换显示器）而不再重复触发飞屏。
+    /// If Focus lyrics is already open, activates it (and moves it if an explicit different monitor was requested) without re-running a flight animation.
+    /// </summary>
+    public static bool TryActivateExisting(MonitorUtil.MonitorInfo? targetMonitor = null)
+    {
+        if (_current is not { _closed: false } existing)
+            return false;
+
+        existing.RefreshMonitorCount();
+        if (targetMonitor is { monitorArea: { Width: > 0, Height: > 0 } } explicitTarget &&
+            !existing.IsOnSameMonitor(explicitTarget))
+        {
+            existing.MoveToMonitor(explicitTarget);
+        }
+        else if (existing.WindowState == WindowState.Minimized)
+        {
+            existing.WindowState = WindowState.Normal;
+        }
+
+        existing.Activate();
+        existing.PublishState();
+        if (existing._ready) existing._browser.Focus();
+        return true;
+    }
+
+    private bool IsOnSameMonitor(MonitorUtil.MonitorInfo target)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return false;
+        var current = MonitorUtil.GetMonitor(hwnd).monitorArea;
+        return Math.Abs(current.Left - target.monitorArea.Left) < 4 &&
+               Math.Abs(current.Top - target.monitorArea.Top) < 4 &&
+               Math.Abs(current.Width - target.monitorArea.Width) < 4 &&
+               Math.Abs(current.Height - target.monitorArea.Height) < 4;
+    }
 
     private readonly MediaSessionService _media;
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
@@ -130,6 +178,40 @@ public sealed class FocusLyricsWindow : Window
             UpdateMaximizedContentInset();
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
+        SettingsManager.SettingsChanged += OnSettingsChanged;
+        SettingsManager.AppearanceSettingsChanged += OnAppearanceSettingsChanged;
+        Translations.LanguageChanged += OnLanguageChanged;
+    }
+
+    private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
+    {
+        if (_closed) return;
+        if (Dispatcher.CheckAccess()) PublishState();
+        else Dispatcher.InvokeAsync(PublishState, DispatcherPriority.Background);
+    }
+
+    private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (_closed) return;
+        if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation) and not nameof(AppSettings.Appearance))
+            return;
+        if (Dispatcher.CheckAccess()) PublishState();
+        else Dispatcher.InvokeAsync(PublishState, DispatcherPriority.Background);
+    }
+
+    private void OnAppearanceSettingsChanged(object? sender, AppearanceSettingsChangedEventArgs e)
+    {
+        if (_closed) return;
+        if (Dispatcher.CheckAccess()) PublishState();
+        else Dispatcher.InvokeAsync(PublishState, DispatcherPriority.Background);
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_closed) return;
+        if (Dispatcher.CheckAccess()) PublishState();
+        else Dispatcher.InvokeAsync(PublishState, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -536,6 +618,7 @@ public sealed class FocusLyricsWindow : Window
                         PublishState();
                         if (IsActive) _browser.Focus();
                     }
+                    StageReady?.Invoke();
                     break;
                 case "close":
                 case "window-close":
@@ -543,6 +626,14 @@ public sealed class FocusLyricsWindow : Window
                     break;
                 case "toggleFullscreen":
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (!_closed) ToggleFullScreen(); }));
+                    break;
+                case "toggleBilingual":
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                    {
+                        if (_closed) return;
+                        ToggleBilingualSetting();
+                        PublishState();
+                    }));
                     break;
                 case "window-drag":
                     if (!_fullScreen)
@@ -681,10 +772,21 @@ public sealed class FocusLyricsWindow : Window
             _displayedTrack = (snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.IsConnected);
             _trackId++;
         }
+        var presentation = BuildPresentationPayload(SettingsManager.Current);
         var state = new FocusState(_trackId, snapshot.Title, snapshot.Artist, snapshot.IsConnected, snapshot.IsPlaying,
             snapshot.CanPlayPause, snapshot.CanSeek, TaskbarExperiencePolicy.GetPosition(snapshot, DateTimeOffset.UtcNow),
             snapshot.Duration, rate, _fullScreen, !_fullScreen && WindowState == WindowState.Maximized, _hasMultipleMonitors)
-        { PositionLimit = snapshot.AppleMusicClock?.Limit };
+        {
+            PositionLimit = snapshot.AppleMusicClock?.Limit,
+            PerformanceTier = HardwarePerformanceTierPolicy.CurrentBudget.FocusTierName,
+            BilingualEnabled = presentation.BilingualEnabled,
+            FontFamilyCss = presentation.FontFamilyCss,
+            LatinFont = presentation.LatinFontCss,
+            CjkFont = presentation.CjkFontCss,
+            BilingualGlyph = presentation.BilingualGlyph,
+            BilingualLabel = presentation.BilingualLabel,
+            BilingualTooltip = presentation.BilingualTooltip
+        };
         var lyrics = snapshot.Lyrics?.Document;
         bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
             _lastState.TrackId != state.TrackId;
@@ -702,7 +804,11 @@ public sealed class FocusLyricsWindow : Window
         {
             Lyrics = (lyrics?.Lines ?? []).Select(line => new
             {
-                line.Text, line.Start, line.End, Words = line.Words.Count > 0 ? line.Words : null
+                line.Text,
+                line.Start,
+                line.End,
+                Words = line.Words.Count > 0 ? line.Words : null,
+                Translation = ResolveFocusLineTranslation(line)
             })
         } : state;
         try
@@ -738,6 +844,10 @@ public sealed class FocusLyricsWindow : Window
         if (_pruneCoordinator is not null)
             _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
+        SettingsManager.SettingsChanged -= OnSettingsChanged;
+        SettingsManager.AppearanceSettingsChanged -= OnAppearanceSettingsChanged;
+        Translations.LanguageChanged -= OnLanguageChanged;
         Loaded -= InitializePage;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
@@ -779,12 +889,67 @@ public sealed class FocusLyricsWindow : Window
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    internal static bool ToggleBilingualSetting()
+    {
+        var current = SettingsManager.Current.FullPanelPresentation;
+        bool next = !current.FocusBilingualEnabled;
+        SettingsManager.SetFullPanelPresentationSettings(current with { FocusBilingualEnabled = next });
+        return next;
+    }
+
+    internal static string? ResolveFocusLineTranslation(LyricLine? line)
+    {
+        if (line is null) return null;
+        var secondary = LyricLanguagePresentationPolicy.ResolveLine(line, LyricsLanguageMode.Bilingual).SecondaryText;
+        var cleaned = LyricsTextParser.CleanSecondaryLyricText(secondary);
+        if (string.IsNullOrWhiteSpace(cleaned) || string.Equals(cleaned, line.Text?.Trim(), StringComparison.Ordinal))
+            return null;
+        return cleaned;
+    }
+
+    internal static FocusPresentationPayload BuildPresentationPayload(AppSettings settings)
+    {
+        var presentation = settings.FullPanelPresentation.Normalize();
+        var appearance = settings.Appearance.Normalize();
+        return new FocusPresentationPayload(
+            presentation.FocusBilingualEnabled,
+            appearance.ResolveFocusFontFamilyCss(),
+            TranslateOrFallback("Focus.Bilingual.Glyph", "译"),
+            TranslateOrFallback("Focus.Bilingual.Label", "双语歌词"),
+            TranslateOrFallback("Focus.Bilingual.Tooltip", "切换双语译文显示 (T)"),
+            appearance.ResolveFocusLatinFontCss(),
+            appearance.ResolveFocusCjkFontCss());
+    }
+
+    private static string TranslateOrFallback(string key, string fallback)
+    {
+        var value = Translations.Get(key);
+        return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+    }
+
+    internal readonly record struct FocusPresentationPayload(
+        bool BilingualEnabled,
+        string FontFamilyCss,
+        string BilingualGlyph,
+        string BilingualLabel,
+        string BilingualTooltip,
+        string LatinFontCss = "",
+        string CjkFontCss = "");
+
     private sealed record FocusState(long TrackId, string Title, string Artist, bool IsConnected, bool IsPlaying,
         bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate,
         bool IsFullScreen, bool IsMaximized, bool HasMultipleMonitors)
     {
         public string Type => "state";
         public double? PositionLimit { get; init; }
+        public string PerformanceTier { get; init; } = "high";
+        public bool BilingualEnabled { get; init; }
+        public string FontFamilyCss { get; init; } = string.Empty;
+        public string LatinFont { get; init; } = string.Empty;
+        public string CjkFont { get; init; } = string.Empty;
+        public string BilingualGlyph { get; init; } = "译";
+        public string BilingualLabel { get; init; } = "双语歌词";
+        public string BilingualTooltip { get; init; } = "切换双语译文显示 (T)";
         public IEnumerable<object>? Lyrics { get; init; }
     }
 }

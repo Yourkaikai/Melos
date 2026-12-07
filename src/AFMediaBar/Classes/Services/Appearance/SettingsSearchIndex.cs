@@ -201,7 +201,7 @@ public static class SettingsSearchIndex
             "Settings.Capsule.Content",
             "Search.DisplayModes.RestLayer.Description",
             language,
-            ["律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
+            ["律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "磨砂", "磨砂玻璃", "磨砂浓度", "磨砂濃度", "frosted", "acrylic", "glass", "纯色", "純色", "solid", "背景", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
         Create(
             SettingsPageKey.DisplayModes,
             3,
@@ -219,7 +219,8 @@ public static class SettingsSearchIndex
         Create(
             SettingsPageKey.PanelPreferences, 0, "Panel.Utility.Settings", "Search.PanelPreferences.Description", language,
             ["panel settings", "布局", "佈局", "分区", "預設", "预设", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片",
-             "水纹", "水紋", "极光", "極光", "aurora", "caustics", "固定卡片", "柔和配色", "歌词校准", "歌詞校準", "媒体信息", "播放控制", "音频控制"]),
+             "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics", "固定卡片", "柔和配色", "歌词校准", "歌詞校準", "媒体信息", "播放控制", "音频控制",
+             "滚轮", "滾輪", "3d", "drum", "双语", "雙語", "翻译", "翻譯", "中文", "下句预告", "下句預告"]),
 
         // ---- 显示模式 · 灵动岛 / Display modes, dynamic island ----
         Create(
@@ -231,6 +232,20 @@ public static class SettingsSearchIndex
             ["灵动岛", "island", "外观", "表面", "surface", "背景样式", "不透明度", "opacity", "圆角", "radius", "未实现", "灵动岛表面", "基础表面风格"]) with
         {
             Mode = SettingsSearchMode.DynamicIsland,
+        },
+
+        // ---- 显示模式 · 独立桌面卡片 / Display modes, standalone desktop card ----
+        Create(
+            SettingsPageKey.DisplayModes,
+            0,
+            "DesktopCard.Settings.GroupTitle",
+            "DesktopCard.Settings.GroupDescription",
+            language,
+            ["桌面卡片", "独立桌面卡片", "桌宠", "desktop card", "floating card", "widget", "样式", "形态", "尺寸", "size", "style",
+             "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片", "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip",
+             "方形黑胶", "方形黑膠", "square", "sleeve", "置顶", "topmost", "副屏", "副螢幕", "全屏", "全螢幕", "fullscreen", "secondary"]) with
+        {
+            Mode = SettingsSearchMode.DesktopCard,
         },
 
         // ---- 媒体与通知 / Media and notifications ----
@@ -339,7 +354,7 @@ public static class SettingsSearchIndex
             "Common.Group.Fonts",
             "Search.Appearance.Fonts.Description",
             language,
-            ["字体", "font", "字重", "weight", "粗细", "西文", "英文", "中文", "预览", "preview", "segoe", "雅黑", "字体粗细"]),
+            ["字体", "font", "字重", "weight", "粗细", "西文", "英文", "中文", "同步", "歌词字体", "卡片字体", "sync", "预览", "preview", "segoe", "雅黑", "字体粗细"]),
         Create(
             SettingsPageKey.Appearance,
             0,
@@ -384,7 +399,7 @@ public static class SettingsSearchIndex
             "Common.Group.Diagnostics",
             "Search.Application.Diagnostics.Description",
             language,
-            ["日志", "log", "logs", "诊断", "diagnostics", "报错", "崩溃", "crash", "上报", "报告", "排查", "打开文件夹", "导出", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集"]),
+            ["日志", "log", "logs", "诊断", "diagnostics", "报错", "崩溃", "crash", "上报", "报告", "排查", "打开文件夹", "导出", "内存", "memory", "ram", "占用", "压缩", "释放", "工作集", "性能模式", "效能模式", "省电", "轻量", "低配", "帧率", "高刷", "performance", "efficiency", "fps"]),
 
         // ---- 关于 / About ----
         Create(

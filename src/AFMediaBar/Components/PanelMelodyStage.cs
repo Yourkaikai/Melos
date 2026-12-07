@@ -944,15 +944,21 @@ public sealed class PanelMelodyStage : FrameworkElement
         }
 
         // 3. Front primary high-definition frosted glass acoustic wave (crisp upper edge -> translucent frosted body)
+        // 避免每帧 PushOpacityMask 分配离屏渲染目标：改用主画刷直绘 + 极低不透明度晶粒直铺，零离屏开销。
+        // Avoid per-frame PushOpacityMask offscreen render targets: draw primary fill directly plus a low-opacity tiled frost overlay.
         var frontGeo = BuildHorizonWaveFill(frontCrest, width, baselineY);
         double frontFillAlpha = _highContrast
             ? 1.0
             : Lerp(light ? 0.38 : 0.32, light ? 0.78 : 0.86, activity);
         dc.PushOpacity(frontFillAlpha);
-        if (!_highContrast) dc.PushOpacityMask(FrostedCrystalGrain);
         dc.DrawGeometry(_frostedFrontFillBrush, null, frontGeo);
-        if (!_highContrast) dc.Pop();
         dc.Pop();
+        if (!_highContrast && frontFillAlpha > 0.02)
+        {
+            dc.PushOpacity(frontFillAlpha * (light ? 0.075 : 0.105));
+            dc.DrawGeometry(FrostedCrystalGrain, null, frontGeo);
+            dc.Pop();
+        }
 
         // 4. Crisp acoustic horizon glass-edge hairline at baselineY (anchors the wave & mirror reflection cleanly)
         double horizonAlpha = _highContrast ? 0.45 : Lerp(light ? 0.32 : 0.24, light ? 0.26 : 0.22, activity);
@@ -1028,7 +1034,7 @@ public sealed class PanelMelodyStage : FrameworkElement
         }
     }
 
-    /// <summary>Ultra-fine crisp crystalline micro-frost texture (high frequency, zero muddy blur).</summary>
+    /// <summary>Ultra-fine crisp crystalline micro-frost overlay tile (drawn directly at low opacity, zero offscreen mask pass).</summary>
     private static ImageBrush CreateCrispFrostGrain()
     {
         const int size = 96;
@@ -1036,7 +1042,8 @@ public sealed class PanelMelodyStage : FrameworkElement
         var rng = new Random(73);
         for (int i = 0; i < pixels.Length; i += 4)
         {
-            byte alpha = (byte)rng.Next(226, 256);
+            // Premultiplied white micro-sparkle (0..155) for delicate frost shimmer when composited directly over frontGeo.
+            byte alpha = (byte)rng.Next(0, 156);
             pixels[i] = pixels[i + 1] = pixels[i + 2] = pixels[i + 3] = alpha;
         }
 

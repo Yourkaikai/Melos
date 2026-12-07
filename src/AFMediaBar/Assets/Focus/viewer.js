@@ -10,6 +10,8 @@
   const bgCtx = bgCanvas.getContext('2d', { alpha: false });
   const lyricCanvas = document.querySelector('#lyric-canvas');
   const lyricCtx = lyricCanvas.getContext('2d', { alpha: true });
+  const bilingualBox = document.querySelector('#focus-bilingual');
+  const bilingualTextEl = document.querySelector('#focus-bilingual-text');
   const lyricLive = document.querySelector('#lyric');
   const emptyState = document.querySelector('#focus-empty');
   const emptyTitle = document.querySelector('#focus-title');
@@ -26,6 +28,8 @@
   const advancedToggleBtn = document.querySelector('#advanced-toggle');
   const advancedDrawer = document.querySelector('#studio-advanced');
   const labTriggerBtn = document.querySelector('#lab-trigger');
+  const bilingualToggleBtn = document.querySelector('#bilingual-toggle');
+  const bilingualGlyphEl = document.querySelector('#bilingual-glyph');
   const previewExit = document.querySelector('#preview-exit');
   const labPopover = document.querySelector('#lyric-lab');
   const labForm = document.querySelector('#lyric-lab-form');
@@ -71,10 +75,30 @@
   const blurButtons = [...document.querySelectorAll('[data-blur]')];
 
   const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+  const DEFAULT_FONT_STACKS = catalog?.FONT_STACKS ? { ...catalog.FONT_STACKS } : null;
   let media = { isConnected: false, isPlaying: false, canPlayPause: false, canSeek: false,
     title: '', artist: '', position: 0, duration: 0, playbackRate: 1, receivedAt: 0,
-    isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false };
+    isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false,
+    bilingualGlyph: '译', bilingualLabel: '双语歌词', bilingualTooltip: '切换双语译文显示 (T)' };
   let lyrics = [];
+  let bilingualEnabled = false;
+  let activeFontFamilyCss = '';
+  let activeLatinFontCss = '';
+  let activeCjkFontCss = '';
+  let lastBilingualLineKey = '';
+  let lastBilingualLayoutKey = '';
+  let lastBilingualActive = false;
+  let lastBilingualTopPx = -1;
+  let lastBilingualSizePx = -1;
+  let lastBilingualWidthPx = -1;
+  let lastBilingualLiftPx = 0;
+  let lastBilingualScript = '';
+  let lastBilingualTone = '';
+  let lastBilingualFont = '';
+  let lastBilingualInk = '';
+  let bilingualRevealRaf = 0;
+  let bilingualLiftResetTimer = 0;
+  const BILINGUAL_LIFT_RESET_DELAY_MS = 2200;
   let previewLine = null;
   let previewStartedAt = 0;
   let previewPausedAge = null;
@@ -484,6 +508,7 @@
     previewPausedAge = null;
     customLineText = joined;
     lyricDissolve = null;
+    hideBilingualOverlay(true);
     labInput.value = joined;
     closePopovers();
     stageViewport.focus({ preventScroll: true });
@@ -512,13 +537,466 @@
     ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
   }
 
+  let perfTier = 'high';
+
+  function resolvePerfLimits() {
+    if (perfTier === 'efficiency') {
+      return { bgDpr: 0.85, bgEdge: 960, lyricDpr: 1.15, lyricEdge: 1440, fps: 60 };
+    }
+    if (perfTier === 'balanced') {
+      return { bgDpr: 1.0, bgEdge: 1280, lyricDpr: 1.5, lyricEdge: 1920, fps: 60 };
+    }
+    return { bgDpr: 1.35, bgEdge: 1920, lyricDpr: 2.0, lyricEdge: 2600, fps: 120 };
+  }
+
+  function applyPerformanceTier(nextTier) {
+    const normalized = nextTier === 'efficiency' || nextTier === 'balanced' ? nextTier : 'high';
+    if (normalized === perfTier && document.body.dataset.perfTier === normalized) return;
+    perfTier = normalized;
+    document.body.dataset.perfTier = normalized;
+    measure();
+  }
+
   function measure() {
     width = Math.max(1, innerWidth);
     height = Math.max(1, innerHeight);
+    lastBilingualLayoutKey = '';
+    lastBilingualTopPx = -1;
+    lastBilingualSizePx = -1;
+    lastBilingualWidthPx = -1;
     const dpr = window.devicePixelRatio || 1;
     const longEdge = Math.max(width, height);
-    sizeCanvas(bgCanvas, bgCtx, Math.min(dpr, 1.35, 1920 / longEdge));
-    sizeCanvas(lyricCanvas, lyricCtx, Math.min(dpr, 2, 2600 / longEdge));
+    const limits = resolvePerfLimits();
+    sizeCanvas(bgCanvas, bgCtx, Math.min(dpr, limits.bgDpr, limits.bgEdge / longEdge));
+    sizeCanvas(lyricCanvas, lyricCtx, Math.min(dpr, limits.lyricDpr, limits.lyricEdge / longEdge));
+  }
+
+  function prepareFocusLyrics(rawLines) {
+    const valid = rawLines
+      .filter((line) => line && typeof line.text === 'string' && line.text.trim() &&
+        Number.isFinite(line.start) && Number.isFinite(line.end) && line.end > line.start)
+      .slice()
+      .sort((a, b) => a.start - b.start);
+    const prepared = timeline.prepareLyrics(valid);
+    for (let i = 0; i < prepared.length; i++) {
+      const rawTrans = typeof valid[i]?.translation === 'string' ? valid[i].translation.trim() : '';
+      const origText = prepared[i].text.trim();
+      prepared[i].translation = rawTrans && rawTrans !== origText ? rawTrans : '';
+    }
+    return prepared;
+  }
+
+  const CJK_OR_GENERIC_FONT_RE = /^(?:noto\s+(?:sans|serif)\s+sc|source\s+han|songti|pingfang|microsoft\s+(?:yahei|jhenghei)|simsun|simhei|kaiti|fangsong|dengxian|yu\s+gothic|malgun\s+gothic|serif|sans-serif|monospace|system-ui)$/i;
+
+  function splitFontStackEntries(stack) {
+    if (!stack || typeof stack !== 'string') return [];
+    return stack.split(',').map((entry) => entry.trim()).filter(Boolean);
+  }
+
+  function normalizeFontEntryKey(entry) {
+    return entry.trim().replace(/^["']|["']$/g, '').toLowerCase();
+  }
+
+  function composeScriptAwareFontStack(baseStack, latinFont, cjkFont) {
+    const baseEntries = splitFontStackEntries(baseStack);
+    let cjkStart = baseEntries.findIndex((entry) => CJK_OR_GENERIC_FONT_RE.test(normalizeFontEntryKey(entry)));
+    if (cjkStart < 0) cjkStart = baseEntries.length;
+    const latinHead = baseEntries.slice(0, cjkStart);
+    const cjkTail = baseEntries.slice(cjkStart);
+
+    const combined = [
+      ...splitFontStackEntries(latinFont),
+      ...latinHead,
+      ...splitFontStackEntries(cjkFont),
+      ...cjkTail,
+    ];
+    const seen = new Set();
+    const deduped = [];
+    for (const entry of combined) {
+      const key = normalizeFontEntryKey(entry);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(entry);
+    }
+    return deduped.join(', ');
+  }
+
+  function applyFocusFontFamily(nextCss, nextLatin, nextCjk) {
+    const hasScriptFields = typeof nextLatin === 'string' || typeof nextCjk === 'string';
+    const normalizedLatin = typeof nextLatin === 'string' ? nextLatin.trim() : (hasScriptFields ? '' : activeLatinFontCss);
+    const normalizedCjk = typeof nextCjk === 'string' ? nextCjk.trim() : (hasScriptFields ? '' : activeCjkFontCss);
+    const normalizedCss = hasScriptFields && !normalizedLatin && !normalizedCjk
+      ? ''
+      : (typeof nextCss === 'string' ? nextCss.trim() : (hasScriptFields ? '' : activeFontFamilyCss));
+
+    if (normalizedCss === activeFontFamilyCss &&
+        normalizedLatin === activeLatinFontCss &&
+        normalizedCjk === activeCjkFontCss) {
+      return false;
+    }
+
+    activeFontFamilyCss = normalizedCss;
+    activeLatinFontCss = normalizedLatin;
+    activeCjkFontCss = normalizedCjk;
+
+    if (normalizedLatin || normalizedCjk) {
+      if (catalog?.FONT_STACKS && DEFAULT_FONT_STACKS) {
+        catalog.FONT_STACKS.sans = composeScriptAwareFontStack(DEFAULT_FONT_STACKS.sans, normalizedLatin, normalizedCjk);
+        catalog.FONT_STACKS.serif = composeScriptAwareFontStack(DEFAULT_FONT_STACKS.serif, normalizedLatin, normalizedCjk);
+        catalog.FONT_STACKS.star = composeScriptAwareFontStack(DEFAULT_FONT_STACKS.star, normalizedLatin, normalizedCjk);
+        document.documentElement.style.setProperty('--focus-lyric-font', catalog.FONT_STACKS.sans);
+      } else if (normalizedCss) {
+        document.documentElement.style.setProperty('--focus-lyric-font', normalizedCss);
+      }
+    } else if (!hasScriptFields && normalizedCss) {
+      document.documentElement.style.setProperty('--focus-lyric-font', normalizedCss);
+      if (catalog?.FONT_STACKS) {
+        catalog.FONT_STACKS.sans = normalizedCss;
+        catalog.FONT_STACKS.serif = normalizedCss;
+        catalog.FONT_STACKS.star = normalizedCss;
+      }
+    } else {
+      document.documentElement.style.removeProperty('--focus-lyric-font');
+      if (catalog?.FONT_STACKS && DEFAULT_FONT_STACKS) {
+        Object.assign(catalog.FONT_STACKS, DEFAULT_FONT_STACKS);
+      }
+    }
+    window.focusStageType?.clear?.();
+    lastBilingualLineKey = '';
+    lastBilingualLayoutKey = '';
+    lastBilingualTopPx = -1;
+    lastBilingualSizePx = -1;
+    return true;
+  }
+
+  function syncBilingualChrome() {
+    if (!bilingualToggleBtn) return;
+    bilingualToggleBtn.classList.toggle('is-active', bilingualEnabled);
+    bilingualToggleBtn.setAttribute('aria-pressed', String(bilingualEnabled));
+    const label = media.bilingualLabel || '双语歌词';
+    const tooltip = media.bilingualTooltip || '切换双语译文显示 (T)';
+    const glyph = media.bilingualGlyph || '译';
+    if (bilingualToggleBtn.getAttribute('aria-label') !== label) bilingualToggleBtn.setAttribute('aria-label', label);
+    if (bilingualToggleBtn.title !== tooltip) bilingualToggleBtn.title = tooltip;
+    if (bilingualGlyphEl && bilingualGlyphEl.textContent !== glyph) bilingualGlyphEl.textContent = glyph;
+  }
+
+  function setBilingualEnabled(nextEnabled) {
+    const normalized = Boolean(nextEnabled);
+    if (normalized === bilingualEnabled) return false;
+    bilingualEnabled = normalized;
+    if (!normalized) {
+      hideBilingualOverlay(true);
+    } else {
+      lastBilingualLineKey = '';
+      lastBilingualLayoutKey = '';
+      lastBilingualTopPx = -1;
+      lastBilingualSizePx = -1;
+      lastBilingualWidthPx = -1;
+    }
+    syncBilingualChrome();
+    return true;
+  }
+
+  function classifyBilingualScript(text) {
+    if (!text) return 'latin';
+    const cjkMatches = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu);
+    const latinMatches = text.match(/[\p{Script=Latin}]/gu);
+    const cjkCount = cjkMatches ? cjkMatches.length : 0;
+    const latinCount = latinMatches ? latinMatches.length : 0;
+    return cjkCount > 0 && cjkCount * 2 >= latinCount ? 'cjk' : 'latin';
+  }
+
+  function resolveBilingualEditorialTone(stage) {
+    const familyKey = stage?.type?.[0] || 'sans';
+    if (familyKey === 'serif' || stage?.inkStyle === 'press') return 'serif';
+    return 'sans';
+  }
+
+  function resolveBilingualFontStack(script, tone) {
+    if (activeLatinFontCss || activeCjkFontCss) {
+      const baseStack = tone === 'serif'
+        ? (DEFAULT_FONT_STACKS?.serif || '"Georgia", "Cambria", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif')
+        : (DEFAULT_FONT_STACKS?.sans || '"Inter", "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif');
+      return composeScriptAwareFontStack(baseStack, activeLatinFontCss, activeCjkFontCss);
+    }
+    if (activeFontFamilyCss) return activeFontFamilyCss;
+    if (tone === 'serif') {
+      return script === 'cjk'
+        ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif'
+        : '"Georgia", "Cambria", "Noto Serif SC", serif';
+    }
+    return script === 'cjk'
+      ? '"Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Inter", sans-serif'
+      : '"Inter", "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "Noto Sans SC", sans-serif';
+  }
+
+  function resolveBilingualStageInk(stage) {
+    if (!stage || stage.polarity === 'light') return '';
+    const stops = stage.ink?.stops;
+    if (Array.isArray(stops) && stops.length > 0 && typeof stops[0] === 'string') {
+      return stops[0];
+    }
+    return '';
+  }
+
+  function toggleBilingual() {
+    if (host) {
+      host.postMessage({ type: 'toggleBilingual' });
+    } else if (setBilingualEnabled(!bilingualEnabled)) {
+      tick();
+    }
+    wake();
+  }
+
+  function cancelBilingualLiftReset() {
+    if (bilingualLiftResetTimer) {
+      clearTimeout(bilingualLiftResetTimer);
+      bilingualLiftResetTimer = 0;
+    }
+  }
+
+  function resetBilingualLiftNow() {
+    cancelBilingualLiftReset();
+    if (lastBilingualLiftPx !== 0) {
+      lyricCanvas.style.setProperty('--bilingual-lift', '0px');
+      lastBilingualLiftPx = 0;
+    }
+  }
+
+  function hideBilingualOverlay(resetLiftImmediately = true) {
+    if (bilingualRevealRaf) {
+      cancelAnimationFrame(bilingualRevealRaf);
+      bilingualRevealRaf = 0;
+    }
+    if (bilingualBox) {
+      bilingualBox.classList.remove('is-visible', 'is-exiting');
+      if (!bilingualBox.hidden) bilingualBox.hidden = true;
+    }
+    if (bilingualTextEl && bilingualTextEl.textContent) bilingualTextEl.textContent = '';
+    if (resetLiftImmediately) {
+      resetBilingualLiftNow();
+    } else if (lastBilingualLiftPx !== 0 && !bilingualLiftResetTimer) {
+      bilingualLiftResetTimer = setTimeout(() => {
+        bilingualLiftResetTimer = 0;
+        if (lastBilingualLiftPx !== 0 && (!bilingualBox || bilingualBox.hidden)) {
+          lyricCanvas.style.setProperty('--bilingual-lift', '0px');
+          lastBilingualLiftPx = 0;
+        }
+      }, BILINGUAL_LIFT_RESET_DELAY_MS);
+    }
+    lastBilingualLineKey = '';
+    lastBilingualLayoutKey = '';
+    lastBilingualActive = false;
+  }
+
+  function estimateBilingualHeight(rawTrans, transSize, boxWidth, script, tone) {
+    const effectiveWidth = script === 'latin'
+      ? Math.min(boxWidth, Math.max(220, 56 * transSize * 0.56))
+      : Math.max(220, boxWidth);
+    const tracking = script === 'cjk'
+      ? (tone === 'serif' ? 0.16 : 0.13)
+      : (tone === 'serif' ? 0.032 : 0.028);
+    const charAdvance = script === 'cjk'
+      ? transSize * (1 + tracking)
+      : transSize * (0.55 + tracking);
+    const estimatedLines = Math.max(1, Math.ceil((rawTrans.length * charAdvance) / Math.max(180, effectiveWidth)));
+    const lineHeight = script === 'cjk' ? 1.50 : 1.44;
+    return Math.ceil(estimatedLines * transSize * lineHeight);
+  }
+
+  function updateBilingualOverlay(phrase, frame, plan) {
+    if (!bilingualBox || !bilingualTextEl) return;
+    const rawTrans = bilingualEnabled && phrase?.line && !previewLine
+      ? (phrase.line.translation || '').trim()
+      : '';
+    if (!rawTrans || !plan || !plan.glyphs?.length) {
+      const keepLiftHysteresis = !phrase && bilingualEnabled && !previewLine && media.isConnected;
+      hideBilingualOverlay(!keepLiftHysteresis);
+      return;
+    }
+
+    cancelBilingualLiftReset();
+
+    const releaseLead = Math.min(0.36, (frame.duration || 4) * 0.17);
+    const isExiting = !frame.reduced && !frame.paused &&
+      phrase.age >= Math.max(0.18, (frame.duration || 4) - releaseLead);
+    const lineKey = `${media.trackId ?? 0}|${phrase.index}|${rawTrans}`;
+    const isNewLine = bilingualBox.hidden || lineKey !== lastBilingualLineKey;
+
+    const script = classifyBilingualScript(rawTrans);
+    const tone = resolveBilingualEditorialTone(activeStage);
+    const fontStack = resolveBilingualFontStack(script, tone);
+    const stageInk = resolveBilingualStageInk(activeStage);
+    const layoutKey = `${lineKey}|${width}x${height}|${activeStage.id}|${tone}|${fontStack}|${plan.size.toFixed(1)}|${plan.rows}|${Math.round(plan.lineWidth || 0)}|${isWindowedChromeVisible() ? 1 : 0}`;
+
+    if (isNewLine || layoutKey !== lastBilingualLayoutKey) {
+      lastBilingualLayoutKey = layoutKey;
+
+      if (script !== lastBilingualScript) {
+        bilingualBox.dataset.script = script;
+        lastBilingualScript = script;
+      }
+      if (tone !== lastBilingualTone) {
+        bilingualBox.dataset.tone = tone;
+        lastBilingualTone = tone;
+      }
+      if (fontStack !== lastBilingualFont) {
+        bilingualBox.style.setProperty('--bilingual-font-family', fontStack);
+        lastBilingualFont = fontStack;
+      }
+      if (stageInk !== lastBilingualInk) {
+        if (stageInk) bilingualBox.style.setProperty('--bilingual-ink-top', stageInk);
+        else bilingualBox.style.removeProperty('--bilingual-ink-top');
+        lastBilingualInk = stageInk;
+      }
+
+      if (isNewLine) {
+        lastBilingualLineKey = lineKey;
+        if (bilingualRevealRaf) {
+          cancelAnimationFrame(bilingualRevealRaf);
+          bilingualRevealRaf = 0;
+        }
+        bilingualBox.classList.remove('is-visible', 'is-exiting');
+        lastBilingualActive = false;
+        bilingualTextEl.textContent = rawTrans;
+        bilingualBox.hidden = false;
+      }
+
+      // Script-aware optical sizing: CJK glyphs carry ~15% heavier ink box than Latin cap-height,
+      // so EN->ZH sits cleanly at ~0.32x–0.36x while ZH/JA->EN pairs gracefully at ~0.31x–0.35x.
+      const ratio = script === 'cjk'
+        ? (plan.rows >= 2 ? 0.36 : 0.33)
+        : (plan.rows >= 2 ? 0.35 : 0.32);
+      const minPx = 15;
+      const maxPx = script === 'cjk' ? 27 : 26;
+      let transSize = Math.round(Math.max(minPx, Math.min(maxPx, plan.size * ratio)) * 10) / 10;
+
+      // Harmonize translation measure with the active primary line width so the pair forms one cohesive silhouette.
+      const baseMeasure = Math.max(420, (plan.lineWidth || width * 0.52) * (script === 'cjk' ? 1.06 : 1.12));
+      const maxMeasure = Math.min(width * 0.76, script === 'cjk' ? 880 : 940);
+      let widthPx = Math.round(Math.min(maxMeasure, Math.max(Math.min(width * 0.72, 460), baseMeasure)));
+
+      const measureRenderedHeight = (sizePx, measurePx) => {
+        if (sizePx !== lastBilingualSizePx) {
+          bilingualBox.style.setProperty('--bilingual-font-size', `${sizePx}px`);
+          lastBilingualSizePx = sizePx;
+        }
+        if (measurePx !== lastBilingualWidthPx) {
+          bilingualBox.style.setProperty('--bilingual-width', `${measurePx}px`);
+          lastBilingualWidthPx = measurePx;
+        }
+        const measured = bilingualTextEl.offsetHeight;
+        return measured > 0 ? measured : estimateBilingualHeight(rawTrans, sizePx, measurePx, script, tone);
+      };
+
+      // Measure real rendered height of primary + tight Gestalt spacing + translation block,
+      // then lift the combined lockup so its visual center of gravity rests near optical center (48%).
+      let minTop = plan.centerY - plan.size * 0.5;
+      let maxBottom = plan.centerY + plan.size * 0.5;
+      for (const glyph of plan.glyphs) {
+        if (glyph.inkBounds) {
+          if (glyph.inkBounds.top < minTop) minTop = glyph.inkBounds.top;
+          if (glyph.inkBounds.bottom > maxBottom) maxBottom = glyph.inkBounds.bottom;
+        }
+      }
+      let gapPx = Math.round(Math.max(15, Math.min(26, plan.size * 0.24)));
+      const topSafeMargin = isWindowedChromeVisible() ? 52 : Math.round(Math.max(20, height * 0.036));
+      const maxHeadroomUpLift = Math.max(0, Math.floor(minTop - topSafeMargin));
+      const dockHeight = dockEl?.offsetHeight || 48;
+      const dockTop = height - 20 - dockHeight;
+      const clearance = Math.round(Math.max(18, Math.min(44, height * 0.042)));
+      const bottomLimit = dockTop - clearance;
+
+      let measuredH = measureRenderedHeight(transSize, widthPx);
+
+      const computeOpticalLift = (transH, gap) => {
+        const lockupHeight = (maxBottom - minTop) + gap + transH;
+        const desiredCenter = height * 0.478;
+        const currentCenter = minTop + lockupHeight * 0.5;
+        const baseMaxUpLift = Math.max(12, Math.min(height * 0.085, (gap + transH) * 0.54, maxHeadroomUpLift));
+        const desiredLift = Math.max(10, Math.min(baseMaxUpLift, Math.max(0, currentCenter - desiredCenter) + (gap + transH) * 0.24));
+        return -Math.round(Math.min(desiredLift, maxHeadroomUpLift));
+      };
+
+      let liftPx = computeOpticalLift(measuredH, gapPx);
+      let rawTop = Math.round(maxBottom + liftPx + gapPx);
+
+      // Protect 3–4 line bilingual lyrics on short viewports (e.g. 1366×768@125%) against primary or dock collision.
+      if (rawTop + measuredH > bottomLimit) {
+        const expandedMeasure = Math.round(Math.min(width * 0.80, script === 'cjk' ? 960 : 1020));
+        if (expandedMeasure > widthPx + 16) {
+          widthPx = expandedMeasure;
+          measuredH = measureRenderedHeight(transSize, widthPx);
+        }
+
+        const maxExtraUpLift = Math.min(maxHeadroomUpLift, Math.max(Math.abs(liftPx), Math.round(height * 0.18)));
+        const minGapPx = Math.max(10, Math.round(gapPx * 0.72));
+        const fitWithHeadroom = () => {
+          const neededOverflow = (Math.round(maxBottom + liftPx + gapPx) + measuredH) - bottomLimit;
+          if (neededOverflow > 0) {
+            const extraLift = Math.min(neededOverflow, Math.max(0, maxExtraUpLift - Math.abs(liftPx)));
+            liftPx -= extraLift;
+          }
+          rawTop = Math.round(maxBottom + liftPx + gapPx);
+          if (rawTop + measuredH > bottomLimit && gapPx > minGapPx) {
+            const gapShrink = Math.min(gapPx - minGapPx, (rawTop + measuredH) - bottomLimit);
+            gapPx -= gapShrink;
+            rawTop = Math.round(maxBottom + liftPx + gapPx);
+          }
+        };
+
+        fitWithHeadroom();
+
+        const minFitPx = 12;
+        for (let step = 0; step < 10 && rawTop + measuredH > bottomLimit && transSize > minFitPx; step++) {
+          transSize = Math.max(minFitPx, Math.round((transSize - 1.5) * 10) / 10);
+          measuredH = measureRenderedHeight(transSize, widthPx);
+          liftPx = computeOpticalLift(measuredH, gapPx);
+          fitWithHeadroom();
+        }
+      }
+
+      const minNonCollidingTop = Math.round(maxBottom + liftPx + Math.max(8, Math.round(gapPx * 0.6)));
+      const topPx = Math.max(minNonCollidingTop, Math.min(rawTop, Math.round(bottomLimit - measuredH)));
+
+      if (liftPx !== lastBilingualLiftPx) {
+        lyricCanvas.style.setProperty('--bilingual-lift', `${liftPx}px`);
+        lastBilingualLiftPx = liftPx;
+      }
+      if (topPx !== lastBilingualTopPx) {
+        bilingualBox.style.setProperty('--bilingual-top', `${topPx}px`);
+        lastBilingualTopPx = topPx;
+      }
+
+      if (isNewLine) {
+        if (!isExiting) {
+          if (frame.reduced) {
+            bilingualBox.classList.add('is-visible');
+            lastBilingualActive = true;
+          } else {
+            bilingualRevealRaf = requestAnimationFrame(() => {
+              bilingualRevealRaf = 0;
+              if (lastBilingualLineKey === lineKey && !bilingualBox.hidden) {
+                bilingualBox.classList.add('is-visible');
+                lastBilingualActive = true;
+              }
+            });
+          }
+        }
+        return;
+      }
+    }
+
+    if (isExiting && lastBilingualActive) {
+      bilingualBox.classList.remove('is-visible');
+      bilingualBox.classList.add('is-exiting');
+      lastBilingualActive = false;
+    } else if (!isExiting && !lastBilingualActive && !bilingualRevealRaf) {
+      bilingualBox.classList.remove('is-exiting');
+      bilingualBox.classList.add('is-visible');
+      lastBilingualActive = true;
+    }
   }
 
   function resolvePhrase(stamp) {
@@ -632,6 +1110,7 @@
     const line = phrase?.line;
     const parts = line?.parts || [];
     const duration = line?.duration || 4;
+    const isPaused = previewLine ? previewPausedAge !== null : !media.isPlaying;
     const frame = {
       w: width,
       h: height,
@@ -642,6 +1121,7 @@
       parts,
       index: phrase?.index || 0,
       isLive: Boolean(line && line !== previewLine),
+      paused: isPaused,
       wordCues: line?.wordCues,
       reduced: staticMode,
     };
@@ -676,16 +1156,22 @@
       if (!line) window.focusStageType.clear();
     }
     lyricCanvasHasInk = Boolean(line || lyricDissolve);
+    let activePlan = null;
     if (line) {
       lyricCtx.save();
       try {
         const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, activeStage, mode, inkOverride, semanticMode);
         if (nextTelemetry) couplingTelemetry = nextTelemetry;
+        if (bilingualEnabled && !previewLine && line.translation) {
+          const inkStyle = !inkOverride || inkOverride === 'auto' ? activeStage.inkStyle : inkOverride;
+          activePlan = window.focusStageType.layout(lyricCtx, frame, activeStage, inkStyle, semanticMode === 'cute');
+        }
       } finally {
         lyricCtx.restore();
       }
     }
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
+    updateBilingualOverlay(phrase, frame, activePlan);
 
     if (!dockEl.inert) {
       const progress = `scaleX(${phrase ? Math.min(1, phrase.age / duration).toFixed(4) : 0})`;
@@ -694,7 +1180,9 @@
 
     const showEmpty = !line && (!media.isConnected || !lyrics.length);
     if (showEmpty !== !emptyState.hidden) emptyState.hidden = !showEmpty;
-    const accessible = frame.text || (showEmpty ? `${emptyTitle.textContent} ${emptyDetail.textContent}`.trim() : '');
+    const accessible = frame.text
+      ? (bilingualEnabled && !previewLine && line?.translation ? `${frame.text} — ${line.translation}` : frame.text)
+      : (showEmpty ? `${emptyTitle.textContent} ${emptyDetail.textContent}`.trim() : '');
     if (lyricLive.textContent !== accessible) lyricLive.textContent = accessible;
     const position = timeline.positionAt(media, lastStamp);
     const { previous, next } = timeline.adjacentLines(lyrics, position);
@@ -730,10 +1218,12 @@
     window.focusSea.suspend();
   }
 
-  // Sample the media clock at presentation time. The authored effects target 60 fps
-  // even when a high-refresh gaming monitor supplies animation callbacks much faster.
+  let lastFrameErrorAt = 0;
+
+  // Sample the media clock at presentation time. Adapt FPS cap by hardware performance tier
+  // (120 fps on High, 60 fps on Balanced/Efficiency) while keeping pacing deterministic.
   function onAnimationFrame(stamp) {
-    const interval = 1000 / 60;
+    const interval = 1000 / resolvePerfLimits().fps;
     if (stamp + 0.5 < nextPaintAt) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
       return;
@@ -745,12 +1235,26 @@
   function tick(stamp = performance.now()) {
     stopFrames();
     if (document.hidden) return;
-    const dt = advanceClock(stamp);
-    const phrase = resolvePhrase(stamp);
-    paintFrame(phrase, dt);
-    // Sea motion is already composited by the video element. Wake the canvas at the
-    // next lyric boundary when there is no ink or transition to animate.
-    if (!motionQuery.matches && (activeStage.engine !== 'sea' || (phrase && (previewLine ? previewPausedAge === null : media.isPlaying)) || backgroundDissolve || lyricDissolve)) {
+    let phrase = null;
+    try {
+      const dt = advanceClock(stamp);
+      phrase = resolvePhrase(stamp);
+      paintFrame(phrase, dt);
+    } catch (err) {
+      // Self-heal transient background/shader/dissolve errors so the lyric animation loop
+      // never stalls permanently while music continues playing (e.g. during auto-match stage swaps).
+      backgroundDissolve = null;
+      lyricDissolve = null;
+      if (stamp - lastFrameErrorAt > 4000) {
+        lastFrameErrorAt = stamp;
+        console.error('[Focus] Frame render recovered from error:', err);
+      }
+    }
+    // Pause continuous background/canvas animation when playback is paused and no dissolve is active,
+    // eliminating needless 120 FPS WebGL/4K video GPU drain while idle.
+    const isActivelyPlaying = previewLine ? previewPausedAge === null : media.isPlaying;
+    const hasActiveTransition = Boolean(backgroundDissolve || lyricDissolve);
+    if (!motionQuery.matches && (hasActiveTransition || (isActivelyPlaying && (activeStage.engine !== 'sea' || Boolean(phrase))))) {
       animationFrame = requestAnimationFrame(onAnimationFrame);
     } else if (previewLine && phrase) {
       if (previewPausedAge === null) phraseTimer = setTimeout(tick, Math.ceil((previewLine.duration - phrase.age) * 1000));
@@ -951,6 +1455,10 @@
   }
 
   function receiveMediaState({ data: state }) {
+    if (state?.type === 'setAppearance') {
+      if (applyFocusFontFamily(state.fontFamilyCss ?? state.fontFamily, state.latinFont, state.cjkFont)) tick();
+      return;
+    }
     if (state?.type !== 'state') return;
     const { title = '', artist = '', trackId, isConnected = false, isPlaying = false } = state;
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
@@ -971,10 +1479,18 @@
       isFullScreen: Boolean(state.isFullScreen),
       isMaximized: Boolean(state.isMaximized),
       hasMultipleMonitors: Boolean(state.hasMultipleMonitors),
+      bilingualGlyph: typeof state.bilingualGlyph === 'string' && state.bilingualGlyph.trim() ? state.bilingualGlyph.trim() : media.bilingualGlyph,
+      bilingualLabel: typeof state.bilingualLabel === 'string' && state.bilingualLabel.trim() ? state.bilingualLabel.trim() : media.bilingualLabel,
+      bilingualTooltip: typeof state.bilingualTooltip === 'string' && state.bilingualTooltip.trim() ? state.bilingualTooltip.trim() : media.bilingualTooltip,
     };
     if (!isConnected || changedTrack) lyrics = [];
-    if (isConnected && Array.isArray(state.lyrics)) lyrics = timeline.prepareLyrics(state.lyrics);
-    if (changedTrack) lyricDissolve = null;
+    if (isConnected && Array.isArray(state.lyrics)) lyrics = prepareFocusLyrics(state.lyrics);
+    if (changedTrack || (!isConnected && lastMedia.isConnected)) {
+      hideBilingualOverlay(true);
+    }
+    if (changedTrack) {
+      lyricDissolve = null;
+    }
     if (changedSong) {
       clearSongWait();
       songChoice = null;
@@ -984,6 +1500,12 @@
 
     if (changedSong || Array.isArray(state.lyrics) || media.isPlaying !== lastMedia.isPlaying ||
         media.canSeek !== lastMedia.canSeek || media.canPlayPause !== lastMedia.canPlayPause) syncMediaChrome();
+    if (typeof state.fontFamilyCss === 'string' || typeof state.latinFont === 'string' || typeof state.cjkFont === 'string') {
+      applyFocusFontFamily(state.fontFamilyCss, state.latinFont, state.cjkFont);
+    }
+    if (typeof state.bilingualEnabled === 'boolean') setBilingualEnabled(state.bilingualEnabled);
+    syncBilingualChrome();
+    if (typeof state.performanceTier === 'string') applyPerformanceTier(state.performanceTier);
     if (fullscreenChanged) handleFullscreenChange();
     else if (maximizedChanged || monitorsChanged) syncWindowChrome();
     if (!animationFrame) tick(receivedAt);
@@ -1223,6 +1745,7 @@
     wake();
   });
   fullBtn.addEventListener('click', toggleFullscreen);
+  bilingualToggleBtn?.addEventListener('click', toggleBilingual);
   closeBtn.hidden = !host;
   closeBtn.addEventListener('click', closeFocus);
 
@@ -1420,6 +1943,7 @@
     else if (key === ']' || key === 'ArrowDown') { e.preventDefault(); stepStage(1); }
     else if (key === ' ') { e.preventDefault(); if (!e.repeat) togglePause(); }
     else if (low === 'f') { e.preventDefault(); if (!e.repeat) toggleFullscreen(); }
+    else if (low === 't') { e.preventDefault(); if (!e.repeat) toggleBilingual(); }
     else if (low === 'b') {
       const order = ['smart', 'soft', 'crisp'];
       chooseBlur(order[(order.indexOf(blurMode) + 1) % order.length]);
@@ -1455,6 +1979,7 @@
 
   buildMenus();
   syncMediaChrome();
+  syncBilingualChrome();
   syncFullscreenButton();
   syncWindowChrome();
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;

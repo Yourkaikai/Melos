@@ -60,4 +60,19 @@ public static class QQMusicFavoriteMatchPolicy
         matchType is { } value
         && value != CompareHelper.MatchType.NoMatch
         && value >= minimumMatch;
+
+    /// <summary>
+    /// 复核新版四维曲目评分结果是否达到红心写入门槛：QQ 客户端内播放时（已通过版本守卫与歌手重叠闸门）允许
+    /// <see cref="QQMusicTrackMatchConfidence.Medium"/> 及以上；外部来源严格遵循用户设置的匹配严格度。
+    /// Audits a four-dimension track match score against the heart write gate: native QQ Music playback accepts
+    /// <see cref="QQMusicTrackMatchConfidence.Medium"/> and above once all hard safety gates pass; external sources
+    /// strictly follow the user's configured match strictness.
+    /// </summary>
+    public static bool IsAcceptableScore(
+        QQMusicTrackMatchScore? score,
+        LyricsMatchStrictness strictness,
+        bool playingFromQqMusic = false,
+        double? queryDurationSeconds = null) =>
+        score is not null &&
+        QQMusicTrackMatchScorer.IsAcceptableForPolicy(score, strictness, playingFromQqMusic, queryDurationSeconds);
 }

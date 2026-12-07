@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Utils;
 
 namespace AFMediaBar.Classes.Services.Credits;
@@ -22,10 +23,13 @@ namespace AFMediaBar.Classes.Services.Credits;
 /// Every decoded bitmap is <c>Freeze()</c>d: a frozen object may be used across threads, so a background thread decodes and the UI thread binds it directly
 /// without another copy.
 /// </summary>
-public sealed class AvatarImageLoader : IDisposable
+public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable
 {
     /// <summary>内存里保留的头像张数；名单上限 40，留一倍余量。/ How many avatars are kept in memory: the list is capped at 40, so this leaves room to spare.</summary>
     private const int MemoryCacheCapacity = 80;
+
+    /// <summary>参与者名称，只用于诊断。/ Participant name, used for diagnostics only.</summary>
+    public string PruneParticipantName => "credits-avatars";
 
     /// <summary>并发下载数上限：几十张图同时打过去只会互相拖慢。/ Upper bound on concurrent downloads: dozens of requests at once only slow each other down.</summary>
     private const int MaximumConcurrentDownloads = 4;
@@ -104,6 +108,21 @@ public sealed class AvatarImageLoader : IDisposable
         {
             _concurrency.Release();
         }
+    }
+
+    /// <summary>
+    /// 空闲或息屏时释放内存中的头像位图缓存；磁盘缓存保持完整，再次打开关于页时可直接从磁盘恢复而无需重新联网。
+    /// Releases in-memory decoded avatar bitmaps when idle or display-off while preserving the disk cache for instant reload.
+    /// </summary>
+    /// <param name="level">目标剪枝档位。/ Target memory-prune level.</param>
+    public void Prune(MemoryPruneLevel level)
+    {
+        if (_disposed || level < MemoryPruneLevel.Idle)
+        {
+            return;
+        }
+
+        _memory.Clear();
     }
 
     /// <inheritdoc />

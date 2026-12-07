@@ -144,7 +144,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
         var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
-        _ = PollAsync(cancellation, cancellation.Token);
+        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -437,7 +437,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 {
                     PublishState(player, state, now, token);
                     var delay = state.IsPlaying == true
-                        ? _pollIntervalMilliseconds
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
                     await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                 }
@@ -463,6 +463,12 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
             Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
+    }
+
+    private static int ScalePollDelay(int baseMilliseconds)
+    {
+        double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
+        return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
     private bool ProbeActiveAudioSession(DateTimeOffset nowUtc)

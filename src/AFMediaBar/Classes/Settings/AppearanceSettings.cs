@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AFMediaBar.Classes.Settings;
 
 /// <summary>播放器文字颜色模式。 / Player text color mode.</summary>
@@ -77,6 +79,7 @@ public enum CjkFontPreset
 /// 集中保存外观页设置，并生成稳定的 WPF 字体回退链。
 /// Stores appearance-page settings and builds a stable WPF font fallback chain.
 /// </summary>
+[method: JsonConstructor]
 public readonly record struct AppearanceSettings(
     LatinFontPreset LatinFont,
     CjkFontPreset CjkFont,
@@ -102,6 +105,16 @@ public readonly record struct AppearanceSettings(
     // "not set" is expressed as null and every reader goes through `ResolveBackdropTintOpacityPercent`.
     int? BackdropTintOpacityPercent)
 {
+    /// <summary>
+    /// 是否将外观页选择的字体同步应用于任务栏胶囊、音乐卡片与专注模式歌词。默认开启；
+    /// 保持预设 Inter / Noto Sans SC 或“跟随系统”时仍保留 Melos 精调的 Inter + Noto Sans SC，
+    /// 只有用户明确切换自定义西文/中文字体时才会优先使用用户所选字体；关闭时始终锁定精调字体。
+    /// Whether font selections on the Appearance page also apply to the taskbar capsule, music cards, and Focus Mode lyrics.
+    /// Enabled by default: keeping Inter / Noto Sans SC or System Default preserves Melos's curated stack, while explicitly chosen
+    /// custom fonts take precedence; turning this off locks player/lyrics surfaces to Inter + Noto Sans SC.
+    /// </summary>
+    public bool ApplyFontsToPlayerAndLyrics { get; init; } = true;
+
     /// <summary>
     /// 字体粗细下限。取 OpenType 的 Thin：WPF 只有 100–900 九个真实字重，界面按 100 步进在三者之间取值，
     /// 因此下限必须落在真实字重上，否则滑杆会停在一个会被就近取整的值上。
@@ -321,16 +334,58 @@ public readonly record struct AppearanceSettings(
     }
 
     /// <summary>
-    /// 播放器胶囊和展开面板共用 Inter 和 Noto Sans SC，缺字时使用系统字体。
-    /// Shared player stack for captions and timed lyrics, with system fallback for missing characters.
+    /// 播放器胶囊、展开卡片与桌面卡片共用的字体链。开启 <see cref="ApplyFontsToPlayerAndLyrics"/> 且用户主动切换了非默认字体时，
+    /// 优先使用用户选定的字体并保留 Inter / Noto Sans SC 与系统字体兜底；否则使用精调的 Inter + Noto Sans SC。
+    /// Shared player font stack for the capsule, cards, and timed lyrics. When <see cref="ApplyFontsToPlayerAndLyrics"/> is enabled
+    /// and the user picked a non-default Latin or CJK preset, those fonts take precedence with bundled Inter/Noto and system fallbacks.
     /// </summary>
     public string ResolvePlayerFontFamilySource(string systemFontFamily)
     {
         var cjkFallback = string.IsNullOrWhiteSpace(systemFontFamily)
             ? "Microsoft YaHei UI"
             : systemFontFamily;
+
+        if (!ApplyFontsToPlayerAndLyrics)
+        {
+            return string.Join(", ", new[]
+            {
+                BundledInterFamilySource,
+                BundledNotoSansScFamilySource,
+                "Segoe UI Variable Text",
+                "Segoe UI",
+                cjkFallback,
+                "Microsoft JhengHei UI",
+            }.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase));
+        }
+
+        var chosenLatin = LatinFont switch
+        {
+            LatinFontPreset.Arial => "Arial",
+            LatinFontPreset.Calibri => "Calibri",
+            LatinFontPreset.Verdana => "Verdana",
+            LatinFontPreset.Consolas => "Consolas",
+            LatinFontPreset.TimesNewRoman => "Times New Roman",
+            LatinFontPreset.SegoeUi => "Segoe UI Variable Text, Segoe UI",
+            _ => BundledInterFamilySource
+        };
+
+        var chosenCjk = CjkFont switch
+        {
+            CjkFontPreset.MicrosoftYaHei => "Microsoft YaHei UI",
+            CjkFontPreset.DengXian => "DengXian",
+            CjkFontPreset.SimSun => "SimSun",
+            CjkFontPreset.SimHei => "SimHei",
+            CjkFontPreset.KaiTi => "KaiTi",
+            CjkFontPreset.FangSong => "FangSong",
+            // 保留“跟随系统”与 NotoSansSc 为精调的内置 Noto Sans SC，确保未显式更换中文字体的用户仍获得最佳排版观感。
+            // Preserve curated Noto Sans SC when CJK is NotoSansSc or SystemDefault so default users keep optimal typography.
+            _ => BundledNotoSansScFamilySource
+        };
+
         return string.Join(", ", new[]
         {
+            chosenLatin,
+            chosenCjk,
             BundledInterFamilySource,
             BundledNotoSansScFamilySource,
             "Segoe UI Variable Text",
@@ -338,5 +393,71 @@ public readonly record struct AppearanceSettings(
             cjkFallback,
             "Microsoft JhengHei UI",
         }.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 生成专注模式（WebView2）自定义西文字体的 CSS 字体族名称；未开启字体同步或使用默认 Inter 时返回空字符串以保留舞台原生西文字体。
+    /// Resolves the custom Latin CSS font-family name for Focus Mode (WebView2); returns empty when sync is disabled or default Inter is active.
+    /// </summary>
+    public string ResolveFocusLatinFontCss()
+    {
+        if (!ApplyFontsToPlayerAndLyrics)
+            return string.Empty;
+
+        return LatinFont switch
+        {
+            LatinFontPreset.Arial => "\"Arial\"",
+            LatinFontPreset.Calibri => "\"Calibri\"",
+            LatinFontPreset.Verdana => "\"Verdana\"",
+            LatinFontPreset.Consolas => "\"Consolas\"",
+            LatinFontPreset.TimesNewRoman => "\"Times New Roman\"",
+            LatinFontPreset.SegoeUi => "\"Segoe UI Variable Text\", \"Segoe UI\"",
+            _ => string.Empty
+        };
+    }
+
+    /// <summary>
+    /// 生成专注模式（WebView2）自定义中文字体的 CSS 字体族名称；未开启字体同步或使用默认 Noto Sans SC / 跟随系统时返回空字符串以保留舞台原生中文字体。
+    /// Resolves the custom CJK CSS font-family name for Focus Mode (WebView2); returns empty when sync is disabled or default Noto Sans SC / System Default is active.
+    /// </summary>
+    public string ResolveFocusCjkFontCss()
+    {
+        if (!ApplyFontsToPlayerAndLyrics)
+            return string.Empty;
+
+        return CjkFont switch
+        {
+            CjkFontPreset.MicrosoftYaHei => "\"Microsoft YaHei UI\", \"Microsoft YaHei\"",
+            CjkFontPreset.DengXian => "\"DengXian\"",
+            CjkFontPreset.SimSun => "\"SimSun\"",
+            CjkFontPreset.SimHei => "\"SimHei\"",
+            CjkFontPreset.KaiTi => "\"KaiTi\"",
+            CjkFontPreset.FangSong => "\"FangSong\"",
+            _ => string.Empty
+        };
+    }
+
+    /// <summary>
+    /// 生成专注模式（WebView2）可用的 CSS <c>font-family</c> 列表；未开启字体同步或保持默认精调字体时返回空字符串以沿用内置样式表。
+    /// Builds a CSS <c>font-family</c> stack for Focus Mode (WebView2); returns empty when sync is disabled or factory curated fonts are active.
+    /// </summary>
+    public string ResolveFocusFontFamilyCss()
+    {
+        if (!ApplyFontsToPlayerAndLyrics)
+            return string.Empty;
+
+        var customLatin = ResolveFocusLatinFontCss();
+        var customCjk = ResolveFocusCjkFontCss();
+        if (string.IsNullOrEmpty(customLatin) && string.IsNullOrEmpty(customCjk))
+            return string.Empty;
+
+        var parts = new List<string>(6);
+        if (!string.IsNullOrEmpty(customLatin)) parts.Add(customLatin);
+        if (!string.IsNullOrEmpty(customCjk)) parts.Add(customCjk);
+        parts.Add("\"Inter\"");
+        parts.Add("\"Noto Sans SC\"");
+        parts.Add("\"Segoe UI\"");
+        parts.Add("sans-serif");
+        return string.Join(", ", parts);
     }
 }

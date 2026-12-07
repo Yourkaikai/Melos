@@ -1,0 +1,83 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
+
+namespace AFMediaBar.Classes.Services.Lyrics;
+
+/// <summary>
+/// 经过歌词语言模式解析后的单行呈现内容（主行文本、副行文本与对应的时间轴对象）。
+/// Resolved lyric line presentation content (primary text, secondary text, and matching timing line) for a language mode.
+/// </summary>
+/// <param name="PrimaryText">主唱行显示的文本。/ Text displayed on the primary lyric line.</param>
+/// <param name="SecondaryText">双语副行显示的译文或音译（非双语模式或无副行时为空）。/ Secondary translation or romanization text (empty when hidden or absent).</param>
+/// <param name="TimingLine">供逐字/行级高亮使用的时间轴对象（译文置顶时自动退化为行级时间轴，避免与原文音节错位）。/ Timing line for highlight sweep (falls back to line-level timing when translation replaces original text).</param>
+/// <param name="UsedTranslationAsPrimary">主行是否使用了译文替代原文。/ Whether the translation replaced the original text as the primary line.</param>
+public readonly record struct LyricDisplayContent(
+    string PrimaryText,
+    string SecondaryText,
+    LyricLine? TimingLine,
+    bool UsedTranslationAsPrimary);
+
+/// <summary>
+/// 统一的歌词语言呈现策略：在任务栏胶囊与展开卡片之间保持「双语同显 / 仅原文 / 优先中文翻译」规则完全一致。
+/// Unified lyric language presentation policy shared by the taskbar capsule and expanded card for Bilingual, OriginalOnly, and TranslationFirst modes.
+/// </summary>
+public static class LyricLanguagePresentationPolicy
+{
+    /// <summary>
+    /// 按给定语言模式解析单句歌词的主行文本、副行文本与高亮时间轴。
+    /// Resolves the primary text, secondary text, and highlight timing line for one lyric line under the given language mode.
+    /// </summary>
+    /// <param name="line">原始歌词行；为 null 时返回空内容。/ Source lyric line, or null for empty content.</param>
+    /// <param name="mode">当前歌词语言模式。/ Active lyric language display mode.</param>
+    /// <returns>可直接呈现的解析结果。/ Presentation-ready resolved content.</returns>
+    public static LyricDisplayContent ResolveLine(LyricLine? line, LyricsLanguageMode mode)
+    {
+        if (line is null)
+            return new LyricDisplayContent(string.Empty, string.Empty, null, UsedTranslationAsPrimary: false);
+
+        string original = line.Text?.Trim() ?? string.Empty;
+        string translation = line.Translation?.Trim() ?? string.Empty;
+        string romanization = line.Romanization?.Trim() ?? string.Empty;
+
+        switch (mode)
+        {
+            case LyricsLanguageMode.OriginalOnly:
+                return new LyricDisplayContent(original, string.Empty, line, UsedTranslationAsPrimary: false);
+
+            case LyricsLanguageMode.TranslationFirst:
+                if (!string.IsNullOrEmpty(translation))
+                {
+                    var timingLine = string.Equals(translation, original, StringComparison.Ordinal)
+                        ? line
+                        : new LyricLine(line.Start, line.End, translation);
+                    return new LyricDisplayContent(translation, string.Empty, timingLine, UsedTranslationAsPrimary: true);
+                }
+                return new LyricDisplayContent(original, string.Empty, line, UsedTranslationAsPrimary: false);
+
+            case LyricsLanguageMode.Bilingual:
+            default:
+            {
+                string secondary = !string.IsNullOrEmpty(translation) ? translation : romanization;
+                if (string.Equals(secondary, original, StringComparison.Ordinal))
+                    secondary = string.Empty;
+                return new LyricDisplayContent(original, secondary, line, UsedTranslationAsPrimary: false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 解析下一句在任务栏胶囊行内预告中应展示的文本；关闭预告或无下一句时返回空串。
+    /// Resolves the inline next-line preview text for the taskbar capsule, returning empty when preview is disabled or absent.
+    /// </summary>
+    /// <param name="nextLine">下一句歌词对象。/ Upcoming lyric line.</param>
+    /// <param name="mode">当前歌词语言模式。/ Active lyric language display mode.</param>
+    /// <param name="previewEnabled">是否启用任务栏胶囊下句预告。/ Whether taskbar capsule next-line preview is enabled.</param>
+    /// <returns>预告文本。/ Resolved preview text.</returns>
+    public static string ResolveCapsuleNextPreview(LyricLine? nextLine, LyricsLanguageMode mode, bool previewEnabled)
+    {
+        if (!previewEnabled || nextLine is null)
+            return string.Empty;
+
+        return ResolveLine(nextLine, mode).PrimaryText;
+    }
+}

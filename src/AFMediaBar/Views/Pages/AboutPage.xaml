@@ -344,6 +344,23 @@
                 </components:SettingsGroup>
 
                 <components:SettingsGroup
+                    Header="{DynamicResource Loc.Common.Group.Diagnostics}"
+                    Icon="{ui:SymbolIcon Bug24}">
+                    <StackPanel>
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.About.Row.LogFolder.Description}"
+                            Icon="{ui:SymbolIcon FolderOpen24}"
+                            Title="{DynamicResource Loc.About.Row.LogFolder.Title}">
+                            <ui:Button
+                                x:Name="OpenLogFolderButton"
+                                Click="OnOpenLogFolderClick"
+                                Icon="{ui:SymbolIcon FolderOpen24}"
+                                Style="{StaticResource AfSettingsButtonStyle}" />
+                        </components:SettingsRow>
+                    </StackPanel>
+                </components:SettingsGroup>
+
+                <components:SettingsGroup
                     Description="{DynamicResource Loc.Search.About.Licenses.Description}"
                     Header="{DynamicResource Loc.Common.Group.Licenses}"
                     Icon="{ui:SymbolIcon DocumentText24}"

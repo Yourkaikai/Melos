@@ -109,7 +109,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
         var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
-        _ = PollAsync(cancellation, cancellation.Token);
+        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -279,7 +279,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 if (!IsProcessRunning())
                 {
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -308,7 +308,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 if (!apiReachable)
                 {
                     ClearActiveTrack();
-                    await WaitNextPollAsync(ApiDisabledBackoffMilliseconds, token);
+                    await WaitNextPollAsync(ApiDisabledBackoffMilliseconds, token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -316,14 +316,14 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 {
                     PublishStatus(status, DateTimeOffset.UtcNow, token);
                     var delay = status.IsPlaying
-                        ? _pollIntervalMilliseconds
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
-                    await WaitNextPollAsync(delay, token);
+                    await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                 }
                 else
                 {
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token).ConfigureAwait(false);
                 }
             }
         }
@@ -339,6 +339,12 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
             cancellation.Dispose();
         }
+    }
+
+    private static int ScalePollDelay(int baseMilliseconds)
+    {
+        double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
+        return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
     private void ClearActiveTrack()
@@ -460,10 +466,10 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             ImageSource? image = null;
             if (!string.IsNullOrWhiteSpace(status.PicUrl))
             {
-                image = await ArtworkLoader.GetImageFromUrlAsync(status.PicUrl, token);
+                image = await ArtworkLoader.GetImageFromUrlAsync(status.PicUrl, token).ConfigureAwait(false);
             }
 
-            image ??= await _onlineArtworkService.GetArtworkAsync(status.Name, status.Singer, status.AlbumName, token);
+            image ??= await _onlineArtworkService.GetArtworkAsync(status.Name, status.Singer, status.AlbumName, token).ConfigureAwait(false);
             _artworkCache.Set(trackKey, image);
             if (image is not null && !_isDisposed && version == _version &&
                 string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal) &&
@@ -519,10 +525,10 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
             // Prefer online syllable-synced lyrics first if available; if none hit, fall back to LX Music's own /lyric-all.
-            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics);
+            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (result is null && IsCurrentLookup())
             {
-                result = await TryFetchNativeLxLyricsAsync(request, lookup.Token);
+                result = await TryFetchNativeLxLyricsAsync(request, lookup.Token).ConfigureAwait(false);
             }
 
             if (!IsCurrentLookup())

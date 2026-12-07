@@ -3,11 +3,14 @@
 
 param(
     [switch]$SkipPublish,
-    [string]$PublishPath = (Join-Path $PSScriptRoot '..\artifacts\publish')
+    [string]$PublishPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($PublishPath)) {
+    $PublishPath = Join-Path $repoRoot 'artifacts\publish'
+}
 $projectPath = Join-Path $repoRoot 'src\AFMediaBar\AFMediaBar.csproj'
 $targetExe = Join-Path $env:LOCALAPPDATA 'Programs\AFMediaBar\AFMediaBar.exe'
 
@@ -20,6 +23,12 @@ if (-not $SkipPublish) {
 
 $publishedExe = Get-Item -LiteralPath (Join-Path $PublishPath 'AFMediaBar.exe')
 if ($publishedExe.Length -eq 0) { throw 'The published executable is empty.' }
+$publishedDlls = @(Get-ChildItem -LiteralPath $PublishPath -Filter '*.dll' -File)
+foreach ($requiredDll in @('wpfgfx_cor3.dll', 'WebView2Loader.dll')) {
+    if (-not ($publishedDlls | Where-Object { $_.Name -ieq $requiredDll })) {
+        throw "Required sibling native runtime DLL '$requiredDll' is missing from '$PublishPath'."
+    }
+}
 $focusAssets = Join-Path $PublishPath 'Assets\Focus'
 if (!(Test-Path -LiteralPath (Join-Path $focusAssets 'focus.html') -PathType Leaf)) {
     throw 'The published focus lyrics page is missing.'
@@ -32,12 +41,38 @@ foreach ($instance in @(Get-Process AFMediaBar -ErrorAction SilentlyContinue | W
     }
 }
 
-Write-Host "Updating binary in $targetExe..." -ForegroundColor Cyan
-$installedAssets = Join-Path (Split-Path -Parent $targetExe) 'Assets'
+Write-Host "Updating binary and native runtime DLLs in $targetExe..." -ForegroundColor Cyan
+$targetDir = Split-Path -Parent $targetExe
+New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+$installedAssets = Join-Path $targetDir 'Assets'
 New-Item -ItemType Directory -Path $installedAssets -Force | Out-Null
 Copy-Item -LiteralPath $focusAssets -Destination $installedAssets -Recurse -Force
+
+# Sync sibling native runtime DLLs alongside AFMediaBar.exe (atomic per-file replace + prune stale DLLs).
+$expectedDllNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($dll in $publishedDlls) {
+    [void]$expectedDllNames.Add($dll.Name)
+    $destDll = Join-Path $targetDir $dll.Name
+    $stagedDll = Join-Path $targetDir ([IO.Path]::GetRandomFileName())
+    try {
+        Copy-Item -LiteralPath $dll.FullName -Destination $stagedDll
+        if ([IO.File]::Exists($destDll)) {
+            [IO.File]::Replace($stagedDll, $destDll, [NullString]::Value)
+        } else {
+            [IO.File]::Move($stagedDll, $destDll)
+        }
+    } finally {
+        if ([IO.File]::Exists($stagedDll)) { [IO.File]::Delete($stagedDll) }
+    }
+}
+foreach ($existingDll in @(Get-ChildItem -LiteralPath $targetDir -Filter '*.dll' -File -ErrorAction SilentlyContinue)) {
+    if (-not $expectedDllNames.Contains($existingDll.Name)) {
+        Remove-Item -LiteralPath $existingDll.FullName -Force
+    }
+}
+
 # Publish the new image in one step so a failed copy leaves the installed executable intact.
-$stagedExe = Join-Path (Split-Path -Parent $targetExe) ([IO.Path]::GetRandomFileName())
+$stagedExe = Join-Path $targetDir ([IO.Path]::GetRandomFileName())
 try {
     Copy-Item -LiteralPath $publishedExe.FullName -Destination $stagedExe
     if ([IO.File]::Exists($targetExe)) {

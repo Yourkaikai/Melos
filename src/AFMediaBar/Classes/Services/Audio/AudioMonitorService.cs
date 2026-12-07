@@ -22,9 +22,23 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private const int ThirdCaptureRetryMilliseconds = 1_000;
     private const int MaximumCaptureRetryMilliseconds = 3_000;
     private const int CaptureIdleMilliseconds = 3_000;
-    // audioclient.h / mmreg.h：WASAPI 回环、静音包和 WAVE 格式常量。
-    // audioclient.h / mmreg.h: WASAPI loopback, silent-buffer, and WAVE constants.
-    private const uint AudioClientStreamFlagsLoopback = 0x00020000;
+    // audioclient.h / audiosessiontypes.h / mmreg.h：WASAPI 回环、隐藏会话标志、静音包和 WAVE 格式常量。
+    // audioclient.h / audiosessiontypes.h / mmreg.h: WASAPI loopback, hidden-session flags, silent-buffer, and WAVE constants.
+    internal const uint AudioClientStreamFlagsLoopback = 0x00020000;
+    private const uint AudioClientSessionFlagsExpireWhenUnowned = 0x10000000;
+    private const uint AudioClientSessionFlagsDisplayHide = 0x20000000;
+    private const uint AudioClientSessionFlagsDisplayHideWhenExpired = 0x40000000;
+
+    /// <summary>
+    /// 组合回环采集与 CoreAudio 隐藏会话标志，避免系统音量合成器与 Wallpaper Engine 将本进程误判为正在发声的音频应用。
+    /// Combines WASAPI loopback with CoreAudio hidden-session flags so Windows and Wallpaper Engine do not classify Melos as an active audio-playing app.
+    /// </summary>
+    internal const uint LoopbackHiddenSessionFlags =
+        AudioClientStreamFlagsLoopback |
+        AudioClientSessionFlagsExpireWhenUnowned |
+        AudioClientSessionFlagsDisplayHide |
+        AudioClientSessionFlagsDisplayHideWhenExpired;
+
     private const uint AudioCaptureBufferFlagsSilent = 0x00000002;
     private const ushort WaveFormatPcm = 0x0001;
     private const ushort WaveFormatIeeeFloat = 0x0003;
@@ -52,8 +66,12 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private float[] _bandEdges = SpectrumBandPolicy.CreateBandEdges(SpectrumComponentSettings.DefaultBandCount);
     private int _bandEdgeCount = SpectrumComponentSettings.DefaultBandCount;
     private readonly float[] _kineticBandEdges = SpectrumBandPolicy.CreateBandEdges(12);
-    private readonly float[] _melodyBandEdges = PanelMelodyPolicy.CreateMelodyBandEdges(PanelMelodyPolicy.MelodyBandCount);
+    private static readonly float[] MelodyBandEdges = PanelMelodyPolicy.CreateMelodyBandEdges(PanelMelodyPolicy.MelodyBandCount);
+    private static readonly double[] MelodyBandTilts = CreateMelodyBandTilts(MelodyBandEdges);
     private bool _shortFftReady;
+    private bool _melodyFftReady;
+    private double _melodyFrameRms;
+    private float _melodyFramePeak;
     // 这些 COM 对象跨采样复用；切换设备或 Dispose 时必须按依赖逆序释放。
     // These COM objects span samples and must be released in reverse dependency order.
     private IMMDeviceEnumerator? _deviceEnumerator;
@@ -430,14 +448,17 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 return FailCaptureInitialization();
             }
 
-            var sessionId = Guid.Empty;
-            if (_audioClient.Initialize(
-                    AudioClientShareMode.Shared,
-                    AudioClientStreamFlagsLoopback,
-                    1_000_000,
-                    0,
-                    mixFormatPointer,
-                    ref sessionId) < 0)
+            if (!TryInitializeLoopback(flags =>
+                {
+                    var sessionId = Guid.Empty;
+                    return _audioClient.Initialize(
+                        AudioClientShareMode.Shared,
+                        flags,
+                        1_000_000,
+                        0,
+                        mixFormatPointer,
+                        ref sessionId);
+                }))
             {
                 return FailCaptureInitialization();
             }
@@ -482,6 +503,18 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 Marshal.FreeCoTaskMem(mixFormatPointer);
             }
         }
+    }
+
+    /// <summary>
+    /// 优先使用隐藏会话标志初始化 WASAPI 回环客户端；若特殊声卡驱动拒绝隐藏标志，立即回退到纯回环标志以保证采集兼容。
+    /// Initializes WASAPI loopback with hidden-session flags first, falling back immediately to plain loopback if an exotic driver rejects them.
+    /// </summary>
+    internal static bool TryInitializeLoopback(Func<uint, int> initialize)
+    {
+        if (initialize(LoopbackHiddenSessionFlags) >= 0)
+            return true;
+
+        return initialize(AudioClientStreamFlagsLoopback) >= 0;
     }
 
     private bool FailCaptureInitialization()
@@ -563,6 +596,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
                 }
 
                 _shortFftReady = false;
+                _melodyFftReady = false;
                 _lastPacketTick = Environment.TickCount64;
             }
             finally
@@ -722,26 +756,98 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
     private void ComputeMelodyFftBands(Span<float> bands)
     {
         const int count = PanelMelodyPolicy.MelodyBandCount;
-        int start = (_sampleWriteIndex - MelodyFftSize + SampleRingSize) % SampleRingSize;
-        double sampleEnergySum = 0;
-        for (int index = 0; index < MelodyFftSize; index++)
-        {
-            float rawSample = _sampleRing[(start + index) % SampleRingSize];
-            if (!float.IsFinite(rawSample)) rawSample = 0;
-            sampleEnergySum += rawSample * rawSample;
-            _melodyFftReal[index] = rawSample * _melodyFftWindow[index];
-            _melodyFftImaginary[index] = 0;
-        }
 
-        // True digital silence gate based on frame RMS (~ -74 dBFS), resilient across very quiet desktop volume
-        // while keeping sub-bass & upper harmonics balanced across 48 kHz and 96 kHz render devices.
         long nowTick = Stopwatch.GetTimestamp();
         double dt = _melodyLastAgcTick > 0
             ? Math.Clamp((nowTick - _melodyLastAgcTick) / (double)Stopwatch.Frequency, 0.005, 0.25)
             : 0.016;
         _melodyLastAgcTick = nowTick;
 
-        double frameRms = Math.Sqrt(sampleEnergySum / MelodyFftSize);
+        // 仅在收到新的 WASAPI 音频包时才执行 2048 点 FFT 与频段汇聚；同一包内重复采样直接复用频段结果。
+        // Only run the 2048-point FFT and band accumulation when new WASAPI packets arrived; reuse results within the same packet.
+        if (!_melodyFftReady)
+        {
+            int start = (_sampleWriteIndex - MelodyFftSize + SampleRingSize) % SampleRingSize;
+            double sampleEnergySum = 0;
+            for (int index = 0; index < MelodyFftSize; index++)
+            {
+                float rawSample = _sampleRing[(start + index) % SampleRingSize];
+                if (!float.IsFinite(rawSample)) rawSample = 0;
+                sampleEnergySum += rawSample * rawSample;
+                _melodyFftReal[index] = rawSample * _melodyFftWindow[index];
+                _melodyFftImaginary[index] = 0;
+            }
+
+            _melodyFrameRms = Math.Sqrt(sampleEnergySum / MelodyFftSize);
+            _melodyFramePeak = 0f;
+
+            if (_melodyFrameRms >= 0.00012)
+            {
+                TransformFftBuffer(_melodyFftReal, _melodyFftImaginary, MelodyFftSize);
+                double binWidth = _sampleRate / (double)MelodyFftSize;
+                int nyquistBin = MelodyFftSize / 2 - 1;
+                double scale = 2.0 / MelodyFftSize;
+                float computedPeak = 0f;
+
+                for (int band = 0; band < count; band++)
+                {
+                    double lowHz = MelodyBandEdges[band];
+                    double highHz = MelodyBandEdges[band + 1];
+                    double lowPos = Math.Clamp(lowHz / binWidth, 1.0, nyquistBin);
+                    double highPos = Math.Clamp(highHz / binWidth, lowPos, nyquistBin);
+
+                    double magnitude;
+                    int firstBin = (int)Math.Ceiling(lowPos);
+                    int lastBin = (int)Math.Floor(highPos);
+                    if (lastBin >= firstBin)
+                    {
+                        // 内层频点循环仅累加幅值平方与最大平方，将昂贵的 Math.Sqrt 提升至循环外。
+                        // Accumulate squared magnitudes inside the bin loop and hoist Math.Sqrt outside.
+                        double sumSq = 0;
+                        double maxSq = 0;
+                        int bins = lastBin - firstBin + 1;
+                        for (int bin = firstBin; bin <= lastBin; bin++)
+                        {
+                            double re = _melodyFftReal[bin];
+                            double im = _melodyFftImaginary[bin];
+                            double sq = re * re + im * im;
+                            sumSq += sq;
+                            if (sq > maxSq) maxSq = sq;
+                        }
+
+                        // Favor peak slightly so wide high-frequency bands keep crisp harmonic sparkle
+                        double peak = Math.Sqrt(maxSq) * scale;
+                        double rms = Math.Sqrt(sumSq / bins) * scale;
+                        magnitude = peak * 0.74 + rms * 0.26;
+                    }
+                    else
+                    {
+                        // Sub-bin linear interpolation for dense low-frequency musical bands
+                        double centerPos = (lowPos + highPos) * 0.5;
+                        int b0 = Math.Clamp((int)Math.Floor(centerPos), 1, nyquistBin);
+                        int b1 = Math.Clamp(b0 + 1, 1, nyquistBin);
+                        double frac = centerPos - b0;
+                        double m0 = Math.Sqrt(_melodyFftReal[b0] * _melodyFftReal[b0] + _melodyFftImaginary[b0] * _melodyFftImaginary[b0]) * scale;
+                        double m1 = Math.Sqrt(_melodyFftReal[b1] * _melodyFftReal[b1] + _melodyFftImaginary[b1] * _melodyFftImaginary[b1]) * scale;
+                        magnitude = m0 + (m1 - m0) * frac;
+                    }
+
+                    // Perceptual pink-noise slope compensation (~ +2.5 dB/octave), precomputed once per band
+                    float weighted = (float)(magnitude * MelodyBandTilts[band]);
+                    _melodyBandMaxima[band] = weighted;
+                    if (weighted > computedPeak)
+                        computedPeak = weighted;
+                }
+
+                _melodyFramePeak = computedPeak;
+            }
+
+            _melodyFftReady = true;
+        }
+
+        // True digital silence gate based on frame RMS (~ -74 dBFS), resilient across very quiet desktop volume
+        // while keeping sub-bass & upper harmonics balanced across 48 kHz and 96 kHz render devices.
+        double frameRms = _melodyFrameRms;
         if (frameRms < 0.00012)
         {
             _melodyPeakHold *= (float)Math.Exp(-dt / 1.4);
@@ -752,59 +858,7 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
             return;
         }
 
-        TransformFftBuffer(_melodyFftReal, _melodyFftImaginary, MelodyFftSize);
-        double binWidth = _sampleRate / (double)MelodyFftSize;
-        int nyquistBin = MelodyFftSize / 2 - 1;
-        double scale = 2.0 / MelodyFftSize;
-        float framePeak = 0f;
-
-        for (int band = 0; band < count; band++)
-        {
-            double lowHz = _melodyBandEdges[band];
-            double highHz = _melodyBandEdges[band + 1];
-            double lowPos = Math.Clamp(lowHz / binWidth, 1.0, nyquistBin);
-            double highPos = Math.Clamp(highHz / binWidth, lowPos, nyquistBin);
-
-            double magnitude;
-            int firstBin = (int)Math.Ceiling(lowPos);
-            int lastBin = (int)Math.Floor(highPos);
-            if (lastBin >= firstBin)
-            {
-                double sumSq = 0;
-                double peak = 0;
-                int bins = lastBin - firstBin + 1;
-                for (int bin = firstBin; bin <= lastBin; bin++)
-                {
-                    double m = Math.Sqrt(
-                        _melodyFftReal[bin] * _melodyFftReal[bin] +
-                        _melodyFftImaginary[bin] * _melodyFftImaginary[bin]) * scale;
-                    sumSq += m * m;
-                    if (m > peak) peak = m;
-                }
-                // Favor peak slightly so wide high-frequency bands keep crisp harmonic sparkle
-                double rms = Math.Sqrt(sumSq / bins);
-                magnitude = peak * 0.74 + rms * 0.26;
-            }
-            else
-            {
-                // Sub-bin linear interpolation for dense low-frequency musical bands
-                double centerPos = (lowPos + highPos) * 0.5;
-                int b0 = Math.Clamp((int)Math.Floor(centerPos), 1, nyquistBin);
-                int b1 = Math.Clamp(b0 + 1, 1, nyquistBin);
-                double frac = centerPos - b0;
-                double m0 = Math.Sqrt(_melodyFftReal[b0] * _melodyFftReal[b0] + _melodyFftImaginary[b0] * _melodyFftImaginary[b0]) * scale;
-                double m1 = Math.Sqrt(_melodyFftReal[b1] * _melodyFftReal[b1] + _melodyFftImaginary[b1] * _melodyFftImaginary[b1]) * scale;
-                magnitude = m0 + (m1 - m0) * frac;
-            }
-
-            // Perceptual pink-noise slope compensation (~ +2.5 dB/octave) so real -3.5 dB/oct mixes keep treble alive
-            double centerHz = Math.Sqrt(lowHz * highHz);
-            double tilt = Math.Clamp(Math.Pow(centerHz / 220.0, 0.42), 0.72, 4.6);
-            float weighted = (float)(magnitude * tilt);
-            _melodyBandMaxima[band] = weighted;
-            if (weighted > framePeak)
-                framePeak = weighted;
-        }
+        float framePeak = _melodyFramePeak;
 
         // Frame-rate-independent slow AGC (fast attack ~65ms, calm 2.8s release -> zero pumping on slow piano rests)
         double attackAlpha = 1.0 - Math.Exp(-dt / 0.065);
@@ -921,11 +975,27 @@ public sealed class AudioMonitorService : IDisposable, IMemoryPrunable
         _sampleWriteIndex = 0;
         _sampleCount = 0;
         _shortFftReady = false;
+        _melodyFftReady = false;
+        _melodyFrameRms = 0;
+        _melodyFramePeak = 0f;
         _spectrumPeakHold = 0f;
         _kineticPeakHold = 0f;
         _melodyPeakHold = 0f;
         _melodyRmsSmooth = 0;
         _melodyLastAgcTick = 0;
+    }
+
+    private static double[] CreateMelodyBandTilts(float[] edges)
+    {
+        int count = PanelMelodyPolicy.MelodyBandCount;
+        var tilts = new double[count];
+        for (int band = 0; band < count; band++)
+        {
+            double centerHz = Math.Sqrt(edges[band] * (double)edges[band + 1]);
+            tilts[band] = Math.Clamp(Math.Pow(centerHz / 220.0, 0.42), 0.72, 4.6);
+        }
+
+        return tilts;
     }
 
     private static double[] CreateFftWindow(int size)

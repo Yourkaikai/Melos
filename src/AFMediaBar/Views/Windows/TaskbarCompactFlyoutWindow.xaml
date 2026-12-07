@@ -87,7 +87,7 @@
                         PreviewMouseWheel="VolumePanel_PreviewMouseWheel">
                 <!-- 竖向音量面板：来源名称在上、百分比在滑块上方、滑块占满剩余高度。 -->
                 <!-- Vertical volume panel: source name on top, percentage above the slider, slider fills the rest. -->
-                <TextBlock x:Name="VolumeSourceText" FontSize="14" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                <TextBlock x:Name="VolumeSourceText" FontSize="12.5" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                            Foreground="{DynamicResource AfSettingsPopupTextBrush}"
                            HorizontalAlignment="Center" TextAlignment="Center"
                            TextTrimming="CharacterEllipsis"/>

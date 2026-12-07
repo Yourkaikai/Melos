@@ -105,6 +105,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _qqMusicFavorite.StateChanged += OnFavoriteStateChanged;
         SettingsManager.TaskbarExperienceSettingsChanged += OnTaskbarExperienceSettingsChanged;
         SettingsManager.ExtraFeaturesSettingsChanged += OnExtraFeaturesSettingsChanged;
+        HardwarePerformanceTierPolicy.TierChanged += OnPanelPerformanceTierChanged;
         Translations.LanguageChanged += OnLanguageChanged;
         if (_updateService is not null)
         {
@@ -270,6 +271,18 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 Close();
         };
         PanelScale.BeginAnimation(ScaleTransform.ScaleYProperty, closeAnimation, HandoffBehavior.SnapshotAndReplace);
+
+        // 安全兜底：防止个别显卡/合成器丢掉动画 Completed 回调导致窗口滞留在半关闭不可点击状态。
+        // Safety fallback so a dropped compositor animation callback can never leave the card stuck half-closed.
+        var fallbackDelay = motion.ExitDuration + TimeSpan.FromMilliseconds(280);
+        var closeFallback = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = fallbackDelay };
+        closeFallback.Tick += (_, _) =>
+        {
+            closeFallback.Stop();
+            if (_isClosing && !_surfaceDisposed && exitVersion == _panelExitVersion)
+                Close();
+        };
+        closeFallback.Start();
     }
 
     private void ReversePanelClose()
@@ -360,7 +373,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyPanelDensity();
             UpdateLayout();
         }
-        var height = HeroDeck.Height * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
+        double stripExtraHeight = SourceFollowStrip is { Visibility: Visibility.Visible }
+            ? (SourceFollowStrip.ActualHeight > 0 ? SourceFollowStrip.ActualHeight : SourceFollowStrip.DesiredSize.Height) + 8
+            : 0;
+        var height = (HeroDeck.Height + stripExtraHeight) * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
         var gap = _anchorEdge is TaskbarEdge.Left or TaskbarEdge.Right ? 8 * scaleX : 8 * scaleY;
         var origin = TaskbarPopupPlacement.CalculateOrigin(work, anchor,
             new Size(Math.Ceiling(Width * scaleX), Math.Ceiling(height * scaleY)), gap, alignRight: false, _anchorEdge);
@@ -567,6 +583,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             // 红心提示语由代码拼接，语言切换后必须重算；无状态（按钮还没渲染过）时跳过。
             // The heart tooltip is composed in code and must be recomposed after a language change; skipped when no state has
             // been rendered yet.
+            _appliedFavoriteVisual = null;
             if (_lastFavoriteState is { } favorite)
             {
                 FavoriteButton.ToolTip = BuildFavoriteTooltip(favorite);
@@ -609,8 +626,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         bool active = mode is not (MediaRepeatMode.Off or MediaRepeatMode.Unavailable);
         RepeatButton.ClearValue(BackgroundProperty);
         RepeatButton.ClearValue(BorderBrushProperty);
-        if (RepeatActiveDot is not null)
-            RepeatActiveDot.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         if (RepeatIcon is not null)
         {
             var ink = active ? "HiFiDockInkStrongBrush" : "HiFiDockInkBrush";
@@ -1150,20 +1165,35 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _deviceApplyVersion++;
         _volumeApplyVersion++;
         _timer.Stop();
+        _timer.Tick -= Timer_Tick;
         _playbackModeTimer.Stop();
         _playbackModeTimer.Tick -= PlaybackModeTimer_Tick;
         RepeatButton.IsVisibleChanged -= RepeatButton_VisibilityChanged;
         StopPanelVisuals();
         StopPanelGlowFlowForClose();
+        if (ArtworkImage is not null) ArtworkImage.Source = null;
+        if (ColorFieldDitherGrain is not null) ColorFieldDitherGrain.Fill = null;
         _mediaSessionService.SnapshotChanged -= OnSnapshotChanged;
         _mediaSessionService.SessionsChanged -= OnPanelSessionsChanged;
         _qqMusicFavorite.StateChanged -= OnFavoriteStateChanged;
         SettingsManager.TaskbarExperienceSettingsChanged -= OnTaskbarExperienceSettingsChanged;
         SettingsManager.ExtraFeaturesSettingsChanged -= OnExtraFeaturesSettingsChanged;
+        HardwarePerformanceTierPolicy.TierChanged -= OnPanelPerformanceTierChanged;
         Translations.LanguageChanged -= OnLanguageChanged;
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= OnUpdateStateChanged;
         Closed -= OnClosed;
+    }
+
+    private void OnPanelPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e)
+    {
+        if (_isClosing || _surfaceDisposed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing || _surfaceDisposed) return;
+            SyncColorFieldDitherVeil(_activeColorField, animate: false, TimeSpan.Zero);
+            UpdateMusicLightSubscription();
+        });
     }
 
     private void OnFavoriteStateChanged(object? sender, QQMusicFavoriteState state) =>
@@ -1176,30 +1206,41 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void ApplyFavoriteState(QQMusicFavoriteState state)
     {
         _lastFavoriteState = state;
+        var visualKey = (state, _snapshot.IsConnected, _snapshot.SourceId, _activeColorField.HeartActive, _activeColorField.DockInk);
+        if (_appliedFavoriteVisual == visualKey)
+            return;
+        _appliedFavoriteVisual = visualKey;
+
         FavoriteButton.Visibility = state.IsVisible && _snapshot.IsConnected ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.IsEnabled = state.CanToggle || OpensFavoriteSetup(state.Phase, _snapshot.SourceId);
         FavoriteButton.Opacity = state.IsBusy && !state.PendingLiked.HasValue ? 0.7 : 1;
 
         if ((state.PendingLiked ?? state.Liked) == true)
         {
-            FavoriteIcon.Foreground = new SolidColorBrush(_activeColorField.HeartActive);
-            FavoriteIcon.Fill = new SolidColorBrush(_activeColorField.HeartActive);
+            var heartBrush = CreateFrozenBrush(_activeColorField.HeartActive);
+            FavoriteIcon.Foreground = heartBrush;
+            FavoriteIcon.Fill = heartBrush;
             FavoriteIcon.Opacity = 1.0;
-            FavoriteGlowEffect.Color = _activeColorField.HeartActive;
-            FavoriteGlowEffect.Opacity = _activeColorField.IsLightSurface ? 0.24 : 0.50;
         }
         else
         {
-            FavoriteIcon.Foreground = new SolidColorBrush(_activeColorField.DockInk);
+            FavoriteIcon.Foreground = CreateFrozenBrush(_activeColorField.DockInk);
             FavoriteIcon.Fill = Brushes.Transparent;
             FavoriteIcon.Opacity = 0.84;
-            FavoriteGlowEffect.Opacity = 0.0;
         }
 
         FavoriteButton.ToolTip = BuildFavoriteTooltip(state);
     }
 
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
     private QQMusicFavoriteState? _lastFavoriteState;
+    private (QQMusicFavoriteState State, bool IsConnected, string? SourceId, Color HeartActive, Color DockInk)? _appliedFavoriteVisual;
 
     /// <summary>
     /// 红心提示语：Ready 相位带出识别到的曲目（写操作前给用户过目"这颗心点到哪了"），其余相位各自说明
@@ -1293,6 +1334,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             _forceGuideOpen);
         _activeConnectionResolution = resolution;
 
+        bool stripWasVisible = SourceFollowStrip.Visibility == Visibility.Visible;
         if (resolution.ShowFullGuideOverlay)
         {
             SourceFollowStrip.Visibility = Visibility.Collapsed;
@@ -1310,6 +1352,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         LayoutConnectionOverlays();
         SyncConnectionOverlayTheme();
         SyncOnboardingStageOcclusion();
+        if (stripWasVisible != (SourceFollowStrip.Visibility == Visibility.Visible) && IsVisible &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        {
+            UpdateLayout();
+            PositionNear(anchor, monitor);
+        }
     }
 
     private void OnSessionTitlesReady()
@@ -1538,7 +1586,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 FirstRunGuideBanner.BorderThickness = new Thickness(1);
             }
         }
-        SourceFollowStrip.Margin = new Thickness(leftInset + 20, 10, 48, 0);
+        SourceFollowStrip.Width = HeroDeck.Width;
+        SourceFollowStrip.Margin = new Thickness(0, 0, 0, 8);
         if (ConnectionGuideScroll is not null)
             ConnectionGuideScroll.Padding = new Thickness(24, 16, 48, 14);
     }
@@ -1552,7 +1601,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var fieldBase = _activeColorField.FieldEnd;
         var fieldMid = _activeColorField.FieldMid;
         var backdropBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0xEA : (byte)0xDF, fieldBase.R, fieldBase.G, fieldBase.B));
-        var stripBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0xE2 : (byte)0xD2, fieldMid.R, fieldMid.G, fieldMid.B));
+        var stripBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0xF4 : (byte)0xEC, fieldMid.R, fieldMid.G, fieldMid.B));
         var rimBrush = new SolidColorBrush(light
             ? Color.FromArgb(0x28, 0x14, 0x18, 0x20)
             : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
@@ -1824,6 +1873,19 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         _sourceFollowDismissed = true;
         SourceFollowStrip.Visibility = Visibility.Collapsed;
+        SyncOnboardingStageOcclusion();
+        if (IsVisible && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        {
+            UpdateLayout();
+            PositionNear(anchor, monitor);
+        }
+    }
+
+    private void SourceFollowStrip_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged && IsVisible && SourceFollowStrip.Visibility == Visibility.Visible &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+            PositionNear(anchor, monitor);
     }
 
     private void FirstRunGuideBanner_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -1844,21 +1906,28 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void SyncOnboardingStageOcclusion()
     {
         bool bannerVisible = _onboardingBannerMode != PanelOnboardingBannerMode.None;
-        bool followStripActive = !bannerVisible && SourceFollowStrip is { Visibility: Visibility.Visible };
+        bool guideVisible = !bannerVisible && ConnectionGuideOverlay is { Visibility: Visibility.Visible };
+        bool stageOccluded = bannerVisible || guideVisible;
+        bool compactBannerOccludesDock = bannerVisible && HeroDeck is { Height: < 130 };
+        bool dockOccluded = guideVisible || compactBannerOccludesDock;
+
         if (ReadingArea is not null)
         {
-            ReadingArea.Opacity = bannerVisible ? 0 : 1;
-            ReadingArea.IsHitTestVisible = !bannerVisible;
-        }
-        if (PrevLyricHost is not null)
-            PrevLyricHost.Opacity = followStripActive ? 0.14 : 1;
-        if (MelodyHoverHintButton is not null && (bannerVisible || followStripActive))
-        {
-            MelodyHoverHintButton.Opacity = 0;
-            MelodyHoverHintButton.IsHitTestVisible = false;
+            ReadingArea.Opacity = stageOccluded ? 0 : 1;
+            ReadingArea.IsHitTestVisible = !stageOccluded;
         }
         if (PanoramicCaption is not null)
-            PanoramicCaption.Opacity = bannerVisible ? 0 : 1;
+            PanoramicCaption.Opacity = stageOccluded ? 0 : 1;
+        if (TimelineRow is not null)
+        {
+            TimelineRow.Opacity = dockOccluded ? 0 : 1;
+            TimelineRow.IsHitTestVisible = !dockOccluded;
+        }
+        if (CantileverDockHost is not null)
+        {
+            CantileverDockHost.Opacity = compactBannerOccludesDock ? 0 : 1;
+            CantileverDockHost.IsHitTestVisible = !compactBannerOccludesDock;
+        }
         if (ConnectionGuideOverlay is not null)
         {
             ConnectionGuideOverlay.Opacity = bannerVisible ? 0 : 1;
@@ -1869,6 +1938,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             SourceFollowStrip.Opacity = bannerVisible ? 0 : 1;
             SourceFollowStrip.IsHitTestVisible = !bannerVisible;
         }
+
+        // PrevLyricHost 不透明度严格归歌词与旋律舞台所有，绝不在此越权复位，彻底根治间奏波纹压字；
+        // 同时统一通知旋律样式按钮按覆盖层状态显隐，根治与顶部浮层重合。
+        UpdateMelodyHoverHintVisibility(animate: false);
     }
 
     private void ApplyOnboardingBannerState()

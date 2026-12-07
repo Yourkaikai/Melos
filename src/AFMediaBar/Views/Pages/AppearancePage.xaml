@@ -279,7 +279,7 @@
                                 MinWidth="200"
                                 SelectedValue="{Binding ViewModel.LatinFont, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
-                                <ComboBoxItem Content="Inter（内置）" Tag="{x:Static settings:LatinFontPreset.Inter}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.LatinFont.Inter}" Tag="{x:Static settings:LatinFontPreset.Inter}" />
                                 <ComboBoxItem Content="Segoe UI" Tag="{x:Static settings:LatinFontPreset.SegoeUi}" />
                                 <ComboBoxItem Content="Arial" Tag="{x:Static settings:LatinFontPreset.Arial}" />
                                 <ComboBoxItem Content="Calibri" Tag="{x:Static settings:LatinFontPreset.Calibri}" />
@@ -298,13 +298,13 @@
                                 SelectedValue="{Binding ViewModel.CjkFont, Mode=TwoWay}"
                                 SelectedValuePath="Tag">
                                 <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.FollowSystem}" Tag="{x:Static settings:CjkFontPreset.SystemDefault}" />
-                                <ComboBoxItem Content="Noto Sans SC（内置）" Tag="{x:Static settings:CjkFontPreset.NotoSansSc}" />
-                                <ComboBoxItem Content="微软雅黑" Tag="{x:Static settings:CjkFontPreset.MicrosoftYaHei}" />
-                                <ComboBoxItem Content="等线" Tag="{x:Static settings:CjkFontPreset.DengXian}" />
-                                <ComboBoxItem Content="宋体" Tag="{x:Static settings:CjkFontPreset.SimSun}" />
-                                <ComboBoxItem Content="黑体" Tag="{x:Static settings:CjkFontPreset.SimHei}" />
-                                <ComboBoxItem Content="楷体" Tag="{x:Static settings:CjkFontPreset.KaiTi}" />
-                                <ComboBoxItem Content="仿宋" Tag="{x:Static settings:CjkFontPreset.FangSong}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.NotoSansSc}" Tag="{x:Static settings:CjkFontPreset.NotoSansSc}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.MicrosoftYaHei}" Tag="{x:Static settings:CjkFontPreset.MicrosoftYaHei}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.DengXian}" Tag="{x:Static settings:CjkFontPreset.DengXian}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.SimSun}" Tag="{x:Static settings:CjkFontPreset.SimSun}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.SimHei}" Tag="{x:Static settings:CjkFontPreset.SimHei}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.KaiTi}" Tag="{x:Static settings:CjkFontPreset.KaiTi}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Appearance.CjkFont.FangSong}" Tag="{x:Static settings:CjkFontPreset.FangSong}" />
                             </ComboBox>
                         </components:SettingsRow>
 
@@ -329,6 +329,17 @@
                                     Value="{Binding ViewModel.FontWeight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                 <TextBlock Style="{StaticResource AfSettingsRowValueStyle}" Text="{Binding ViewModel.FontWeight}" />
                             </StackPanel>
+                        </components:SettingsRow>
+
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Appearance.Row.ApplyFontsToPlayerAndLyrics.Description}"
+                            Icon="{ui:SymbolIcon TextQuote24}"
+                            Title="{DynamicResource Loc.Appearance.Row.ApplyFontsToPlayerAndLyrics.Title}">
+                            <ui:ToggleSwitch
+                                x:Name="ApplyFontsToPlayerAndLyricsToggle"
+                                AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.ApplyFontsToPlayerAndLyrics.Title}"
+                                IsChecked="{Binding ViewModel.ApplyFontsToPlayerAndLyrics, Mode=TwoWay}"
+                                Style="{StaticResource AfSettingsToggleStyle}" />
                         </components:SettingsRow>
 
                         <Border

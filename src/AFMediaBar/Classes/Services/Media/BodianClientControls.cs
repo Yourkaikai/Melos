@@ -47,41 +47,30 @@ internal static class BodianClientControls
     {
         token.ThrowIfCancellationRequested();
 
-        var processes = Process.GetProcessesByName(ProcessName);
-        if (processes.Length == 0)
-        {
-            return null;
-        }
-
-        var pidStartTimes = new Dictionary<int, DateTimeOffset>();
-        foreach (var process in processes)
-        {
-            using (process)
-            {
-                try
-                {
-                    if (!process.HasExited)
-                    {
-                        pidStartTimes[process.Id] = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
-                    }
-                }
-                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-                {
-                }
-            }
-        }
-
-        if (pidStartTimes.Count == 0)
-        {
-            return null;
-        }
-
+        // 先走微秒级 Win32 窗口类探测：未运行波点音乐时直接返回 null，彻底免去全系统进程枚举。
+        // Fast path: probe the top-level window class first (~5 us) so we never enumerate system processes when Bodian is absent.
         BodianWindowHandle? found = null;
-        nint cursor = 0;
-        while ((cursor = NativeMethods.FindWindowEx(0, cursor, WindowClass, null)) != 0)
+        nint cursor = IntPtr.Zero;
+        while ((cursor = NativeMethods.FindWindowEx(IntPtr.Zero, cursor, WindowClass, null)) != IntPtr.Zero)
         {
             token.ThrowIfCancellationRequested();
-            if (NativeMethods.GetWindowThreadProcessId(cursor, out int pid) == 0 || !pidStartTimes.TryGetValue(pid, out var startedUtc))
+            if (NativeMethods.GetWindowThreadProcessId(cursor, out int pid) == 0 || pid <= 0)
+            {
+                continue;
+            }
+
+            DateTimeOffset startedUtc;
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (process.HasExited || !string.Equals(process.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                startedUtc = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            }
+            catch (Exception ex) when (ex is ArgumentException or Win32Exception or InvalidOperationException)
             {
                 continue;
             }

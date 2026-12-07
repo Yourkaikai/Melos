@@ -23,6 +23,9 @@ internal static partial class SettingsGlassPalette
     internal static Color ResolveAccent(ImageSource? artwork)
     {
         var preferences = SettingsManager.Current.FullPanelPresentation;
+        if (preferences.VisualTheme == PlayerVisualTheme.SolidColor)
+            return SolidCardThemePalette.ParseSolidColor(preferences.SolidBackgroundColor);
+
         var material = preferences.GetMaterial();
         if (preferences.VisualTheme != PlayerVisualTheme.Default && !material.FollowArtwork)
             return GradFlowMaterialSettings.ParseColor(material.Color1);

@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
@@ -28,6 +29,173 @@ public readonly record struct LyricLineDraft(
 /// </summary>
 public static class LyricTimingPolicy
 {
+    private static readonly HashSet<string> GenericAumidAppIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "App", "Application", "Main", "Player", "Music", "Default"
+    };
+
+    /// <summary>
+    /// 把 SMTC 来源标识（或显示名称）规范化为稳定的播放器默认校准键（大小写不敏感、跨路径/跨版本一致）。
+    /// Normalizes an SMTC source identifier (or fallback display name) into a stable, case-insensitive player key for default lyric timing offsets.
+    /// </summary>
+    public static string? CreatePlayerKey(string? sourceId, string? sourceDisplayName = null)
+    {
+        var raw = sourceId?.Trim();
+        if (!string.IsNullOrEmpty(raw))
+        {
+            if (MediaSourceKindPolicy.TryResolveCanonicalFamily(raw) is { Length: > 0 } canonical)
+                return canonical;
+
+            if (raw.Contains("spotify", StringComparison.OrdinalIgnoreCase))
+                return "spotify";
+
+            if (MediaSourceKindPolicy.GetBrowserFamily(raw) is { Length: > 0 } browser)
+                return string.Equals(browser, "microsoftedge", StringComparison.OrdinalIgnoreCase) ? "msedge" : browser;
+
+            var normalized = NormalizeRawPlayerId(raw);
+            if (!string.IsNullOrEmpty(normalized))
+                return normalized;
+        }
+
+        var fallback = sourceDisplayName?.Trim();
+        return string.IsNullOrEmpty(fallback) ? null : fallback.ToLowerInvariant();
+    }
+
+    private static string NormalizeRawPlayerId(string value)
+    {
+        var candidate = value;
+        int bangIndex = candidate.LastIndexOf('!');
+        if (bangIndex >= 0 && bangIndex < candidate.Length - 1)
+        {
+            var appId = candidate[(bangIndex + 1)..].Trim();
+            candidate = string.IsNullOrEmpty(appId) || GenericAumidAppIds.Contains(appId)
+                ? candidate[..bangIndex]
+                : appId;
+        }
+
+        int slashIndex = candidate.LastIndexOfAny(['\\', '/']);
+        if (slashIndex >= 0 && slashIndex < candidate.Length - 1)
+            candidate = candidate[(slashIndex + 1)..];
+
+        if (candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            candidate.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            candidate = candidate[..^4];
+        }
+
+        int underscoreIndex = candidate.IndexOf('_');
+        if (underscoreIndex > 0)
+        {
+            var suffix = candidate[(underscoreIndex + 1)..];
+            if (suffix.Length >= 8 && suffix.All(char.IsLetterOrDigit))
+                candidate = candidate[..underscoreIndex];
+        }
+
+        return candidate.Trim().ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// 按“播放器默认偏移 + 单曲相对增量”计算最终生效偏移，并夹取至合法区间（单位：十分之一秒）。
+    /// Computes the effective lyric timing offset from the player default and per-track delta, clamped to the valid range (tenths of a second).
+    /// </summary>
+    public static int ResolveEffectiveOffsetTenths(int trackDeltaTenths, int playerDefaultTenths) =>
+        LyricTimingAdjustment.Normalize(playerDefaultTenths + trackDeltaTenths);
+
+    /// <summary>
+    /// 从当前设置中解析指定曲目与播放器的生效歌词偏移（单位：十分之一秒）。
+    /// Resolves the effective lyric timing offset (in tenths of a second) for a track and player from current settings.
+    /// </summary>
+    public static int ResolveEffectiveOffsetTenths(string? trackKey, string? sourceId, string? sourceDisplayName = null)
+    {
+        var playerKey = CreatePlayerKey(sourceId, sourceDisplayName);
+        int playerDefault = SettingsManager.GetPlayerLyricTimingOffset(playerKey);
+        int trackDelta = string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey);
+        return ResolveEffectiveOffsetTenths(trackDelta, playerDefault);
+    }
+
+    /// <summary>
+    /// 计算为达到目标生效偏移所需写入单曲字典的相对增量（单位：十分之一秒）。
+    /// Computes the per-track delta required to achieve the desired effective offset on top of the active player default.
+    /// </summary>
+    public static int ComputeTrackDeltaTenths(int desiredEffectiveTenths, int playerDefaultTenths) =>
+        LyricTimingAdjustment.Normalize(
+            LyricTimingAdjustment.Normalize(desiredEffectiveTenths) - LyricTimingAdjustment.Normalize(playerDefaultTenths));
+
+    /// <summary>
+    /// 为当前曲目应用目标生效偏移：保持播放器默认不变，只调整单曲相对增量；返回实际生效偏移。
+    /// Applies a desired effective offset to a track by storing its delta relative to the active player default. Returns the resulting effective offset.
+    /// </summary>
+    public static int ApplyTrackEffectiveOffset(string trackKey, string? playerKey, int desiredEffectiveTenths)
+    {
+        if (string.IsNullOrWhiteSpace(trackKey))
+            return 0;
+
+        int playerDefault = SettingsManager.GetPlayerLyricTimingOffset(playerKey);
+        int delta = ComputeTrackDeltaTenths(desiredEffectiveTenths, playerDefault);
+        SettingsManager.SetLyricTimingOffset(trackKey, delta);
+        return ResolveEffectiveOffsetTenths(SettingsManager.GetLyricTimingOffset(trackKey), playerDefault);
+    }
+
+    /// <summary>
+    /// 将当前生效偏移保存为播放器默认值，并清空本曲相对增量，使本曲与后续新曲无缝保持同一偏移。
+    /// Saves the effective offset as the player's default and clears the current track's delta so playback stays seamless.
+    /// </summary>
+    public static int SaveAsPlayerDefault(string? trackKey, string? playerKey, int effectiveTenths)
+    {
+        if (string.IsNullOrWhiteSpace(playerKey))
+            return string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey);
+
+        int normalized = LyricTimingAdjustment.Normalize(effectiveTenths);
+        SettingsManager.SetPlayerLyricTimingOffset(playerKey, normalized);
+        if (!string.IsNullOrWhiteSpace(trackKey))
+            SettingsManager.SetLyricTimingOffset(trackKey, 0);
+        return ResolveEffectiveOffsetTenths(
+            string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey),
+            SettingsManager.GetPlayerLyricTimingOffset(playerKey));
+    }
+
+    /// <summary>
+    /// 清除播放器默认偏移并返回当前曲目在清除后的生效偏移；若当前曲目此前恰好以相反增量抵消该默认值回到 0.0 秒，则一并清除该抵消增量。
+    /// Clears the player's default lyric timing offset and returns the track's resulting effective offset, removing an exact zeroing cancellation delta if present.
+    /// </summary>
+    public static int ClearPlayerDefault(string? trackKey, string? playerKey)
+    {
+        int previousDefault = SettingsManager.GetPlayerLyricTimingOffset(playerKey);
+        if (!string.IsNullOrWhiteSpace(playerKey))
+            SettingsManager.SetPlayerLyricTimingOffset(playerKey, 0);
+        if (!string.IsNullOrWhiteSpace(trackKey) && previousDefault != 0 &&
+            SettingsManager.GetLyricTimingOffset(trackKey) == -previousDefault)
+        {
+            SettingsManager.SetLyricTimingOffset(trackKey, 0);
+        }
+
+        return ResolveEffectiveOffsetTenths(
+            string.IsNullOrWhiteSpace(trackKey) ? 0 : SettingsManager.GetLyricTimingOffset(trackKey),
+            0);
+    }
+
+    /// <summary>
+    /// 执行重置语义：若本曲存在相对增量则先清除单曲增量回到播放器默认；若已与非零播放器默认一致则清除播放器默认回到原始时间。
+    /// Resets timing: clears a per-track delta back to the player default first; if already at a non-zero player default, clears the player default back to zero.
+    /// </summary>
+    public static int ResetTrackOrPlayerOffset(string trackKey, string? playerKey)
+    {
+        if (string.IsNullOrWhiteSpace(trackKey))
+            return 0;
+
+        int trackDelta = SettingsManager.GetLyricTimingOffset(trackKey);
+        if (trackDelta != 0)
+        {
+            SettingsManager.SetLyricTimingOffset(trackKey, 0);
+            return ResolveEffectiveOffsetTenths(0, SettingsManager.GetPlayerLyricTimingOffset(playerKey));
+        }
+
+        if (!string.IsNullOrWhiteSpace(playerKey) && SettingsManager.GetPlayerLyricTimingOffset(playerKey) != 0)
+            SettingsManager.SetPlayerLyricTimingOffset(playerKey, 0);
+
+        return 0;
+    }
+
     internal static LyricsResult WithDisplayOffset(LyricsResult source, int offsetTenths)
     {
         if (offsetTenths == 0)

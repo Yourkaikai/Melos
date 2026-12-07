@@ -118,6 +118,7 @@
                                             <!-- Match the native TextBoxView caret inset. -->
                                             <TextBlock x:Name="SearchHint" Margin="2,0,0,0" IsHitTestVisible="False" Visibility="Collapsed"
                                                        Foreground="{DynamicResource AfSettingsSubtleTextBrush}"
+                                                       TextTrimming="CharacterEllipsis"
                                                        Text="{DynamicResource Loc.Settings.Search.Placeholder}" />
                                         </Grid>
                                     </Grid>

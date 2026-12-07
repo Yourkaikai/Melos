@@ -32,8 +32,14 @@ public sealed class FocusFlightTransitionWindow : Window
     private const int WsExToolWindow = 0x00000080;
     private const int MaxCaptureEdgePixels = 2048;
     private const double MaxGutterPixels = 96.0;
+    private const double MaxStationarySurfaceEdgePixels = 8192.0;
+    private const double MaxCurtainHoldAfterLandingMs = 420.0;
+    private const double MinCurtainHoldAfterLandingMs = 50.0;
 
     private static FocusFlightTransitionWindow? _activeFlight;
+
+    /// <summary>当前是否正在执行跨屏飞入动画。/ Whether a Focus flight transition is currently in progress.</summary>
+    public static bool IsFlightActive => _activeFlight is { _closed: false, _cancelled: false };
 
     private readonly MediaSessionService _mediaSessionService;
     private readonly Window? _sourceWindow;
@@ -42,11 +48,15 @@ public sealed class FocusFlightTransitionWindow : Window
     private readonly Action? _onFlightCompleted;
     private readonly Rect _startRect;
     private readonly Rect _targetRect;
+    private readonly Rect _stationaryCanvasRect;
+    private readonly bool _useStationaryCanvas;
     private readonly MonitorUtil.MonitorInfo _targetMonitor;
     private readonly double _startCornerRadiusPhysical;
 
     private readonly Grid _rootContainer;
+    private readonly Canvas _stationaryCanvas;
     private readonly Grid _flightStage;
+    private readonly TranslateTransform _stageTranslate;
     private readonly RotateTransform _tiltTransform;
     private readonly Border _glowHalo;
     private readonly Border _cardVessel;
@@ -58,7 +68,10 @@ public sealed class FocusFlightTransitionWindow : Window
     private readonly Border _rimBorder;
 
     private IntPtr _hwnd;
+    private DpiScale _stationaryCanvasDpi;
     private long _flightStartTimestamp;
+    private long _landingTimestamp;
+    private long _fadeStartTimestamp;
     private TimeSpan _lastRenderingTime = TimeSpan.MinValue;
     private double _lastAppliedProgress;
     private (int X, int Y, int W, int H)? _lastPhysicalWindowRect;
@@ -66,6 +79,7 @@ public sealed class FocusFlightTransitionWindow : Window
     private int _lastPadY;
     private bool _flightStarted;
     private bool _focusOpened;
+    private bool _focusReadySignaled;
     private bool _landingApplied;
     private bool _isApplyingFrame;
     private bool _dpiChangedDuringApply;
@@ -149,6 +163,10 @@ public sealed class FocusFlightTransitionWindow : Window
     {
         ArgumentNullException.ThrowIfNull(mediaSessionService);
 
+        // Guard 1: Ignore duplicate clicks while a flight is already airborne (prevents overlapping/restarting flights).
+        if (IsFlightActive)
+            return;
+
         IntPtr sourceHandle = sourceWindow is not null
             ? new WindowInteropHelper(sourceWindow).Handle
             : IntPtr.Zero;
@@ -156,6 +174,23 @@ public sealed class FocusFlightTransitionWindow : Window
             ? explicitMon
             : FocusFlightPathPolicy.ResolveFocusTargetMonitor(sourceHandle, target);
         MonitorUtil.MonitorInfo? fallbackTarget = HasUsableMonitor(targetMonitor) ? targetMonitor : null;
+
+        // Guard 2: If Focus Mode is already open, bring it to front / move cleanly without re-flying a duplicate card!
+        if (FocusLyricsWindow.IsOpen)
+        {
+            FocusLyricsWindow.TryActivateExisting(fallbackTarget);
+            if (dismissSourceWindow && sourceWindow is not null)
+            {
+                try
+                {
+                    if (sourceWindow.IsVisible) sourceWindow.Hide();
+                    if (sourceWindow.IsLoaded) sourceWindow.Close();
+                }
+                catch (InvalidOperationException) { }
+            }
+            onFlightCompleted?.Invoke();
+            return;
+        }
 
         if (SystemParameters.HighContrast ||
             !SystemParameters.ClientAreaAnimation ||
@@ -198,8 +233,6 @@ public sealed class FocusFlightTransitionWindow : Window
             ? Math.Max(0.0, startCornerRadius)
             : FocusFlightPathPolicy.DefaultStartCornerRadius;
         double startCornerRadiusPhysical = safeStartRadius * effectiveScale;
-
-        CancelActiveFlight();
 
         var overlay = new FocusFlightTransitionWindow(
             sourceWindow,
@@ -348,6 +381,18 @@ public sealed class FocusFlightTransitionWindow : Window
         _dismissSourceWindow = dismissSourceWindow;
         _onFlightStarted = onFlightStarted;
         _onFlightCompleted = onFlightCompleted;
+        _stationaryCanvasDpi = sourceDpi;
+
+        // Compute one fixed virtual-screen canvas covering start + arc + target monitor so the flight
+        // never resizes the AllowsTransparency HWND per frame (zero D3D9Ex swapchain reallocations at 240 Hz).
+        Rect union = Rect.Union(startRect, targetRect);
+        double canvasLeft = Math.Floor(union.Left - 56.0);
+        double canvasTop = Math.Floor(union.Top - 96.0);
+        double canvasRight = Math.Ceiling(union.Right + 56.0);
+        double canvasBottom = Math.Ceiling(union.Bottom + 56.0);
+        _stationaryCanvasRect = new Rect(canvasLeft, canvasTop, Math.Max(1.0, canvasRight - canvasLeft), Math.Max(1.0, canvasBottom - canvasTop));
+        _useStationaryCanvas = _stationaryCanvasRect.Width <= MaxStationarySurfaceEdgePixels &&
+                               _stationaryCanvasRect.Height <= MaxStationarySurfaceEdgePixels;
 
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
@@ -363,13 +408,14 @@ public sealed class FocusFlightTransitionWindow : Window
         MinWidth = 0;
         MinHeight = 0;
 
-        // Seed initial DIP dimensions matching the source monitor before HWND creation.
+        // Seed initial DIP dimensions before HWND creation.
         double initScaleX = Math.Max(0.5, sourceDpi.DpiScaleX);
         double initScaleY = Math.Max(0.5, sourceDpi.DpiScaleY);
-        Left = startRect.Left / initScaleX;
-        Top = startRect.Top / initScaleY;
-        Width = Math.Max(1.0, startRect.Width / initScaleX);
-        Height = Math.Max(1.0, startRect.Height / initScaleY);
+        Rect initialBox = _useStationaryCanvas ? _stationaryCanvasRect : startRect;
+        Left = initialBox.Left / initScaleX;
+        Top = initialBox.Top / initScaleY;
+        Width = Math.Max(1.0, initialBox.Width / initScaleX);
+        Height = Math.Max(1.0, initialBox.Height / initScaleY);
 
         var opaqueStart = ToOpaque(fieldStart);
         var opaqueMid = ToOpaque(fieldMid);
@@ -428,7 +474,11 @@ public sealed class FocusFlightTransitionWindow : Window
         var rimBrush = new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF));
         rimBrush.Freeze();
 
+        _stageTranslate = new TranslateTransform(0.0, 0.0);
         _tiltTransform = new RotateTransform(0.0);
+        var stageTransformGroup = new TransformGroup();
+        stageTransformGroup.Children.Add(_tiltTransform);
+        stageTransformGroup.Children.Add(_stageTranslate);
 
         _glowHalo = new Border
         {
@@ -495,36 +545,70 @@ public sealed class FocusFlightTransitionWindow : Window
         _flightStage = new Grid
         {
             RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = _tiltTransform,
+            RenderTransform = _useStationaryCanvas ? stageTransformGroup : _tiltTransform,
             IsHitTestVisible = false
         };
         _flightStage.Children.Add(_glowHalo);
         _flightStage.Children.Add(_cardVessel);
+
+        _stationaryCanvas = new Canvas
+        {
+            Background = Brushes.Transparent,
+            ClipToBounds = false,
+            IsHitTestVisible = false
+        };
 
         _rootContainer = new Grid
         {
             Background = Brushes.Transparent,
             IsHitTestVisible = false
         };
-        _rootContainer.Children.Add(_flightStage);
+        if (_useStationaryCanvas)
+        {
+            _stationaryCanvas.Children.Add(_flightStage);
+            _rootContainer.Children.Add(_stationaryCanvas);
+        }
+        else
+        {
+            _rootContainer.Children.Add(_flightStage);
+        }
 
         Content = _rootContainer;
 
         SourceInitialized += OnSourceInitialized;
         ContentRendered += OnContentRendered;
+        FocusLyricsWindow.StageReady += OnFocusStageReady;
+    }
+
+    private void OnFocusStageReady()
+    {
+        if (_closed || _cancelled) return;
+        _focusReadySignaled = true;
     }
 
     private void Launch()
     {
         try
         {
-            // Create and place the HWND on the source monitor before Show() so WPF initializes at source DPI.
             _hwnd = new WindowInteropHelper(this).EnsureHandle();
             ApplyExtendedWindowStyles(_hwnd);
-            ApplyFrame(0.0, forceTopmost: true);
-            Show();
-            ApplyExtendedWindowStyles(_hwnd);
-            ApplyFrame(0.0, forceTopmost: true);
+            if (_useStationaryCanvas)
+            {
+                LockStationaryCanvasBounds(forceTopmost: true);
+                ApplyStationaryFrame(0.0);
+                Show();
+                ApplyExtendedWindowStyles(_hwnd);
+                LockStationaryCanvasBounds(forceTopmost: true);
+                _stationaryCanvasDpi = VisualTreeHelper.GetDpi(this);
+                ApplyStationaryFrame(0.0);
+            }
+            else
+            {
+                ApplyFrame(0.0, forceTopmost: true);
+                Show();
+                ApplyExtendedWindowStyles(_hwnd);
+                ApplyFrame(0.0, forceTopmost: true);
+            }
         }
         catch (Exception ex)
         {
@@ -534,6 +618,62 @@ public sealed class FocusFlightTransitionWindow : Window
                 Close();
             FocusLyricsWindow.Open(_mediaSessionService, HasUsableMonitor(_targetMonitor) ? _targetMonitor : null);
         }
+    }
+
+    private void LockStationaryCanvasBounds(bool forceTopmost)
+    {
+        if (_hwnd == IntPtr.Zero || _closed) return;
+        int x = (int)Math.Round(_stationaryCanvasRect.Left);
+        int y = (int)Math.Round(_stationaryCanvasRect.Top);
+        int w = Math.Max(1, (int)Math.Round(_stationaryCanvasRect.Width));
+        int h = Math.Max(1, (int)Math.Round(_stationaryCanvasRect.Height));
+        uint flags = forceTopmost
+            ? NativeMethods.SWP_NOACTIVATE
+            : NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE;
+        NativeMethods.SetWindowPos(_hwnd, HwndTopmost, x, y, w, h, flags);
+        _lastPhysicalWindowRect = (x, y, w, h);
+    }
+
+    private void ApplyStationaryFrame(double progress)
+    {
+        if (_closed || _hwnd == IntPtr.Zero) return;
+        _lastAppliedProgress = progress;
+        var frame = FocusFlightPathPolicy.Evaluate(_startRect, _targetRect, progress, _startCornerRadiusPhysical);
+        var dpi = _stationaryCanvasDpi.DpiScaleX > 0.1 ? _stationaryCanvasDpi : VisualTreeHelper.GetDpi(this);
+        double scaleX = Math.Max(0.5, dpi.DpiScaleX);
+        double scaleY = Math.Max(0.5, dpi.DpiScaleY);
+        double meanScale = (scaleX + scaleY) * 0.5;
+
+        double dipX = (frame.Left - _stationaryCanvasRect.Left) / scaleX;
+        double dipY = (frame.Top - _stationaryCanvasRect.Top) / scaleY;
+        double dipW = Math.Max(1.0, frame.Width / scaleX);
+        double dipH = Math.Max(1.0, frame.Height / scaleY);
+
+        _flightStage.Width = dipW;
+        _flightStage.Height = dipH;
+        _stageTranslate.X = dipX;
+        _stageTranslate.Y = dipY;
+        _tiltTransform.Angle = frame.TiltDegrees;
+
+        double cornerRadiusDip = Math.Max(0.0, frame.CornerRadius / meanScale);
+        _cardVessel.CornerRadius = new CornerRadius(cornerRadiusDip);
+        _rimBorder.CornerRadius = new CornerRadius(cornerRadiusDip);
+        _glowHalo.Margin = new Thickness(-frame.GlowOpacity * 14.0);
+        _glowHalo.CornerRadius = new CornerRadius(cornerRadiusDip + 12.0);
+        _cardSnapshotImage.Opacity = frame.CardImageOpacity;
+
+        double backingOpacity = frame.AmbientFieldOpacity <= 0.0
+            ? 0.0
+            : Math.Clamp(frame.AmbientFieldOpacity * 2.6, 0.0, 1.0);
+        _ambientBaseLayer.Opacity = backingOpacity;
+        _ambientAuraLayer.Opacity = frame.AmbientFieldOpacity;
+        _glowHalo.Opacity = frame.GlowOpacity;
+        _rimBorder.Opacity = Math.Clamp(
+            frame.CardImageOpacity * 0.35 + frame.GlowOpacity * 0.22,
+            0.0,
+            0.55) * (cornerRadiusDip > 0.25 ? 1.0 : 0.0);
+
+        SyncClipGeometry(dipW, dipH, cornerRadiusDip);
     }
 
     private static void CancelActiveFlight()
@@ -586,6 +726,14 @@ public sealed class FocusFlightTransitionWindow : Window
         if (_closed)
             return;
 
+        if (_useStationaryCanvas)
+        {
+            _stationaryCanvasDpi = newDpi;
+            LockStationaryCanvasBounds(forceTopmost: false);
+            ApplyStationaryFrame(_lastAppliedProgress);
+            return;
+        }
+
         if (_isApplyingFrame)
         {
             // Defer corrective SetWindowPos until the outer ApplyFrame finishes so we never recurse inside WM_DPICHANGED.
@@ -629,26 +777,45 @@ public sealed class FocusFlightTransitionWindow : Window
 
         double elapsedMs = Stopwatch.GetElapsedTime(_flightStartTimestamp).TotalMilliseconds;
 
+        // Phase 1: Pure GPU flight arc at native refresh rate (zero WebView2 / Window creation stutter mid-air!)
         if (elapsedMs < FocusFlightPathPolicy.FlightDurationMilliseconds)
         {
             double progress = Math.Clamp(elapsedMs / FocusFlightPathPolicy.FlightDurationMilliseconds, 0.0, 1.0);
-            ApplyFrame(progress, forceTopmost: false);
-
-            if (!_focusOpened && progress >= FocusFlightPathPolicy.FocusOpenProgressThreshold)
-                OpenFocusUnderneath();
+            if (_useStationaryCanvas)
+                ApplyStationaryFrame(progress);
+            else
+                ApplyFrame(progress, forceTopmost: false);
             return;
         }
 
+        // Phase 2: Land seamlessly onto 100% opaque Rothko curtain covering target display, THEN spawn Focus underneath.
         if (!_landingApplied)
         {
             _landingApplied = true;
-            ApplyFrame(1.0, forceTopmost: false);
+            _landingTimestamp = Stopwatch.GetTimestamp();
+            if (_useStationaryCanvas)
+                ApplyStationaryFrame(1.0);
+            else
+                ApplyFrame(1.0, forceTopmost: false);
         }
 
         if (!_focusOpened)
+        {
             OpenFocusUnderneath();
+            return;
+        }
 
-        double fadeElapsed = elapsedMs - FocusFlightPathPolicy.FlightDurationMilliseconds;
+        // Phase 3: Hold the opaque curtain briefly until WebView2 paints its first frame (or ceiling timeout), then velvet fade-out.
+        double sinceLandingMs = Stopwatch.GetElapsedTime(_landingTimestamp).TotalMilliseconds;
+        bool readyToReveal = (_focusReadySignaled || FocusLyricsWindow.IsReadyForReveal) && sinceLandingMs >= MinCurtainHoldAfterLandingMs;
+        if (_fadeStartTimestamp == 0)
+        {
+            if (!readyToReveal && sinceLandingMs < MaxCurtainHoldAfterLandingMs)
+                return;
+            _fadeStartTimestamp = Stopwatch.GetTimestamp();
+        }
+
+        double fadeElapsed = Stopwatch.GetElapsedTime(_fadeStartTimestamp).TotalMilliseconds;
         double fadeProgress = Math.Clamp(fadeElapsed / FocusFlightPathPolicy.ArrivalFadeDurationMilliseconds, 0.0, 1.0);
         double smoothFade = fadeProgress * fadeProgress * (3.0 - 2.0 * fadeProgress);
         _rootContainer.Opacity = 1.0 - smoothFade;
@@ -857,6 +1024,7 @@ public sealed class FocusFlightTransitionWindow : Window
         CompositionTarget.Rendering -= OnRendering;
         SourceInitialized -= OnSourceInitialized;
         ContentRendered -= OnContentRendered;
+        FocusLyricsWindow.StageReady -= OnFocusStageReady;
         _cardVessel.SizeChanged -= OnCardVesselSizeChanged;
         _cardSnapshotImage.Source = null;
 
@@ -1040,6 +1208,9 @@ public sealed class FocusDisplayTargetPickerWindow : Window
         Action<FocusDisplayTarget> onSelected)
     {
         ArgumentNullException.ThrowIfNull(onSelected);
+
+        if (FocusFlightTransitionWindow.IsFlightActive)
+            return;
 
         var monitors = MonitorUtil.GetMonitors();
         if (!FocusFlightPathPolicy.HasSecondaryMonitor(monitors))

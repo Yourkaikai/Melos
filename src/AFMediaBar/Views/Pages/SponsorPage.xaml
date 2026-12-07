@@ -782,7 +782,8 @@
                         <Border
                             Height="1"
                             Margin="0,6,0,12"
-                            Background="{DynamicResource AfSettingsDividerBrush}" />
+                            Background="{DynamicResource AfSettingsDividerBrush}"
+                            Visibility="{Binding ViewModel.HasAfdianUrl, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
 
                         <TextBlock
                             Margin="0,0,0,8"

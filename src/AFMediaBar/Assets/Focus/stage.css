@@ -5,6 +5,7 @@
 :root {
   --bg-blur: 0px;
   --control-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --focus-lyric-font: "Inter", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --stage-accent: #6edcff;
   --dock-border: rgba(255, 255, 255, 0.14);
   --dock-rim: rgba(255, 255, 255, 0.22);
@@ -23,7 +24,7 @@
 body[data-polarity="light"] {
   --dock-border: rgba(22, 26, 44, 0.14);
   --dock-rim: rgba(255, 255, 255, 0.88);
-  --dock-shadow: 0 18px 46px rgba(20, 24, 42, 0.16), 0 2px 10px rgba(20, 24, 42, 0.08);
+  --dock-shadow: 0 18px 46px rgba(0, 0, 0, 0.14), 0 2px 10px rgba(0, 0, 0, 0.07);
   --dock-fg: rgba(20, 25, 44, 0.94);
   --dock-muted: rgba(34, 40, 62, 0.77);
   --dock-hover: rgba(20, 25, 44, 0.07);
@@ -253,6 +254,16 @@ body[data-bg-blur="on"] .sea-stage-layer {
   filter: blur(var(--bg-blur));
 }
 
+body[data-perf-tier="efficiency"][data-bg-blur="on"] #bg-canvas,
+body[data-perf-tier="efficiency"][data-bg-blur="on"] .sea-stage-layer {
+  filter: none;
+}
+
+body[data-perf-tier="efficiency"] .stage-popover {
+  backdrop-filter: none;
+  background: var(--popover-bg);
+}
+
 #lyric-canvas {
   position: absolute;
   inset: 0;
@@ -260,7 +271,130 @@ body[data-bg-blur="on"] .sea-stage-layer {
   height: 100%;
   display: block;
   pointer-events: none;
-  transition: opacity 160ms ease;
+  transform: translate3d(0, var(--bilingual-lift, 0px), 0);
+  transition: opacity 180ms ease, transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Cinema-grade bilingual editorial lockup harmonized with the active kinetic stage */
+.focus-bilingual {
+  position: absolute;
+  top: var(--bilingual-top, 55%);
+  left: 50%;
+  width: var(--bilingual-width, min(74vw, 920px));
+  max-width: min(82vw, 1040px);
+  translate: -50% 0;
+  z-index: 1;
+  text-align: center;
+  pointer-events: none;
+  --bilingual-ink-top: rgba(248, 250, 255, 0.96);
+  --bilingual-ink-bottom: rgba(216, 226, 244, 0.88);
+  --bilingual-halo-near: rgba(0, 0, 0, 0.58);
+  --bilingual-halo-far: rgba(0, 0, 0, 0.34);
+  --bilingual-target-opacity: 0.84;
+  transition:
+    opacity 200ms ease,
+    top 340ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.focus-bilingual[hidden] {
+  display: none;
+}
+
+.focus-bilingual__text {
+  display: inline-block;
+  max-width: 100%;
+  font-family: var(--bilingual-font-family, var(--focus-lyric-font));
+  font-size: var(--bilingual-font-size, clamp(15px, 2.2vmin, 27px));
+  font-weight: 450;
+  font-style: normal;
+  line-height: 1.46;
+  letter-spacing: 0.08em;
+  font-feature-settings: "kern" 1, "liga" 1;
+  font-optical-sizing: auto;
+  color: color-mix(in srgb, var(--bilingual-ink-top) 88%, var(--stage-accent) 12%);
+  text-shadow:
+    0 1px 2px var(--bilingual-halo-near),
+    0 4px 16px var(--bilingual-halo-near),
+    0 10px 34px var(--bilingual-halo-far);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+  opacity: 0;
+  transform: translate3d(0, 9px, 0) scale(0.992);
+  filter: blur(4px);
+  will-change: opacity, transform, filter;
+  transition:
+    opacity 220ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    transform 240ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    filter 220ms ease-out 0ms;
+}
+
+/* CJK translation paired under English/Japanese/Korean primary: gallery title-card poise */
+.focus-bilingual[data-script="cjk"] .focus-bilingual__text {
+  font-weight: 450;
+  letter-spacing: 0.13em;
+  line-height: 1.50;
+  padding-inline-start: 0.13em; /* optically re-centers trailing letter-spacing */
+}
+
+/* Editorial Latin/English translation paired under CJK primary: clean humanist balance */
+.focus-bilingual[data-script="latin"] .focus-bilingual__text {
+  font-weight: 420;
+  letter-spacing: 0.028em;
+  line-height: 1.44;
+  max-width: min(56ch, 100%);
+  word-break: normal;
+}
+
+/* Serif / poetic stages: refine editorial pairing without heaviness */
+.focus-bilingual[data-tone="serif"][data-script="cjk"] .focus-bilingual__text {
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  padding-inline-start: 0.16em;
+}
+
+.focus-bilingual[data-tone="serif"][data-script="latin"] .focus-bilingual__text {
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0.032em;
+}
+
+.focus-bilingual.is-visible .focus-bilingual__text {
+  opacity: var(--bilingual-target-opacity, 0.84);
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0px);
+  transition:
+    opacity 460ms cubic-bezier(0.16, 1, 0.3, 1) 120ms,
+    transform 520ms cubic-bezier(0.16, 1, 0.3, 1) 120ms,
+    filter 440ms cubic-bezier(0.16, 1, 0.3, 1) 120ms;
+}
+
+.focus-bilingual.is-exiting .focus-bilingual__text {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.996);
+  filter: blur(2.5px);
+  transition:
+    opacity 220ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    transform 240ms cubic-bezier(0.4, 0, 1, 1) 0ms,
+    filter 200ms ease-in 0ms;
+}
+
+body[data-polarity="light"] .focus-bilingual {
+  --bilingual-ink-top: rgba(11, 35, 58, 0.94);
+  --bilingual-halo-near: rgba(255, 255, 255, 0.78);
+  --bilingual-halo-far: rgba(255, 255, 255, 0.44);
+  --bilingual-target-opacity: 0.80;
+}
+
+body[data-polarity="light"] .focus-bilingual__text {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--bilingual-ink-top) 92%, var(--stage-accent) 8%);
+}
+
+body[data-perf-tier="efficiency"] .focus-bilingual__text {
+  filter: none;
+  will-change: opacity, transform;
 }
 
 .focus-empty {
@@ -269,24 +403,27 @@ body[data-bg-blur="on"] .sea-stage-layer {
   left: 50%;
   width: min(80%, 680px);
   translate: -50% -50%;
+  font-family: var(--focus-lyric-font);
   color: #f8f5f0;
   text-align: center;
-  text-shadow: 0 1px 4px #0a1326, 0 2px 18px #0a1326;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72), 0 2px 18px rgba(0, 0, 0, 0.48);
   overflow-wrap: anywhere;
   pointer-events: none;
 }
 
 body[data-polarity="light"] .focus-empty {
   color: #0b2840;
-  text-shadow: 0 1px 5px #e7faff, 0 2px 18px #e7faff;
+  text-shadow: 0 1px 5px rgba(255, 255, 255, 0.86), 0 2px 18px rgba(255, 255, 255, 0.60);
 }
 
 .focus-empty strong { display: block; font-size: clamp(21px, 3.8vmin, 44px); font-weight: 550; }
 .focus-empty span { display: block; margin-top: 5px; font-size: clamp(13px, 1.8vmin, 19px); }
 .focus-empty span:empty { display: none; }
 
-body:has(#stage-gallery:is(:popover-open, .\:popover-open), #lyric-lab:is(:popover-open, .\:popover-open)) #lyric-canvas {
-  opacity: 0.24;
+body:has(#stage-gallery:is(:popover-open, .\:popover-open), #lyric-lab:is(:popover-open, .\:popover-open)) #lyric-canvas,
+body:has(#stage-gallery:is(:popover-open, .\:popover-open), #lyric-lab:is(:popover-open, .\:popover-open)) .focus-bilingual,
+body:has(#stage-gallery:is(:popover-open, .\:popover-open), #lyric-lab:is(:popover-open, .\:popover-open)) .focus-empty {
+  opacity: 0.18;
 }
 
 /* Progress belongs to the current line and sits with its transport controls. */
@@ -437,6 +574,31 @@ body[data-scene-poster][data-polarity="light"] .dock::before {
   padding: 0;
 }
 
+.dock__bilingual-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1.25px solid color-mix(in srgb, currentColor 54%, transparent);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: 0;
+  transition:
+    background-color 160ms var(--control-ease),
+    border-color 160ms var(--control-ease),
+    color 160ms var(--control-ease);
+}
+
+.dock__bilingual.is-active .dock__bilingual-glyph {
+  background: color-mix(in srgb, var(--stage-accent) 22%, color-mix(in srgb, var(--control-lit) 14%, transparent));
+  border-color: color-mix(in srgb, var(--stage-accent) 68%, var(--control-lit));
+  color: var(--control-lit);
+}
+
 .dock button svg {
   width: 17px;
   height: 17px;
@@ -464,7 +626,7 @@ body[data-scene-poster] .dock__stage-swatch {
   height: 13px;
   border-radius: 4px;
   background: #79d3eb var(--scene-poster) center / cover no-repeat;
-  box-shadow: inset 0 0 0 1px rgba(233, 245, 247, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 
 .dock .dock__chevron {
@@ -536,6 +698,10 @@ body.is-quiet .phrase-thread {
 }
 
 /* ── Native Top-Layer Glass Popovers ─────────────────────────────────────── */
+body:has(#window-chrome:not([hidden])) {
+  --chrome-top: 48px;
+}
+
 .stage-popover {
   position: fixed;
   inset: auto auto var(--panel-bottom) 50%;
@@ -549,7 +715,7 @@ body.is-quiet .phrase-thread {
   box-shadow: var(--dock-shadow), inset 0 1px 0 var(--dock-rim);
   backdrop-filter: blur(28px) saturate(155%);
   width: min(860px, calc(100vw - 28px));
-  max-height: min(640px, calc(100dvh - var(--panel-bottom) - 12px));
+  max-height: min(640px, calc(100dvh - var(--panel-bottom) - var(--chrome-top, 12px)));
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1602,6 +1768,26 @@ body[data-polarity="light"] .mini-curl {
   .mini-link, .ink-pill, .seg-control button { min-height: 32px; }
 }
 
+@media (max-width: 520px) {
+  .dock {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+  .dock__group {
+    gap: 1px;
+  }
+  .dock button {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .dock .dock__stage-trigger {
+    padding-inline: 6px;
+  }
+  #dock-stage-name {
+    max-width: 6.5em;
+  }
+}
+
 @media (max-width: 380px) {
   .dock { gap: 5px; padding-inline: 4px; }
   .dock__group { gap: 0; }
@@ -1627,6 +1813,16 @@ body[data-polarity="light"] .mini-curl {
   #bg-canvas,
   .sea-stage-video {
     transition-duration: 0.12s;
+    transition-delay: 0ms;
+  }
+  #lyric-canvas,
+  .focus-bilingual,
+  .focus-bilingual__text {
+    transition: none !important;
+  }
+  .focus-bilingual__text {
+    filter: none !important;
+    transform: none !important;
   }
   .stage-popover,
   .stage-popover:is(:popover-open, .\:popover-open) {
@@ -1665,7 +1861,8 @@ body[data-polarity="light"] .mini-curl {
   }
   .stage-tile[aria-pressed="true"], .mood-card[aria-pressed="true"],
   .gallery-libraries label:has(:checked) { border-color: Highlight; }
-  #lyric-canvas { visibility: hidden; }
+  #lyric-canvas,
+  .focus-bilingual { visibility: hidden; }
   #lyric {
     position: absolute;
     inset: 0;

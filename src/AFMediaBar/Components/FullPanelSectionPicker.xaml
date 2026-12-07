@@ -36,21 +36,30 @@
                                             Background="Transparent"
                                             BorderBrush="Transparent"
                                             SnapsToDevicePixels="False">
-                                        <StackPanel Margin="{TemplateBinding Padding}"
-                                                    Orientation="Horizontal"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center">
+                                        <Grid Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
                                             <Ellipse x:Name="StatusDot"
+                                                     Grid.Column="0"
                                                      Width="4.5"
                                                      Height="4.5"
-                                                     Margin="0,0,5.5,0"
+                                                     Margin="0,0,5,0"
                                                      VerticalAlignment="Center"
                                                      Fill="{DynamicResource AfSettingsSwitchOutlineBrush}"
                                                      Opacity="0.45" />
-                                            <ContentPresenter VerticalAlignment="Center"
-                                                              RecognizesAccessKey="True"
-                                                              TextElement.Foreground="{TemplateBinding Foreground}" />
-                                        </StackPanel>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{TemplateBinding Content}"
+                                                       TextWrapping="Wrap"
+                                                       TextAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxHeight="32"
+                                                       LineHeight="14.5"
+                                                       LineStackingStrategy="BlockLineHeight"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{TemplateBinding Foreground}" />
+                                        </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">

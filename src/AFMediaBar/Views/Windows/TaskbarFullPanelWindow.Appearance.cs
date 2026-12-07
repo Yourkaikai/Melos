@@ -52,6 +52,39 @@ public partial class TaskbarFullPanelWindow
     {
         var playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool focus = UsesFocusPalette;
+        if (PanelPreferences.VisualTheme == PlayerVisualTheme.SolidColor)
+        {
+            EnsureSolidColorThemeHooks();
+            PanelGradFlow?.Configure(PlayerVisualTheme.Default, null, false);
+
+            string targetSolidHex = SolidCardThemePalette.NormalizeHex(PanelPreferences.SolidBackgroundColor);
+            bool solidNeedsApply = !_hasArtworkPalette ||
+                !string.Equals(_lastSolidBackgroundHex, targetSolidHex, StringComparison.OrdinalIgnoreCase) ||
+                focus != _focusPalette ||
+                ColorFieldOrbCanvas?.Visibility != Visibility.Collapsed;
+
+            _paletteArtwork = _snapshot.Artwork;
+            _hasArtworkPalette = true;
+            _focusPalette = focus;
+            _palettePlaying = playing;
+
+            if (solidNeedsApply)
+            {
+                bool animateSolid = IsVisible && !_isClosing && ResolvePanelMotion().UseTransitions && PanelMotionStrength > 0;
+                ApplySolidColorTheme(animate: animateSolid);
+            }
+            else
+            {
+                UpdateRepeatButtonVisual(_snapshot.RepeatMode, animate: false);
+            }
+            return;
+        }
+
+        _lastSolidBackgroundHex = null;
+        EnsureOrbDynamicHelpers();
+        if (_cardTopSheenHost is not null && _cardTopSheenHost.Visibility != Visibility.Visible)
+            _cardTopSheenHost.Visibility = Visibility.Visible;
+
         bool focusChanged = focus != _focusPalette;
         bool coverChanged = !_hasArtworkPalette || !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) || focusChanged;
         bool stateChanged = _palettePlaying != playing;
@@ -106,7 +139,13 @@ public partial class TaskbarFullPanelWindow
             var panoramaShade = field.IsLightSurface
                 ? Mix(field.FieldEnd, Colors.White, 0.72)
                 : Mix(field.FieldMid, Color.FromRgb(10, 8, 13), 0.68);
-            AnimateColor(PanoramaTone, SolidColorBrush.ColorProperty, panoramaShade, animate, fieldDuration);
+            AnimateColor(PanoramaToneTopStop0, GradientStop.ColorProperty, Alpha(panoramaShade, 0x08), animate, fieldDuration);
+            AnimateColor(PanoramaToneTopStop1, GradientStop.ColorProperty, Alpha(panoramaShade, 0x85), animate, fieldDuration);
+            AnimateColor(PanoramaToneTopStop2, GradientStop.ColorProperty, Alpha(panoramaShade, 0xC8), animate, fieldDuration);
+            AnimateColor(PanoramaToneBottomStop0, GradientStop.ColorProperty, Alpha(panoramaShade, 0x00), animate, fieldDuration);
+            AnimateColor(PanoramaToneBottomStop1, GradientStop.ColorProperty, Alpha(panoramaShade, 0x22), animate, fieldDuration);
+            AnimateColor(PanoramaToneBottomStop2, GradientStop.ColorProperty, Alpha(panoramaShade, 0xAD), animate, fieldDuration);
+            AnimateColor(PanoramaToneBottomStop3, GradientStop.ColorProperty, Alpha(panoramaShade, 0xF0), animate, fieldDuration);
             if (MediaControlsSection.Width > 0 && HeroDeck.Height > 0)
                 PositionAlbumAccents(MediaControlsSection.Width, HeroDeck.Height, animate);
 
@@ -172,10 +211,19 @@ public partial class TaskbarFullPanelWindow
             TintGradient("HiFiProgressFill", [Alpha(slitTail, 0xEC), Alpha(slitBody, 0xF6), Alpha(slitTip, 0xFF)], animate, detailDuration);
             TintGradient("HiFiProgressRimBrush", focus ? [rail.RimStart, rail.RimEnd]
                 : [Alpha(slitBody, 0xD0), Alpha(Colors.White, 0xF0)], animate, detailDuration);
-            TintGradient("HiFiProgressGlowBrush", focus ? [rail.GlowStart, rail.GlowEnd]
-                : [Alpha(Mix(rail.Tail, Colors.White, 0.28), 0x88), Alpha(Mix(rail.Tip, Colors.White, 0.56), 0xD8)], animate, detailDuration);
-            TintGradient("HiFiProgressWideGlowBrush", focus ? [Alpha(rail.Tail, 0x12), Alpha(rail.Tip, 0x24)]
-                : [Alpha(Mix(rail.Tail, Colors.White, 0.16), 0x4C), Alpha(Mix(rail.Tip, Colors.White, 0.40), 0x9A)], animate, detailDuration);
+            var glowOuter = focus ? rail.GlowStart : Mix(rail.Tail, Colors.White, 0.28);
+            var glowPeak = focus ? rail.GlowEnd : Alpha(Mix(rail.Tip, Colors.White, 0.56), 0xB8);
+            TintGradient("HiFiProgressGlowBrush",
+                [Alpha(glowOuter, 0x00), Alpha(glowOuter, focus ? (byte)0x38 : (byte)0x56), glowPeak, Alpha(glowOuter, focus ? (byte)0x38 : (byte)0x56), Alpha(glowOuter, 0x00)],
+                animate, detailDuration);
+            var wideOuter = focus ? rail.Tail : Mix(rail.Tail, Colors.White, 0.16);
+            var widePeak = focus ? Alpha(rail.Tip, 0x26) : Alpha(Mix(rail.Tip, Colors.White, 0.40), 0x6C);
+            TintGradient("HiFiProgressWideGlowBrush",
+                [Alpha(wideOuter, 0x00), Alpha(wideOuter, focus ? (byte)0x12 : (byte)0x26), widePeak, Alpha(wideOuter, focus ? (byte)0x12 : (byte)0x26), Alpha(wideOuter, 0x00)],
+                animate, detailDuration);
+            TintGradient("HiFiProgressTrackLightBrush",
+                [Alpha(slitTip, 0x00), Alpha(slitTip, focus ? (byte)0x58 : (byte)0x92), Alpha(slitTip, 0x00)],
+                animate, detailDuration);
             var sheen = focus ? rail.TipSheen : Alpha(Colors.White, 0x88);
             TintGradient("HiFiProgressTipSheenBrush", [Alpha(sheen, 0), sheen], animate, detailDuration);
             TintSolid("HiFiProgressGlow", slitTip, animate, detailDuration);
@@ -241,8 +289,15 @@ public partial class TaskbarFullPanelWindow
                     ? [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)]
                     : [Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF)],
                 animate, detailDuration);
-            TintSolid("HiFiEdgeProgressGlow", focus ? edgeRail.GlowEnd
-                : Alpha(edgeRail.Tip, field.IsLightSurface ? (byte)0x38 : (byte)0x84), animate, detailDuration);
+            var edgeGlowBase = focus ? edgeRail.GlowEnd : edgeRail.Tip;
+            byte edgeGlowPeakA = focus ? edgeRail.GlowEnd.A : (field.IsLightSurface ? (byte)0x38 : (byte)0x84);
+            TintSolid("HiFiEdgeProgressGlow", Alpha(edgeGlowBase, edgeGlowPeakA), animate, detailDuration);
+            TintGradient("HiFiEdgeProgressGlowBrush",
+                [Alpha(edgeGlowBase, 0x00), Alpha(edgeGlowBase, (byte)(edgeGlowPeakA * 0.42)), Alpha(edgeGlowBase, edgeGlowPeakA), Alpha(edgeGlowBase, (byte)(edgeGlowPeakA * 0.62))],
+                animate, detailDuration);
+            TintGradient("HiFiEdgeThumbHaloBrush",
+                [Alpha(edgeGlowBase, edgeGlowPeakA), Alpha(edgeGlowBase, (byte)(edgeGlowPeakA * 0.40)), Alpha(edgeGlowBase, 0x00)],
+                animate, detailDuration);
             TintSolid("HiFiEdgeHoverPreviewBrush",
                 field.IsLightSurface ? Color.FromArgb(0x18, 0x16, 0x14, 0x13) : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF),
                 animate, detailDuration);
@@ -260,8 +315,6 @@ public partial class TaskbarFullPanelWindow
                 AnimateColor(SleeveCaptionShade.GradientStops[i], GradientStop.ColorProperty, Alpha(shade, captionAlpha[i]), animate, fieldDuration);
             AnimateColor(SleeveTitleInk, SolidColorBrush.ColorProperty, paperCaptions ? field.LyricSung : Color.FromRgb(0xFC, 0xFD, 0xFF), animate, detailDuration);
             AnimateColor(SleeveArtistInk, SolidColorBrush.ColorProperty, paperCaptions ? field.DockInkStrong : Color.FromRgb(0xE2, 0xE9, 0xF4), animate, detailDuration);
-            Components.GlassControlMotion.Animate(SleeveTitleShadow, DropShadowEffect.OpacityProperty, paperCaptions ? 0.0 : 0.44, detailDuration, animate);
-            Components.GlassControlMotion.Animate(SleeveArtistShadow, DropShadowEffect.OpacityProperty, paperCaptions ? 0.0 : 0.36, detailDuration, animate);
 
             bool tonal = PanelPreferences.VisualTheme == PlayerVisualTheme.Default && !field.IsLightSurface;
             var targetStartPt = tonal ? new Point(0.55, 0) : new Point(0.30, 0);
@@ -324,8 +377,11 @@ public partial class TaskbarFullPanelWindow
             _targetOrb2BaseOpacity = orb2BaseOpacity;
             _targetOrb3BaseOpacity = orb3BaseOpacity;
             _targetOrbSilkBaseOpacity = broadWash || field.IsLightSurface ? silkBaseOpacity : 0.28;
+            var perfBudget = HardwarePerformanceTierPolicy.CurrentBudget;
             bool willDriveOpacityInMusicLight = animate &&
                 PanelPreferences.VisualTheme == PlayerVisualTheme.Default &&
+                perfBudget.AllowAmbientOrbDrift &&
+                perfBudget.AmbientOrbTargetFps > 0 &&
                 ResolvePanelMotion().UseContinuousMotion &&
                 PanelMotionStrength > 0 &&
                 !SystemParameters.HighContrast;

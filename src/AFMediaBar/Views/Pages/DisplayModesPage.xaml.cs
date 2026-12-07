@@ -3,11 +3,13 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
+using AFMediaBar.Components;
 using AFMediaBar.ViewModels.Pages;
 using AFMediaBar.ViewModels.Windows;
 using Wpf.Ui.Abstractions.Controls;
@@ -73,6 +75,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
 
         SyncDesktopCardControls();
         UpdateCapsuleBackgroundPreview(animate: false);
+        UpdateCapsuleSolidSwatchSelection();
     }
 
     private void OpenPanelPreferences_Click(object sender, RoutedEventArgs e)
@@ -106,9 +109,31 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         }
 
         if (string.IsNullOrEmpty(e.PropertyName) ||
-            e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode))
+            e.PropertyName is nameof(DisplayModesViewModel.CapsuleBackgroundMode)
+                or nameof(DisplayModesViewModel.CapsuleFrostedIntensityPercent)
+                or nameof(DisplayModesViewModel.CapsuleSolidColorHex)
+                or nameof(DisplayModesViewModel.CapsuleSolidOpacityPercent)
+                or nameof(DisplayModesViewModel.CapsuleRimLightEnabled))
         {
             UpdateCapsuleBackgroundPreview(animate: true);
+            UpdateCapsuleSolidSwatchSelection();
+        }
+    }
+
+    private void UpdateCapsuleSolidSwatchSelection()
+    {
+        if (CapsuleSolidSwatchPanel is null)
+            return;
+
+        string activeHex = (ViewModel.CapsuleSolidColorHex ?? string.Empty).Trim();
+        foreach (var child in CapsuleSolidSwatchPanel.Children)
+        {
+            if (child is System.Windows.Controls.Button { CommandParameter: string swatchHex } button)
+            {
+                button.Tag = string.Equals(swatchHex, activeHex, StringComparison.OrdinalIgnoreCase)
+                    ? "Selected"
+                    : null;
+            }
         }
     }
 
@@ -135,8 +160,20 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     private void RefreshCapsuleBackgroundFromExternalChange()
     {
         CapsuleBackgroundTransparentOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        CapsuleBackgroundFrostedOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
         CapsuleBackgroundAlbumColorOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        CapsuleBackgroundSolidColorOption?.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
         UpdateCapsuleBackgroundPreview(animate: true);
+    }
+
+    private void OnCapsuleSolidColorLostFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        ViewModel.ValidateCapsuleSolidColor();
+
+    private void OnCapsuleSolidColorKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        ViewModel.ValidateCapsuleSolidColor();
+        e.Handled = true;
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -169,8 +206,125 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             return;
         }
 
-        bool useAlbumColor = ViewModel.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && !SystemParameters.HighContrast;
+        var bgMode = ViewModel.CapsuleBackgroundMode;
+        bool useAlbumColor = bgMode == CapsuleBackgroundMode.AlbumColor && !SystemParameters.HighContrast;
+        bool useSolidColor = bgMode == CapsuleBackgroundMode.SolidColor && !SystemParameters.HighContrast;
+        bool useFrostedGlass = bgMode == CapsuleBackgroundMode.FrostedGlass && !SystemParameters.HighContrast;
         bool appIsDark = SettingsGlassPalette.ResolveAppDarkMode();
+
+        if (!useFrostedGlass)
+        {
+            if (WidthPreviewFrostedSheen is not null)
+            {
+                WidthPreviewFrostedSheen.Visibility = Visibility.Collapsed;
+                WidthPreviewFrostedSheen.Opacity = 0;
+            }
+            if (WidthPreviewFrostedGrain is not null)
+            {
+                WidthPreviewFrostedGrain.Visibility = Visibility.Collapsed;
+                WidthPreviewFrostedGrain.Opacity = 0;
+            }
+        }
+
+        if (useFrostedGlass)
+        {
+            var frosted = TaskBarMediaControl.ResolveFrostedCapsuleStyle(
+                isLightSurface: !appIsDark,
+                ViewModel.CapsuleFrostedIntensityPercent,
+                isPlaying: true,
+                isHovered: false);
+            bool effectiveLightSurface = frosted.IsLightSurface;
+            bool canFadeFrosted = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
+                                  (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveLightSurface);
+            _lastPreviewLightSurface = effectiveLightSurface;
+
+            var frostedBg = new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(frosted.TopFill, 0.0),
+                    new(frosted.MidFill, 0.52),
+                    new(frosted.BottomFill, 1.0)
+                },
+                new Point(0, 0),
+                new Point(0, 1));
+            frostedBg.Freeze();
+            var frostedBorder = new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(frosted.BorderStart, 0.0),
+                    new(frosted.BorderMid, 0.48),
+                    new(frosted.BorderEnd, 1.0)
+                },
+                new Point(0, 0),
+                new Point(1, 1));
+            frostedBorder.Freeze();
+
+            var inkColor = effectiveLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF);
+            var inkBrush = new SolidColorBrush(inkColor);
+            inkBrush.Freeze();
+            var frostedBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
+            frostedBarBrush.Freeze();
+
+            WidthPreviewAlbumBackdrop.Background = frostedBg;
+            if (WidthPreviewFrostedSheen is not null)
+            {
+                WidthPreviewFrostedSheen.Background = TaskBarMediaControl.CreateFrostedSheenBrush(effectiveLightSurface);
+                WidthPreviewFrostedSheen.Opacity = frosted.SheenOpacity;
+                WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
+            }
+            if (WidthPreviewFrostedGrain is not null)
+            {
+                WidthPreviewFrostedGrain.Background = effectiveLightSurface ? BlueNoiseDitherBrush.LightSurface : BlueNoiseDitherBrush.DarkSurface;
+                WidthPreviewFrostedGrain.Opacity = frosted.GrainOpacity;
+                WidthPreviewFrostedGrain.Visibility = Visibility.Visible;
+            }
+            WidthPreview.BorderBrush = frostedBorder;
+            PreviewTrackTitle.Foreground = inkBrush;
+            PreviewTrackArtist.Foreground = inkBrush;
+            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
+            {
+                bar.Background = frostedBarBrush;
+            }
+
+            AnimatePreviewBackdropOpacity(1.0, canFadeFrosted);
+            return;
+        }
+
+        if (useSolidColor)
+        {
+            int solidOpacity = ViewModel.CapsuleSolidOpacityPercent;
+            var solid = TaskBarMediaControl.ResolveSolidCapsuleStyle(
+                ViewModel.CapsuleSolidColorHex,
+                solidOpacity,
+                isPlaying: true,
+                isHovered: false);
+            bool effectiveLightSurface = solidOpacity >= 45 ? solid.IsLightSurface : !appIsDark;
+            bool canFadeSolid = animate && IsLoaded && SystemParameters.ClientAreaAnimation &&
+                                (_lastPreviewLightSurface is null || _lastPreviewLightSurface == effectiveLightSurface);
+            _lastPreviewLightSurface = effectiveLightSurface;
+
+            var solidBg = new SolidColorBrush(solid.FillColor);
+            solidBg.Freeze();
+            var solidBorder = new SolidColorBrush(solid.BorderStart);
+            solidBorder.Freeze();
+            var inkColor = effectiveLightSurface ? Color.FromRgb(0x16, 0x1C, 0x22) : Color.FromRgb(0xFA, 0xFC, 0xFF);
+            var inkBrush = new SolidColorBrush(inkColor);
+            inkBrush.Freeze();
+            var solidBarBrush = new SolidColorBrush(Color.FromArgb(0xCC, inkColor.R, inkColor.G, inkColor.B));
+            solidBarBrush.Freeze();
+
+            WidthPreviewAlbumBackdrop.Background = solidBg;
+            WidthPreview.BorderBrush = solidBorder;
+            PreviewTrackTitle.Foreground = inkBrush;
+            PreviewTrackArtist.Foreground = inkBrush;
+            foreach (var bar in PreviewSpectrumBars.Children.OfType<Border>())
+            {
+                bar.Background = solidBarBrush;
+            }
+
+            AnimatePreviewBackdropOpacity(1.0, canFadeSolid);
+            return;
+        }
 
         if (!useAlbumColor)
         {
@@ -387,11 +541,23 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
             DesktopCardOpenToggle.IsChecked = card.IsOpen;
             DesktopCardTopmostToggle.IsChecked = card.Topmost;
             DesktopCardLyricsToggle.IsChecked = card.LyricsVisible;
+            if (DesktopCardStyleCombo is not null)
+                DesktopCardStyleCombo.SelectedValue = card.Style;
         }
         finally
         {
             _syncingDesktopCardControls = false;
         }
+    }
+
+    private void DesktopCardStyleCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_syncingDesktopCardControls || DesktopCardStyleCombo?.SelectedValue is not DesktopCardStyle selected)
+            return;
+
+        var current = SettingsManager.Current.DesktopCard;
+        if (current.Style == selected) return;
+        SettingsManager.SetDesktopCardSettings(current with { Style = selected });
     }
 
     private void DesktopCardToggle_Changed(object sender, RoutedEventArgs e)
@@ -411,7 +577,14 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
     private void DesktopCardResetPosButton_Click(object sender, RoutedEventArgs e)
     {
         var current = SettingsManager.Current.DesktopCard;
-        SettingsManager.SetDesktopCardSettings(current with { Left = null, Top = null, IsOpen = true });
+        SettingsManager.SetDesktopCardSettings(current with
+        {
+            Left = null,
+            Top = null,
+            Scale = DesktopCardSettings.DefaultScale,
+            Size = DesktopCardSize.Medium,
+            IsOpen = true
+        });
     }
 
     private async void ResetButton_Click(object sender, RoutedEventArgs e)

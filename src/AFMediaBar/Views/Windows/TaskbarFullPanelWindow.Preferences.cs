@@ -75,6 +75,14 @@ public partial class TaskbarFullPanelWindow
             });
             return;
         }
+        if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode))
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!_preferencesDisposed && !_isClosing) UpdateLyrics();
+            });
+            return;
+        }
         if (e.PropertyName is not null and not nameof(AppSettings.FullPanelPresentation)) return;
         Dispatcher.InvokeAsync(() =>
         {
@@ -86,6 +94,7 @@ public partial class TaskbarFullPanelWindow
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||
                 next.LyricsVisible != _lastPanelPreferences.LyricsVisible || next.SquareSleeve != _lastPanelPreferences.SquareSleeve;
             bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
+            bool drumChanged = next.LyricDrumEnabled != _lastPanelPreferences.LyricDrumEnabled;
             bool themeChanged = next.VisualTheme != _lastPanelPreferences.VisualTheme;
             bool focusPaletteChanged = next.UseFocusPalette != _lastPanelPreferences.UseFocusPalette;
             bool materialChanged = next.GetMaterial() != _lastPanelPreferences.GetMaterial();
@@ -106,12 +115,17 @@ public partial class TaskbarFullPanelWindow
                 SyncStandbyVisualState();
                 UpdatePlaybackMotion();
             }
-            if (motionChanged)
+            if (motionChanged || drumChanged)
             {
-                GlassControlMotion.SetMotionStrength(PanelRoot, PanelMotionStrength);
-                StopPlaybackMotion();
-                ApplyMotionEffects();
-                UpdatePlaybackMotion();
+                if (motionChanged)
+                {
+                    GlassControlMotion.SetMotionStrength(PanelRoot, PanelMotionStrength);
+                    StopPlaybackMotion();
+                    ApplyMotionEffects();
+                    UpdatePlaybackMotion();
+                }
+                SettlePanelLyricTransition();
+                ApplyRestingDrumGeometry();
             }
             if (densityChanged || themeChanged)
             {
@@ -122,7 +136,7 @@ public partial class TaskbarFullPanelWindow
             }
             if (pinChanged || e.PropertyName is null) UpdatePanelPreferenceButtons();
             if (densityChanged || e.PropertyName is null) SyncPanelLyricsToggle();
-            if (densityChanged || melodyChanged || motionChanged || themeChanged || paletteChanged || e.PropertyName is null) UpdateLyrics();
+            if (densityChanged || melodyChanged || motionChanged || drumChanged || themeChanged || paletteChanged || e.PropertyName is null) UpdateLyrics();
         });
     }
 
@@ -154,7 +168,7 @@ public partial class TaskbarFullPanelWindow
         double cardWidth = _showSquareSleeve ? (compact ? 276 : 292) : wideCardWidth;
         double cardHeight = infoVisible
             ? (compact ? 214 : 224)
-            : (lyricsOn ? 186 : 86);
+            : (lyricsOn ? (compact ? 200 : 210) : 86);
 
         if (_showSquareSleeve) cardHeight = cardWidth + 82;
         if (!infoVisible && !controlsVisible)
@@ -166,6 +180,8 @@ public partial class TaskbarFullPanelWindow
         Width = cardWidth * fit + margin.Left + margin.Right;
         HeroDeck.Width = cardWidth;
         HeroDeck.Height = cardHeight;
+        if (SourceFollowStrip is not null)
+            SourceFollowStrip.Width = cardWidth;
         CardClipGeometry.Rect = new Rect(0, 0, cardWidth, cardHeight);
 
         double coverSide = _showSquareSleeve ? cardWidth : infoVisible ? cardHeight : 0;
@@ -176,7 +192,7 @@ public partial class TaskbarFullPanelWindow
         MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
         PanoramicBackdrop.Visibility = PanoramicCaption.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = _showSquareSleeve ? 18 : 15;
-        TitleViewport.Height = TitleText.MaxHeight = _showSquareSleeve ? 26 : 21;
+        TitleViewport.Height = TitleText.MaxHeight = _showSquareSleeve ? 26 : 22;
         PanelMoreButton.Tag = _showSquareSleeve ? "SquareSleeve" : null;
         MediaInfoSection.Height = panoramic ? cardHeight - 40 : coverSide;
         MediaInfoSection.VerticalAlignment = VerticalAlignment.Top;
@@ -190,19 +206,20 @@ public partial class TaskbarFullPanelWindow
         ArrangePlaybackTime(_showSquareSleeve, panoramic);
 
         LyricTheaterRoot.Visibility = lyricsOn && controlsVisible ? Visibility.Visible : Visibility.Collapsed;
-        double readingBottom = lyricsOn ? (compact ? 52 : 56) : Math.Max(5, cardHeight / 2 - 40);
-        ReadingArea.Margin = new Thickness(24, compact ? 12 : 14, 22, readingBottom);
+        double readingBottom = lyricsOn ? (compact ? 52 : 56) : _showSquareSleeve ? 54 : Math.Max(5, cardHeight / 2 - 40);
+        double readingLeft = panoramic ? Math.Round(cardWidth * 0.52) : 24;
+        ReadingArea.Margin = new Thickness(readingLeft, compact ? 12 : 14, 22, readingBottom);
         LiveLyricsCard.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
         PrevLyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
-        // Keep the previous line clear of the 28-DIP settings button.
-        PrevLyricHost.Margin = new Thickness(0, 0, 28, compact ? 6 : 7.5);
+        // Keep the previous line clear of the 28-DIP settings button on the 4px optical grid.
+        PrevLyricHost.Margin = new Thickness(0, 0, 32, compact ? 6 : 8);
         PanelPrevLyricButton.Visibility = lyricsOn && !string.IsNullOrWhiteSpace(PanelPrevLyric.Text) ? Visibility.Visible : Visibility.Hidden;
         NextLyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
-        NextLyricHost.Margin = compact ? new Thickness(0, 5.5, 0, 0) : new Thickness(0, 7, 0, 0);
+        NextLyricHost.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(0, 8, 0, 0);
         if (Next2LyricHost is not null)
         {
             Next2LyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
-            Next2LyricHost.Margin = compact ? new Thickness(0, 3.5, 0, 0) : new Thickness(0, 4.5, 0, 0);
+            Next2LyricHost.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(0, 5, 0, 0);
         }
 
         CantileverDockHost.Visibility = dockVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -211,12 +228,20 @@ public partial class TaskbarFullPanelWindow
         AudioTriggerHost.Visibility = audioVisible ? Visibility.Visible : Visibility.Collapsed;
         DockDivider.Visibility = Visibility.Collapsed;
 
-        // Keep the transport on the bottom rail in both cover layouts.
+        // Keep the transport on the bottom rail in both cover layouts; in 86px strip mode give clearance to PanelMoreButton.
+        bool compactStrip = !infoVisible && !lyricsOn;
         CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         if (panoramic)
-            PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 36, 70);
+            PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 48, 70);
         CantileverDockHost.Margin = panoramic ? new Thickness(22, 0, 22, 11)
-            : lyricsOn || showSleeve ? new Thickness(18, 0, 15, 16) : new Thickness(18, 0, 15, 4);
+            : lyricsOn || showSleeve ? new Thickness(20, 0, 16, 16)
+            : compactStrip ? new Thickness(20, 0, 48, 4)
+            : new Thickness(20, 0, 16, 4);
+        if (PanelMoreButton is not null)
+        {
+            PanelMoreButton.VerticalAlignment = compactStrip ? VerticalAlignment.Center : VerticalAlignment.Top;
+            PanelMoreButton.Margin = compactStrip ? new Thickness(0, 0, 16, 4) : new Thickness(0, 12, 16, 0);
+        }
 
         // Span the rail so the clock and optional actions cannot shift its center.
         Grid.SetColumnSpan(DockSurface, panoramic ? 3 : 1);
@@ -224,6 +249,7 @@ public partial class TaskbarFullPanelWindow
         DockSurface.MinWidth = panoramic ? 164 : 0;
 
         SyncPanelLyricsToggle();
+        ApplyAdaptiveLyricDrumSpacing();
         SyncStandbyVisualState();
     }
 
@@ -369,8 +395,15 @@ public partial class TaskbarFullPanelWindow
     private void UpdatePanelPreferenceButtons()
     {
         if (PanelMoreButton is null) return;
-        MorePinnedDot.Visibility = IsPanelPinned ? Visibility.Visible : Visibility.Collapsed;
-        PanelMoreButton.SetResourceReference(ToolTipProperty, IsPanelPinned
+        bool pinned = IsPanelPinned;
+        if (PanelMoreIcon is not null)
+        {
+            PanelMoreIcon.Filled = pinned;
+            PanelMoreIcon.Opacity = pinned ? 1.0 : 0.72;
+        }
+        if (PanelMorePinnedPill is not null)
+            PanelMorePinnedPill.Opacity = pinned ? 0.56 : 0.0;
+        PanelMoreButton.SetResourceReference(ToolTipProperty, pinned
             ? "Loc.Panel.Utility.SettingsPinned" : "Loc.Panel.Utility.Settings");
     }
 

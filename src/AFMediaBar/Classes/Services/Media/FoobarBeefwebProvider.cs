@@ -178,7 +178,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
         var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
-        _ = PollAsync(cancellation, cancellation.Token);
+        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -448,7 +448,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     _beefwebAvailable = false;
                     _nextBeefwebProbeAt = DateTimeOffset.MinValue;
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, NotRunningPollMilliseconds), token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -492,7 +492,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     if (_hasNativeSmtcSession || _readWindowFallback is null)
                     {
                         ClearActiveTrack();
-                        await WaitNextPollAsync(ApiDisabledBackoffMilliseconds, token);
+                        await WaitNextPollAsync(ApiDisabledBackoffMilliseconds, token).ConfigureAwait(false);
                         continue;
                     }
 
@@ -501,14 +501,14 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     {
                         var playing = PublishWindowFallbackState(windowState, DateTimeOffset.UtcNow, token);
                         var delay = playing
-                            ? Math.Max(_pollIntervalMilliseconds, FallbackActivePollMilliseconds)
+                            ? ScalePollDelay(Math.Max(_pollIntervalMilliseconds, FallbackActivePollMilliseconds))
                             : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
-                        await WaitNextPollAsync(delay, token);
+                        await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                         continue;
                     }
 
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -518,9 +518,9 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     _transientStopGraceUntil = DateTimeOffset.MinValue;
                     PublishState(active, DateTimeOffset.UtcNow, token);
                     var delay = active.IsPlaying
-                        ? _pollIntervalMilliseconds
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
-                    await WaitNextPollAsync(delay, token);
+                    await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -531,12 +531,12 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     _consecutiveStoppedPolls++;
                     if (inSkipGrace)
                     {
-                        await WaitNextPollAsync(250, token);
+                        await WaitNextPollAsync(250, token).ConfigureAwait(false);
                         continue;
                     }
 
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds), token).ConfigureAwait(false);
                 }
             }
         }
@@ -552,6 +552,12 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
             cancellation.Dispose();
         }
+    }
+
+    private static int ScalePollDelay(int baseMilliseconds)
+    {
+        double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
+        return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
     private void ClearActiveTrack()

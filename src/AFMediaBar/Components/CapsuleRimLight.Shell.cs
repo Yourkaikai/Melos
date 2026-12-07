@@ -10,14 +10,33 @@ public sealed partial class CapsuleRimLight
     // Fill, keyline, and bloom clip share this instance even as the host resizes.
     public RectangleGeometry ShellGeometry { get; } = new();
 
+    /// <summary>
+    /// 按宿主胶囊实时尺寸同步外壳几何；即使外环光效宿主因关闭边光而 Collapsed，胶囊玻璃底与外框也始终紧贴主容器。
+    /// Synchronizes the shared capsule shell geometry directly from the host dimensions so the glass fill, border, and clip
+    /// track MainBorder 1:1 even when CapsuleRimBreathHost is collapsed with rim light disabled.
+    /// </summary>
+    internal void UpdateShellGeometry(Size size)
+    {
+        if (!double.IsFinite(size.Width) || !double.IsFinite(size.Height))
+        {
+            return;
+        }
+
+        double width = Math.Max(0, size.Width - 2 * ShellBorderInset);
+        double height = Math.Max(0, size.Height - 2 * ShellBorderInset);
+        var targetRect = new Rect(ShellBorderInset, ShellBorderInset, width, height);
+        double targetRadius = Math.Min(width, height) / 2;
+        if (ShellGeometry.Rect != targetRect || Math.Abs(ShellGeometry.RadiusX - targetRadius) > 0.001)
+        {
+            ShellGeometry.Rect = targetRect;
+            ShellGeometry.RadiusX = ShellGeometry.RadiusY = targetRadius;
+        }
+    }
+
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
-        var size = sizeInfo.NewSize;
-        double width = Math.Max(0, size.Width - 2 * ShellBorderInset);
-        double height = Math.Max(0, size.Height - 2 * ShellBorderInset);
-        ShellGeometry.Rect = new Rect(ShellBorderInset, ShellBorderInset, width, height);
-        ShellGeometry.RadiusX = ShellGeometry.RadiusY = Math.Min(width, height) / 2;
+        UpdateShellGeometry(sizeInfo.NewSize);
     }
 
     private static Point SampleShellEdge(double along, double straight, double radius, bool vertical,

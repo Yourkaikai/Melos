@@ -3,6 +3,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Components;
 
@@ -16,6 +17,7 @@ public partial class TaskBarMediaControl
     private Brush? _inlineLyricForeground;
 
     private bool HasInlineLyricPreview => _currentMode == WindowMode.Taskbar && !_isVertical &&
+        SettingsManager.Current.CapsuleNextLinePreviewEnabled &&
         !string.IsNullOrWhiteSpace(_activeLyric) && !string.IsNullOrWhiteSpace(_nextLyric) &&
         !string.Equals(_activeLyric, _nextLyric, StringComparison.Ordinal);
 
@@ -119,12 +121,14 @@ public partial class TaskBarMediaControl
         var bright = solid.Color;
         var preview = _capsuleField?.LyricContext ?? bright;
         preview.A = (byte)Math.Round(bright.A * 0.62);
-        SongLyrics.Foreground = new LinearGradientBrush
+        var gradient = new LinearGradientBrush
         {
             MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(width, 0),
             GradientStops = [new GradientStop(bright, 0),
                 new GradientStop(bright, Math.Max(0, start.Value - 0.01) / width),
                 new GradientStop(preview, start.Value / width), new GradientStop(preview, 1)]
         };
+        gradient.Freeze();
+        SongLyrics.Foreground = gradient;
     }
 }

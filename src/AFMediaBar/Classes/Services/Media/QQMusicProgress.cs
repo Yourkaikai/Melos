@@ -11,12 +11,35 @@ namespace AFMediaBar.Classes.Services;
 
 internal static class QQMusicProgress
 {
+    internal const int MinimumSupportedMajorVersion = 20;
+
     private static readonly SemaphoreSlim Gate = new(1);
     private static readonly object SupportGate = new();
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromSeconds(10);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
     private static (nint Window, int Pid, int ClientWidth, int ClientHeight, Bar Bar, DateTimeOffset CachedAt)? _cachedBar;
+    private static bool _isLegacyClientDetected;
+    private static string? _legacyClientVersion;
+    private static string? _lastLoggedLegacyVersion;
+
+    internal static bool IsLegacyClientDetected
+    {
+        get
+        {
+            lock (SupportGate)
+                return _isLegacyClientDetected;
+        }
+    }
+
+    internal static string? LegacyClientVersion
+    {
+        get
+        {
+            lock (SupportGate)
+                return _legacyClientVersion;
+        }
+    }
 
     internal static bool Supports(QQMusicProcessRecovery.Owner owner)
     {
@@ -30,9 +53,11 @@ internal static class QQMusicProgress
                 var version = FileVersionInfo.GetVersionInfo(executable);
                 // FindBar 已对底部时钟与滑块结构做严格校验；放开大版本限制（20+）避免 QQ 音乐小版本升级后静默退化到慢速 SMTC。
                 // FindBar strictly validates the footer clock/slider structure; allow major >= 20 so QQ minor updates keep fast native seek.
-                var supported = version.FileMajorPart >= 20 &&
-                    string.Equals(version.OriginalFilename, "QQMusic.exe", StringComparison.OrdinalIgnoreCase) &&
-                    version.CompanyName?.Contains("Tencent", StringComparison.OrdinalIgnoreCase) == true;
+                var supported = EvaluateClientVersionCore(
+                    version.FileMajorPart,
+                    version.FileVersion,
+                    version.OriginalFilename,
+                    version.CompanyName);
                 _support = (owner, supported);
                 return supported;
             }
@@ -41,6 +66,72 @@ internal static class QQMusicProgress
                 return false;
             }
         }
+    }
+
+    internal static bool IsSupportedClientVersion(
+        int fileMajorPart,
+        string? originalFilename,
+        string? companyName,
+        out bool isLegacyClient)
+    {
+        var isQQMusicBinary =
+            string.Equals(originalFilename, "QQMusic.exe", StringComparison.OrdinalIgnoreCase) &&
+            companyName?.Contains("Tencent", StringComparison.OrdinalIgnoreCase) == true;
+        isLegacyClient = isQQMusicBinary && fileMajorPart > 0 && fileMajorPart < MinimumSupportedMajorVersion;
+        return isQQMusicBinary && fileMajorPart >= MinimumSupportedMajorVersion;
+    }
+
+    internal static bool EvaluateClientVersion(
+        int fileMajorPart,
+        string? fileVersion,
+        string? originalFilename,
+        string? companyName)
+    {
+        lock (SupportGate)
+            return EvaluateClientVersionCore(fileMajorPart, fileVersion, originalFilename, companyName);
+    }
+
+    internal static void ResetClientVersionStateForTests()
+    {
+        lock (SupportGate)
+        {
+            _support = null;
+            _isLegacyClientDetected = false;
+            _legacyClientVersion = null;
+            _lastLoggedLegacyVersion = null;
+        }
+    }
+
+    private static bool EvaluateClientVersionCore(
+        int fileMajorPart,
+        string? fileVersion,
+        string? originalFilename,
+        string? companyName)
+    {
+        var supported = IsSupportedClientVersion(fileMajorPart, originalFilename, companyName, out var isLegacyClient);
+        if (isLegacyClient)
+        {
+            var resolvedVersion = !string.IsNullOrWhiteSpace(fileVersion)
+                ? fileVersion.Trim()
+                : fileMajorPart.ToString(CultureInfo.InvariantCulture);
+            _isLegacyClientDetected = true;
+            _legacyClientVersion = resolvedVersion;
+            if (!string.Equals(_lastLoggedLegacyVersion, resolvedVersion, StringComparison.Ordinal))
+            {
+                _lastLoggedLegacyVersion = resolvedVersion;
+                AppLogService.Current?.Warn(
+                    "QQMusic",
+                    $"QQ 音乐客户端版本偏旧 (v{resolvedVersion})，请更新至最新桌面版 QQ 音乐以支持进度与红心同步");
+            }
+        }
+        else if (supported)
+        {
+            _isLegacyClientDetected = false;
+            _legacyClientVersion = null;
+            _lastLoggedLegacyVersion = null;
+        }
+
+        return supported;
     }
 
     internal static async Task<bool?> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds,

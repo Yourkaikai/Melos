@@ -213,7 +213,15 @@ internal static class StringsZhHant
         table.Add("Appearance.Backdrop.MicaAlt", "雲母 Alt（Mica Alt）");
         table.Add("Appearance.Backdrop.Solid", "純色");
         table.Add("Appearance.BackdropTint.Hint", "只在材質由本程式繪製時生效：Windows 10 上的視窗，以及永不取得焦點的曲目通知（系統材質要求視窗位於前景，通知從不啟用，因此它的模糊由本程式繪製）。Windows 11 的雲母與壓克力由系統繪製，不受此值影響。值越低越通透，過高則接近純色。");
+        table.Add("Appearance.CjkFont.DengXian", "等線");
+        table.Add("Appearance.CjkFont.FangSong", "仿宋");
         table.Add("Appearance.CjkFont.FollowSystem", "跟隨系統");
+        table.Add("Appearance.CjkFont.KaiTi", "楷體");
+        table.Add("Appearance.CjkFont.MicrosoftYaHei", "微軟雅黑");
+        table.Add("Appearance.CjkFont.NotoSansSc", "Noto Sans SC（內建）");
+        table.Add("Appearance.CjkFont.SimHei", "黑體");
+        table.Add("Appearance.CjkFont.SimSun", "宋體");
+        table.Add("Appearance.LatinFont.Inter", "Inter（內建）");
         table.Add("Appearance.Header.Subtitle", "字型、佈景主題、視窗背景與媒體列文字");
         table.Add("Appearance.Motion.Detail.Full", "保留展開、回饋與頻譜轉場");
         table.Add("Appearance.Motion.Detail.Instant", "跟隨系統設定，避免轉場延遲");
@@ -237,7 +245,7 @@ internal static class StringsZhHant
         table.Add("Appearance.Row.FontWeight.Title", "字型粗細");
         table.Add("Appearance.Row.LatinFont.Description", "字母與數字使用的字型");
         table.Add("Appearance.Row.LatinFont.Title", "西文字型");
-        table.Add("Appearance.Row.MediaFontSize.Description", "依百分比縮放靜置層的標題、歌手與歌詞字級（80%–125%）");
+        table.Add("Appearance.Row.MediaFontSize.Description", "依百分比縮放工作列膠囊的標題、歌手與歌詞字級（80%–125%）");
         table.Add("Appearance.Row.MediaFontSize.Title", "媒體文字大小");
         table.Add("Appearance.Row.Motion.Title", "互動動效");
         table.Add("Appearance.Row.TextColor.Description", "自動依文字背後的實際顏色選擇深淺");
@@ -296,7 +304,7 @@ internal static class StringsZhHant
         table.Add("Common.Group.Application", "應用程式");
         table.Add("Common.Group.ChooseDisplayMode", "顯示模式");
         table.Add("Common.Group.Fonts", "字型");
-        table.Add("Common.Group.InAppRestLayer", "程式內（靜置層）");
+        table.Add("Common.Group.InAppRestLayer", "工作列膠囊點擊與滾輪");
         table.Add("Common.Group.IslandAppearance", "動態島外觀");
         table.Add("Common.Group.Licenses", "開源授權");
         table.Add("Common.Group.LyricsAlignment", "歌詞對齊");
@@ -305,7 +313,7 @@ internal static class StringsZhHant
         table.Add("Common.Group.MediaBarText", "媒體列文字");
         table.Add("Common.Group.MediaBarWidth", "寬度");
         table.Add("Common.Group.QuickLaunch", "開啟音樂軟體");
-        table.Add("Common.Group.RestLayerComponents", "靜置層元件");
+        table.Add("Common.Group.RestLayerComponents", "工作列即時頻譜");
         table.Add("Common.Group.ScreenAndPlacement", "位置");
         table.Add("Common.Group.SettingsFile", "設定檔");
         table.Add("Common.Group.SharedModifier", "共用的按鍵");
@@ -322,7 +330,7 @@ internal static class StringsZhHant
         table.Add("Common.NotBound", "未繫結");
         table.Add("Common.NotImplemented", "尚未實作");
         table.Add("Common.OpenFolder", "開啟資料夾");
-        table.Add("Common.OpenFullPanel", "開啟完整層");
+        table.Add("Common.OpenFullPanel", "開啟展開卡片");
         table.Add("Common.OutputDevice", "輸出裝置");
         table.Add("Common.Page.About", "關於與更新");
         table.Add("Common.Page.Application", "應用程式");
@@ -365,9 +373,9 @@ internal static class StringsZhHant
         table.Add("Diagram.LayerFull.Label.Performance", "效能");
         table.Add("Diagram.LayerFull.Label.Playback", "播放控制");
         table.Add("Diagram.LayerHover.Caption", "滑鼠移入時出現播放、切換、輸出裝置、音量與進度控制，可在下一頁逐項開關。");
-        table.Add("Diagram.LayerRest.Caption", "永遠顯示封面與標題；頻譜元件重疊在右側，其開關位於「媒體與通知 → 靜置層元件」。");
+        table.Add("Diagram.LayerRest.Caption", "常駐顯示封面與標題；即時頻譜疊在右側，開關位於「媒體與通知 → 工作列即時頻譜」。");
         table.Add("Diagram.LyricsAlignment.Caption", "僅決定歌詞靠哪一側；標題與歌手的對齊是「顯示模式」頁中的另一項設定。");
-        table.Add("Diagram.LyricsTwoLine.Caption", "第一行為目前句；第二行為下一句或翻譯，靜置層空間不足時不顯示。");
+        table.Add("Diagram.LyricsTwoLine.Caption", "第一行為目前句；第二行為下一句或翻譯，膠囊寬度不足時自動隱藏。");
         table.Add("Diagram.LyricsTwoLine.Label.FirstLine", "第一行");
         table.Add("Diagram.LyricsTwoLine.Label.SecondLine", "第二行");
         table.Add("Diagram.NotificationPlacement.Caption", "共六個位置可選，高亮方塊為目前選擇；切換顯示器只改變出現位置。");
@@ -390,13 +398,13 @@ internal static class StringsZhHant
 
         // ---- DisplayModes ----
         table.Add("DisplayModes.Full.Expander.Description", "選擇面板包含的分區，至少保留一個");
-        table.Add("DisplayModes.Full.Expander.Title", "完整層內容");
+        table.Add("DisplayModes.Full.Expander.Title", "展開卡片內容");
         table.Add("DisplayModes.Full.Group.Description", "點擊媒體列展開的完整控制面板");
         table.Add("DisplayModes.Full.Preset.Compact", "精簡");
         table.Add("DisplayModes.Full.Preset.Custom", "自訂");
         table.Add("DisplayModes.Full.Preset.Full", "完整");
         table.Add("DisplayModes.Full.Row.Enable.Description", "點擊媒體列展開完整控制面板");
-        table.Add("DisplayModes.Full.Row.Enable.Title", "啟用完整層");
+        table.Add("DisplayModes.Full.Row.Enable.Title", "啟用展開卡片");
         table.Add("DisplayModes.Full.Row.MediaControls.Title", "播放控制");
         table.Add("DisplayModes.Full.Row.MediaInfo.Title", "媒體資訊");
         table.Add("DisplayModes.Full.Row.Performance.Title", "效能資訊");
@@ -404,10 +412,10 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Full.Row.Preset.Title", "套用預設");
         table.Add("DisplayModes.Header.Subtitle", "調整工作列停靠位置、膠囊內容與展開後的播放器控制。");
         table.Add("DisplayModes.Hover.Expander.Description", "選擇懸停時出現的控制項");
-        table.Add("DisplayModes.Hover.Expander.Title", "懸停層控制");
+        table.Add("DisplayModes.Hover.Expander.Title", "懸停快捷控制項");
         table.Add("DisplayModes.Hover.Group.Description", "滑鼠移入媒體列時出現的快捷控制");
         table.Add("DisplayModes.Hover.Row.Enable.Description", "滑鼠移入媒體列時顯示快捷控制按鈕");
-        table.Add("DisplayModes.Hover.Row.Enable.Title", "啟用懸停層");
+        table.Add("DisplayModes.Hover.Row.Enable.Title", "滑鼠懸停時顯示快捷控制項");
         table.Add("DisplayModes.Hover.Row.Progress.Title", "進度條");
         table.Add("DisplayModes.Island.Group.Description", "動態島本身的外觀，與工作列互不影響");
         table.Add("DisplayModes.Island.Notice", "動態島模式尚未實作，因此下面的選項目前為唯讀，變更不會影響正在執行的工作列媒體列。");
@@ -428,7 +436,7 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Mode.FloatingBall.Caption", "以精簡懸浮入口展開控制");
         table.Add("DisplayModes.Mode.PreviewNotice", "目前執行模式固定為工作列。選擇其他模式只切換本頁顯示的內容，不會切換正在執行的視窗。");
         table.Add("DisplayModes.Mode.Taskbar", "工作列");
-        table.Add("DisplayModes.Mode.Taskbar.Caption", "置於 Windows 工作列，含靜置層、懸停層與完整層");
+        table.Add("DisplayModes.Mode.Taskbar.Caption", "常駐 Windows 工作列，支援點擊展開大卡片與懸停快捷控制");
         table.Add("DisplayModes.Monitor.DisconnectedSuffix", "（目前未連接）");
         table.Add("DisplayModes.Placement.Group.Description", "媒體列所在的顯示器與工作列位置");
         table.Add("DisplayModes.Placement.Orientation.Auto", "自動（跟隨工作列）");
@@ -472,32 +480,34 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rest.Density.Balanced", "均衡");
         table.Add("DisplayModes.Rest.Density.Information", "資訊優先");
         table.Add("DisplayModes.Rest.Density.Minimal", "精簡");
-        table.Add("DisplayModes.Rest.Group.Description", "始終顯示的基本層，承載封面、標題與歌詞");
+        table.Add("DisplayModes.Rest.Group.Description", "常駐工作列的膠囊本體，承載封面、標題與歌詞");
         table.Add("DisplayModes.Rest.Group.Status", "始終開啟");
         table.Add("DisplayModes.Rest.Idle.Expander.Description", "沒有媒體來源時媒體列上還留哪些元件；一個都不勾選時整條媒體列隱藏");
         table.Add("DisplayModes.Rest.Idle.Expander.Title", "沒有媒體時顯示");
         table.Add("DisplayModes.Rest.Idle.Notice", "封面與媒體文字不在這裡：沒有媒體時它們沒有任何內容可顯示，因此一定不顯示；只留小音符時仍可從它上面滾動挑選播放器。");
-        table.Add("DisplayModes.Rest.Notice", "頻譜元件的開關和參數在「媒體與通知 → 靜置層元件」；媒體文字大小在「外觀 → 媒體列文字」。頻譜採集的是目前輸出裝置的全部聲音。");
+        table.Add("DisplayModes.Rest.Notice", "頻譜的開關和參數在「媒體與通知 → 工作列即時頻譜」；媒體文字大小在「外觀 → 媒體列文字」。頻譜採集的是目前輸出裝置的全部聲音。");
         table.Add("DisplayModes.Rest.Order.Expander.Description", "順序即媒體列裡由左至右的排列；封面與媒體文字固定在最前面，其餘四個可以上下移動");
-        table.Add("DisplayModes.Rest.Order.Expander.Title", "靜置層元件順序");
+        table.Add("DisplayModes.Rest.Order.Expander.Title", "膠囊元件順序");
         table.Add("DisplayModes.Rest.Order.Notice", "封面與媒體文字固定在媒體列最前面，不參與排序（前兩行沒有上下移按鈕）。");
-        table.Add("DisplayModes.Rest.Order.Reset.Description", "頻譜、效能監控、輸出裝置按鈕、音量按鈕");
+        table.Add("DisplayModes.Rest.Order.Reset.Description", "頻譜、媒體控制、輸出裝置按鈕、音量按鈕");
         table.Add("DisplayModes.Rest.Order.Reset.Title", "恢復預設順序");
         table.Add("DisplayModes.Rest.Row.Alignment.Description", "設定媒體文字在媒體列內的對齊方式");
         table.Add("DisplayModes.Rest.Row.Alignment.Title", "標題與歌手對齊");
-        table.Add("DisplayModes.Rest.Row.Density.Description", "調整靜置層中各按鈕、進度條之間的間隔");
-        table.Add("DisplayModes.Rest.Row.Density.Title", "靜置層間隔");
+        table.Add("DisplayModes.Rest.Row.Density.Description", "調整膠囊內各按鈕、進度條之間的間距");
+        table.Add("DisplayModes.Rest.Row.Density.Title", "膠囊寬鬆度");
         table.Add("DisplayModes.Rest.Row.DeviceButton.Description", "點擊開啟輸出裝置選單，在它上面滾動切換裝置；常駐會佔掉媒體文字的位置");
-        table.Add("DisplayModes.Rest.Row.DeviceButton.Title", "靜置層顯示輸出裝置按鈕");
-        table.Add("DisplayModes.Rest.Row.Entry.Description", "滑鼠移入媒體列或點擊文字區頂部細槓時開啟完整層");
-        table.Add("DisplayModes.Rest.Row.Entry.Title", "顯示進入完整層的入口");
+        table.Add("DisplayModes.Rest.Row.DeviceButton.Title", "常駐顯示輸出裝置按鈕");
+        table.Add("DisplayModes.Rest.Row.Entry.Description", "滑鼠移入膠囊或點擊文字區頂部細槓時開啟展開卡片");
+        table.Add("DisplayModes.Rest.Row.Entry.Title", "顯示展開卡片快捷入口");
         table.Add("DisplayModes.Rest.Row.Layout.Description", "標題與歌手並排一行，或上下堆疊");
         table.Add("DisplayModes.Rest.Row.Layout.Title", "內容排列");
         table.Add("DisplayModes.Rhythm.Title", "靜謐模式的鼓點邊光");
         table.Add("DisplayModes.Rhythm.Description", "低音鼓點讓邊緣的柔光短暫亮起。");
         table.Add("DisplayModes.CapsuleBackground.Title", "膠囊背景樣式");
-        table.Add("DisplayModes.CapsuleBackground.Description", "透明模式相容 TranslucentTB 等透明工作列工具；封面取色模式會讓膠囊底色隨目前歌曲封面平滑變換");
+        table.Add("DisplayModes.CapsuleBackground.Description", "透明模式相容 TranslucentTB 等透明工作列工具；磨砂模式提供半透明霧面玻璃與高光倒角；封面取色模式隨歌曲封面平滑變色；純色模式可自訂底色與不透明度");
         table.Add("DisplayModes.CapsuleBackground.Transparent", "透明");
+        table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "磨砂");
+        table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "磨砂濃度");
         table.Add("DisplayModes.CapsuleBackground.AlbumColor", "封面取色");
         table.Add("DisplayModes.CapsuleMotion.Mode.Title", "膠囊動效");
         table.Add("DisplayModes.CapsuleMotion.Mode.Description", "劇場模式下，膠囊隨鼓點輕震，邊緣流光隨音樂變化。");
@@ -505,10 +515,10 @@ internal static class StringsZhHant
         table.Add("DisplayModes.CapsuleMotion.Mode.KineticStage", "多頻聲光劇場");
         table.Add("DisplayModes.CapsuleMotion.Intensity.Title", "劇場動效強度");
         table.Add("DisplayModes.CapsuleMotion.Intensity.Description", "調整震感和流光的強弱。");
-        table.Add("DisplayModes.Rest.Row.Progress.Description", "靜置層底部的唯讀播放進度條；媒體未回報長度時不顯示");
+        table.Add("DisplayModes.Rest.Row.Progress.Description", "膠囊底部的播放進度條；媒體未回報長度時不顯示");
         table.Add("DisplayModes.Rest.Row.Progress.Title", "顯示播放進度");
         table.Add("DisplayModes.Rest.Row.VolumeButton.Description", "點擊開啟音量選單，在它上面滾動調整目前來源的音量；常駐會佔掉媒體文字的位置");
-        table.Add("DisplayModes.Rest.Row.VolumeButton.Title", "靜置層顯示音量按鈕");
+        table.Add("DisplayModes.Rest.Row.VolumeButton.Title", "常駐顯示音量按鈕");
         table.Add("DisplayModes.Status.Current", "目前：{0}");
         table.Add("DisplayModes.Unimplemented.DesktopCard", "桌面卡片模式尚未實作，暫時沒有可調整的設定。每個模式將擁有各自的設定頁。");
         table.Add("DisplayModes.Unimplemented.FloatingBall", "懸浮球模式尚未實作，暫時沒有可調整的設定。每個模式將擁有各自的設定頁。");
@@ -524,7 +534,7 @@ internal static class StringsZhHant
 
         // ---- Interaction ----
         table.Add("Interaction.Header.Subtitle", "為媒體列與托盤上的每種操作指定結果");
-        table.Add("Interaction.InApp.Group.Description", "點在靜置層上的結果");
+        table.Add("Interaction.InApp.Group.Description", "點擊工作列膠囊時的動作");
         table.Add("Interaction.Row.ArtworkClick.Description", "與下一個項目可分別設定");
         table.Add("Interaction.Row.ArtworkClick.Title", "點擊封面");
         table.Add("Interaction.Row.ChordWheel.Description", "按住上述按鍵再捲動滾輪");
@@ -587,8 +597,8 @@ internal static class StringsZhHant
 
         // ---- Lyrics ----
         table.Add("Lyrics.Callout.Display", "有歌詞時，媒體列顯示歌詞；沒有歌詞時顯示標題與歌手。");
-        table.Add("Lyrics.Header.Subtitle", "在工作列靜置層顯示目前歌詞");
-        table.Add("Lyrics.Row.Alignment.Description", "歌詞在靜置層的對齊方式；標題與歌手的對齊在顯示模式頁");
+        table.Add("Lyrics.Header.Subtitle", "在工作列膠囊與音樂卡片中顯示同步歌詞");
+        table.Add("Lyrics.Row.Alignment.Description", "歌詞在工作列膠囊裡的對齊方式；標題與歌手的對齊在顯示模式頁");
         table.Add("Lyrics.Row.Alignment.Title", "歌詞對齊");
         table.Add("Lyrics.Row.InfoLines.Description", "隱藏作者、作曲、製作等署名行");
         table.Add("Lyrics.Row.InfoLines.Title", "過濾署名行");
@@ -748,7 +758,7 @@ internal static class StringsZhHant
         table.Add("Media.Performance.RefreshInterval.Description", "取樣間隔，越小越靈敏（0.5–5 秒）");
         table.Add("Media.Performance.RefreshInterval.Title", "更新間隔");
         table.Add("Media.Performance.RefreshInterval.Value", "{0:0.#} 秒");
-        table.Add("Media.Performance.Visible.Description", "在靜置層右側輪流顯示選取的指標");
+        table.Add("Media.Performance.Visible.Description", "在工作列膠囊右側輪流顯示選取的指標");
         table.Add("Media.Performance.Visible.Title", "顯示效能元件");
         table.Add("Media.QuickLaunch.Browse", "瀏覽程式或捷徑");
         table.Add("Media.QuickLaunch.Entries.Description", "調整順序只影響本清單的啟動優先順序");
@@ -760,7 +770,7 @@ internal static class StringsZhHant
         table.Add("Media.QuickLaunch.MoveDown", "下移一位");
         table.Add("Media.QuickLaunch.MoveUp", "上移一位");
         table.Add("Media.QuickLaunch.Remove", "從清單中移除");
-        table.Add("Media.RestComponents.Description", "疊加在靜置層右側的即時頻譜元件");
+        table.Add("Media.RestComponents.Description", "顯示在工作列膠囊右側的即時音訊頻譜");
         table.Add("Media.SourceFilter.Description", "僅接收清單內的應用程式；關閉後清單仍然保留");
         table.Add("Media.BrowserAutoFollow.Title", "自動跟隨瀏覽器媒體");
         table.Add("Media.BrowserAutoFollow.Description", "桌面播放器暫停時自動跟隨瀏覽器音訊（含網頁影片）；更推薦將音樂網頁安裝為瀏覽器應用程式（PWA）");
@@ -789,7 +799,7 @@ internal static class StringsZhHant
         table.Add("Media.Spectrum.Style.PixelBars", "像素柱狀圖");
         table.Add("Media.Spectrum.Style.Title", "樣式");
         table.Add("Media.Spectrum.Style.Waveform", "波形圖");
-        table.Add("Media.Spectrum.Visible.Description", "在靜置層右側顯示即時音訊頻譜");
+        table.Add("Media.Spectrum.Visible.Description", "在工作列膠囊右側顯示即時音訊頻譜");
         table.Add("Media.Spectrum.Visible.Title", "顯示頻譜");
         table.Add("Media.Status.AddedToQuickLaunch", "已新增至「開啟音樂軟體」清單。");
         table.Add("Media.Status.AlreadyFirst", "已經在清單最前面。");
@@ -836,7 +846,7 @@ internal static class StringsZhHant
         table.Add("Panel.CompactMenu.WindowTitle", "工作列快捷選單");
         table.Add("Panel.Connect.AllowSingleSource", "允許 {0}");
         table.Add("Panel.Connect.BackToPlayer", "返回播放器");
-        table.Add("Panel.Connect.ChooseSourceHeadline", "你想跟隨哪一個？");
+        table.Add("Panel.Connect.ChooseSourceHeadline", "偵測到其他音源正在播放 · 點擊切換顯示");
         table.Add("Panel.Connect.CopiedFlagsUrl", "已複製，貼到位址列即可");
         table.Add("Panel.Connect.CopyFlagsUrl", "複製 Chrome 標誌位址");
         table.Add("Panel.Connect.FilteredHeadline", "{0} 被你的來源設定排除了");
@@ -928,7 +938,7 @@ internal static class StringsZhHant
         table.Add("Search.Appearance.Fonts.Description", "英文字型、中文字型與字型粗細");
         table.Add("Search.Appearance.MediaBarText.Description", "媒體列上文字的顏色與大小");
         table.Add("Search.Appearance.ThemeAndBackdrop.Description", "淺色還是深色，以及視窗背景材質");
-        table.Add("Search.DisplayModes.ChooseDisplayMode.Description", "選擇工作列、動態島、桌面卡片或懸浮球");
+        table.Add("Search.DisplayModes.ChooseDisplayMode.Description", "在工作列膠囊與獨立桌面音樂卡片之間切換");
         table.Add("Search.DisplayModes.FullLayer.Description", "選擇點選媒體列時是否展開播放器");
         table.Add("Search.PanelPreferences.Description", "選擇播放器佈局、外觀，調整歌詞校準");
         table.Add("Search.DisplayModes.HoverLayer.Description", "滑鼠移入媒體列時出現的快速控制");
@@ -936,15 +946,15 @@ internal static class StringsZhHant
         table.Add("Search.DisplayModes.MediaBarWidth.Description", "自動調整寬度，或設定固定寬度");
         table.Add("Search.DisplayModes.RestLayer.Description", "元件、順序、間距與對齊");
         table.Add("Search.DisplayModes.ScreenAndPlacement.Description", "顯示器、位置鎖定與偏移");
-        table.Add("Search.Interaction.InAppRestLayer.Description", "點在靜置層上的結果：點封面、點文字、滾輪");
+        table.Add("Search.Interaction.InAppRestLayer.Description", "點擊工作列膠囊時的動作：點封面、點文字、滾輪");
         table.Add("Search.Interaction.SharedModifier.Description", "媒體列與托盤共用的組合滾輪按鍵");
         table.Add("Search.Interaction.TrayIcon.Description", "托盤圖示的點選與滾輪行為");
         table.Add("Search.Lyrics.Alignment.Description", "歌詞靠左、置中還是靠右");
-        table.Add("Search.Lyrics.Display.Description", "顯示歌詞和逐字高亮");
+        table.Add("Search.Lyrics.Display.Description", "歌詞開關、逐字高亮、語言模式、3D 滾輪與膠囊下句預告");
         table.Add("Search.Lyrics.Sources.Description", "來源優先順序與比對規則");
         table.Add("Search.MediaAndNotifications.MediaSource.Description", "來源允許清單與已偵測來源");
         table.Add("Search.MediaAndNotifications.QuickLaunch.Description", "從連線面板或系統匣選單一鍵開啟常用音樂軟體");
-        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "疊加在靜置層右側的即時頻譜元件");
+        table.Add("Search.MediaAndNotifications.RestLayerComponents.Description", "顯示在工作列膠囊右側的即時音訊頻譜");
         table.Add("Search.MediaAndNotifications.TrackChangeNotification.Description", "曲目切換並開始播放時顯示目前曲目");
 
         // ---- Service ----
@@ -1123,7 +1133,7 @@ internal static class StringsZhHant
         table.Add("Sponsor.Afdian.Action", "前往愛發電");
         table.Add("Sponsor.Afdian.Badge", "可留名");
         table.Add("Sponsor.Afdian.Description", "想留個名字記在致謝裡，或者按月包養更新進度？走愛發電也行。");
-        table.Add("Sponsor.Afdian.OpenFailed", "無法自動開啟瀏覽器，請手動造訪 https://ifdian.net/a/amorfate");
+        table.Add("Sponsor.Afdian.OpenFailed", "無法自動開啟瀏覽器，請稍後再試。");
         table.Add("Sponsor.Afdian.Title", "去愛發電支持");
         table.Add("Sponsor.Hero.Badge", "賽博優雅要飯處");
         table.Add("Sponsor.Hero.Body", "Melos 永久免費、沒廣告也不藏付費牆。本主播本質上是在賽博街頭端著碗優雅要飯——絕不強求；但如果你實在覺得做得太順手、非要請主播喝一杯奶茶或續一杯冰美式，那我也只能勉為其難收下這份沉甸甸的認可。");
@@ -1168,16 +1178,35 @@ internal static class StringsZhHant
         table.Add("DesktopCard.Unpin", "取消置頂卡片");
         table.Add("DesktopCard.WindowTitle", "Melos 桌面音樂卡片");
         table.Add("DesktopCard.Settings.GroupTitle", "獨立桌面卡片");
-        table.Add("DesktopCard.Settings.GroupDescription", "直式通透專輯卡片，可自由拖曳至桌面任意角落，隨時搭配工作列膠囊同時使用。");
+        table.Add("DesktopCard.Settings.GroupDescription", "沿用 Melos 專輯色場與無縫播控基因的獨立懸浮卡片家族，支援四套形態一鍵切換，拖曳卡片邊緣或四角即可自由縮放，可隨時搭配工作列膠囊使用。");
         table.Add("DesktopCard.Settings.Open.Title", "顯示獨立桌面卡片");
         table.Add("DesktopCard.Settings.Open.Description", "在桌面浮起一張附專輯流光、愛心與同步歌詞的獨立迷你播放器，亦可於工作列膠囊右鍵隨時開關。");
+        table.Add("DesktopCard.Settings.Style.Title", "卡片樣式");
+        table.Add("DesktopCard.Settings.Style.Description", "在寬幅旗艦、直版唱片、極簡歌詞條與方形黑膠之間一鍵切換，卡片右上角亦可隨時直切。");
+        table.Add("DesktopCard.Settings.Size.Title", "卡片尺寸");
+        table.Add("DesktopCard.Settings.Size.Description", "依桌面空間與螢幕解析度調整卡片縮放比例（小 / 標準 / 大）。");
         table.Add("DesktopCard.Settings.Topmost.Title", "始終置頂顯示");
         table.Add("DesktopCard.Settings.Topmost.Description", "讓桌面卡片維持在其他一般視窗上方，邊工作邊看歌詞。");
         table.Add("DesktopCard.Settings.Lyrics.Title", "顯示同步歌詞");
-        table.Add("DesktopCard.Settings.Lyrics.Description", "在專輯封面下方顯示三行平滑捲動歌詞，點擊上下句可直接跳轉進度。");
-        table.Add("DesktopCard.Settings.ResetPosition.Title", "恢復預設位置");
-        table.Add("DesktopCard.Settings.ResetPosition.Description", "更換螢幕或拖曳過遠時，一鍵將桌面卡片帶回右下角預設停放位。");
-        table.Add("DesktopCard.Settings.ResetPosition.Action", "恢復位置");
+        table.Add("DesktopCard.Settings.Lyrics.Description", "在卡片內顯示同步歌詞與雙語譯文（跟隨全域歌詞語言設定），點擊上下句可直接跳轉進度。");
+        table.Add("DesktopCard.Settings.ResetPosition.Title", "恢復預設位置與大小");
+        table.Add("DesktopCard.Settings.ResetPosition.Description", "更換螢幕、拖曳過遠或縮放過大時，一鍵將桌面卡片恢復預設停放位與 100% 大小。");
+        table.Add("DesktopCard.Settings.ResetPosition.Action", "恢復預設");
+        table.Add("DesktopCard.Style.ButtonTooltip", "切換桌面卡片形態");
+        table.Add("DesktopCard.Style.PopoverTitle", "卡片形態");
+        table.Add("DesktopCard.Style.ResizeHint", "拖曳卡片邊緣或四角自由縮放 · 雙擊邊角恢復 100%");
+        table.Add("DesktopCard.Style.SizeLabel", "尺寸");
+        table.Add("DesktopCard.Style.FlagshipWidescreen", "寬幅旗艦");
+        table.Add("DesktopCard.Style.FlagshipWidescreen.Hint", "左滿幅封面 · 右 3D 雙語歌詞");
+        table.Add("DesktopCard.Style.PortraitVinyl", "直版唱片");
+        table.Add("DesktopCard.Style.PortraitVinyl.Hint", "經典典藏封面 · 三行雙語歌詞");
+        table.Add("DesktopCard.Style.MinimalLyricBar", "極簡歌詞條");
+        table.Add("DesktopCard.Style.MinimalLyricBar.Hint", "超薄懸浮橫欄 · 輕度陪伴");
+        table.Add("DesktopCard.Style.SquareSleeve", "方形黑膠");
+        table.Add("DesktopCard.Style.SquareSleeve.Hint", "1:1 滿幅封面 · 懸停播控");
+        table.Add("DesktopCard.Size.Small", "小");
+        table.Add("DesktopCard.Size.Medium", "標準");
+        table.Add("DesktopCard.Size.Large", "大");
 
         // ---- Wheel ----
         table.Add("Wheel.Action.CurrentMediaVolume", "目前媒體音量");
@@ -1186,6 +1215,82 @@ internal static class StringsZhHant
         table.Add("Wheel.Hint.Plain", "一般滾輪：{0}");
         table.Add("Wheel.Hint.WithValue", "{0}（目前：{1}）");
         table.Add("Wheel.Line.WithValue", "{0}：{1}");
+
+        // ---- Lyric Drum & Quick Card Controls ----
+        table.Add("Panel.Preferences.LyricLanguage", "歌詞語言");
+        table.Add("Panel.Preferences.LyricLanguage.Bilingual", "雙語");
+        table.Add("Panel.Preferences.LyricLanguage.OriginalOnly", "僅原文");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirst", "優先中文");
+        table.Add("Panel.Preferences.LyricLanguage.BilingualHint", "主行顯示原語言，副行隨 3D 滾輪同步顯示譯文或音譯");
+        table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "隱藏譯文副行，保持緊湊單語排佈");
+        table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "有譯文時直接以中文翻譯為主歌詞（膠囊與卡片同步生效），無譯文自動回退原文");
+        table.Add("Panel.Preferences.LyricDrum", "3D 歌詞滾輪");
+        table.Add("Panel.Preferences.LyricDrumHint", "開啟展開卡片的 3D 光學柱面滾輪與景深轉場；關閉後改為平面順滑捲動");
+        table.Add("Panel.Preferences.CapsuleNextLine", "下句預告");
+        table.Add("Panel.Preferences.CapsuleNextLineHint", "在工作列膠囊目前句後方以小字預告下一句；關閉後只顯示目前句");
+        table.Add("Lyrics.Row.LanguageMode.Title", "歌詞語言顯示");
+        table.Add("Lyrics.Row.LanguageMode.Description", "選擇雙語同顯、僅原文，或有譯文時優先直接顯示中文翻譯（工作列膠囊與展開卡片同步生效）。");
+        table.Add("Lyrics.Row.LyricDrum.Title", "展開卡片 3D 歌詞滾輪");
+        table.Add("Lyrics.Row.LyricDrum.Description", "展開卡片句間切換呈 3D 柱面滾輪式轉動並帶景深合焦；關閉後切為平面順滑捲動。");
+        table.Add("Lyrics.Row.CapsuleNextLine.Title", "工作列膠囊下句預告");
+        table.Add("Lyrics.Row.CapsuleNextLine.Description", "工作列膠囊寬度充足時在目前句尾端以淺色小字預告下一句；關閉後只顯示目前句。");
+
+        // ---- Performance Mode & Community Diagnostics ----
+        table.Add("About.PerformanceMode.Title", "效能模式");
+        table.Add("About.PerformanceMode.Auto", "自動識別 (建議)");
+        table.Add("About.PerformanceMode.High", "高效能");
+        table.Add("About.PerformanceMode.Balanced", "均衡");
+        table.Add("About.PerformanceMode.Efficiency", "輕量節能");
+        table.Add("About.PerformanceMode.StatusWithHardware", "目前生效：{0}（{1} Hz）· {2}");
+        table.Add("About.PerformanceMode.StatusNoHardware", "目前生效：{0}（動畫上限 {1} Hz）");
+        table.Add("Lyrics.SystemAnimationDisabled.Message", "系統已關閉 Windows「動畫效果」，工作列流光與逐字高亮將被系統自動停用。可在 Windows 設定 → 協助工具 → 視覺效果 → 開啟「動畫效果」恢復。");
+        table.Add("Lyrics.SystemAnimationDisabled.Action", "開啟視覺效果設定");
+        table.Add("About.Action.OpenLogFolder", "開啟診斷日誌資料夾");
+
+        // ---- Stage 4: Focus Bilingual, Per-Player Lyric Offset, Font Sync, Solid Themes & Taskbar Overhaul ----
+        table.Add("Focus.Bilingual.Glyph", "譯");
+        table.Add("Focus.Bilingual.Label", "雙語歌詞");
+        table.Add("Focus.Bilingual.Tooltip", "切換雙語譯文顯示 (T)");
+        table.Add("Panel.LyricTiming.SetPlayerDefault", "設為 {0} 預設");
+        table.Add("Panel.LyricTiming.PlayerDefaultActive", "已設為 {0} 預設");
+        table.Add("Panel.LyricTiming.ClearPlayerDefault", "清除播放器預設");
+        table.Add("Panel.LyricTiming.PlayerDefaultOverriddenFormat", "{0}預設 {1} · 本曲已歸零");
+        table.Add("Panel.LyricTiming.ResetToPlayerDefault", "恢復預設");
+        table.Add("Appearance.Row.ApplyFontsToPlayerAndLyrics.Title", "同步套用於歌詞與音樂卡片");
+        table.Add("Appearance.Row.ApplyFontsToPlayerAndLyrics.Description", "將自選字體同步至工作列膠囊、音樂卡片與專注模式；保持預設或關閉時沿用精調的 Inter + Noto Sans SC");
+        table.Add("DisplayModes.Placement.Zone.Start", "左區");
+        table.Add("DisplayModes.Placement.Zone.Start.Hint", "貼靠置中圖示左側");
+        table.Add("DisplayModes.Placement.Zone.Auto", "智慧自動");
+        table.Add("DisplayModes.Placement.Zone.Auto.Hint", "自動適配置中／靠左／側邊欄");
+        table.Add("DisplayModes.Placement.Zone.End", "右區");
+        table.Add("DisplayModes.Placement.Zone.End.Hint", "貼靠系統匣左側");
+        table.Add("DisplayModes.CapsuleBackground.SolidColor", "純色");
+        table.Add("DisplayModes.CapsuleBackground.SolidPalette", "精選純色底色");
+        table.Add("DisplayModes.CapsuleBackground.SolidHex", "十六進位色碼");
+        table.Add("DisplayModes.CapsuleBackground.SolidHexInvalid", "請輸入 6 位十六進位色彩，例如 #1C2029");
+        table.Add("DisplayModes.CapsuleBackground.SolidOpacity", "純色不透明度");
+        table.Add("DisplayModes.Row.CapsuleRimLight.Title", "膠囊邊緣微光");
+        table.Add("DisplayModes.Row.CapsuleRimLight.Description", "開啟膠囊頂底高光弧、柔光邊線與聲光掃光；關閉後保留純淨底色並降低算繪負荷");
+        table.Add("DisplayModes.Row.CapsuleProgressSeek.Title", "進度條拖曳跳轉");
+        table.Add("DisplayModes.Row.CapsuleProgressSeek.Description", "懸停膠囊底部進度條可放大軌道並即時預覽時間，點擊或拖曳直接跳轉播放進度");
+        table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "主螢幕全螢幕時於副螢幕自動彈出");
+        table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "播放音樂且主螢幕進入全螢幕應用或遊戲時，於副螢幕自動彈出桌面音樂卡片，退出全螢幕後自動收起");
+        table.Add("Panel.Preferences.ThemeSolidColor", "純色");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "自訂純淨單色背景，自動適配深淺文字對比度，關閉流體著色器更省電。");
+        table.Add("Panel.Preferences.SolidColor.Title", "純色背景");
+        table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "輸入 #RRGGBB");
+        table.Add("Panel.Preferences.SolidColor.Apply", "套用");
+        table.Add("Panel.Preferences.SolidColor.InvalidHex", "請輸入 6 位十六進位色值，例如 #171B24");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Obsidian", "黑曜石 (#171B24)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.PureBlack", "純粹黑 (#0C0D10)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Slate", "深岩灰 (#222938)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Midnight", "午夜藍 (#111C2E)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Forest", "幽林綠 (#142620)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Burgundy", "醇酒紅 (#2B1720)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.WarmGray", "暖炭灰 (#2B2927)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "象牙白 (#F2F4F8)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "醇酒紅 (#2B1820)");
+        table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "暖沙棕 (#2A241E)");
     }
 }
 

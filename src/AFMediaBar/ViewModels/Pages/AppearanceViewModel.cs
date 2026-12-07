@@ -17,6 +17,7 @@ public partial class AppearanceViewModel : ObservableObject
     private LatinFontPreset _latinFont;
     private CjkFontPreset _cjkFont;
     private int _fontWeight;
+    private bool _applyFontsToPlayerAndLyrics;
     private PlayerForegroundMode _playerForegroundMode;
     private ApplicationThemeMode _applicationThemeMode;
     private ApplicationBackdropMode _backdropMode;
@@ -46,6 +47,7 @@ public partial class AppearanceViewModel : ObservableObject
         _latinFont = appearance.LatinFont;
         _cjkFont = appearance.CjkFont;
         _fontWeight = appearance.FontWeight;
+        _applyFontsToPlayerAndLyrics = appearance.ApplyFontsToPlayerAndLyrics;
         _playerForegroundMode = appearance.PlayerForegroundMode;
         _applicationThemeMode = appearance.ApplicationThemeMode;
         _backdropMode = appearance.BackdropMode;
@@ -94,6 +96,22 @@ public partial class AppearanceViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 是否将外观页选择的字体同步应用于任务栏胶囊、音乐卡片与专注模式歌词。
+    /// Whether font selections on the Appearance page also apply to the taskbar capsule, music cards, and Focus Mode lyrics.
+    /// </summary>
+    public bool ApplyFontsToPlayerAndLyrics
+    {
+        get => _applyFontsToPlayerAndLyrics;
+        set
+        {
+            if (SetProperty(ref _applyFontsToPlayerAndLyrics, value))
+            {
+                if (!_isRefreshing) Publish();
+            }
+        }
+    }
+
+    /// <summary>
     /// 播放器文字颜色模式。写入即发布设置，因此下拉框可以直接双向绑定；
     /// 原有的 <c>SetPlayerForegroundModeCommand</c> 仍走同一条写入路径，两条入口行为一致。
     /// Player text colour mode. Writing publishes the setting, so a select can bind two-way; the existing
@@ -132,7 +150,7 @@ public partial class AppearanceViewModel : ObservableObject
         {
             if (SetProperty(ref _backdropMode, value))
             {
-                Publish();
+                if (!_isRefreshing) Publish();
             }
         }
     }
@@ -146,7 +164,7 @@ public partial class AppearanceViewModel : ObservableObject
             if (SetProperty(ref _accentColorMode, value))
             {
                 OnPropertyChanged(nameof(IsCustomAccent));
-                Publish();
+                if (!_isRefreshing) Publish();
             }
         }
     }
@@ -202,7 +220,7 @@ public partial class AppearanceViewModel : ObservableObject
                 AppearanceSettings.MaximumBackdropTintOpacityPercent);
             if (SetProperty(ref _backdropTintOpacityPercent, value))
             {
-                Publish();
+                if (!_isRefreshing) Publish();
             }
         }
     }
@@ -281,7 +299,10 @@ public partial class AppearanceViewModel : ObservableObject
         BackdropMode,
         AccentColorMode,
         ColorHex.TryParse(AccentColorHex, out _) ? AccentColorHex : SettingsManager.Current.Appearance.AccentColor,
-        BackdropTintOpacityPercent));
+        BackdropTintOpacityPercent)
+    {
+        ApplyFontsToPlayerAndLyrics = ApplyFontsToPlayerAndLyrics
+    });
 
     public void ResetAppearance() => SettingsManager.ResetAppearance();
 
@@ -291,6 +312,7 @@ public partial class AppearanceViewModel : ObservableObject
         // The media text size lives in the taskbar experience settings, so an external change to it (the display-mode page's
         // reset, for example) must be reflected in this page's reading too.
         if (e.ResetScope is not (SettingsResetScope.Appearance or SettingsResetScope.All) &&
+            e.PropertyName != nameof(AppSettings.Appearance) &&
             e.PropertyName != nameof(AppSettings.TaskbarExperience))
             return;
 
@@ -301,6 +323,7 @@ public partial class AppearanceViewModel : ObservableObject
             LatinFont = appearance.LatinFont;
             CjkFont = appearance.CjkFont;
             FontWeight = appearance.FontWeight;
+            ApplyFontsToPlayerAndLyrics = appearance.ApplyFontsToPlayerAndLyrics;
             PlayerForegroundMode = appearance.PlayerForegroundMode;
             ApplicationThemeMode = appearance.ApplicationThemeMode;
             BackdropMode = appearance.BackdropMode;

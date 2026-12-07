@@ -89,6 +89,25 @@ public static class LyricsSourcePolicy
                 active.Insert(0, provider);
             }
         }
+        else if (LyricsSourceCatalog.IsAppleMusicSource(sourceAppId))
+        {
+            // Apple Music（含美区与网页版）海外发行曲目比例高：将已启用的 LRCLIB 提升至主源梯队（紧邻 QQ 音乐），
+            // 不设 preferred 以保留 QQ 音乐高分逐字歌词优先权。
+            // Apple Music desktop/web frequently plays international catalog tracks: boost enabled LRCLIB alongside
+            // primary sources (right after QQMusic) without overriding verified word-synced matches.
+            var lrclibIndex = active.FindIndex(p => string.Equals(p.SourceName, LyricsSourceCatalog.Lrclib, StringComparison.Ordinal));
+            if (lrclibIndex > 0)
+            {
+                var qqIndex = active.FindIndex(p => string.Equals(p.SourceName, LyricsSourceCatalog.QQMusic, StringComparison.Ordinal));
+                var targetIndex = qqIndex >= 0 ? Math.Min(qqIndex + 1, active.Count - 1) : 0;
+                if (lrclibIndex > targetIndex)
+                {
+                    var lrclib = active[lrclibIndex];
+                    active.RemoveAt(lrclibIndex);
+                    active.Insert(targetIndex, lrclib);
+                }
+            }
+        }
 
         return active;
     }

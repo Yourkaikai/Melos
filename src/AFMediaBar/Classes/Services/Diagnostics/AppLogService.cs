@@ -124,6 +124,11 @@ public sealed class AppLogService : IDisposable
     /// <param name="message">内容。/ Message.</param>
     public void Warn(string category, string message) => Write(AppLogLevel.Warning, category, message, null);
 
+    /// <summary>写一条关键诊断警告并立刻落盘（不等待合并重写窗口），供卡顿看门狗等可能随即被强杀的场景使用。/ Writes a diagnostic warning and flushes to disk immediately, used by the UI freeze watchdog before a hard kill can drop buffered lines.</summary>
+    /// <param name="category">分类。/ Category.</param>
+    /// <param name="message">内容。/ Message.</param>
+    public void WarnImmediate(string category, string message) => Write(AppLogLevel.Warning, category, message, null, forceRewrite: true);
+
     /// <summary>写一条异常，带完整堆栈；它会立刻落盘，不参与合并重写。/ Writes one exception with its full stack trace; it lands on disk immediately instead of joining the coalesced rewrite.</summary>
     /// <param name="category">分类。/ Category.</param>
     /// <param name="message">内容。/ Message.</param>
@@ -240,7 +245,7 @@ public sealed class AppLogService : IDisposable
         _pending.Dispose();
     }
 
-    private void Write(AppLogLevel level, string category, string message, Exception? exception)
+    private void Write(AppLogLevel level, string category, string message, Exception? exception, bool forceRewrite = false)
     {
         // 日志是诊断辅助设施；退出边界到达后，迟到的后台任务写入必须成为无操作，不能反过来把正常退出变成崩溃。
         // Logging is diagnostic infrastructure. Once shutdown reaches this boundary, a late background write must become a no-op instead of
@@ -284,10 +289,11 @@ public sealed class AppLogService : IDisposable
             // lines are what matter when diagnosing "what just happened", and the ring file only ever keeps the newest 1000 lines
             // anyway, so dropping from the head matches the file's semantics. The reverse — dropping new lines when full — loses
             // exactly the "last line before the crash" that is needed most.
-            if (!_pending.TryAdd(new LogEntry(line, ForceRewrite: level == AppLogLevel.Error)))
+            bool immediate = forceRewrite || level == AppLogLevel.Error;
+            if (!_pending.TryAdd(new LogEntry(line, ForceRewrite: immediate)))
             {
                 _pending.TryTake(out _);
-                _pending.TryAdd(new LogEntry(line, ForceRewrite: level == AppLogLevel.Error));
+                _pending.TryAdd(new LogEntry(line, ForceRewrite: immediate));
             }
         }
     }

@@ -121,7 +121,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
-        _ = PollAsync(cancellation, cancellation.Token);
+        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -291,7 +291,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                 if (hwnd == IntPtr.Zero)
                 {
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, MissingPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, MissingPollMilliseconds), token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -299,14 +299,14 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                 {
                     PublishTrack(track, DateTimeOffset.UtcNow, token);
                     var delay = track.IsPlaying
-                        ? _pollIntervalMilliseconds
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
-                    await WaitNextPollAsync(delay, token);
+                    await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                 }
                 else
                 {
                     ClearActiveTrack();
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, MissingPollMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, MissingPollMilliseconds), token).ConfigureAwait(false);
                 }
             }
         }
@@ -322,6 +322,12 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
             cancellation.Dispose();
         }
+    }
+
+    private static int ScalePollDelay(int baseMilliseconds)
+    {
+        double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
+        return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
     private void ClearActiveTrack()
@@ -468,7 +474,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     {
         try
         {
-            var image = await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token);
+            var image = await _onlineArtworkService.GetArtworkAsync(track.Title, track.Artist, track.Album, token).ConfigureAwait(false);
             _artworkCache.Set(track.Key, image);
             if (image is not null && !_isDisposed && version == _version &&
                 string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal) &&
@@ -518,7 +524,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                 track.DurationSeconds > 0 ? track.DurationSeconds : null,
                 NetEaseSongId: null,
                 SourceAppId: AimpSourceId);
-            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics);
+            var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
                 return;

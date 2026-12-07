@@ -19,6 +19,29 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
 {
     private const int MinimumElementPrimaryPixels = 8;
     private const double MaximumElementPrimaryDip = 340;
+    private const int DwmwaCloaked = 14;
+    internal const double OccupiedGapDip = 6.0;
+    internal const int MaxConcurrentProbeThreads = 4;
+    private static int _activeProbeThreads;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int valueSize);
+
+    /// <summary>
+    /// 按任务栏 DPI 解析图标/组件避让安全间距（6 DIP，兼顾紧凑左留白与不碰撞系统图标）。
+    /// Resolves the DPI-scaled safety gap around occupied taskbar controls (6 DIP: crisp yet collision-safe).
+    /// </summary>
+    internal static int ResolveOccupiedGapPixels(double dpiScale) =>
+        Math.Max(6, (int)Math.Round(OccupiedGapDip * Math.Max(1.0, double.IsFinite(dpiScale) ? dpiScale : 1.0)));
+
+    /// <summary>
+    /// 决定是否叠加旧版 Win32 <c>Start</c> 子窗口回退：Windows 11 XAML 任务栏在居中模式下会在最左端保留不可见/被覆盖的兼容 <c>Start</c> 代理窗口，
+    /// 当 UIA 已经成功探测到 XAML 任务栏控件时跳过该代理，避免在左侧白白吃掉 60–100 px 空间。
+    /// Decides whether to include the legacy Win32 <c>Start</c> child fallback: Windows 11 XAML taskbars keep a compatibility proxy at the far-left edge
+    /// even when Start is centered, so skip it whenever UIA already reported live XAML controls.
+    /// </summary>
+    internal static bool ShouldIncludeLegacyStartFallback(bool hasXamlTaskbarHost, int automationHitCount) =>
+        !hasXamlTaskbarHost || automationHitCount <= 0;
 
     /// <summary>
     /// 每个任务栏上一次写进日志的外部窗口描述：探测会重复运行，内容不变时不重复写。
@@ -28,6 +51,35 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     /// </summary>
     private static readonly object OverlaySignatureGate = new();
     private static readonly Dictionary<IntPtr, string> LastOverlaySignatures = [];
+
+    /// <summary>
+    /// 原子申请一个后台 UIA 探测线程名额；若已有足够多并发探测挂起在慢响应的 Explorer 上，立即拒绝以避免线程与句柄无限堆积。
+    /// Atomically acquires a concurrent UIA probe thread slot; rejects immediately when Explorer stalls saturate the cap to prevent unbounded thread/handle leaks.
+    /// </summary>
+    internal static bool TryAcquireProbeSlot(ref int activeCount, int maxConcurrent = MaxConcurrentProbeThreads)
+    {
+        while (true)
+        {
+            int current = Volatile.Read(ref activeCount);
+            if (current >= maxConcurrent)
+                return false;
+            if (Interlocked.CompareExchange(ref activeCount, current + 1, current) == current)
+                return true;
+        }
+    }
+
+    /// <summary>释放一个后台 UIA 探测线程名额（不低于 0）。/ Releases a concurrent UIA probe thread slot without underflowing below zero.</summary>
+    internal static void ReleaseProbeSlot(ref int activeCount)
+    {
+        while (true)
+        {
+            int current = Volatile.Read(ref activeCount);
+            if (current <= 0)
+                return;
+            if (Interlocked.CompareExchange(ref activeCount, current - 1, current) == current)
+                return;
+        }
+    }
 
     /// <inheritdoc />
     public void Start(
@@ -42,16 +94,32 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         ArgumentNullException.ThrowIfNull(succeeded);
         ArgumentNullException.ThrowIfNull(failed);
 
+        if (!TryAcquireProbeSlot(ref _activeProbeThreads))
+        {
+            failed();
+            return;
+        }
+
         try
         {
-            var thread = new Thread(() => Probe(
-                taskbarHandle,
-                taskbarRect,
-                orientation,
-                dpiScale,
-                edgePaddingPixels,
-                succeeded,
-                failed))
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    Probe(
+                        taskbarHandle,
+                        taskbarRect,
+                        orientation,
+                        dpiScale,
+                        edgePaddingPixels,
+                        succeeded,
+                        failed);
+                }
+                finally
+                {
+                    ReleaseProbeSlot(ref _activeProbeThreads);
+                }
+            })
             {
                 IsBackground = true,
                 Name = "AFMediaBar.TaskbarUiaProbe"
@@ -61,6 +129,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         }
         catch (Exception)
         {
+            ReleaseProbeSlot(ref _activeProbeThreads);
             failed();
         }
     }
@@ -126,7 +195,10 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // Native Start proxy, TrayButton items, and TrayNotifyWnd remain useful when XAML/classic taskbars omit individual buttons.
         // Do NOT add whole-band task containers (MSTaskSwWClass / MSTaskListWClass): on Win10, ExplorerPatcher, and StartAllBack
         // they span the entire empty region between Start and the system tray and would collapse free space to zero.
-        AddShellFallbackRanges(taskbarHandle, "Start", taskbarRect, orientation, shellOccupied, requireVisible: false);
+        // On Win11 XAML taskbars where UIA already enumerated real controls, skip the legacy far-left Start Win32 proxy so centered taskbars
+        // with Widgets disabled do not lose 60–100 px of phantom dead space on the left edge.
+        if (ShouldIncludeLegacyStartFallback(HasXamlTaskbarHost(taskbarHandle), automationOccupied.Count))
+            AddShellFallbackRanges(taskbarHandle, "Start", taskbarRect, orientation, shellOccupied, requireVisible: true);
         AddShellFallbackRanges(taskbarHandle, "TrayButton", taskbarRect, orientation, shellOccupied, requireVisible: true);
         AddShellFallbackRanges(taskbarHandle, "TrayNotifyWnd", taskbarRect, orientation, shellOccupied, requireVisible: true);
 
@@ -135,7 +207,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // avoidable any other way, so they are identified by covering the taskbar.
         AddOverlayRanges(taskbarHandle, taskbarRect, orientation, primaryLength, shellOccupied);
 
-        var gap = Math.Max(8, (int)Math.Round(8 * Math.Max(1, dpiScale)));
+        var gap = ResolveOccupiedGapPixels(dpiScale);
         return TryCalculateSafeRanges(primaryLength, automationOccupied, shellOccupied, edgePaddingPixels, gap, out safeRanges);
     }
 
@@ -211,7 +283,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (processId == ownProcessId)
                 return;
 
-            if (!IsWindowVisible(candidate))
+            if (!IsWindowVisible(candidate) || IsWindowCloaked(candidate))
                 return;
 
             if (!seen.Add(candidate))
@@ -467,38 +539,63 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         if (!IsUsefulTaskbarElement(bounds, taskbarRect, orientation, primaryLength, dpiScale))
             return;
 
-        var start = orientation == LayoutOrientation.Horizontal
+        var rawStart = orientation == LayoutOrientation.Horizontal
             ? (int)Math.Round(bounds.Left - taskbarRect.Left)
             : (int)Math.Round(bounds.Top - taskbarRect.Top);
-        var length = orientation == LayoutOrientation.Horizontal
-            ? (int)Math.Round(bounds.Width)
-            : (int)Math.Round(bounds.Height);
-        occupied.Add(new TaskbarPrimaryRange(start, start + length));
+        var rawEnd = orientation == LayoutOrientation.Horizontal
+            ? (int)Math.Round(bounds.Right - taskbarRect.Left)
+            : (int)Math.Round(bounds.Bottom - taskbarRect.Top);
+        var start = Math.Clamp(rawStart, 0, primaryLength);
+        var end = Math.Clamp(rawEnd, start, primaryLength);
+        if (end - start < MinimumElementPrimaryPixels)
+            return;
+        occupied.Add(new TaskbarPrimaryRange(start, end));
     }
 
-    private static bool IsUsefulTaskbarElement(
+    internal static bool IsUsefulTaskbarElement(
         System.Windows.Rect bounds,
         RECT taskbarRect,
         LayoutOrientation orientation,
         int primaryLength,
         double dpiScale)
     {
+        if (bounds.IsEmpty ||
+            !double.IsFinite(bounds.Left) ||
+            !double.IsFinite(bounds.Top) ||
+            !double.IsFinite(bounds.Width) ||
+            !double.IsFinite(bounds.Height) ||
+            bounds.Width <= 0 ||
+            bounds.Height <= 0 ||
+            primaryLength <= 0)
+        {
+            return false;
+        }
+
+        var crossLength = orientation == LayoutOrientation.Horizontal
+            ? taskbarRect.Bottom - taskbarRect.Top
+            : taskbarRect.Right - taskbarRect.Left;
         var crossOverlap = orientation == LayoutOrientation.Horizontal
             ? Math.Min(bounds.Bottom, taskbarRect.Bottom) - Math.Max(bounds.Top, taskbarRect.Top)
             : Math.Min(bounds.Right, taskbarRect.Right) - Math.Max(bounds.Left, taskbarRect.Left);
-        if (crossOverlap <= 0)
+        if (crossOverlap < Math.Max(4.0, crossLength * 0.25))
+            return false;
+
+        var primaryOverlap = orientation == LayoutOrientation.Horizontal
+            ? Math.Min(bounds.Right, taskbarRect.Right) - Math.Max(bounds.Left, taskbarRect.Left)
+            : Math.Min(bounds.Bottom, taskbarRect.Bottom) - Math.Max(bounds.Top, taskbarRect.Top);
+        if (primaryOverlap < MinimumElementPrimaryPixels)
             return false;
 
         var primary = orientation == LayoutOrientation.Horizontal ? bounds.Width : bounds.Height;
         // UIA reports physical pixels. At 175% the 220 DIP Windows search box occupies 385 px.
         return primary >= MinimumElementPrimaryPixels &&
-               primary <= Math.Min(MaximumElementPrimaryDip * dpiScale, primaryLength * 0.45);
+               primary <= Math.Min(MaximumElementPrimaryDip * Math.Max(1.0, dpiScale), primaryLength * 0.45);
     }
 
     /// <summary>
-    /// 将 Shell 子窗口矩形转换为安全的主轴占用区间；忽略不可见窗口、未与任务栏重叠的窗口以及超过任务栏半长的大容器。
-    /// Converts a Shell child-window rectangle into a safe primary-axis occupied range, ignoring invisible windows, non-overlapping windows,
-    /// and oversized containers spanning more than half of the taskbar.
+    /// 将 Shell 子窗口矩形转换为安全的主轴占用区间；忽略不可见窗口、未与任务栏重叠的窗口、零宽/幽灵窗口以及超过任务栏半长的大容器。
+    /// Converts a Shell child-window rectangle into a safe primary-axis occupied range, ignoring invisible, zero-width/phantom,
+    /// non-overlapping windows, and oversized containers spanning more than half of the taskbar.
     /// </summary>
     internal static bool TryCreateShellFallbackRange(
         RECT childRect,
@@ -514,13 +611,19 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
-        if (primaryLength <= 0)
+        var crossLength = orientation == LayoutOrientation.Horizontal
+            ? taskbarRect.Bottom - taskbarRect.Top
+            : taskbarRect.Right - taskbarRect.Left;
+        if (primaryLength <= 0 || crossLength <= 0)
+            return false;
+
+        if (childRect.Right <= childRect.Left || childRect.Bottom <= childRect.Top)
             return false;
 
         var crossOverlap = orientation == LayoutOrientation.Horizontal
             ? Math.Min(childRect.Bottom, taskbarRect.Bottom) - Math.Max(childRect.Top, taskbarRect.Top)
             : Math.Min(childRect.Right, taskbarRect.Right) - Math.Max(childRect.Left, taskbarRect.Left);
-        if (crossOverlap <= 0)
+        if (crossOverlap < Math.Max(4.0, crossLength * 0.25))
             return false;
 
         var start = orientation == LayoutOrientation.Horizontal
@@ -532,11 +635,27 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         start = Math.Clamp(start, 0, primaryLength);
         end = Math.Clamp(end, start, primaryLength);
         var length = end - start;
-        if (length <= 0 || length > primaryLength * 0.5)
+        if (length < MinimumElementPrimaryPixels || length > primaryLength * 0.5)
             return false;
 
         range = new TaskbarPrimaryRange(start, end);
         return true;
+    }
+
+    private static bool HasXamlTaskbarHost(IntPtr taskbarHandle) =>
+        taskbarHandle != IntPtr.Zero &&
+        FindWindowEx(taskbarHandle, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null) != IntPtr.Zero;
+
+    private static bool IsWindowCloaked(IntPtr hwnd)
+    {
+        try
+        {
+            return DwmGetWindowAttribute(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void AddShellFallbackRanges(

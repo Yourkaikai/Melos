@@ -397,6 +397,7 @@ public sealed class SettingsPersistenceService : IDisposable
                 typeof(TEnum) == typeof(TaskbarMediaTextAlignment) ? TaskbarMediaTextAlignment.Left :
                 typeof(TEnum) == typeof(TaskbarLengthMode) ? TaskbarLengthMode.FollowContent :
                 typeof(TEnum) == typeof(PlayerSurfaceStyle) ? PlayerSurfaceStyle.Automatic :
+                typeof(TEnum) == typeof(PerformanceTierPreference) ? PerformanceTierPreference.Auto :
                 typeof(TEnum) == typeof(LyricsTextAlignment) ? LyricsTextAlignment.Left : default(TEnum);
             return (TEnum)value;
         }

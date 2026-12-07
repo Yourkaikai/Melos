@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Audio;
+using AFMediaBar.Classes.Services.Credits;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
@@ -60,6 +61,7 @@ namespace AFMediaBar
                 services.AddSingleton<PowerStateMonitor>();
                 services.AddSingleton<ProcessMemoryTrimmer>();
                 services.AddSingleton<MemoryPruneCoordinator>();
+                services.AddSingleton<UiFreezeWatchdog>();
 
                 // === 核心服务层 Core Service Layer ===
                 // 主题管理（深浅色主题切换）Theme management (light/dark theme switching)
@@ -99,7 +101,8 @@ namespace AFMediaBar
                 services.AddSingleton<SodaMusicMediaProvider>();
                 services.AddSingleton<KuwoMusicMediaProvider>();
                 services.AddSingleton<BodianMusicMediaProvider>();
-                services.AddSingleton<IMediaSourceProvider, YouTubeMusicWebProvider>();
+                services.AddSingleton<YouTubeMusicWebProvider>();
+                services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<YouTubeMusicWebProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<NetEaseMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<AimpMediaProvider>());
                 services.AddSingleton<IMediaSourceProvider>(sp => sp.GetRequiredService<LxMusicMediaProvider>());
@@ -120,6 +123,9 @@ namespace AFMediaBar
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<SodaMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<KuwoMusicMediaProvider>());
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<BodianMusicMediaProvider>());
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<YouTubeMusicWebProvider>());
+                services.AddSingleton<AvatarImageLoader>();
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<AvatarImageLoader>());
                 services.AddSingleton<MediaSourceActivationService>();
                 services.AddSingleton<MediaSessionService>();
                 services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<MediaSessionService>());
@@ -261,8 +267,17 @@ namespace AFMediaBar
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             log.LogSessionStart();
 
+            // 必须先加载用户设置，再执行一次性硬件能力探测与性能分级，最后把分级上限写入 WPF 全局动画帧率默认值，
+            // 确保轻量节能设备从第 0 帧即锁定 60 Hz 动画时钟。
+            // Load user settings first, then run one-shot hardware probing and tier resolution before applying WPF's
+            // global animation frame-rate default so Efficiency PCs lock the clock at 60 Hz from frame 0.
             var settingsPersistenceService = Services.GetRequiredService<SettingsPersistenceService>();
             settingsPersistenceService.Initialize();
+
+            var powerStateMonitor = Services.GetRequiredService<PowerStateMonitor>();
+            var perfBudget = HardwarePerformanceTierPolicy.Initialize(powerStateMonitor, log);
+            var targetFps = DisplayRefreshRatePolicy.InitializeAndApplyGlobalDefault(perfBudget.MaxAnimationFrameRateHz);
+            log.Info("App", $"动画目标帧率 / animation target frame rate: {targetFps} Hz (ceiling {perfBudget.MaxAnimationFrameRateHz} Hz)");
 
             // 「我的默认设置」快照必须在宿主启动前装载：设置页上的「恢复默认设置」在用户点下去的那一刻就要
             // 回到用户自己的默认值，而不是等下一次启动才生效。
@@ -328,9 +343,11 @@ namespace AFMediaBar
             // Background pruning starts last: it can only judge "is anything playing" once the media session catalog is up, and its power message
             // window has to be created on the UI thread, which is also the thread every SystemEvents callback is marshalled back to.
             var mediaSessionService = _mediaSession = Services.GetRequiredService<MediaSessionService>();
+            powerStateMonitor.Start();
             var pruneCoordinator = Services.GetRequiredService<MemoryPruneCoordinator>();
             pruneCoordinator.SetPlaybackActivityProvider(() => mediaSessionService.IsAnyPlaybackActive);
             pruneCoordinator.Start();
+            Services.GetRequiredService<UiFreezeWatchdog>().Start(Dispatcher);
 
 #if DEBUG
             _debugLyricsDiagnostics = new DebugLyricsDiagnostics();

@@ -19,6 +19,7 @@ public partial class TaskbarFullPanelWindow
     private bool _melodyRenderingSubscribed;
     private bool _melodyAudioAvailable = true;
     private long _melodyLastFrame;
+    private long _melodyNextFrame;
     private long _melodyLastSample;
     private bool _melodyStageHovered;
     private bool _melodyHintHovered;
@@ -27,6 +28,9 @@ public partial class TaskbarFullPanelWindow
     private bool _melodyFadeOutPendingCollapse;
     private bool ShowsMelody => _melodyMode is PanelMelodyStageMode.NoLyrics or PanelMelodyStageMode.Interlude or PanelMelodyStageMode.Outro;
     private bool EmphasizesNextLyric => _melodyMode is PanelMelodyStageMode.Interlude or PanelMelodyStageMode.VocalLeadIn;
+    private bool HasTopStageOverlay =>
+        _onboardingBannerMode != PanelOnboardingBannerMode.None ||
+        ConnectionGuideOverlay?.Visibility == Visibility.Visible;
 
     /// <summary>
     /// 当用户启用 Caustics / Aurora 流体着色器主题时，即使专辑封面为纯白/浅纸色，底层着色器仍渲染深海暗底；
@@ -72,7 +76,8 @@ public partial class TaskbarFullPanelWindow
         if (active)
             MelodyStage.SetInterludeMode(EmphasizesNextLyric, animate: false);
 
-        if (modeChanged)
+        bool hideContextNow = EmphasizesNextLyric || _melodyMode == PanelMelodyStageMode.Outro;
+        if (modeChanged || (hideContextNow && PrevLyricHost is { Opacity: > 0.01 }))
             UpdateMelodyInterludeClearance(allowTransitions, previewGlideActive: _panelLyricGlide is { PreviewEntry: true });
 
         if (wasVisible != active)
@@ -175,13 +180,24 @@ public partial class TaskbarFullPanelWindow
             return;
 
         bool stageActive = ShowsMelody &&
-                           LyricTheaterRoot?.Visibility == Visibility.Visible;
-        if (!stageActive && MelodyHoverHintButton.ContextMenu.IsOpen)
-            MelodyHoverHintButton.ContextMenu.IsOpen = false;
-        bool reveal = stageActive && (_melodyStageHovered || _melodyHintHovered || _melodyHoverQaOverride || _melodyHintKeyboardFocused || MelodyHoverHintButton.ContextMenu.IsOpen);
+                           LyricTheaterRoot?.Visibility == Visibility.Visible &&
+                           !HasTopStageOverlay;
+        if (!stageActive)
+        {
+            if (MelodyHoverHintButton.ContextMenu.IsOpen)
+                MelodyHoverHintButton.ContextMenu.IsOpen = false;
+            GlassControlMotion.Cancel(MelodyHoverHintButton, OpacityProperty);
+            MelodyHoverHintButton.Opacity = 0;
+            MelodyHoverHintButton.IsHitTestVisible = false;
+            MelodyHoverHintButton.IsTabStop = false;
+            MelodyHoverHintButton.Visibility = Visibility.Collapsed;
+            return;
+        }
 
-        MelodyHoverHintButton.Visibility = stageActive ? Visibility.Visible : Visibility.Collapsed;
-        MelodyHoverHintButton.IsTabStop = stageActive;
+        bool reveal = _melodyStageHovered || _melodyHintHovered || _melodyHoverQaOverride || _melodyHintKeyboardFocused || MelodyHoverHintButton.ContextMenu.IsOpen;
+
+        MelodyHoverHintButton.Visibility = Visibility.Visible;
+        MelodyHoverHintButton.IsTabStop = true;
 
         double targetOpacity = reveal ? 1.0 : 0.0;
         if (MelodyHoverHintButton.IsHitTestVisible == reveal && (animate || MelodyHoverHintButton.Opacity == targetOpacity))
@@ -219,7 +235,7 @@ public partial class TaskbarFullPanelWindow
         }
 
         _melodyRenderingSubscribed = true;
-        _melodyLastFrame = Stopwatch.GetTimestamp();
+        _melodyLastFrame = _melodyNextFrame = Stopwatch.GetTimestamp();
         _melodyLastSample = 0;
         CompositionTarget.Rendering += MelodyStage_Frame;
     }
@@ -235,12 +251,18 @@ public partial class TaskbarFullPanelWindow
         }
 
         long now = Stopwatch.GetTimestamp();
+        int targetFps = Math.Max(15, HardwarePerformanceTierPolicy.CurrentBudget.MelodyTargetFps);
+        if (now < _melodyNextFrame)
+            return;
+
+        long frameInterval = Stopwatch.Frequency / targetFps;
+        _melodyNextFrame = Math.Max(_melodyNextFrame + frameInterval, now + frameInterval / 4);
         double dt = Math.Clamp((now - _melodyLastFrame) / (double)Stopwatch.Frequency, 0.001, 0.065);
         _melodyLastFrame = now;
 
         bool playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
-        // 1/72s (~13.9ms) avoids 60Hz/59.94Hz VSync beat-drop jitter while capping 120Hz/144Hz monitors cleanly at ~60-72Hz
-        if (playing && (now - _melodyLastSample) / (double)Stopwatch.Frequency >= 1.0 / 72.0)
+        double sampleInterval = 1.0 / targetFps;
+        if (playing && (now - _melodyLastSample) / (double)Stopwatch.Frequency >= sampleInterval)
         {
             _melodyLastSample = now;
             _melodyAudioAvailable = _audioMonitor.GetMelodyBands(_melodySpectrumBuffer);
@@ -267,7 +289,7 @@ public partial class TaskbarFullPanelWindow
         if (_melodyRenderingSubscribed)
             CompositionTarget.Rendering -= MelodyStage_Frame;
         _melodyRenderingSubscribed = false;
-        _melodyLastFrame = _melodyLastSample = 0;
+        _melodyLastFrame = _melodyNextFrame = _melodyLastSample = 0;
         Array.Clear(_melodySpectrumBuffer);
         if (!IsVisible)
         {

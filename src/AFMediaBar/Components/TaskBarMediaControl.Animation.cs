@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
 
 namespace AFMediaBar.Components;
 
@@ -528,7 +529,7 @@ public partial class TaskBarMediaControl
                       double.IsFinite(availableWidth) &&
                       availableWidth > 24 &&
                       (overflowsLeft || overflowsRight);
-        double quantizedWidth = active ? (UsesCapsuleInkEnd(state) ? availableWidth : Math.Round(availableWidth * 2) / 2.0) : 0;
+        double quantizedWidth = active ? Math.Ceiling(availableWidth / 16.0) * 16.0 : 0;
         bool left = active && overflowsLeft;
         bool right = active && overflowsRight;
 
@@ -555,9 +556,9 @@ public partial class TaskBarMediaControl
 
         var mask = new LinearGradientBrush
         {
-            MappingMode = BrushMappingMode.Absolute,
+            MappingMode = BrushMappingMode.RelativeToBoundingBox,
             StartPoint = new Point(0, 0),
-            EndPoint = new Point(quantizedWidth, 0)
+            EndPoint = new Point(1, 0)
         };
         if (left)
         {
@@ -1211,6 +1212,11 @@ public partial class TaskBarMediaControl
             else
                 SongInfoStackPanel.Effect = null;
             SongInfoStackPanel.Opacity = targetOpacity;
+            if (TaskbarRestProgress is not null)
+            {
+                TaskbarRestProgress.BeginAnimation(OpacityProperty, null);
+                TaskbarRestProgress.Opacity = isCovered ? 0 : 1;
+            }
             return;
         }
 
@@ -1249,6 +1255,15 @@ public partial class TaskBarMediaControl
             Duration = duration,
             EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
         }, HandoffBehavior.SnapshotAndReplace);
+        if (TaskbarRestProgress is not null)
+        {
+            TaskbarRestProgress.BeginAnimation(OpacityProperty, new DoubleAnimation
+            {
+                To = isCovered ? 0 : 1,
+                Duration = duration,
+                EasingFunction = easingMode == EasingMode.EaseOut ? CreateEaseOut() : CreateEaseInOut()
+            }, HandoffBehavior.SnapshotAndReplace);
+        }
     }
 
     private void AnimateDirectFullPanelHandle(bool isVisible, bool immediate = false)
@@ -1491,6 +1506,7 @@ public partial class TaskBarMediaControl
         ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
         ++_hoverRevealVersion;
         _isTaskbarHoverVisible = true;
+        UpdateProgressSeekSurfaceState();
         _hoverHideFallbackTimer.Stop();
         AnimateComponentHover(SongInfoHoverOverlay, true);
         AnimateSongInfoCovered(true);
@@ -1580,6 +1596,7 @@ public partial class TaskBarMediaControl
         HoverRevealHost.Visibility = Visibility.Collapsed;
         HoverRevealHost.IsHitTestVisible = false;
         _isTaskbarHoverVisible = false;
+        UpdateProgressSeekSurfaceState();
         if (!SongInfoStackPanel.IsMouseOver && !TaskbarDirectFullPanelHandle.IsMouseOver)
         {
             AnimateComponentHover(SongInfoHoverOverlay, false, immediate);
@@ -1607,6 +1624,7 @@ public partial class TaskBarMediaControl
         _wheelTooltipTimer.Stop();
         CloseWheelTooltips();
         _quickLaunchTooltip.IsOpen = false;
+        CancelProgressScrub(immediate: true);
         HideTaskbarHoverLayer(immediate: true);
         AnimateSongInfoCovered(false, immediate: true);
         AnimateDirectFullPanelHandle(false, immediate: true);
@@ -1701,37 +1719,80 @@ public partial class TaskBarMediaControl
         var isPlaying = BelievedPlaying;
         bool useGlassShell = !SystemParameters.HighContrast;
 
-        var bgMode = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
+        var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+        var bgMode = experience.CapsuleBackgroundMode;
+        bool rimLightEnabled = experience.CapsuleRimLightEnabled;
+        bool isSolidColor = useGlassShell && bgMode == CapsuleBackgroundMode.SolidColor;
+        bool isFrostedGlass = useGlassShell && bgMode == CapsuleBackgroundMode.FrostedGlass;
         bool hasAlbumColorPill = bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null;
-        bool borderAgainstDarkBackdrop = hasAlbumColorPill ? _taskbarBackdropIsDark : _isDarkAppearance;
+        SolidCapsuleVisualStyle? solidStyle = isSolidColor
+            ? ResolveSolidCapsuleStyle(experience.CapsuleSolidColor, experience.CapsuleSolidOpacityPercent, isPlaying, isHovered)
+            : null;
+        FrostedCapsuleVisualStyle? frostedStyle = isFrostedGlass
+            ? ResolveFrostedCapsuleStyle(!_isDarkAppearance, experience.CapsuleFrostedIntensityPercent, isPlaying, isHovered)
+            : null;
+        bool borderAgainstDarkBackdrop = solidStyle is { } solid
+            ? !solid.IsLightSurface
+            : frostedStyle is { } frosted
+                ? !frosted.IsLightSurface
+                : (hasAlbumColorPill ? _taskbarBackdropIsDark : _isDarkAppearance);
         var targetBg = useGlassShell ? CapsuleGlowPolicy.ResolveBackgroundColor(_isConnected, isPlaying, isHovered, _isDarkAppearance)
             : SystemColors.WindowColor;
-        bool kineticStage = IsKineticStageActive && !SystemParameters.HighContrast;
-        bool rhythmWire = (SettingsManager.Current.TaskbarExperience.RhythmModeEnabled || kineticStage) && ShouldRunCapsuleLight;
-        var borderStops = CapsuleGlowPolicy.ResolveBorderGradientStops(_isConnected, isPlaying, isHovered || rhythmWire, borderAgainstDarkBackdrop);
-        var targetGlow = CapsuleGlowPolicy.ResolveGlowOpacity(_isConnected, isPlaying, isHovered, _isDarkAppearance);
+        bool kineticStage = IsKineticStageActive && rimLightEnabled && !SystemParameters.HighContrast;
+        bool rhythmWire = rimLightEnabled && (experience.RhythmModeEnabled || kineticStage) && ShouldRunCapsuleLight;
+        var borderStops = solidStyle is { } solidBorders
+            ? (Start: solidBorders.BorderStart, Mid: solidBorders.BorderMid, End: solidBorders.BorderEnd)
+            : frostedStyle is { } frostedBorders
+                ? (Start: frostedBorders.BorderStart, Mid: frostedBorders.BorderMid, End: frostedBorders.BorderEnd)
+                : CapsuleGlowPolicy.ResolveBorderGradientStops(_isConnected, isPlaying, isHovered || rhythmWire, borderAgainstDarkBackdrop);
+        double glowScale = isSolidColor ? 0.35 : isFrostedGlass ? 0.62 : 1.0;
+        var targetGlow = rimLightEnabled
+            ? CapsuleGlowPolicy.ResolveGlowOpacity(_isConnected, isPlaying, isHovered, _isDarkAppearance) * glowScale
+            : 0.0;
 
         CapsuleRimGlow.IsDarkTheme = borderAgainstDarkBackdrop;
         UpdateCapsuleRimSource();
         bool animateRim = CurrentMotion.UseTransitions && !IsAdvancePruned && !_isHostVisibilitySuspended;
         bool lightEngaged = isHovered || IsKeyboardFocusWithin;
-        double rimOpacity = SystemParameters.HighContrast ? 0 :
-            CapsuleGlowPolicy.ResolveRimOpacity(_isConnected, isPlaying, lightEngaged, _isDarkAppearance);
-        GlassControlMotion.Animate(CapsuleRimGlow, OpacityProperty, rimOpacity,
-            TimeSpan.FromMilliseconds(isHovered ? 240 : 180), !immediate && animateRim);
+        if (!rimLightEnabled)
+        {
+            CapsuleRimGlow.BeginAnimation(OpacityProperty, null);
+            CapsuleRimGlow.Opacity = 0;
+            CapsuleRimBreathHost.Visibility = Visibility.Collapsed;
+            CapsuleWireframeHost.Visibility = Visibility.Collapsed;
+            CapsuleSurfaceReflection.Visibility = Visibility.Collapsed;
+            CapsuleInnerBreathOverlay.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            CapsuleRimBreathHost.Visibility = Visibility.Visible;
+            CapsuleWireframeHost.Visibility = Visibility.Visible;
+            CapsuleSurfaceReflection.Visibility = Visibility.Visible;
+            CapsuleInnerBreathOverlay.Visibility = Visibility.Visible;
+            double rimOpacity = SystemParameters.HighContrast ? 0 :
+                CapsuleGlowPolicy.ResolveRimOpacity(_isConnected, isPlaying, lightEngaged, _isDarkAppearance);
+            GlassControlMotion.Animate(CapsuleRimGlow, OpacityProperty, rimOpacity,
+                TimeSpan.FromMilliseconds(isHovered ? 240 : 180), !immediate && animateRim);
+        }
 
+        SyncCapsuleShellGeometry();
         CapsuleShellHost.Visibility = useGlassShell ? Visibility.Visible : Visibility.Collapsed;
-        bool useGradientGlass = useGlassShell && (_isDarkAppearance || _capsuleField.HasValue);
-        CapsuleShellFill.Fill = useGradientGlass ? CapsuleDarkGlass : _capsuleFlatFill;
+        bool useGradientGlass = useGlassShell && !isSolidColor && !isFrostedGlass && (_isDarkAppearance || _capsuleField.HasValue);
+        CapsuleShellFill.Fill = isFrostedGlass
+            ? EnsureFrostedFillBrush()
+            : (useGradientGlass ? CapsuleDarkGlass : _capsuleFlatFill);
         MainBorder.Background = useGlassShell ? Brushes.Transparent : _capsuleFlatFill;
 
         EnsureCapsuleBorderBrush(useGlassShell);
 
+        double targetStrokeOpacity = isSolidColor || isFrostedGlass
+            ? 1.0
+            : CapsuleGlowPolicy.ResolveStrokeOpacity(_isDarkAppearance, isPlaying, lightEngaged);
         GlassControlMotion.Animate(CapsuleBorderBrush, Brush.OpacityProperty,
-            CapsuleGlowPolicy.ResolveStrokeOpacity(_isDarkAppearance, isPlaying, lightEngaged),
+            targetStrokeOpacity,
             TimeSpan.FromMilliseconds(lightEngaged ? 240 : 180), !immediate && animateRim);
 
-        double progressOpacity = SystemParameters.HighContrast
+        double progressOpacity = SystemParameters.HighContrast || _isProgressRailHovered || _isProgressScrubbing
             ? 1.0
             : CapsuleGlowPolicy.ResolveProgressRailOpacity(isPlaying, lightEngaged);
         GlassControlMotion.Animate(TaskbarRestProgress, OpacityProperty, progressOpacity,
@@ -1741,7 +1802,7 @@ public partial class TaskBarMediaControl
         {
             double targetRailGlow = SystemParameters.HighContrast || !CurrentMotion.UseDecorativeEffects
                 ? 0.0
-                : CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(isPlaying, lightEngaged, _isDarkAppearance);
+                : CapsuleGlowPolicy.ResolveProgressRailGlowOpacity(isPlaying, lightEngaged || _isProgressRailHovered || _isProgressScrubbing, _isDarkAppearance);
             GlassControlMotion.Animate(progressGlowBrush, Brush.OpacityProperty, targetRailGlow,
                 TimeSpan.FromMilliseconds(lightEngaged ? 240 : 180), !immediate && animateRim);
         }
@@ -1750,45 +1811,110 @@ public partial class TaskBarMediaControl
         var duration = isHovered ? motion.StandardDuration : motion.FastDuration;
         bool transition = !immediate && animateRim;
         var ease = CreateEaseOut();
-        if (useGradientGlass)
+        if (frostedStyle is { } frostedFill)
         {
-            double glassOpacity;
-            if (hasAlbumColorPill)
+            EnsureFrostedFillBrush();
+            _capsuleSurfaceColors.Set(_frostedFillTop!, frostedFill.TopFill, transition, duration, ease);
+            _capsuleSurfaceColors.Set(_frostedFillMid!, frostedFill.MidFill, transition, duration, ease);
+            _capsuleSurfaceColors.Set(_frostedFillBottom!, frostedFill.BottomFill, transition, duration, ease);
+
+            CapsuleFrostedSheen.Fill = frostedFill.IsLightSurface ? LightFrostedSheenBrush.Value : DarkFrostedSheenBrush.Value;
+            CapsuleFrostedSheen.Visibility = Visibility.Visible;
+            GlassControlMotion.Animate(CapsuleFrostedSheen, OpacityProperty, frostedFill.SheenOpacity, duration, transition);
+
+            bool allowGrain = CurrentMotion.UseDecorativeEffects;
+            if (allowGrain)
             {
-                bool lightPillOnDarkTaskbar = !_isDarkAppearance && _taskbarBackdropIsDark;
-                glassOpacity = lightPillOnDarkTaskbar
-                    ? (isPlaying ? 0.94 : 0.90) + (lightEngaged ? 0.04 : 0)
-                    : (isPlaying ? 0.89 : 0.82) + (lightEngaged ? 0.06 : 0);
+                CapsuleFrostedGrain.Fill = frostedFill.IsLightSurface ? BlueNoiseDitherBrush.LightSurface : BlueNoiseDitherBrush.DarkSurface;
+                CapsuleFrostedGrain.Visibility = Visibility.Visible;
+                GlassControlMotion.Animate(CapsuleFrostedGrain, OpacityProperty, frostedFill.GrainOpacity, duration, transition);
             }
             else
             {
-                // 透明模式（默认，兼容 TranslucentTB）及无封面兜底：不铺厚重底色，仅悬停时给极轻的微光反馈；
-                // 若用户强行指定了与任务栏相反的文字极性，则仍保留可读底衬避免字迹隐身。
-                bool needsForcedInkContrast = _capsuleField is { } field &&
-                    SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic &&
-                    field.IsLightSurface == _taskbarBackdropIsDark;
-                glassOpacity = needsForcedInkContrast
-                    ? 0.88
-                    : (isHovered ? 0.12 : 0.0);
+                CapsuleFrostedGrain.BeginAnimation(OpacityProperty, null);
+                CapsuleFrostedGrain.Visibility = Visibility.Collapsed;
             }
-            GlassControlMotion.Animate(CapsuleDarkGlass, Brush.OpacityProperty, glassOpacity, duration, transition);
         }
         else
         {
-            var effectiveFlatBg = !hasAlbumColorPill && useGlassShell
-                ? Color.FromArgb((byte)(isHovered ? 0x1E : 0x00), targetBg.R, targetBg.G, targetBg.B)
-                : targetBg;
-            _capsuleSurfaceColors.Set(_capsuleFlatFill, effectiveFlatBg, transition, duration, ease);
+            CapsuleFrostedSheen.BeginAnimation(OpacityProperty, null);
+            CapsuleFrostedSheen.Visibility = Visibility.Collapsed;
+            CapsuleFrostedGrain.BeginAnimation(OpacityProperty, null);
+            CapsuleFrostedGrain.Visibility = Visibility.Collapsed;
+
+            if (useGradientGlass)
+            {
+                double glassOpacity;
+                if (hasAlbumColorPill)
+                {
+                    bool lightPillOnDarkTaskbar = !_isDarkAppearance && _taskbarBackdropIsDark;
+                    glassOpacity = lightPillOnDarkTaskbar
+                        ? (isPlaying ? 0.94 : 0.90) + (lightEngaged ? 0.04 : 0)
+                        : (isPlaying ? 0.89 : 0.82) + (lightEngaged ? 0.06 : 0);
+                }
+                else
+                {
+                    // 透明模式（默认，兼容 TranslucentTB）及无封面兜底：不铺厚重底色，仅悬停时给极轻的微光反馈；
+                    // 若用户强行指定了与任务栏相反的文字极性，则仍保留可读底衬避免字迹隐身。
+                    bool needsForcedInkContrast = _capsuleField is { } field &&
+                        SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic &&
+                        field.IsLightSurface == _taskbarBackdropIsDark;
+                    glassOpacity = needsForcedInkContrast
+                        ? 0.88
+                        : (isHovered ? 0.12 : 0.0);
+                }
+                GlassControlMotion.Animate(CapsuleDarkGlass, Brush.OpacityProperty, glassOpacity, duration, transition);
+            }
+            else if (solidStyle is { } solidFill)
+            {
+                _capsuleSurfaceColors.Set(_capsuleFlatFill, solidFill.FillColor, transition, duration, ease);
+            }
+            else
+            {
+                var effectiveFlatBg = !hasAlbumColorPill && useGlassShell
+                    ? Color.FromArgb((byte)(isHovered ? 0x1E : 0x00), targetBg.R, targetBg.G, targetBg.B)
+                    : targetBg;
+                _capsuleSurfaceColors.Set(_capsuleFlatFill, effectiveFlatBg, transition, duration, ease);
+            }
         }
         _capsuleSurfaceColors.Set(CapsuleBorderStart, borderStops.Start, transition, duration, ease);
         _capsuleSurfaceColors.Set(CapsuleBorderMid, borderStops.Mid, transition, duration, ease);
         _capsuleSurfaceColors.Set(CapsuleBorderEnd, borderStops.End, transition, duration, ease);
-        GlassControlMotion.Animate(AmbientGlow, OpacityProperty, targetGlow, duration, transition);
+        if (!rimLightEnabled)
+        {
+            AmbientGlow.BeginAnimation(OpacityProperty, null);
+            AmbientGlow.Opacity = 0;
+        }
+        else
+        {
+            GlassControlMotion.Animate(AmbientGlow, OpacityProperty, targetGlow, duration, transition);
+        }
         UpdateArtworkAuroraAppearance(isPlaying, isHovered, targetGlow, immediate);
     }
 
     private readonly CapsuleColorTransitions _capsuleSurfaceColors = new();
     private readonly SolidColorBrush _capsuleFlatFill = new();
+    private LinearGradientBrush? _capsuleFrostedFill;
+    private GradientStop? _frostedFillTop;
+    private GradientStop? _frostedFillMid;
+    private GradientStop? _frostedFillBottom;
+    private static readonly Lazy<LinearGradientBrush> DarkFrostedSheenBrush = new(() => CreateFrostedSheenBrush(isLightSurface: false));
+    private static readonly Lazy<LinearGradientBrush> LightFrostedSheenBrush = new(() => CreateFrostedSheenBrush(isLightSurface: true));
+
+    private LinearGradientBrush EnsureFrostedFillBrush()
+    {
+        if (_capsuleFrostedFill is not null)
+            return _capsuleFrostedFill;
+
+        _frostedFillTop = new GradientStop(Color.FromArgb(0xB0, 0x2B, 0x31, 0x3F), 0.0);
+        _frostedFillMid = new GradientStop(Color.FromArgb(0x9E, 0x1D, 0x22, 0x2D), 0.52);
+        _frostedFillBottom = new GradientStop(Color.FromArgb(0xAA, 0x15, 0x19, 0x23), 1.0);
+        _capsuleFrostedFill = new LinearGradientBrush(
+            new GradientStopCollection { _frostedFillTop, _frostedFillMid, _frostedFillBottom },
+            new Point(0, 0),
+            new Point(0, 1));
+        return _capsuleFrostedFill;
+    }
     private bool _artworkSpinning;
     private bool _artworkSpinSubscribed;
     private double _artworkSpinVelocity, _artworkSpinDeceleration;
@@ -1839,10 +1965,23 @@ public partial class TaskBarMediaControl
         }
     }
 
+    /// <summary>
+    /// 解析 32px 任务栏黑胶封面旋转重绘上限：32px 直径慢速旋转在 30–40 Hz 下单帧边缘位移已低于 0.2 像素，
+    /// 避免在 144–240 Hz 显示器上把整条透明任务栏窗口按 240 FPS 反复上传至 DWM。
+    /// Resolves the redraw cap for the 32px spinning disc so high-refresh monitors do not upload the layered taskbar surface at 240 FPS.
+    /// </summary>
+    internal static int ResolveArtworkSpinCapHz(int maxAnimationFrameRateHz) =>
+        maxAnimationFrameRateHz >= 120 ? 40 : 30;
+
     private void ArtworkSpin_Frame(object? sender, EventArgs e)
     {
         long now = Stopwatch.GetTimestamp();
-        double seconds = Stopwatch.GetElapsedTime(_artworkSpinLastFrame, now).TotalSeconds;
+        int capHz = ResolveArtworkSpinCapHz(HardwarePerformanceTierPolicy.CurrentBudget.MaxAnimationFrameRateHz);
+        double minFrameMs = (1000.0 / capHz) - 0.8;
+        double elapsedMs = Stopwatch.GetElapsedTime(_artworkSpinLastFrame, now).TotalMilliseconds;
+        if (elapsedMs < minFrameMs)
+            return;
+        double seconds = elapsedMs / 1000.0;
         _artworkSpinLastFrame = now;
         AdvanceArtworkSpin(seconds);
     }
@@ -1901,7 +2040,8 @@ public partial class TaskBarMediaControl
         if (AmbientGlowDrift is null)
             return;
 
-        if (!IsLoaded || !IsVisible || !_isConnected || !CurrentMotion.UseContinuousMotion || IsAdvancePruned)
+        if (!IsLoaded || !IsVisible || !_isConnected || !CurrentMotion.UseContinuousMotion || IsAdvancePruned ||
+            !SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled)
         {
             StopAmbientGlowFlowForUnload();
             AmbientGlowDrift.X = AmbientGlowDrift.Y = 0;

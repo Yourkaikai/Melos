@@ -189,7 +189,13 @@
     const gaps = chars.map((ch, i) => {
       const next = chars[i + 1];
       if (!next || spaces[i] || spaces[i + 1]) return 0;
-      if (opens[i] || closes[i + 1] || (!faces[i] && !faces[i + 1] && westernGlyph.test(ch) && westernGlyph.test(next))) return 0.018;
+      const curWest = !faces[i] && westernGlyph.test(ch);
+      const nextWest = !faces[i + 1] && westernGlyph.test(next);
+      if (opens[i] || closes[i + 1]) return 0.012;
+      // Display-scale Latin headlines look far cleaner with subtle optical tightening than loose CJK tracking.
+      if (curWest && nextWest) return -0.012;
+      // Mixed CJK <-> Latin boundary gets crisp editorial breathing room.
+      if (curWest !== nextWest) return 0.065;
       return typo.tracking;
     });
     const offsets = [0];

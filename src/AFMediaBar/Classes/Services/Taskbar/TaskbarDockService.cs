@@ -37,7 +37,38 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public class TaskbarDockService : ITaskbarDockService
 {
+    private const uint WM_NULL = 0x0000;
+    private const uint SMTO_BLOCK = 0x0001;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint ExplorerResponsiveTimeoutMs = 120;
+
     private readonly IDisplayMonitorService _displayMonitorService;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        UIntPtr wParam,
+        IntPtr lParam,
+        uint flags,
+        uint timeout,
+        out UIntPtr result);
+
+    private static bool IsTargetWindowResponsive(IntPtr handle) =>
+        handle != IntPtr.Zero &&
+        IsWindow(handle) &&
+        SendMessageTimeout(
+            handle,
+            WM_NULL,
+            UIntPtr.Zero,
+            IntPtr.Zero,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            ExplorerResponsiveTimeoutMs,
+            out _) != IntPtr.Zero;
 
     /// <summary>创建使用共享显示器目录的任务栏停靠服务。 / Creates a taskbar docking service using the shared display catalog.</summary>
     public TaskbarDockService(IDisplayMonitorService displayMonitorService)
@@ -253,12 +284,12 @@ public class TaskbarDockService : ITaskbarDockService
         GetTaskbarEdge(taskbarHandle) is TaskbarEdge.Left or TaskbarEdge.Right;
 
     /// <summary>
-    /// 将顶层媒体窗口转换为 Explorer 任务栏子窗口；调用方仍负责关闭前执行解挂。
-    /// Converts the top-level media window into an Explorer taskbar child; the caller remains responsible for undocking before close.
+    /// 将顶层媒体窗口转换为 Explorer 任务栏子窗口；跨进程挂靠前校验目标任务栏句柄有效且在超时内响应，调用方仍负责关闭前执行解挂。
+    /// Converts the top-level media window into an Explorer taskbar child after verifying the taskbar handle is valid and responsive within the timeout; the caller remains responsible for undocking before close.
     /// </summary>
     public bool DockWindow(IntPtr windowHandle, IntPtr taskbarHandle)
     {
-        if (windowHandle == IntPtr.Zero || taskbarHandle == IntPtr.Zero)
+        if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle) || !IsTargetWindowResponsive(taskbarHandle))
             return false;
 
         int style = GetWindowLong(windowHandle, GWL_STYLE);
@@ -273,17 +304,25 @@ public class TaskbarDockService : ITaskbarDockService
     }
 
     /// <summary>
-    /// 隐藏并解除任务栏父子关系，再恢复顶层窗口样式，供安全销毁或重新停靠。
-    /// Hides and detaches the taskbar child, then restores top-level styles for safe destruction or redocking.
+    /// 异步隐藏并在任务栏响应时解除父子关系，再恢复顶层窗口样式，避免卡死的 Explorer 阻塞 UI 线程。
+    /// Asynchronously hides and detaches the taskbar child while Explorer is responsive, then restores top-level styles without blocking the UI thread on a hung Explorer.
     /// </summary>
     public void UndockWindow(IntPtr windowHandle)
     {
-        if (windowHandle == IntPtr.Zero)
+        if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle))
             return;
 
         SetWindowPos(windowHandle, 0, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
-        SetParent(windowHandle, IntPtr.Zero);
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS);
+
+        IntPtr taskbarHandle = GetParent(windowHandle);
+        if (taskbarHandle != IntPtr.Zero)
+        {
+            if (!IsTargetWindowResponsive(taskbarHandle))
+                return;
+
+            SetParent(windowHandle, IntPtr.Zero);
+        }
 
         var style = GetWindowLong(windowHandle, GWL_STYLE);
         style = (style & ~WS_CHILD) | WS_POPUP;
@@ -291,10 +330,10 @@ public class TaskbarDockService : ITaskbarDockService
     }
 
     /// <summary>
-    /// 将屏幕物理坐标转换为任务栏客户区坐标，并定位已停靠窗口。调用在窗口所属的 UI 线程上同步完成，
-    /// 不强制显示窗口；定位与显隐因此可以保持"先落地稳定几何，再恢复显示"的顺序。
-    /// Converts physical screen coordinates to taskbar-client coordinates and positions the docked window. The call completes synchronously on the UI
-    /// thread that owns the window and never forces it visible, preserving the ordering "land stable geometry first, then restore visibility".
+    /// 将屏幕物理坐标转换为任务栏客户区坐标，并以 <c>SWP_ASYNCWINDOWPOS</c> 定位已停靠窗口，
+    /// 不强制显示窗口，避免跨进程同步等待卡死的 Explorer 线程，同时保持“先落地稳定几何，再恢复显示”的顺序。
+    /// Converts physical screen coordinates to taskbar-client coordinates and positions the docked window with <c>SWP_ASYNCWINDOWPOS</c>
+    /// without forcing visibility, preventing cross-process stalls on a hung Explorer thread while preserving "land stable geometry first, then reveal".
     /// </summary>
     public void SetWindowPosition(IntPtr windowHandle, IntPtr taskbarHandle, RECT taskbarRect, int width, int height)
     {
@@ -309,46 +348,76 @@ public class TaskbarDockService : ITaskbarDockService
         SetWindowPos(windowHandle, 0,
             containerPos.X, containerPos.Y,
             width, height,
-            SWP_NOZORDER | SWP_NOACTIVATE);
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 
     /// <summary>
     /// 合并给定物理矩形并转移 GDI 区域所有权给窗口，以限制任务栏子窗口的可交互范围。
+    /// 若 GDI 区域构造失败，绝不以 <see cref="IntPtr.Zero"/> 解除裁剪（否则透明全宽窗口会拦截整条任务栏点击），而是回退到 0×0 空区域。
     /// Combines the physical rectangles and transfers the resulting GDI region to the window to constrain its interactive area.
+    /// Never clears clipping with <see cref="IntPtr.Zero"/> on failure (which would make the full-width transparent window block all taskbar clicks);
+    /// instead falls back safely to an empty 0x0 region.
     /// </summary>
     public void ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
     {
-        if (windowHandle == IntPtr.Zero)
-            return;
+        ApplyInputRegionCore(
+            windowHandle,
+            rects,
+            CreateRectRgn,
+            CombineRgn,
+            SetWindowRgn,
+            DeleteObject);
+    }
 
-        IntPtr rgn = CreateRectRgn(0, 0, 0, 0);
+    internal static bool ApplyInputRegionCore(
+        IntPtr windowHandle,
+        IReadOnlyList<RECT> rects,
+        Func<int, int, int, int, IntPtr> createRectRgn,
+        Func<IntPtr, IntPtr, IntPtr, int, int> combineRgn,
+        Func<IntPtr, IntPtr, bool, bool> setWindowRgn,
+        Func<IntPtr, bool> deleteObject)
+    {
+        if (windowHandle == IntPtr.Zero)
+            return false;
+
+        IntPtr rgn = createRectRgn(0, 0, 0, 0);
+        if (rgn == IntPtr.Zero)
+            return false;
+
         foreach (var r in rects)
         {
             // skip empty rects
             if (r.Right <= r.Left || r.Bottom <= r.Top)
                 continue;
 
-            IntPtr newRgn = CreateRectRgn(r.Left, r.Top, r.Right, r.Bottom);
+            IntPtr newRgn = createRectRgn(r.Left, r.Top, r.Right, r.Bottom);
             if (newRgn == IntPtr.Zero)
                 goto on_error;
 
-            if (CombineRgn(rgn, rgn, newRgn, RGN_OR) == 0)
+            if (combineRgn(rgn, rgn, newRgn, RGN_OR) == 0)
             {
-                DeleteObject(newRgn);
+                deleteObject(newRgn);
                 goto on_error;
             }
 
-            DeleteObject(newRgn);
+            deleteObject(newRgn);
         }
 
-        if (!SetWindowRgn(windowHandle, rgn, true))
+        if (!setWindowRgn(windowHandle, rgn, true))
             goto on_error;
 
-        return;
+        return true;
 
     on_error:
-        // Regions not transferred to the window must be destroyed manually
-        DeleteObject(rgn);
-        SetWindowRgn(windowHandle, IntPtr.Zero, true);
+        // Regions not transferred to the window must be destroyed manually.
+        // Apply an empty 0x0 region instead of IntPtr.Zero so the full-width transparent
+        // taskbar host never becomes unclipped and blocks Explorer taskbar clicks on Win10/11.
+        deleteObject(rgn);
+        IntPtr emptyFallback = createRectRgn(0, 0, 0, 0);
+        if (emptyFallback != IntPtr.Zero && !setWindowRgn(windowHandle, emptyFallback, true))
+        {
+            deleteObject(emptyFallback);
+        }
+        return false;
     }
 }

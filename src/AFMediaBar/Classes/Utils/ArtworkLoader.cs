@@ -29,7 +29,11 @@ internal static class ArtworkLoader
     /// Gets the most recently loaded thumbnail hash for the current async context, falling back to the process-wide latest value.
     /// </summary>
     internal static int CurrentThumbnailHash =>
-        CurrentHashCodeContext.Value != 0 ? CurrentHashCodeContext.Value : _currentHashCode;
+        CurrentHashCodeContext.Value != 0 ? CurrentHashCodeContext.Value : Volatile.Read(ref _currentHashCode);
+
+    /// <summary>按当前硬件性能档位解析封面解码目标像素宽度。/ Resolves the target decode pixel width for the active performance tier.</summary>
+    internal static int ResolveDecodePixelWidth() =>
+        Math.Clamp(HardwarePerformanceTierPolicy.CurrentBudget.ArtworkDecodePixelWidth, 64, MaxThumbnailSize);
 
     /// <summary>
     /// Reads the provider stream asynchronously so a slow player cannot hold the UI thread.
@@ -44,7 +48,7 @@ internal static class ArtworkLoader
             using var winrtStream = await thumbnail.OpenReadAsync().AsTask(token).ConfigureAwait(false);
             using var sourceStream = winrtStream.AsStreamForRead();
             token.ThrowIfCancellationRequested();
-            var image = DecodeThumbnail(sourceStream, MaxThumbnailSize, out var hash, token);
+            var image = DecodeThumbnail(sourceStream, ResolveDecodePixelWidth(), out var hash, token);
             return (image, hash);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -64,13 +68,14 @@ internal static class ArtworkLoader
     /// Computes the content hash, decodes, and caches a frozen WPF bitmap from raw image bytes;
     /// returns null instead of throwing on empty or corrupt data.
     /// </summary>
-    internal static BitmapImage? DecodeThumbnailBytes(byte[] bytes, int maxThumbnailSize = MaxThumbnailSize)
+    internal static BitmapImage? DecodeThumbnailBytes(byte[] bytes, int maxThumbnailSize = 0)
     {
         if (bytes is null || bytes.Length == 0)
             return null;
 
+        int targetWidth = maxThumbnailSize > 0 ? maxThumbnailSize : ResolveDecodePixelWidth();
         using var stream = new MemoryStream(bytes, writable: false);
-        var image = DecodeThumbnail(stream, maxThumbnailSize, out var hash);
+        var image = DecodeThumbnail(stream, targetWidth, out var hash);
         if (image is not null) SetCurrentHash(hash);
         return image;
     }
@@ -93,10 +98,26 @@ internal static class ArtworkLoader
         try
         {
             stream.Position = 0;
+            int naturalWidth = 0;
+            try
+            {
+                var probe = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                if (probe.Frames.Count > 0)
+                    naturalWidth = probe.Frames[0].PixelWidth;
+            }
+            catch
+            {
+                // Fall back to bounded decode width if header probing fails on an exotic container.
+            }
+
+            stream.Position = 0;
             BitmapImage image = new();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = maxThumbnailSize;
+            // Only downscale oversized covers; never upscale genuinely low-resolution SMTC thumbnails
+            // so OnlineArtworkService.NeedsResolutionUpgrade can detect and replace blurry covers.
+            if (naturalWidth <= 0 || naturalWidth > maxThumbnailSize)
+                image.DecodePixelWidth = maxThumbnailSize;
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
@@ -132,19 +153,12 @@ internal static class ArtworkLoader
 
         try
         {
-            using var response = await HttpClient.GetAsync(uri, cancellationToken);
+            using var response = await HttpClient.GetAsync(uri, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return null;
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = MaxThumbnailSize;
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
-            return image;
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            return DecodeThumbnailBytes(bytes, ResolveDecodePixelWidth());
         }
         catch (OperationCanceledException)
         {
@@ -191,7 +205,7 @@ internal static class ArtworkLoader
 
     internal static void SetCurrentHash(int hashCode)
     {
-        _currentHashCode = hashCode;
+        Volatile.Write(ref _currentHashCode, hashCode);
         CurrentHashCodeContext.Value = hashCode;
     }
 }

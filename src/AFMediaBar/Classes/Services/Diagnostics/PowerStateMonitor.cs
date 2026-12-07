@@ -34,9 +34,13 @@ public sealed class PowerStateMonitor : IDisposable
     private Dispatcher? _dispatcher;
     private HwndSource? _messageSink;
     private IntPtr _displayStateNotification;
+    private IntPtr _powerSavingNotification;
     private bool _isSuspended;
     private bool _isDisplayOff;
     private bool _isSessionLocked;
+    private bool _isOnBattery;
+    private bool _isBatterySaverActive;
+    private bool _isRemoteSession;
     private bool _started;
     private bool _disposed;
 
@@ -48,10 +52,17 @@ public sealed class PowerStateMonitor : IDisposable
     public PowerStateMonitor(AppLogService? log = null)
     {
         _log = log;
+        var initial = ReadCurrentPowerProfile();
+        _isOnBattery = initial.IsOnBattery;
+        _isBatterySaverActive = initial.IsBatterySaverActive;
+        _isRemoteSession = initial.IsRemoteSession;
     }
 
     /// <summary>电源、会话或显示器状态发生变化时触发（已在 UI 线程上）。/ Raised when the power, session, or display state changes, already on the UI thread.</summary>
     public event EventHandler? StateChanged;
+
+    /// <summary>交流/电池供电、节电模式或远程桌面状态发生变化时触发（已在 UI 线程上）。/ Raised on the UI thread when battery, Battery Saver, or remote-session status changes.</summary>
+    public event EventHandler? PowerProfileChanged;
 
     /// <summary>系统是否正在睡眠（`PBT_APMSUSPEND` 之后、唤醒之前为真）。/ Whether the system is suspending: true after `PBT_APMSUSPEND` and until resume.</summary>
     public bool IsSuspended
@@ -87,6 +98,87 @@ public sealed class PowerStateMonitor : IDisposable
                 return _isSessionLocked;
             }
         }
+    }
+
+    /// <summary>设备当前是否正在使用电池供电。/ Whether the device is currently running on battery power.</summary>
+    public bool IsOnBattery
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _isOnBattery;
+            }
+        }
+    }
+
+    /// <summary>Windows 节电模式当前是否已开启。/ Whether Windows Battery Saver is currently active.</summary>
+    public bool IsBatterySaverActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _isBatterySaverActive;
+            }
+        }
+    }
+
+    /// <summary>当前是否运行在远程桌面（RDP）会话中。/ Whether the current session is a Remote Desktop (RDP) session.</summary>
+    public bool IsRemoteSession
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _isRemoteSession;
+            }
+        }
+    }
+
+    /// <summary>当前缓存的供电与远程会话快照。/ Current cached battery, Battery Saver, and remote-session snapshot.</summary>
+    public PowerProfileSnapshot CurrentPowerProfile
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return new PowerProfileSnapshot(_isOnBattery, _isBatterySaverActive, _isRemoteSession);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 立即向操作系统查询当前电池供电、节电模式与远程桌面会话状态（无窗口依赖，可在启动早期或测试中调用）。
+    /// Immediately queries the OS for current battery, Battery Saver, and Remote Desktop session status without needing a message window.
+    /// </summary>
+    public static PowerProfileSnapshot ReadCurrentPowerProfile()
+    {
+        bool onBattery = false;
+        bool batterySaver = false;
+        bool remoteSession = false;
+
+        try
+        {
+            if (NativeMethods.GetSystemPowerStatus(out var status))
+            {
+                onBattery = status.ACLineStatus == NativeMethods.AcLineOffline;
+                batterySaver = (status.SystemStatusFlag & NativeMethods.SystemStatusBatterySaverOn) != 0;
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            remoteSession = NativeMethods.GetSystemMetrics(NativeMethods.SmRemoteSession) != 0;
+        }
+        catch
+        {
+        }
+
+        return new PowerProfileSnapshot(onBattery, batterySaver, remoteSession);
     }
 
     /// <summary>
@@ -142,6 +234,7 @@ public sealed class PowerStateMonitor : IDisposable
         _started = true;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
+        RefreshPowerProfile(raiseEvent: false);
         HookSystemEvents();
         CreateMessageSink();
 
@@ -166,6 +259,12 @@ public sealed class PowerStateMonitor : IDisposable
         {
             NativeMethods.UnregisterPowerSettingNotification(_displayStateNotification);
             _displayStateNotification = IntPtr.Zero;
+        }
+
+        if (_powerSavingNotification != IntPtr.Zero)
+        {
+            NativeMethods.UnregisterPowerSettingNotification(_powerSavingNotification);
+            _powerSavingNotification = IntPtr.Zero;
         }
 
         if (_messageSink is { } sink)
@@ -212,6 +311,12 @@ public sealed class PowerStateMonitor : IDisposable
                     "注册显示器状态通知失败，只能依赖睡眠与锁屏信号 / registering the display-state notification failed; only suspend and " +
                     "lock signals remain");
             }
+
+            var powerSavingGuid = NativeMethods.GuidPowerSavingStatus;
+            _powerSavingNotification = NativeMethods.RegisterPowerSettingNotification(
+                _messageSink.Handle,
+                ref powerSavingGuid,
+                NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         catch (Exception ex)
         {
@@ -265,8 +370,12 @@ public sealed class PowerStateMonitor : IDisposable
                 SetSuspended(false);
                 handled = true;
                 break;
+            case NativeMethods.PBT_APMPOWERSTATUSCHANGE:
+                RefreshPowerProfile(raiseEvent: true);
+                handled = true;
+                break;
             case NativeMethods.PBT_POWERSETTINGCHANGE:
-                ApplyDisplayStateChange(lParam);
+                ApplyPowerSettingChange(lParam);
                 handled = true;
                 break;
         }
@@ -274,7 +383,7 @@ public sealed class PowerStateMonitor : IDisposable
         return IntPtr.Zero;
     }
 
-    private void ApplyDisplayStateChange(IntPtr lParam)
+    private void ApplyPowerSettingChange(IntPtr lParam)
     {
         if (lParam == IntPtr.Zero)
         {
@@ -282,8 +391,18 @@ public sealed class PowerStateMonitor : IDisposable
         }
 
         var setting = Marshal.PtrToStructure<NativeMethods.PowerBroadcastSetting>(lParam);
-        if (setting.PowerSetting != NativeMethods.GuidConsoleDisplayState ||
-            setting.DataLength < sizeof(uint))
+        if (setting.DataLength < sizeof(uint))
+        {
+            return;
+        }
+
+        if (setting.PowerSetting == NativeMethods.GuidPowerSavingStatus)
+        {
+            RefreshPowerProfile(raiseEvent: true, batterySaverOverride: setting.Data != 0);
+            return;
+        }
+
+        if (setting.PowerSetting != NativeMethods.GuidConsoleDisplayState)
         {
             return;
         }
@@ -315,6 +434,10 @@ public sealed class PowerStateMonitor : IDisposable
                 break;
             case PowerModes.Resume:
                 SetSuspended(false);
+                RefreshPowerProfile(raiseEvent: true);
+                break;
+            case PowerModes.StatusChange:
+                RefreshPowerProfile(raiseEvent: true);
                 break;
             default:
                 return;
@@ -323,6 +446,12 @@ public sealed class PowerStateMonitor : IDisposable
 
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
+        if (e.Reason is SessionSwitchReason.RemoteConnect or SessionSwitchReason.RemoteDisconnect or
+            SessionSwitchReason.ConsoleConnect or SessionSwitchReason.ConsoleDisconnect)
+        {
+            RefreshPowerProfile(raiseEvent: true);
+        }
+
         var locked = e.Reason switch
         {
             SessionSwitchReason.SessionLock => true,
@@ -368,6 +497,64 @@ public sealed class PowerStateMonitor : IDisposable
 
         _log?.Info("Prune", value ? "系统即将睡眠 / system suspending" : "系统已唤醒 / system resumed");
         RaiseStateChanged();
+    }
+
+    private void RefreshPowerProfile(bool raiseEvent, bool? batterySaverOverride = null)
+    {
+        var snapshot = ReadCurrentPowerProfile();
+        if (batterySaverOverride is { } saver)
+        {
+            snapshot = snapshot with { IsBatterySaverActive = saver };
+        }
+
+        bool changed;
+        lock (_gate)
+        {
+            changed = _isOnBattery != snapshot.IsOnBattery ||
+                      _isBatterySaverActive != snapshot.IsBatterySaverActive ||
+                      _isRemoteSession != snapshot.IsRemoteSession;
+            if (!changed)
+            {
+                return;
+            }
+
+            _isOnBattery = snapshot.IsOnBattery;
+            _isBatterySaverActive = snapshot.IsBatterySaverActive;
+            _isRemoteSession = snapshot.IsRemoteSession;
+        }
+
+        _log?.Info(
+            "Perf",
+            $"供电/会话状态变化 / power profile changed (battery={snapshot.IsOnBattery}, saver={snapshot.IsBatterySaverActive}, rdp={snapshot.IsRemoteSession})");
+        if (raiseEvent)
+        {
+            RaisePowerProfileChanged();
+        }
+    }
+
+    private void RaisePowerProfileChanged()
+    {
+        var handler = PowerProfileChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        var dispatcher = _dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            handler(this, EventArgs.Empty);
+            return;
+        }
+
+        try
+        {
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => handler(this, EventArgs.Empty)));
+        }
+        catch (Exception ex)
+        {
+            _log?.Warn("Perf", $"投递供电状态变化失败 / dispatching power profile change failed: {ex.Message}");
+        }
     }
 
     private void RaiseStateChanged()

@@ -31,6 +31,19 @@ public enum LyricsSecondaryLineMode
     Romanization = 2
 }
 
+/// <summary>歌词语言显示模式：双语同显、仅原语言或优先显示中文翻译。 / Lyric language display mode: bilingual, original only, or translation-first.</summary>
+public enum LyricsLanguageMode
+{
+    /// <summary>双语同显：主行原语言 + 副行译文/音译。 / Bilingual: original text on primary line plus translation/romanization sub-line.</summary>
+    Bilingual = 0,
+
+    /// <summary>仅原语言：隐藏展开卡片的译文副行，保持紧凑单语排版。 / Original only: hides translation sub-lines on the expanded card.</summary>
+    OriginalOnly = 1,
+
+    /// <summary>优先中文翻译：有译文时直接以译文作主行（胶囊与卡片同步生效），无译文时自动回退原文。 / Translation-first: shows translation on the primary line across capsule and card when available, falling back to original text.</summary>
+    TranslationFirst = 2
+}
+
 /// <summary>应用全部用户设置，并在属性直接修改时发布变更。 / All user settings; direct mutations publish changes.</summary>
 public sealed class AppSettings : INotifyPropertyChanged
 {
@@ -38,6 +51,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     private TrayWheelBehavior _trayWheelBehavior = TrayWheelBehavior.AdjustVolume;
     private bool _lyricsEnabled = true;
     private bool _twoLineLyricsEnabled;
+    private bool _capsuleNextLinePreviewEnabled = true;
+    private LyricsLanguageMode _lyricsLanguageMode = LyricsLanguageMode.Bilingual;
     /// <summary>
     /// 双行歌词第二行的**来源顺序**：列表顺序即优先级（默认 翻译 → 音译 → 下一句），未列出的来源不会被使用。
     /// Source order of the second lyric line: the list order is the priority (translation, romanization, next line by default) and a source
@@ -75,6 +90,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private LyricsMatchStrictness _lyricsMatchStrictness = LyricsMatchStrictness.Balanced;
     private LyricsSourceSettings _lyricsSource = LyricsSourceSettings.Default;
     private ImmutableDictionary<string, int> _lyricTimingOffsets = ImmutableDictionary<string, int>.Empty;
+    private ImmutableDictionary<string, int> _playerLyricTimingOffsets = ImmutableDictionary<string, int>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
     private ArtistSeparatorSettings _lyricsArtistSeparators = ArtistSeparatorSettings.Default;
     private TrackChangeNotificationSettings _trackChangeNotification = TrackChangeNotificationSettings.Default;
     private SmtcSourceFilterSettings _smtcSourceFilter = SmtcSourceFilterSettings.Default;
@@ -86,11 +102,16 @@ public sealed class AppSettings : INotifyPropertyChanged
     private NetEaseFavoriteSettings _netEaseFavorite = NetEaseFavoriteSettings.Default;
     private bool _launchAtStartup = true;
     private InterfaceLanguage _interfaceLanguage = InterfaceLanguage.System;
+    private PerformanceTierPreference _performanceMode = PerformanceTierPreference.Auto;
 
     public AppearanceSettings Appearance { get => _appearance; set => Set(ref _appearance, value.Normalize()); }
     public TrayWheelBehavior TrayWheelBehavior { get => _trayWheelBehavior; set => Set(ref _trayWheelBehavior, value); }
     public bool LyricsEnabled { get => _lyricsEnabled; set => Set(ref _lyricsEnabled, value); }
     public bool TwoLineLyricsEnabled { get => _twoLineLyricsEnabled; set => Set(ref _twoLineLyricsEnabled, value); }
+    /// <summary>是否在任务栏横向胶囊当前句末尾以浅色小字预告下一句歌词。 / Whether the horizontal taskbar capsule appends a dimmed inline preview of the next lyric line.</summary>
+    public bool CapsuleNextLinePreviewEnabled { get => _capsuleNextLinePreviewEnabled; set => Set(ref _capsuleNextLinePreviewEnabled, value); }
+    /// <summary>歌词语言显示模式（双语同显 / 仅原文 / 优先中文翻译）。 / Lyric language display mode (bilingual, original only, or translation-first).</summary>
+    public LyricsLanguageMode LyricsLanguageMode { get => _lyricsLanguageMode; set => Set(ref _lyricsLanguageMode, value); }
     public LyricsSecondaryLineSettings LyricsSecondaryLine { get => _lyricsSecondaryLine; set => Set(ref _lyricsSecondaryLine, value.Normalize()); }
     public bool TaskbarBarEnabled { get => _taskbarBarEnabled; set => Set(ref _taskbarBarEnabled, value); }
     /// <summary>
@@ -182,6 +203,35 @@ public sealed class AppSettings : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 按播放器/媒体来源保存的默认歌词时间校准（正值表示歌词提前，单位为十分之一秒）。当单曲没有专属校准时自动回退生效。
+    /// Per-player default lyric timing adjustments in tenths of a second (positive advances lyrics). Applied whenever a track has no per-track override.
+    /// </summary>
+    [AllowNull]
+    public IReadOnlyDictionary<string, int> PlayerLyricTimingOffsets
+    {
+        get => _playerLyricTimingOffsets;
+        set
+        {
+            if (ReferenceEquals(value, _playerLyricTimingOffsets))
+                return;
+
+            var offsets = ImmutableDictionary.CreateBuilder<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (value is not null)
+            {
+                foreach (var (key, tenths) in value)
+                {
+                    if (!string.IsNullOrWhiteSpace(key) && tenths != 0)
+                        offsets[key.Trim()] = LyricTimingAdjustment.Normalize(tenths);
+                }
+            }
+
+            if (offsets.Count != _playerLyricTimingOffsets.Count ||
+                offsets.Any(entry => !_playerLyricTimingOffsets.TryGetValue(entry.Key, out var tenths) || tenths != entry.Value))
+                Set(ref _playerLyricTimingOffsets, offsets.ToImmutable());
+        }
+    }
+
+    /// <summary>
     /// 艺术家分隔符：清洗复合歌手时的切分规则，歌词搜索与红心识别共用。改动会触发歌词缓存失效重取。
     /// Artist separators: the split rules for cleaning composite artists, shared by lyric search and the heart's track matching.
     /// A change invalidates the lyric cache so the current track refetches.
@@ -230,6 +280,14 @@ public sealed class AppSettings : INotifyPropertyChanged
     /// </summary>
     public InterfaceLanguage InterfaceLanguage { get => _interfaceLanguage; set => Set(ref _interfaceLanguage, value); }
 
+    /// <summary>
+    /// 硬件自适应性能模式偏好。默认「自动识别」：启动时按显卡显存、内存、逻辑核心与供电状态自动分级，
+    /// 也可由用户手动锁定为高性能、均衡或轻量节能。
+    /// Hardware-adaptive performance mode preference. Defaults to automatic detection based on GPU VRAM, RAM, CPU cores,
+    /// and power state, or can be explicitly pinned to High, Balanced, or Efficiency.
+    /// </summary>
+    public PerformanceTierPreference PerformanceMode { get => _performanceMode; set => Set(ref _performanceMode, value); }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public AppSettings Normalize()
@@ -239,6 +297,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         result.Appearance = result.Appearance.Normalize();
         if (!Enum.IsDefined(result.TrayWheelBehavior)) result.TrayWheelBehavior = defaults.TrayWheelBehavior;
         result.LyricsSecondaryLine = result.LyricsSecondaryLine.Normalize();
+        if (!Enum.IsDefined(result.LyricsLanguageMode)) result.LyricsLanguageMode = defaults.LyricsLanguageMode;
         if (!Enum.IsDefined(result.Position)) result.Position = defaults.Position;
         result.WindowMode = WindowMode.Taskbar;
         if (!Enum.IsDefined(result.LayoutOrientationMode)) result.LayoutOrientationMode = defaults.LayoutOrientationMode;
@@ -262,6 +321,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         result.PerformanceComponent = result.PerformanceComponent.Normalize();
         result.Update = result.Update.Normalize();
         if (!Enum.IsDefined(result.InterfaceLanguage)) result.InterfaceLanguage = defaults.InterfaceLanguage;
+        if (!Enum.IsDefined(result.PerformanceMode)) result.PerformanceMode = defaults.PerformanceMode;
         result.TaskbarTargetMonitorDeviceId = string.IsNullOrWhiteSpace(result.TaskbarTargetMonitorDeviceId)
             ? null
             : result.TaskbarTargetMonitorDeviceId.Trim();
@@ -290,6 +350,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         TrayWheelBehavior = TrayWheelBehavior,
         LyricsEnabled = LyricsEnabled,
         TwoLineLyricsEnabled = TwoLineLyricsEnabled,
+        CapsuleNextLinePreviewEnabled = CapsuleNextLinePreviewEnabled,
+        LyricsLanguageMode = LyricsLanguageMode,
         LyricsSecondaryLine = LyricsSecondaryLine,
         TaskbarBarEnabled = TaskbarBarEnabled,
         TaskbarTargetMonitorDeviceIds = TaskbarTargetMonitorDeviceIds is null ? null : [.. TaskbarTargetMonitorDeviceIds],
@@ -322,6 +384,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         LyricsMatchStrictness = LyricsMatchStrictness,
         LyricsSource = LyricsSource,
         _lyricTimingOffsets = _lyricTimingOffsets,
+        _playerLyricTimingOffsets = _playerLyricTimingOffsets,
         LyricsArtistSeparators = LyricsArtistSeparators,
         TrackChangeNotification = TrackChangeNotification,
         SmtcSourceFilter = SmtcSourceFilter,
@@ -332,7 +395,8 @@ public sealed class AppSettings : INotifyPropertyChanged
         QQMusicFavorite = QQMusicFavorite,
         NetEaseFavorite = NetEaseFavorite,
         LaunchAtStartup = LaunchAtStartup,
-        InterfaceLanguage = InterfaceLanguage
+        InterfaceLanguage = InterfaceLanguage,
+        PerformanceMode = PerformanceMode
     };
 
     internal void SetLyricTimingOffset(string key, int tenths)
@@ -344,6 +408,18 @@ public sealed class AppSettings : INotifyPropertyChanged
             ? _lyricTimingOffsets.Remove(key)
             : _lyricTimingOffsets.SetItem(key, LyricTimingAdjustment.Normalize(tenths));
         Set(ref _lyricTimingOffsets, offsets, nameof(LyricTimingOffsets));
+    }
+
+    internal void SetPlayerLyricTimingOffset(string playerKey, int tenths)
+    {
+        if (string.IsNullOrWhiteSpace(playerKey))
+            return;
+
+        var normalizedKey = playerKey.Trim();
+        var offsets = tenths == 0
+            ? _playerLyricTimingOffsets.Remove(normalizedKey)
+            : _playerLyricTimingOffsets.SetItem(normalizedKey, LyricTimingAdjustment.Normalize(tenths));
+        Set(ref _playerLyricTimingOffsets, offsets, nameof(PlayerLyricTimingOffsets));
     }
 
     private static IReadOnlyList<string>? NormalizeMonitorDeviceIds(IEnumerable<string>? deviceIds)
@@ -417,6 +493,9 @@ public static class SettingsManager
     /// <summary>独立桌面音乐卡片设置变化（开关状态、置顶、停放坐标或歌词显隐）。 / Desktop music card settings changed (open state, topmost pinning, saved position, or lyrics visibility).</summary>
     public static event EventHandler? DesktopCardSettingsChanged;
 
+    /// <summary>性能模式偏好设置变化时触发。/ Raised when the performance-mode preference changes.</summary>
+    public static event EventHandler? PerformanceModeChanged;
+
     public static void Replace(AppSettings settings, SettingsResetScope? scope = null)
     {
         var normalized = settings.Normalize();
@@ -428,6 +507,8 @@ public static class SettingsManager
     public static void SetTrayWheelBehavior(TrayWheelBehavior behavior) => Current.TrayWheelBehavior = behavior;
     public static void SetLyricsEnabled(bool enabled) => Current.LyricsEnabled = enabled;
     public static void SetTwoLineLyricsEnabled(bool enabled) => Current.TwoLineLyricsEnabled = enabled;
+    public static void SetCapsuleNextLinePreviewEnabled(bool enabled) => Current.CapsuleNextLinePreviewEnabled = enabled;
+    public static void SetLyricsLanguageMode(LyricsLanguageMode mode) => Current.LyricsLanguageMode = mode;
     public static void SetLyricsSecondaryLineSettings(LyricsSecondaryLineSettings settings) => Current.LyricsSecondaryLine = settings;
     public static void SetLyricsTextAlignment(LyricsTextAlignment alignment) => Current.LyricsTextAlignment = alignment;
     public static void SetLyricsSyllableHighlightEnabled(bool enabled) => Current.LyricsSyllableHighlightEnabled = enabled;
@@ -438,6 +519,13 @@ public static class SettingsManager
     public static int GetLyricTimingOffset(string key) =>
         !string.IsNullOrWhiteSpace(key) && Current.LyricTimingOffsets.TryGetValue(key, out var tenths) ? tenths : 0;
     public static void SetLyricTimingOffset(string key, int tenths) => Current.SetLyricTimingOffset(key, tenths);
+    public static int GetPlayerLyricTimingOffset(string? playerKey) =>
+        !string.IsNullOrWhiteSpace(playerKey) && Current.PlayerLyricTimingOffsets.TryGetValue(playerKey.Trim(), out var tenths) ? tenths : 0;
+    public static void SetPlayerLyricTimingOffset(string? playerKey, int tenths)
+    {
+        if (!string.IsNullOrWhiteSpace(playerKey))
+            Current.SetPlayerLyricTimingOffset(playerKey, tenths);
+    }
     public static void SetLyricsArtistSeparators(ArtistSeparatorSettings settings) => Current.LyricsArtistSeparators = settings;
     public static void SetAppearanceSettings(AppearanceSettings appearance) => Current.Appearance = appearance;
     public static void SetTaskbarExperienceSettings(TaskbarExperienceSettings settings) => Current.TaskbarExperience = settings;
@@ -453,6 +541,8 @@ public static class SettingsManager
     public static void SetUpdateSettings(UpdateSettings settings) => Current.Update = settings;
     public static void SetQQMusicFavoriteSettings(QQMusicFavoriteSettings settings) => Current.QQMusicFavorite = settings;
     public static void SetNetEaseFavoriteSettings(NetEaseFavoriteSettings settings) => Current.NetEaseFavorite = settings;
+    /// <summary>更新硬件自适应性能模式偏好。/ Updates the hardware-adaptive performance mode preference.</summary>
+    public static void SetPerformanceMode(PerformanceTierPreference mode) => Current.PerformanceMode = mode;
     public static void RaiseLayoutSettingsChanged(WindowMode windowMode, LayoutOrientationMode orientationMode) => LayoutSettingsChanged?.Invoke(null, new LayoutSettingsChangedEventArgs(windowMode, orientationMode));
 
     public static void ResetGeneral()
@@ -525,6 +615,8 @@ public static class SettingsManager
     {
         var next = Current.Clone(); var defaults = Defaults;
         next.LyricsEnabled = defaults.LyricsEnabled; next.TwoLineLyricsEnabled = defaults.TwoLineLyricsEnabled;
+        next.CapsuleNextLinePreviewEnabled = defaults.CapsuleNextLinePreviewEnabled;
+        next.LyricsLanguageMode = defaults.LyricsLanguageMode;
         next.LyricsSecondaryLine = defaults.LyricsSecondaryLine; next.LyricsTextAlignment = defaults.LyricsTextAlignment;
         next.LyricsSyllableHighlightEnabled = defaults.LyricsSyllableHighlightEnabled;
         next.LyricsUnsungOpacityPercent = defaults.LyricsUnsungOpacityPercent;
@@ -532,6 +624,7 @@ public static class SettingsManager
         next.LyricsMatchStrictness = defaults.LyricsMatchStrictness;
         next.LyricsSource = defaults.LyricsSource;
         next.LyricTimingOffsets = defaults.LyricTimingOffsets;
+        next.PlayerLyricTimingOffsets = defaults.PlayerLyricTimingOffsets;
         next.LyricsArtistSeparators = defaults.LyricsArtistSeparators;
         Replace(next, SettingsResetScope.Lyrics);
     }
@@ -568,6 +661,8 @@ public static class SettingsManager
             case nameof(AppSettings.TrayWheelBehavior): TrayWheelBehaviorChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.LyricsEnabled):
             case nameof(AppSettings.TwoLineLyricsEnabled):
+            case nameof(AppSettings.CapsuleNextLinePreviewEnabled):
+            case nameof(AppSettings.LyricsLanguageMode):
             case nameof(AppSettings.LyricsSecondaryLine):
             case nameof(AppSettings.LyricsSyllableHighlightEnabled):
             case nameof(AppSettings.LyricsUnsungOpacityPercent):
@@ -584,6 +679,7 @@ public static class SettingsManager
             case nameof(AppSettings.PerformanceComponent): ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.Update): UpdateSettingsChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.DesktopCard): DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty); break;
+            case nameof(AppSettings.PerformanceMode): PerformanceModeChanged?.Invoke(null, EventArgs.Empty); break;
             case nameof(AppSettings.Position):
             case nameof(AppSettings.TaskbarBarManualPadding): RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode); break;
             case nameof(AppSettings.TaskbarTargetMonitorDeviceIds):
@@ -602,6 +698,7 @@ public static class SettingsManager
         ExtraFeaturesSettingsChanged?.Invoke(null, EventArgs.Empty);
         UpdateSettingsChanged?.Invoke(null, EventArgs.Empty);
         DesktopCardSettingsChanged?.Invoke(null, EventArgs.Empty);
+        PerformanceModeChanged?.Invoke(null, EventArgs.Empty);
         RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode);
     }
 }

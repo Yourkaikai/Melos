@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
@@ -67,7 +68,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     private int _artworkRefreshNeeded = 1;
     private MemoryPruneLevel _pruneLevel = MemoryPruneLevel.None;
     private string? _lastRefreshErrorSignature;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
 
     /// <summary>最近一次写进日志的快照指纹；相同则不再重复记录（时间戳每次轮询都变，否则会刷屏）。/ Signature of the last logged snapshot; an identical one is not logged again, since the timestamp changes on every poll.</summary>
     private string? _loggedSnapshotSignature;
@@ -770,12 +771,24 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     /// </summary>
     public void Dispose()
     {
-        if (_isDisposed)
+        CancellationTokenSource? retiredKugou;
+        CancellationTokenSource? retiredFoobar;
+        lock (_publishGate)
         {
-            return;
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _isDisposed = true;
+            retiredKugou = _kugouContext;
+            _kugouContext = null;
+            retiredFoobar = _foobarTimelineContext;
+            _foobarTimelineContext = null;
         }
 
-        _isDisposed = true;
+        CancelAndDisposeContext(retiredKugou);
+        CancelAndDisposeContext(retiredFoobar);
         _sessionMetadata.Clear();
         _appleSnapshotTimer.Stop();
         _appleSnapshotTimer.Tick -= OnAppleSnapshotTick;
@@ -783,12 +796,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         _playbackConfirmationTimer.Tick -= OnPlaybackConfirmationTimeout;
         _kugouTimelineTimer.Stop();
         _kugouTimelineTimer.Tick -= OnKugouTimelineTick;
-        _kugouContext?.Cancel();
-        _kugouContext?.Dispose();
         _foobarTimelineTimer.Stop();
         _foobarTimelineTimer.Tick -= OnFoobarTimelineTick;
-        _foobarTimelineContext?.Cancel();
-        _foobarTimelineContext?.Dispose();
         _systemResyncTimer.Stop();
         _systemResyncTimer.Tick -= OnSystemResyncTick;
         _qqPlaybackTimer.Stop();
@@ -968,6 +977,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (e.PropertyName == nameof(AppSettings.LyricTimingOffsets) ||
+            e.PropertyName == nameof(AppSettings.PlayerLyricTimingOffsets) ||
             (e.PropertyName is null && e.ResetScope is null or SettingsResetScope.Lyrics or SettingsResetScope.All))
         {
             if (_dispatcher.CheckAccess())
@@ -1833,7 +1843,10 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         {
             SourceId = snapshot.SourceId,
             IsPlaying = playing,
-            Artwork = provider is FoobarBeefwebProvider ? providerSnapshot.Artwork ?? snapshot.Artwork : providerSnapshot.Artwork,
+            Artwork = ResolveMergedProviderArtwork(
+                snapshot,
+                providerSnapshot,
+                allowMismatchedFallback: provider is FoobarBeefwebProvider or NetEaseMediaProvider),
             Position = useSystemClock ? snapshot.Position : providerSnapshot.Position,
             Duration = useSystemClock ? snapshot.Duration : providerSnapshot.Duration,
             TimelineUpdatedAt = useSystemClock ? snapshot.TimelineUpdatedAt : providerSnapshot.TimelineUpdatedAt,
@@ -1845,6 +1858,54 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
             RepeatMode = useProviderRepeat ? providerSnapshot.RepeatMode : snapshot.RepeatMode,
             PlaybackRate = useSystemClock || provider is NetEaseMediaProvider ? snapshot.PlaybackRate : providerSnapshot.PlaybackRate
         };
+    }
+
+    internal static ImageSource? ResolveMergedProviderArtwork(
+        MediaSnapshot smtcSnapshot,
+        MediaSnapshot providerSnapshot,
+        bool allowMismatchedFallback)
+    {
+        if (providerSnapshot.Artwork is not null)
+        {
+            return providerSnapshot.Artwork;
+        }
+
+        if (smtcSnapshot.Artwork is null)
+        {
+            return null;
+        }
+
+        if (allowMismatchedFallback)
+        {
+            return smtcSnapshot.Artwork;
+        }
+
+        var providerTitle = providerSnapshot.Title?.Trim();
+        var smtcTitle = smtcSnapshot.Title?.Trim();
+        if (string.IsNullOrWhiteSpace(providerTitle) || string.IsNullOrWhiteSpace(smtcTitle))
+        {
+            return null;
+        }
+
+        if (string.Equals(providerTitle, smtcTitle, StringComparison.OrdinalIgnoreCase))
+        {
+            return smtcSnapshot.Artwork;
+        }
+
+        var normalizedProvider = TrackMetadataNormalizer.NormalizeForEnrichment(
+            providerTitle,
+            providerSnapshot.Artist,
+            providerSnapshot.SourceId,
+            null).Title;
+        var normalizedSmtc = TrackMetadataNormalizer.NormalizeForEnrichment(
+            smtcTitle,
+            smtcSnapshot.Artist,
+            smtcSnapshot.SourceId,
+            null).Title;
+        return !string.IsNullOrWhiteSpace(normalizedProvider) &&
+               string.Equals(normalizedProvider, normalizedSmtc, StringComparison.OrdinalIgnoreCase)
+            ? smtcSnapshot.Artwork
+            : null;
     }
 
     private void PublishResolved(MediaSnapshot snapshot)
@@ -1901,128 +1962,180 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable
         finally { _checkingNetEaseReadback = false; }
     }
 
+    private readonly record struct PublishDisplayResult(
+        bool ShouldInvoke,
+        MediaSnapshot? Snapshot,
+        CancellationTokenSource? RetiredKugouContext,
+        CancellationTokenSource? RetiredFoobarTimelineContext);
+
     private void PublishDisplay(MediaSnapshot snapshot)
     {
+        PublishDisplayResult result;
         lock (_publishGate)
         {
-            if (_isDisposed)
-                return;
+            result = PreparePublishDisplayLocked(snapshot);
+        }
 
-            // Both transport commands and later adjustments must start from the provider's original times.
-            var previousLyrics = _lastResolvedSnapshot.Lyrics;
-            bool spotify = snapshot.IsConnected && SpotifyTransport.IsDesktopSource(snapshot.SourceId);
-            bool kugou = snapshot.IsConnected && KugouClientControls.IsSource(snapshot.SourceId);
-            bool foobarNeedsTimeline = snapshot.IsConnected &&
-                                       FoobarClientTimeline.IsSource(snapshot.SourceId) &&
-                                       snapshot.Duration <= 0;
-            UpdateAppleSnapshotTimer(snapshot);
-            if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
+        FinalizePublishDisplay(result);
+    }
+
+    private PublishDisplayResult PreparePublishDisplayLocked(MediaSnapshot snapshot)
+    {
+        if (_isDisposed)
+            return default;
+
+        CancellationTokenSource? retiredKugou = null;
+        CancellationTokenSource? retiredFoobar = null;
+
+        // Both transport commands and later adjustments must start from the provider's original times.
+        var previousLyrics = _lastResolvedSnapshot.Lyrics;
+        bool spotify = snapshot.IsConnected && SpotifyTransport.IsDesktopSource(snapshot.SourceId);
+        bool kugou = snapshot.IsConnected && KugouClientControls.IsSource(snapshot.SourceId);
+        bool foobarNeedsTimeline = snapshot.IsConnected &&
+                                   FoobarClientTimeline.IsSource(snapshot.SourceId) &&
+                                   snapshot.Duration <= 0;
+        UpdateAppleSnapshotTimer(snapshot);
+        if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
+        {
+            retiredKugou = _kugouContext;
+            _kugouContext = kugou ? new CancellationTokenSource() : null;
+            _kugouState = null;
+            _kugouReadAt = default;
+            if (kugou)
             {
-                _kugouContext?.Cancel();
-                _kugouContext?.Dispose();
-                _kugouContext = kugou ? new CancellationTokenSource() : null;
-                _kugouState = null;
-                _kugouReadAt = default;
-                if (kugou)
-                {
-                    _nativeMode = MediaRepeatMode.Unavailable;
-                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
-                }
+                _nativeMode = MediaRepeatMode.Unavailable;
+                _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
             }
-            UpdateKugouTimelineTimer(kugou, snapshot.IsPlaying);
-            var foobarTrackKey = foobarNeedsTimeline
-                ? $"{snapshot.SourceId}\u001f{snapshot.Title}\u001f{snapshot.Artist}"
-                : null;
-            var foobarTrackChanged = !string.Equals(_foobarTimelineTrackKey, foobarTrackKey, StringComparison.Ordinal);
-            var foobarPlayStateChanged = foobarNeedsTimeline && _lastResolvedSnapshot.IsPlaying != snapshot.IsPlaying;
-            if (!foobarNeedsTimeline || foobarTrackChanged)
-            {
-                _foobarTimelineContext?.Cancel();
-                _foobarTimelineContext?.Dispose();
-                _foobarTimelineContext = foobarNeedsTimeline ? new CancellationTokenSource() : null;
-                _foobarTimelineState = null;
-                _foobarTimelineReadAt = default;
-                _foobarTimelineTrackKey = foobarTrackKey;
-                if (foobarNeedsTimeline)
-                {
-                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
-                }
-            }
-            else if (foobarPlayStateChanged)
+        }
+        UpdateKugouTimelineTimer(kugou, snapshot.IsPlaying);
+        var foobarTrackKey = foobarNeedsTimeline
+            ? $"{snapshot.SourceId}\u001f{snapshot.Title}\u001f{snapshot.Artist}"
+            : null;
+        var foobarTrackChanged = !string.Equals(_foobarTimelineTrackKey, foobarTrackKey, StringComparison.Ordinal);
+        var foobarPlayStateChanged = foobarNeedsTimeline && _lastResolvedSnapshot.IsPlaying != snapshot.IsPlaying;
+        if (!foobarNeedsTimeline || foobarTrackChanged)
+        {
+            retiredFoobar = _foobarTimelineContext;
+            _foobarTimelineContext = foobarNeedsTimeline ? new CancellationTokenSource() : null;
+            _foobarTimelineState = null;
+            _foobarTimelineReadAt = default;
+            _foobarTimelineTrackKey = foobarTrackKey;
+            if (foobarNeedsTimeline)
             {
                 _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
             }
-            UpdateFoobarTimelineTimer(foobarNeedsTimeline, snapshot.IsPlaying);
-            if (_nativeModeSource != snapshot.SourceId || spotify && !IsDisplayedRecording(snapshot))
+        }
+        else if (foobarPlayStateChanged)
+        {
+            _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
+        }
+        UpdateFoobarTimelineTimer(foobarNeedsTimeline, snapshot.IsPlaying);
+        if (_nativeModeSource != snapshot.SourceId || spotify && !IsDisplayedRecording(snapshot))
+        {
+            _spotifyTrack = null;
+            _spotifySeekClock = null;
+            _spotifyReadAt = default;
+            if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
+                _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
+        }
+        _lastResolvedSnapshot = snapshot;
+        if (_nativeModeSource != snapshot.SourceId)
+        {
+            _nativeModeSource = snapshot.SourceId;
+            _nativeMode = MediaRepeatMode.Unavailable;
+        }
+        if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
+            snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
+        if (kugou && _kugouState is { Duration: > 0 } kugouTrack && snapshot.Duration <= 0)
+            snapshot = snapshot with { Position = kugouTrack.Position, Duration = kugouTrack.Duration, TimelineUpdatedAt = kugouTrack.UpdatedAt };
+        if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
+            snapshot = snapshot with
             {
-                _spotifyTrack = null;
-                _spotifySeekClock = null;
-                _spotifyReadAt = default;
-                if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
-                    _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
-            }
-            _lastResolvedSnapshot = snapshot;
-            if (_nativeModeSource != snapshot.SourceId)
+                Position = foobarTrack.Position,
+                Duration = foobarTrack.Duration,
+                TimelineUpdatedAt = foobarTrack.UpdatedAt,
+                CanSeek = false
+            };
+        if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
+        {
+            if (_spotifyTrack is { } track)
             {
-                _nativeModeSource = snapshot.SourceId;
-                _nativeMode = MediaRepeatMode.Unavailable;
-            }
-            if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
-                snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
-            if (kugou && _kugouState is { Duration: > 0 } kugouTrack && snapshot.Duration <= 0)
-                snapshot = snapshot with { Position = kugouTrack.Position, Duration = kugouTrack.Duration, TimelineUpdatedAt = kugouTrack.UpdatedAt };
-            if (foobarNeedsTimeline && _foobarTimelineState is { Duration: > 0 } foobarTrack)
+                if (_spotifySeekClock is { } confirmed && (!confirmed.SameItem(track) ||
+                    !KeepSpotifySeekClock(snapshot, confirmed, DateTimeOffset.UtcNow)))
+                    _spotifySeekClock = null;
+                var clock = _spotifySeekClock is { } seek && seek.ObservedAt > track.ObservedAt ? seek : track;
+                bool useConnectTimeline = clock.DurationSeconds > 0 && clock.PositionSeconds.HasValue &&
+                    (snapshot.Duration <= 0 || _spotifySeekClock is not null || clock.ObservedAt > snapshot.TimelineUpdatedAt);
                 snapshot = snapshot with
                 {
-                    Position = foobarTrack.Position,
-                    Duration = foobarTrack.Duration,
-                    TimelineUpdatedAt = foobarTrack.UpdatedAt,
-                    CanSeek = false
+                    RepeatMode = track.Mode, CanChangeRepeat = track.CanChangeMode,
+                    CanPlayPause = track.CanPlayPause, CanSkipPrevious = track.CanSkipPrevious, CanSkipNext = track.CanSkipNext,
+                    CanSeek = track.CanSeek && (snapshot.Duration > 0 || useConnectTimeline),
+                    Duration = snapshot.Duration <= 0 && useConnectTimeline ? clock.DurationSeconds : snapshot.Duration,
+                    Position = useConnectTimeline ? clock.PositionSeconds!.Value : snapshot.Position,
+                    TimelineUpdatedAt = useConnectTimeline ? clock.ObservedAt : snapshot.TimelineUpdatedAt
                 };
-            if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
-            {
-                if (_spotifyTrack is { } track)
-                {
-                    if (_spotifySeekClock is { } confirmed && (!confirmed.SameItem(track) ||
-                        !KeepSpotifySeekClock(snapshot, confirmed, DateTimeOffset.UtcNow)))
-                        _spotifySeekClock = null;
-                    var clock = _spotifySeekClock is { } seek && seek.ObservedAt > track.ObservedAt ? seek : track;
-                    bool useConnectTimeline = clock.DurationSeconds > 0 && clock.PositionSeconds.HasValue &&
-                        (snapshot.Duration <= 0 || _spotifySeekClock is not null || clock.ObservedAt > snapshot.TimelineUpdatedAt);
-                    snapshot = snapshot with
-                    {
-                        RepeatMode = track.Mode, CanChangeRepeat = track.CanChangeMode,
-                        CanPlayPause = track.CanPlayPause, CanSkipPrevious = track.CanSkipPrevious, CanSkipNext = track.CanSkipNext,
-                        CanSeek = track.CanSeek && (snapshot.Duration > 0 || useConnectTimeline),
-                        Duration = snapshot.Duration <= 0 && useConnectTimeline ? clock.DurationSeconds : snapshot.Duration,
-                        Position = useConnectTimeline ? clock.PositionSeconds!.Value : snapshot.Position,
-                        TimelineUpdatedAt = useConnectTimeline ? clock.ObservedAt : snapshot.TimelineUpdatedAt
-                    };
-                }
-                else snapshot = snapshot with { RepeatMode = MediaRepeatMode.Unavailable, CanChangeRepeat = false };
             }
-            int offset = snapshot.LyricTimingKey is { } key ? SettingsManager.GetLyricTimingOffset(key) : 0;
-            if (offset != 0)
-            {
-                var adjusted = ReferenceEquals(previousLyrics, snapshot.Lyrics) && _lastSnapshot.LyricTimingOffsetTenths == offset
-                    ? _lastSnapshot.Lyrics
-                    : LyricTimingPolicy.WithDisplayOffset(snapshot.Lyrics!, offset);
-                snapshot = snapshot with { Lyrics = adjusted, LyricTimingOffsetTenths = offset };
-            }
+            else snapshot = snapshot with { RepeatMode = MediaRepeatMode.Unavailable, CanChangeRepeat = false };
+        }
+        int offset = snapshot.LyricTimingKey is { } key
+            ? LyricTimingPolicy.ResolveEffectiveOffsetTenths(key, snapshot.SourceId, snapshot.SourceName)
+            : 0;
+        if (offset != 0)
+        {
+            var adjusted = ReferenceEquals(previousLyrics, snapshot.Lyrics) && _lastSnapshot.LyricTimingOffsetTenths == offset
+                ? _lastSnapshot.Lyrics
+                : LyricTimingPolicy.WithDisplayOffset(snapshot.Lyrics!, offset);
+            snapshot = snapshot with { Lyrics = adjusted, LyricTimingOffsetTenths = offset };
+        }
 
-            if (Equals(_lastSnapshot, snapshot))
-            {
-                return;
-            }
+        if (Equals(_lastSnapshot, snapshot))
+        {
+            return new PublishDisplayResult(false, null, retiredKugou, retiredFoobar);
+        }
 
-            _lastSnapshot = snapshot;
-            CurrentSnapshot = snapshot;
-            if (snapshot.IsConnected)
-            {
-                _lastRefreshErrorSignature = null;
-            }
-            LogSnapshot(snapshot);
-            SnapshotChanged?.Invoke(this, snapshot);
+        _lastSnapshot = snapshot;
+        CurrentSnapshot = snapshot;
+        if (snapshot.IsConnected)
+        {
+            _lastRefreshErrorSignature = null;
+        }
+        LogSnapshot(snapshot);
+        return new PublishDisplayResult(true, snapshot, retiredKugou, retiredFoobar);
+    }
+
+    private void FinalizePublishDisplay(PublishDisplayResult result)
+    {
+        CancelAndDisposeContext(result.RetiredKugouContext);
+        CancelAndDisposeContext(result.RetiredFoobarTimelineContext);
+
+        if (result.ShouldInvoke && result.Snapshot is { } toPublish && !_isDisposed)
+        {
+            SnapshotChanged?.Invoke(this, toPublish);
+        }
+    }
+
+    private static void CancelAndDisposeContext(CancellationTokenSource? context)
+    {
+        if (context is null)
+        {
+            return;
+        }
+
+        try
+        {
+            context.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        try
+        {
+            context.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 

@@ -155,13 +155,17 @@ public partial class TaskBarMediaControl
         {
             if (_currentMode == WindowMode.Taskbar)
             {
+                bool isSolidCapsule = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor;
                 var accent = GetEffectiveAccentColor();
-                accentColor = _capsuleField?.LyricPeak ?? accent;
-                bool isChromatic = _displayArtworkProgressColors?.IsChromatic
-                    ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(accent).C);
-                var (coreTint, midTint, edgeTint) = _capsuleField is { } field
+                PanelColorFieldPolicy.ColorFieldPalette? albumField = isSolidCapsule ? null : _capsuleField;
+                accentColor = albumField is { } peakField ? peakField.LyricPeak : (isSolidCapsule ? resolved : accent);
+                bool isChromatic = !isSolidCapsule && (_displayArtworkProgressColors?.IsChromatic
+                    ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(accent).C));
+                var (coreTint, midTint, edgeTint) = albumField is { } field
                     ? (field.LyricPeak, field.LyricSung, field.LyricUnsung)
-                    : CapsuleGlowPolicy.ResolveSpectrumPalette(accent, isChromatic, isDark);
+                    : isSolidCapsule
+                        ? (resolved, resolved, resolved)
+                        : CapsuleGlowPolicy.ResolveSpectrumPalette(accent, isChromatic, isDark);
                 var grad = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),

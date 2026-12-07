@@ -3,10 +3,12 @@ using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using System.Collections.ObjectModel;
+using System.Windows.Media;
 
 namespace AFMediaBar.ViewModels.Pages;
 
@@ -26,9 +28,25 @@ public partial class DisplayModesViewModel : ObservableObject
     private readonly TaskbarLengthConstraintsService _taskbarLengthConstraints;
     private readonly LocalizationService _localization;
     private bool _isRefreshing;
+    private bool _isUpdatingExperience;
     private DisplayModeSelection _selectedMode = DisplayModeSelection.Taskbar;
     private IReadOnlyList<DisplayMonitorOption> _monitorOptions = Array.Empty<DisplayMonitorOption>();
     private IReadOnlyList<TaskbarMonitorSelectionItem> _taskbarMonitorOptions = Array.Empty<TaskbarMonitorSelectionItem>();
+    private string _capsuleSolidColorHex = TaskbarExperienceSettings.DefaultCapsuleSolidColorHex;
+    private bool _showCapsuleSolidColorError;
+
+    /// <summary>精选纯色胶囊背景色板（8 组高质感配色）。 / Eight curated solid background swatches for the taskbar capsule.</summary>
+    public static IReadOnlyList<string> CuratedCapsuleSolidColors { get; } =
+    [
+        "#181C24", // Obsidian
+        "#232A38", // Slate
+        "#121C2E", // Midnight
+        "#162620", // Forest
+        "#2B1820", // Wine
+        "#F2F4F8", // Ivory
+        "#0C0D10", // Pure Black
+        "#2A241E"  // Warm Sand
+    ];
 
     public IReadOnlyList<DisplayMonitorOption> MonitorOptions => _monitorOptions;
     /// <summary>可逐项勾选的任务栏目标列表；至少保留一项，既支持单选也支持多选。/ Individually selectable taskbar targets; at least one remains selected, supporting one or many.</summary>
@@ -173,11 +191,145 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { RhythmModeEnabled = value });
     }
 
-    /// <summary>任务栏胶囊背景填充模式（透明兼容 TranslucentTB / 跟随封面取色）。 / Background fill mode for the taskbar capsule (transparent or album-color adaptive).</summary>
+    /// <summary>任务栏胶囊背景填充模式（透明兼容 TranslucentTB / 磨砂玻璃 / 跟随封面取色 / 自定义纯色）。 / Background fill mode for the taskbar capsule (transparent, frosted glass, album-color adaptive, or custom solid color).</summary>
     public CapsuleBackgroundMode CapsuleBackgroundMode
     {
         get => SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleBackgroundMode = value });
+    }
+
+    /// <summary>当前是否选中磨砂玻璃背景模式。 / Whether the frosted-glass capsule background mode is selected.</summary>
+    public bool IsFrostedCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.FrostedGlass;
+
+    /// <summary>磨砂玻璃胶囊背景的浓度百分比（20–100%）。 / Frost density percentage (20–100%) for the frosted-glass capsule background.</summary>
+    public int CapsuleFrostedIntensityPercent
+    {
+        get => SettingsManager.Current.TaskbarExperience.Normalize().CapsuleFrostedIntensityPercent;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent,
+                TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent);
+            UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleFrostedIntensityPercent = clamped });
+        }
+    }
+
+    /// <summary>磨砂玻璃背景浓度文本表示。 / Display text for the frosted-glass density percentage.</summary>
+    public string CapsuleFrostedIntensityText => $"{CapsuleFrostedIntensityPercent}%";
+
+    /// <summary>当前是否选中自定义纯色背景模式。 / Whether the custom solid-color capsule background mode is selected.</summary>
+    public bool IsSolidCapsuleBackground => CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor;
+
+    /// <summary>自定义纯色背景的十六进制颜色输入（#RRGGBB）；仅在合法时写回设置。 / Custom solid capsule hex input (#RRGGBB); persisted only when valid.</summary>
+    public string CapsuleSolidColorHex
+    {
+        get => _capsuleSolidColorHex;
+        set
+        {
+            if (!SetProperty(ref _capsuleSolidColorHex, value ?? string.Empty))
+                return;
+
+            if (!ColorHex.TryParse(_capsuleSolidColorHex, out var parsed))
+                return;
+
+            ShowCapsuleSolidColorError = false;
+            OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));
+            if (!_isRefreshing)
+                UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleSolidColor = ColorHex.Format(parsed) });
+        }
+    }
+
+    /// <summary>十六进制颜色输入是否无效。 / Whether the custom solid hex input failed validation.</summary>
+    public bool ShowCapsuleSolidColorError
+    {
+        get => _showCapsuleSolidColorError;
+        private set => SetProperty(ref _showCapsuleSolidColorError, value);
+    }
+
+    /// <summary>用于 Hex 输入框旁色点预览的实时画刷。 / Live brush for the color preview dot beside the custom hex input.</summary>
+    public Brush CapsuleSolidPreviewBrush
+    {
+        get
+        {
+            if (!ColorHex.TryParse(_capsuleSolidColorHex, out var color) &&
+                !ColorHex.TryParse(SettingsManager.Current.TaskbarExperience.Normalize().CapsuleSolidColor, out color))
+            {
+                ColorHex.TryParse(TaskbarExperienceSettings.DefaultCapsuleSolidColorHex, out color);
+            }
+
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+    }
+
+    /// <summary>校验当前输入的十六进制色值并在合法时规范化为 #RRGGBB。 / Validates the current hex input and normalizes valid colors to #RRGGBB.</summary>
+    public void ValidateCapsuleSolidColor()
+    {
+        if (ColorHex.TryParse(_capsuleSolidColorHex, out var parsed))
+        {
+            ShowCapsuleSolidColorError = false;
+            var formatted = ColorHex.Format(parsed);
+            if (!string.Equals(_capsuleSolidColorHex, formatted, StringComparison.Ordinal))
+            {
+                _capsuleSolidColorHex = formatted;
+                OnPropertyChanged(nameof(CapsuleSolidColorHex));
+            }
+            OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));
+            return;
+        }
+
+        ShowCapsuleSolidColorError = true;
+    }
+
+    /// <summary>自定义纯色背景的不透明度百分比（20–100%）。 / Opacity percentage (20–100%) for the custom solid capsule background.</summary>
+    public int CapsuleSolidOpacityPercent
+    {
+        get => SettingsManager.Current.TaskbarExperience.Normalize().CapsuleSolidOpacityPercent;
+        set
+        {
+            var clamped = Math.Clamp(
+                value,
+                TaskbarExperienceSettings.MinimumCapsuleSolidOpacityPercent,
+                TaskbarExperienceSettings.MaximumCapsuleSolidOpacityPercent);
+            UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleSolidOpacityPercent = clamped });
+        }
+    }
+
+    /// <summary>自定义纯色背景不透明度文本表示。 / Display text for the custom solid opacity percentage.</summary>
+    public string CapsuleSolidOpacityText => $"{CapsuleSolidOpacityPercent}%";
+
+    /// <summary>是否开启任务栏胶囊边缘微光（含顶/底高光弧与声光边缘扫光）。 / Whether the taskbar capsule rim light is enabled.</summary>
+    public bool CapsuleRimLightEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleRimLightEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleRimLightEnabled = value });
+    }
+
+    /// <summary>是否允许在任务栏胶囊底部进度条上直接拖拽跳转进度。 / Whether direct dragging/clicking on the bottom progress rail seeks playback.</summary>
+    public bool CapsuleProgressSeekEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleProgressSeekEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleProgressSeekEnabled = value });
+    }
+
+    /// <summary>主屏全屏时是否在副屏自动弹出桌面音乐卡片。 / Whether to automatically show the desktop music card on a secondary monitor when the primary monitor enters fullscreen.</summary>
+    public bool DesktopCardAutoShowOnSecondaryFullscreen
+    {
+        get => SettingsManager.Current.DesktopCard.AutoShowOnSecondaryWhenPrimaryFullscreen;
+        set
+        {
+            if (_isRefreshing)
+                return;
+
+            var current = SettingsManager.Current.DesktopCard;
+            if (current.AutoShowOnSecondaryWhenPrimaryFullscreen == value)
+                return;
+
+            SettingsManager.SetDesktopCardSettings(current with { AutoShowOnSecondaryWhenPrimaryFullscreen = value });
+            OnPropertyChanged();
+        }
     }
 
     /// <summary>胶囊动效引擎模式（静谧原版 / 多频声光剧场）。 / Motion engine mode for the taskbar capsule.</summary>
@@ -187,9 +339,11 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleMotionMode = value });
     }
 
-    /// <summary>当前是否选中多频声光剧场模式。 / Whether the Acoustic Kinetic Stage mode is active.</summary>
-    public bool IsKineticStageMode => CapsuleMotionMode == CapsuleMotionMode.KineticStage;
-    public bool IsQuietCapsuleMode => CapsuleMotionMode == CapsuleMotionMode.Quiet;
+    /// <summary>当前是否选中多频声光剧场模式且边缘微光已开启。 / Whether the Acoustic Kinetic Stage mode is active and rim light is enabled.</summary>
+    public bool IsKineticStageMode => CapsuleRimLightEnabled && CapsuleMotionMode == CapsuleMotionMode.KineticStage;
+
+    /// <summary>当前是否选中静谧模式且边缘微光已开启。 / Whether Quiet capsule mode is active and rim light is enabled.</summary>
+    public bool IsQuietCapsuleMode => CapsuleRimLightEnabled && CapsuleMotionMode == CapsuleMotionMode.Quiet;
 
     /// <summary>多频声光剧场的动感强度百分比（30–150%）。 / Kinetic intensity percentage for the Acoustic Kinetic Stage (30–150%).</summary>
     public int CapsuleMotionIntensityPercent
@@ -687,7 +841,9 @@ public partial class DisplayModesViewModel : ObservableObject
         _displayMonitorService = displayMonitorService;
         _taskbarLengthConstraints = taskbarLengthConstraints;
         _localization = localization;
+        _capsuleSolidColorHex = SettingsManager.Current.TaskbarExperience.Normalize().CapsuleSolidColor;
         SettingsManager.SettingsChanged += OnSettingsChanged;
+        SettingsManager.DesktopCardSettingsChanged += OnDesktopCardSettingsChanged;
         _displayMonitorService.MonitorsChanged += OnMonitorsChanged;
         _taskbarLengthConstraints.Changed += OnTaskbarLengthConstraintsChanged;
 
@@ -732,6 +888,25 @@ public partial class DisplayModesViewModel : ObservableObject
     [RelayCommand] private void ApplyCompactFullPanelPreset() => UpdateFullPanel(TaskbarFullPanelSettings.Compact);
     [RelayCommand] private void ApplyFullFullPanelPreset() => UpdateFullPanel(TaskbarFullPanelSettings.Full);
 
+    /// <summary>从精选色板一键选定纯色胶囊背景。 / Selects a curated solid capsule background color and switches to SolidColor mode.</summary>
+    [RelayCommand]
+    private void SetCapsuleSolidColor(string? hex)
+    {
+        if (!ColorHex.TryParse(hex, out var color))
+            return;
+
+        var formatted = ColorHex.Format(color);
+        ShowCapsuleSolidColorError = false;
+        _capsuleSolidColorHex = formatted;
+        OnPropertyChanged(nameof(CapsuleSolidColorHex));
+        OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));
+        UpdateExperience(SettingsManager.Current.TaskbarExperience with
+        {
+            CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+            CapsuleSolidColor = formatted
+        });
+    }
+
     [RelayCommand]
     private void ResetTaskbarPosition()
     {
@@ -763,7 +938,15 @@ public partial class DisplayModesViewModel : ObservableObject
         // existing invariant guarded by a test. The cost is controls that look editable without saving, so the
         // page shows an explicit read-only notice in that state instead of leaving the user to guess.
         if (_isRefreshing || !IsTaskbarMode) return;
-        SettingsManager.SetTaskbarExperienceSettings(value.Normalize());
+        _isUpdatingExperience = true;
+        try
+        {
+            SettingsManager.SetTaskbarExperienceSettings(value.Normalize());
+        }
+        finally
+        {
+            _isUpdatingExperience = false;
+        }
         RaiseExperience();
     }
 
@@ -821,6 +1004,24 @@ public partial class DisplayModesViewModel : ObservableObject
             RaiseAll();
         else if (!_isRefreshing && e.PropertyName is nameof(AppSettings.TaskbarTargetMonitorDeviceIds) or nameof(AppSettings.TaskbarTargetMonitorDeviceId))
             RefreshMonitorOptions();
+        else if (!_isRefreshing && !_isUpdatingExperience && e.PropertyName == nameof(AppSettings.TaskbarExperience))
+        {
+            SyncSolidCapsuleColorFromSettings();
+            RaiseExperience();
+        }
+    }
+
+    private void OnDesktopCardSettingsChanged(object? sender, EventArgs e) =>
+        OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
+
+    private void SyncSolidCapsuleColorFromSettings()
+    {
+        var persisted = SettingsManager.Current.TaskbarExperience.Normalize().CapsuleSolidColor;
+        if (!string.Equals(_capsuleSolidColorHex, persisted, StringComparison.OrdinalIgnoreCase))
+        {
+            _capsuleSolidColorHex = persisted;
+            ShowCapsuleSolidColorError = false;
+        }
     }
 
     private void OnMonitorsChanged(object? sender, EventArgs e) => RefreshMonitorOptions();
@@ -969,8 +1170,10 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(DynamicIslandBackgroundMode)); OnPropertyChanged(nameof(DynamicIslandEdge));
             OnPropertyChanged(nameof(IslandSurfaceStyle)); OnPropertyChanged(nameof(IslandSurfaceOpacityPercent));
             OnPropertyChanged(nameof(IslandSurfaceCornerRadiusDip));
+            SyncSolidCapsuleColorFromSettings();
             RaiseExperience(); OnPropertyChanged(nameof(Orientation)); OnPropertyChanged(nameof(TaskbarPosition)); OnPropertyChanged(nameof(IsTaskbarPositionLocked));
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons)); OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+            OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
             RefreshMonitorOptions();
             RaiseNotification();
         }
@@ -986,6 +1189,16 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(RestProgressVisible));
         OnPropertyChanged(nameof(RhythmModeEnabled));
         OnPropertyChanged(nameof(CapsuleBackgroundMode));
+        OnPropertyChanged(nameof(IsFrostedCapsuleBackground));
+        OnPropertyChanged(nameof(CapsuleFrostedIntensityPercent));
+        OnPropertyChanged(nameof(CapsuleFrostedIntensityText));
+        OnPropertyChanged(nameof(IsSolidCapsuleBackground));
+        OnPropertyChanged(nameof(CapsuleSolidColorHex));
+        OnPropertyChanged(nameof(CapsuleSolidPreviewBrush));
+        OnPropertyChanged(nameof(CapsuleSolidOpacityPercent));
+        OnPropertyChanged(nameof(CapsuleSolidOpacityText));
+        OnPropertyChanged(nameof(CapsuleRimLightEnabled));
+        OnPropertyChanged(nameof(CapsuleProgressSeekEnabled));
         OnPropertyChanged(nameof(CapsuleMotionMode));
         OnPropertyChanged(nameof(IsKineticStageMode));
         OnPropertyChanged(nameof(IsQuietCapsuleMode));

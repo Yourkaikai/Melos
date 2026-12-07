@@ -264,7 +264,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
         var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
-        _ = PollAsync(cancellation, cancellation.Token);
+        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -413,16 +413,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 {
                     PublishPlayerInfo(info, DateTimeOffset.UtcNow, token);
                     var delay = !info.Pause
-                        ? _pollIntervalMilliseconds
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollIntervalMilliseconds);
-                    await WaitNextPollAsync(delay, token);
+                    await WaitNextPollAsync(delay, token).ConfigureAwait(false);
                 }
                 else
                 {
                     _currentInfo = null;
                     CancelLyricsLookup();
                     PublishSnapshot(null);
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds), token);
+                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds), token).ConfigureAwait(false);
                 }
             }
         }
@@ -438,6 +438,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
             cancellation.Dispose();
         }
+    }
+
+    private static int ScalePollDelay(int baseMilliseconds)
+    {
+        double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
+        return Math.Max(baseMilliseconds, (int)Math.Round(baseMilliseconds * multiplier));
     }
 
     private PlayerInfo? ReadMemoryPlayerInfo()
@@ -645,13 +651,15 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private MediaSnapshot CreateSnapshot(PlayerInfo info, DateTimeOffset sampledAt, ImageSource? artwork, LyricsResult? lyrics)
     {
         var controls = _systemControls;
-        var foregroundProtocol = controls is null && _canSendTransport && NetEaseProgress.IsMainWindowForeground(_memoryPlayerId);
+        var directTransport = controls is null &&
+            (NetEaseTransport.CanControlBackground(_memoryPlayerId) ||
+             (_canSendTransport && NetEaseProgress.IsMainWindowForeground(_memoryPlayerId)));
         return new(
             true,
             !info.Pause,
-            controls is null ? foregroundProtocol : info.Pause ? controls.Play : controls.Pause,
-            controls?.Previous ?? foregroundProtocol,
-            controls?.Next ?? foregroundProtocol,
+            controls is null ? directTransport : info.Pause ? controls.Play : controls.Pause,
+            controls?.Previous ?? directTransport,
+            controls?.Next ?? directTransport,
             info.Title,
             info.Artists,
             MemoryPlayerSourceId,

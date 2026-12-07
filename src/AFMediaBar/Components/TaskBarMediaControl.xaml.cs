@@ -10,6 +10,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
+using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
@@ -23,6 +24,26 @@ using Wpf.Ui.Controls;
 
 namespace AFMediaBar.Components
 {
+    /// <summary>纯色胶囊背景解析后的填充色、明暗表面极性与 1px 对比描边三段色。 / Resolved fill, luminance polarity, and 1-px adaptive border stops for custom solid capsule backgrounds.</summary>
+    internal readonly record struct SolidCapsuleVisualStyle(
+        Color FillColor,
+        bool IsLightSurface,
+        Color BorderStart,
+        Color BorderMid,
+        Color BorderEnd);
+
+    /// <summary>磨砂玻璃胶囊背景解析后的三段雾面渐变、明暗极性、玻璃倒角描边以及高光/微晶不透明度。 / Resolved frosted-glass capsule vertical wash stops, surface polarity, specular bevel border stops, and sheen/grain opacities.</summary>
+    internal readonly record struct FrostedCapsuleVisualStyle(
+        Color TopFill,
+        Color MidFill,
+        Color BottomFill,
+        bool IsLightSurface,
+        Color BorderStart,
+        Color BorderMid,
+        Color BorderEnd,
+        double SheenOpacity,
+        double GrainOpacity);
+
     /// <summary>播放器表面滚轮及鼠标按键状态。 / Wheel delta and mouse-button state on a player surface.</summary>
     public sealed class PlayerSurfaceWheelEventArgs(
         int delta,
@@ -143,6 +164,11 @@ namespace AFMediaBar.Components
             // With no media the frequent action is "pick a player by wheeling over the note", so the note carries a tooltip instance of its own:
             // only a fixed instance lets the content change without closing the bubble (see SetQuickLaunchPreview).
             _quickLaunchTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            _progressSeekTooltip = new ToolTip
+            {
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+                PlacementTarget = TaskbarRestProgressHitRail
+            };
             ApplyArtworkTooltipOwner();
             _outputDeviceSurface = TaskbarDeviceButton;
             _volumeSurface = TaskbarVolumeButton;
@@ -152,6 +178,7 @@ namespace AFMediaBar.Components
             // a taskbar rebuilt during a dark screen, for instance — and starting it outright there would undo the prune.
             InitializeCapsuleVisualThemes();
             InitializeCapsuleVolumeWater();
+            MainBorder.SizeChanged += (_, e) => CapsuleRimGlow.UpdateShellGeometry(e.NewSize);
             Loaded += (_, _) => ResumeBackgroundTimers();
             IsVisibleChanged += (_, _) =>
             {
@@ -184,6 +211,7 @@ namespace AFMediaBar.Components
                 _hoverHideFallbackTimer.Stop();
                 _wheelTooltipTimer.Stop();
                 CloseWheelTooltips();
+                CancelProgressScrub(immediate: true);
                 _marqueeTimer.Stop();
                 _lyricHighlightTimer.Stop();
                 ClearCapsuleGlyphs();
@@ -266,6 +294,16 @@ namespace AFMediaBar.Components
         /// <summary>音符上的快速启动提示；与滚轮提示一样只改内容、不换实例。/ The quick-launch tooltip on the note; like the wheel tooltip its content changes while the instance stays put.</summary>
         private readonly ToolTip _quickLaunchTooltip;
 
+        /// <summary>底部进度条悬停/拖拽跳转时的实时目标时间提示（mm:ss / mm:ss）。/ Live target-time tooltip shown above the cursor while hovering or scrubbing the bottom progress rail.</summary>
+        private readonly ToolTip _progressSeekTooltip;
+        private (CapsuleBackgroundMode Mode, int FrostedIntensity, string SolidColor, int SolidOpacity, bool RimLightEnabled)? _lastCapsuleStyleKey;
+        private bool _isProgressRailHovered;
+        private bool _isProgressScrubbing;
+        private double _progressScrubPreviewSeconds;
+        private double _progressScrubHoldSeconds;
+        private DateTime _progressScrubHoldUntilUtc;
+        private string _progressScrubTrackKey = string.Empty;
+
         /// <summary>
         /// 输出设备交互最近落在哪个入口上：悬停层的按钮，或静置层的同名小组件。
         ///
@@ -293,6 +331,7 @@ namespace AFMediaBar.Components
         private PlayerForegroundDecision? _adaptiveForegroundDecision;
         private TaskbarHoverPalette _taskbarHoverPalette = TaskbarHoverPalettePolicy.Resolve(Colors.White);
         private Color? _appliedTaskbarHoverForeground;
+        private (bool IsDark, bool HighContrast)? _appliedWidgetChipState;
         private bool _isDarkAppearance = true;
         private IReadOnlyList<QuickLaunchEntry> _quickLaunchEntries = Array.Empty<QuickLaunchEntry>();
         private DateTime _suppressSurfaceClickUntilUtc;
@@ -399,6 +438,9 @@ namespace AFMediaBar.Components
 
         /// <summary>指针进入音量按钮，宿主应刷新该按钮提示。 / Pointer entered the volume button; the host should refresh its tooltip.</summary>
         public event EventHandler? VolumeInfoRequested;
+
+        /// <summary>用户在任务栏胶囊底部进度条点击或拖拽跳转播放位置（单位：秒）。 / Raised when the user clicks or drags on the bottom progress rail to seek playback (in seconds).</summary>
+        public event EventHandler<double>? ProgressSeekRequested;
 
         /// <summary>当前横向任务栏悬停层和固定组件所需的最小长度。 / Current minimum length required by the horizontal taskbar hover layer and fixed components.</summary>
         public double MinimumPrimaryLength => _minimumPrimaryLength;
@@ -704,16 +746,21 @@ namespace AFMediaBar.Components
             SetWheelTooltipText(WheelTooltipPolicy.BuildResult(result.ActionName, title));
         }
 
+        private static bool IsShiftKeyDown() =>
+            GlobalWheelGesturePolicy.IsShiftHeld(
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
+                (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0);
+
         /// <summary>
         /// 当前是否按住了共用组合键。组合键可能是 Shift，也可能是鼠标左键或右键；任务栏窗口永远不激活、收不到键盘事件，
-        /// 因此三种情况都读取 WPF 的实时输入状态，判定规则本身与托盘共用一处。
+        /// 因此 Shift 合并读取 WPF 线程键盘态与 Win32 异步物理按键态，判定规则本身与托盘共用一处。
         /// Whether the shared chord key is currently held. It can be Shift, the left button, or the right button; the taskbar window
-        /// never activates and therefore receives no key events, so all three read WPF's live input state while the rule itself is
-        /// shared with the tray.
+        /// never activates and therefore receives no key events, so Shift reads both WPF's keyboard state and Win32 async key state
+        /// while the rule itself is shared with the tray.
         /// </summary>
         private bool ChordWheelHeld => GlobalWheelGesturePolicy.IsChordHeld(
             SettingsManager.Current.Interaction,
-            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
+            IsShiftKeyDown(),
             Mouse.LeftButton == MouseButtonState.Pressed,
             Mouse.RightButton == MouseButtonState.Pressed);
 
@@ -1005,7 +1052,8 @@ namespace AFMediaBar.Components
                     ReferenceEquals(source, TaskbarOutputDeviceSurface) ||
                     ReferenceEquals(source, TaskbarOutputDeviceHoverSurface) ||
                     ReferenceEquals(source, TaskbarVolumeSurface) ||
-                    ReferenceEquals(source, TaskbarVolumeHoverSurface))
+                    ReferenceEquals(source, TaskbarVolumeHoverSurface) ||
+                    ReferenceEquals(source, TaskbarRestProgressHitRail))
                 {
                     return true;
                 }
@@ -1195,11 +1243,19 @@ namespace AFMediaBar.Components
         {
             var isHorizontalTaskbar = _currentMode == WindowMode.Taskbar && !_isVertical;
             ApplyCapsuleTypography();
-            if (RefreshCapsuleAlbumField())
+            var experience = SettingsManager.Current.TaskbarExperience.Normalize();
+            var capsuleStyleKey = (
+                experience.CapsuleBackgroundMode,
+                experience.CapsuleFrostedIntensityPercent,
+                experience.CapsuleSolidColor,
+                experience.CapsuleSolidOpacityPercent,
+                experience.CapsuleRimLightEnabled);
+            bool capsuleStyleChanged = _lastCapsuleStyleKey != capsuleStyleKey;
+            _lastCapsuleStyleKey = capsuleStyleKey;
+            if (RefreshCapsuleAlbumField() || capsuleStyleChanged)
                 ApplyAppearanceSettings();
             else
                 UpdateCapsuleAppearance(InteractionSurface.IsMouseOver, immediate: false);
-            var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var metrics = TaskbarDensityMetrics.From(experience.Density);
             // 频谱的柱数与样式决定它占用的宽度，因此必须在任何宽度计算之前先重建视觉树。
             // The spectrum's bar count and style decide how much width it occupies, so the visual tree is rebuilt before any
@@ -1339,6 +1395,10 @@ namespace AFMediaBar.Components
                 UpdateArtworkSpin();
                 UpdateArtworkAuroraPulse();
             }
+            else
+            {
+                UpdateCapsuleVisualTheme();
+            }
         }
 
         private MarqueeTextState? GetMarqueeState(System.Windows.Controls.TextBlock element)
@@ -1408,7 +1468,7 @@ namespace AFMediaBar.Components
             ApplyTaskbarArtworkAspect();
             if (_currentMode != WindowMode.Taskbar || !double.IsFinite(primaryLength))
             {
-                CapsuleSurfaceReflection.OpacityMask = null;
+                CapsuleRimGlow.ReadingDimRect = Rect.Empty;
                 // 几何拿不到有效长度时仍然按现有文字宽度重跑一次跑马灯：一次无效的长度不该让正在滚动的文字退回被裁状态，
                 // 而宽度与裁剪方式只由这里和几何写入，跳过就等于把上一次的结果留在屏幕上。
                 // Even without a usable length the marquee is re-applied from the text width currently in place: one invalid length
@@ -1438,6 +1498,7 @@ namespace AFMediaBar.Components
             var capsuleRadius = ResolveCapsuleCornerRadius();
             MainBorder.CornerRadius = capsuleRadius;
             TopBorder.CornerRadius = capsuleRadius;
+            SyncCapsuleShellGeometry(primaryLength, barHeight);
             var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
             AmbientGlow.CornerRadius = innerRadius;
             if (ArtworkAuroraGlow is not null)
@@ -1502,13 +1563,8 @@ namespace AFMediaBar.Components
                 : Rect.Empty;
             CapsuleKineticStageLayer.SetStageGeometry(stageDiscCenter, stageDiscRadius, stageReadingRect);
             Canvas.SetLeft(SongInfoStackPanel, textLeft);
-            // Dim only the reflection behind the reading column. The shell itself
-            // stays transparent, and the light can open fully over the shoulders.
-            var readingCentre = new Point(textLeft + textWidth / 2 + shellBorder.Left, contentHeight / 2 + shellBorder.Top);
-            ReflectionReadingMask.GradientOrigin = ReflectionReadingMask.Center = readingCentre;
-            ReflectionReadingMask.RadiusX = Math.Max(1, textWidth / 2 + 38);
-            ReflectionReadingMask.RadiusY = Math.Max(1, contentHeight * 0.59);
-            CapsuleSurfaceReflection.OpacityMask = textWidth > 0 ? ReflectionReadingMask : null;
+            // Attenuate inner rim reflection behind the reading column directly inside CapsuleRimLight (zero OpacityMask).
+            CapsuleRimGlow.ReadingDimRect = stageReadingRect;
             Canvas.SetTop(SongInfoStackPanel, 0);
             SongInfoStackPanel.Width = textWidth;
             SongInfoStackPanel.Height = contentHeight;
@@ -1573,9 +1629,14 @@ namespace AFMediaBar.Components
             // One quiet rail ties the single content row together.
             SongMetadataPanel.Margin = new Thickness(0);
             SongLyricsPanel.Margin = new Thickness(0);
-            double progressBottom = Math.Max(1, (contentHeight - rowVisualHeight) / 2 - rowToRailGap - railHeight);
+            // Keep at least 2.25 DIP below the 1.5 DIP rail (center at 3.0 DIP from bottom) so the 6 DIP scrub thumb
+            // sits dead-center on the rail without bottom clipping on compact 40 DIP taskbars.
+            double progressBottom = Math.Max(2.25, (contentHeight - rowVisualHeight) / 2 - rowToRailGap - railHeight);
+            double innerCornerRadius = Math.Min(innerRadius.BottomLeft, contentHeight / 2.0);
+            double chordMinInset = ResolveCapsuleChordInset(innerCornerRadius, progressBottom) + 2.0;
+            double railLeftInset = Math.Max(textLeft, chordMinInset);
             TaskbarRestProgress.Width = double.NaN;
-            double railRightInset = TaskbarTrailingMargin + 6;
+            double railRightInset = Math.Max(TaskbarTrailingMargin + 6, chordMinInset);
             if (layout.Placements.LastOrDefault() is { Component: TaskbarRestComponent.MediaControls } transport &&
                 transport.Right > textLeft)
             {
@@ -1584,7 +1645,17 @@ namespace AFMediaBar.Components
                 double innerWidth = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
                 railRightInset = Math.Max(railRightInset, innerWidth - transport.Right + inset);
             }
-            TaskbarRestProgress.Margin = new Thickness(textLeft, 0, railRightInset, progressBottom);
+            double availableInnerWidth = Math.Max(0, primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right);
+            if (railLeftInset + railRightInset > availableInnerWidth)
+            {
+                double half = Math.Max(0, availableInnerWidth / 2.0);
+                railLeftInset = Math.Min(railLeftInset, half);
+                railRightInset = Math.Min(railRightInset, half);
+            }
+            TaskbarRestProgress.Margin = new Thickness(railLeftInset, 0, railRightInset, progressBottom);
+            double hitRailBottom = Math.Max(0, progressBottom - (TaskbarRestProgressHitRail.Height - railHeight) / 2.0);
+            TaskbarRestProgressHitRail.Width = double.NaN;
+            TaskbarRestProgressHitRail.Margin = new Thickness(railLeftInset, 0, railRightInset, hitRailBottom);
             TaskbarHoverLayer.Width = textWidth;
             TaskbarHoverLayer.Height = contentHeight;
             TaskbarDirectFullPanelHandle.Width = textWidth;
@@ -1606,6 +1677,20 @@ namespace AFMediaBar.Components
             ApplyMarqueeLayout(_lastAnchorWidth);
         }
 
+        private void SyncCapsuleShellGeometry(double fallbackWidth = double.NaN, double fallbackHeight = double.NaN)
+        {
+            double width = double.IsFinite(fallbackWidth) && fallbackWidth > 0
+                ? fallbackWidth
+                : (double.IsFinite(MainBorder.Width) && MainBorder.Width > 0 ? MainBorder.Width : MainBorder.ActualWidth);
+            double height = double.IsFinite(fallbackHeight) && fallbackHeight > 0
+                ? fallbackHeight
+                : (double.IsFinite(MainBorder.Height) && MainBorder.Height > 0 ? MainBorder.Height : MainBorder.ActualHeight);
+            if (double.IsFinite(width) && width > 0 && double.IsFinite(height) && height > 0)
+            {
+                CapsuleRimGlow.UpdateShellGeometry(new Size(width, height));
+            }
+        }
+
         private void ApplyVerticalTaskbarGeometry(double primaryLength)
         {
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
@@ -1614,9 +1699,12 @@ namespace AFMediaBar.Components
             _isRestLayerEmpty = !artworkVisible;
 
             ApplyRestComponentVisibility(new TaskbarRestLayout([], 0));
+            CancelProgressScrub(immediate: true);
+            TaskbarRestProgressHitRail.Visibility = Visibility.Collapsed;
+            TaskbarRestProgressHitRail.IsHitTestVisible = false;
             IsSpectrumComponentVisible = false;
             IsPerformanceComponentVisible = false;
-            CapsuleSurfaceReflection.OpacityMask = null;
+            CapsuleRimGlow.ReadingDimRect = Rect.Empty;
 
             double barWidth = MainBorder.Width > 0 ? MainBorder.Width : TaskbarVerticalLayout.WidthDip;
             double barHeight = double.IsFinite(primaryLength) && primaryLength > 0
@@ -1630,6 +1718,7 @@ namespace AFMediaBar.Components
             var capsuleRadius = ResolveCapsuleCornerRadius();
             MainBorder.CornerRadius = capsuleRadius;
             TopBorder.CornerRadius = capsuleRadius;
+            SyncCapsuleShellGeometry(barWidth, barHeight);
             var innerRadius = CapsuleGlowPolicy.ResolveInnerCornerRadius(capsuleRadius);
             AmbientGlow.CornerRadius = innerRadius;
             if (ArtworkAuroraGlow is not null)
@@ -2539,16 +2628,48 @@ namespace AFMediaBar.Components
             }
             SyncVolumeWaterPalette();
             var appearance = SettingsManager.Current.Appearance.Normalize();
+            var taskbarExperience = SettingsManager.Current.TaskbarExperience.Normalize();
+            bool isSolidCapsule = _currentMode == WindowMode.Taskbar &&
+                                  _isConnected &&
+                                  !SystemParameters.HighContrast &&
+                                  taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.SolidColor;
+            bool isFrostedCapsule = _currentMode == WindowMode.Taskbar &&
+                                    _isConnected &&
+                                    !SystemParameters.HighContrast &&
+                                    taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.FrostedGlass;
+            SolidCapsuleVisualStyle? solidStyle = isSolidCapsule
+                ? ResolveSolidCapsuleStyle(
+                    taskbarExperience.CapsuleSolidColor,
+                    taskbarExperience.CapsuleSolidOpacityPercent,
+                    BelievedPlaying,
+                    InteractionSurface.IsMouseOver)
+                : null;
             var presentation = PlayerForegroundPolicy.ResolvePresentation(
                 appearance.PlayerForegroundMode,
                 SystemParameters.HighContrast,
                 isDark,
                 _adaptiveForegroundDecision);
-            if (_capsuleField is { } field)
+            if (solidStyle is { } solid)
             {
-                bool hasOpaqueAlbumPill = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor &&
-                    _snapshot.Artwork is not null;
-                presentation = new(false, !field.IsLightSurface, hasOpaqueAlbumPill ? false : presentation.NeedsContrastShadow);
+                bool usesLightText = appearance.PlayerForegroundMode switch
+                {
+                    PlayerForegroundMode.LightText => true,
+                    PlayerForegroundMode.DarkText => false,
+                    _ => taskbarExperience.CapsuleSolidOpacityPercent >= 45
+                        ? !solid.IsLightSurface
+                        : presentation.UsesLightText
+                };
+                presentation = new(false, usesLightText, false);
+            }
+            else if (_capsuleField is { } field)
+            {
+                bool hasOpaquePill = (taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null) ||
+                                     (isFrostedCapsule && taskbarExperience.CapsuleFrostedIntensityPercent >= 40);
+                presentation = new(false, !field.IsLightSurface, hasOpaquePill ? false : presentation.NeedsContrastShadow);
+            }
+            else if (isFrostedCapsule && taskbarExperience.CapsuleFrostedIntensityPercent >= 40)
+            {
+                presentation = new(false, presentation.UsesLightText, false);
             }
 
             Brush foreground;
@@ -2558,17 +2679,17 @@ namespace AFMediaBar.Components
             }
             else
             {
-                foreground = new SolidColorBrush(_capsuleField?.DockInk ?? (presentation.UsesLightText
+                foreground = new SolidColorBrush((!isSolidCapsule ? _capsuleField?.DockInk : null) ?? (presentation.UsesLightText
                     ? Colors.White
                     : Color.FromRgb(0x1C, 0x1C, 0x1C)));
             }
 
             SongTitle.Foreground = foreground;
             // A manual ink choice belongs to the text and controls. Keep the album pigments for the glass and spectrum.
-            Brush lyricInk = appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
+            Brush lyricInk = !isSolidCapsule && appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic && _capsuleField is { } album
                 ? new SolidColorBrush(album.LyricSung) : foreground;
             _inlineLyricForeground = lyricInk;
-            CapsuleGlyphInk.AlbumField = _capsuleField;
+            CapsuleGlyphInk.AlbumField = isSolidCapsule ? null : _capsuleField;
             if (!_lyricHighlightTimer.IsEnabled)
             {
                 SongLyrics.Foreground = lyricInk;
@@ -2596,27 +2717,30 @@ namespace AFMediaBar.Components
             TaskbarOutputDeviceGlyph.Foreground = foreground;
             TaskbarVolumeGlyph.Foreground = foreground;
             _isDarkAppearance = presentation.UsesLightText;
-            CapsuleRimGlow.IsDarkTheme = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null
-                ? _taskbarBackdropIsDark
-                : _isDarkAppearance;
+            CapsuleRimGlow.IsDarkTheme = solidStyle is { } activeSolid
+                ? !activeSolid.IsLightSurface
+                : taskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null
+                    ? _taskbarBackdropIsDark
+                    : _isDarkAppearance;
+            UpdateProgressScrubVisualPolarity();
             // 频谱与文字取同一支自动前景：两者铺在同一块任务栏表面上，分开判断只会在同一背景上给出两种颜色。
             // The spectrum takes the same automatic foreground as the text: both sit on the same taskbar surface, and judging
             // them separately would only produce two colours over one background.
             ApplySpectrumForeground(foreground);
             ApplyPlaceholderAppearance();
             ApplyTaskbarHoverAppearance(foreground);
+            ApplyTaskbarWidgetChipAppearance();
             SongInfoStackPanel.Background = Brushes.Transparent;
             ApplyContrastShadow(presentation.NeedsContrastShadow);
             // 同步环境光晕颜色：取当前强调色（专辑提取色）写入光晕渐变的中心色。
             // Sync the ambient glow colour: write the current accent (artwork-extracted) into the glow gradient's centre stop.
             SyncAmbientGlowColor();
 
-            // 封面投影压在持续旋转的封面上：装饰动效关闭（或低性能路径）时摘掉，否则播放全程每帧重栅格化。
-            // The artwork shadow sits on the continuously rotating artwork: drop it when decorative effects are off
-            // (or on low-performance paths), otherwise playback pays a per-frame re-rasterization for the whole session.
-            SongImageBorder.Effect = CurrentMotion.UseDecorativeEffects
-                ? new DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Direction = 270, Color = Colors.Black, Opacity = 0.45 }
-                : null;
+            // 用零着色器径向渐变同级投影替代旋转封面上的 GPU DropShadowEffect，避免播放全程每帧离屏重栅格化并节省 D3D9 显存。
+            // Use a zero-shader sibling radial-gradient shadow instead of a GPU DropShadowEffect on the spinning disc to eliminate per-frame offscreen re-rasterization and D3D9 VRAM overhead.
+            SongImageBorder.Effect = null;
+            if (SongImageDropShadow is not null)
+                SongImageDropShadow.Opacity = CurrentMotion.UseDecorativeEffects ? 1.0 : 0.0;
 
             if (_currentMode == WindowMode.Taskbar)
             {
@@ -2942,7 +3066,62 @@ namespace AFMediaBar.Components
                 Color.FromArgb(0, _taskbarHoverPalette.ButtonRimHighlight.R, _taskbarHoverPalette.ButtonRimHighlight.G, _taskbarHoverPalette.ButtonRimHighlight.B),
                 0.55));
             Resources["TaskbarHoverButtonRimGradientBrush"] = rimGradient;
+            ApplyTaskbarWidgetChipAppearance();
             RefreshTaskbarHoverAppearance();
+        }
+
+        /// <summary>
+        /// 按胶囊明暗表面极性解析静置层小组件芯片（性能、输出设备、音量）的背景与边框颜色。
+        /// Resolves the background and border colors for rest-layer widget chips (performance, output device, volume) from surface polarity.
+        /// </summary>
+        internal static (Color Background, Color Border) ResolveTaskbarWidgetChipColors(bool isDarkAppearance) =>
+            isDarkAppearance
+                ? (Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF))
+                : (Color.FromArgb(0x12, 0x18, 0x1E, 0x29), Color.FromArgb(0x22, 0x18, 0x1E, 0x29));
+
+        private void ApplyTaskbarWidgetChipAppearance()
+        {
+            var highContrast = SystemParameters.HighContrast;
+            var state = (_isDarkAppearance, highContrast);
+            if (_appliedWidgetChipState == state)
+                return;
+
+            _appliedWidgetChipState = state;
+            Brush background;
+            Brush border;
+            if (highContrast)
+            {
+                background = SystemColors.WindowBrush;
+                border = SystemColors.WindowTextBrush;
+            }
+            else
+            {
+                var (bgColor, borderColor) = ResolveTaskbarWidgetChipColors(_isDarkAppearance);
+                var bgBrush = new SolidColorBrush(bgColor);
+                bgBrush.Freeze();
+                var borderBrush = new SolidColorBrush(borderColor);
+                borderBrush.Freeze();
+                background = bgBrush;
+                border = borderBrush;
+            }
+
+            Resources["TaskbarWidgetChipBackgroundBrush"] = background;
+            Resources["TaskbarWidgetChipBorderBrush"] = border;
+            if (TaskbarPerformanceSurface is not null)
+            {
+                TaskbarPerformanceSurface.Background = background;
+                TaskbarPerformanceSurface.BorderBrush = border;
+            }
+            if (TaskbarOutputDeviceSurface is not null)
+            {
+                TaskbarOutputDeviceSurface.Background = background;
+                TaskbarOutputDeviceSurface.BorderBrush = border;
+            }
+            if (TaskbarVolumeSurface is not null)
+            {
+                TaskbarVolumeSurface.Background = background;
+                TaskbarVolumeSurface.BorderBrush = border;
+            }
         }
 
         private void ApplyContrastShadow(bool enabled)
@@ -3006,7 +3185,12 @@ namespace AFMediaBar.Components
             var previouslyDisplayed = EffectiveSnapshot;
             bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
                 _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
-            if (!sameTrack) _playbackRequest++;
+            if (!sameTrack)
+            {
+                _playbackRequest++;
+                _progressScrubHoldUntilUtc = DateTime.MinValue;
+                CancelProgressScrub(immediate: true);
+            }
             if (sameTrack && _transportPlayback.IsActive && snapshot.Duration == _snapshot.Duration &&
                 snapshot.TimelineUpdatedAt != default && snapshot.TimelineUpdatedAt < _snapshot.TimelineUpdatedAt)
             {
@@ -3094,6 +3278,9 @@ namespace AFMediaBar.Components
                         }
                         CapsuleRimGlow.ResetToResting(resetOrbitPhase: true);
                         TaskbarRestProgress.Visibility = Visibility.Collapsed;
+                        CancelProgressScrub(immediate: true);
+                        TaskbarRestProgressHitRail.Visibility = Visibility.Collapsed;
+                        TaskbarRestProgressHitRail.IsHitTestVisible = false;
                     }
 
                     Visibility = Visibility.Visible;
@@ -3275,14 +3462,24 @@ namespace AFMediaBar.Components
         /// <returns>当前歌词行是否发生切换。/ Whether the active lyric line changed.</returns>
         private bool UpdateLyricLine(MediaSnapshot snapshot, double position)
         {
+            var settings = SettingsManager.Current;
             var update = _lyricPresenter.Update(snapshot.Lyrics, position);
-            _activeLyric = update.Text;
-            _nextLyric = update.NextText;
-            _translatedLyric = update.TranslationText;
+            var languageMode = settings.LyricsLanguageMode;
+            var resolved = LyricLanguagePresentationPolicy.ResolveLine(update.CurrentLine, languageMode);
+            string nextPreview = LyricLanguagePresentationPolicy.ResolveCapsuleNextPreview(
+                update.NextLine,
+                languageMode,
+                previewEnabled: true);
+            bool textChanged = update.Changed ||
+                !string.Equals(_activeLyric, resolved.PrimaryText, StringComparison.Ordinal) ||
+                !string.Equals(_nextLyric, nextPreview, StringComparison.Ordinal);
+            _activeLyric = resolved.PrimaryText;
+            _nextLyric = nextPreview;
+            _translatedLyric = resolved.UsedTranslationAsPrimary ? string.Empty : update.TranslationText;
             _romanizedLyric = update.RomanizationText;
-            SetCurrentLyricLine(update.CurrentLine);
+            SetCurrentLyricLine(resolved.TimingLine);
             UpdateCapsuleVocalLine(snapshot, position);
-            return update.Changed;
+            return textChanged;
         }
 
         /// <summary>
@@ -3377,6 +3574,7 @@ namespace AFMediaBar.Components
             {
                 EasingFunction = new PowerEase { Power = 2, EasingMode = EasingMode.EaseInOut }
             };
+            DisplayRefreshRatePolicy.ApplyDesiredFrameRate(fadeOut);
             fadeOut.Completed += (_, _) =>
             {
                 if (version != _lyricTransitionVersion || !_lyricTransitionPending) return;
@@ -3590,11 +3788,13 @@ namespace AFMediaBar.Components
                 stop.Color = target;
                 if (animate && previous != target)
                 {
-                    stop.BeginAnimation(property, new ColorAnimation(previous, target, CurrentMotion.StandardDuration)
+                    var colorTransition = new ColorAnimation(previous, target, CurrentMotion.StandardDuration)
                     {
                         EasingFunction = CreateEaseOut(),
                         FillBehavior = FillBehavior.Stop
-                    });
+                    };
+                    DisplayRefreshRatePolicy.ApplyDesiredFrameRate(colorTransition);
+                    stop.BeginAnimation(property, colorTransition);
                 }
             }
 
@@ -3636,7 +3836,7 @@ namespace AFMediaBar.Components
             var verticalBarWidth = verticalTaskbar
                 ? (MainBorder.Width > 0 ? MainBorder.Width : (_layoutEngine?.CurrentLayout?.Canvas.Width ?? TaskbarVerticalLayout.WidthDip))
                 : 0;
-            var fingerprint = $"{orientation}|{verticalBarWidth:0.##}|{visibleText}|{secondaryText}|{artist}|{SongTitle.FontSize:0.##}|{SongArtist.FontSize:0.##}|{SettingsManager.Current.LayoutLengthScalePercent:0.##}|{SettingsManager.Current.LayoutThicknessScalePercent:0.##}|{SettingsManager.Current.LyricsEnabled}|{SettingsManager.Current.TwoLineLyricsEnabled}|{SettingsManager.Current.LyricsSecondaryLine}|{string.Join(',', LyricsSecondaryLinePolicy.ResolveOrder(SettingsManager.Current.LyricsSecondaryLine))}|{SettingsManager.Current.TaskbarExperience}|{SpectrumSurfaceWidth:0.##}|{SettingsManager.Current.SpectrumComponent.ContentHeightDip:0.##}|{_snapshot.IsConnected}|{_snapshot.Duration > 0}|{_isRestLayerEmpty}|{string.Join(',', SettingsManager.Current.TaskbarExperience.IdleComponents ?? [])}";
+            var fingerprint = $"{orientation}|{verticalBarWidth:0.##}|{visibleText}|{secondaryText}|{artist}|{SongTitle.FontSize:0.##}|{SongArtist.FontSize:0.##}|{SettingsManager.Current.LayoutLengthScalePercent:0.##}|{SettingsManager.Current.LayoutThicknessScalePercent:0.##}|{SettingsManager.Current.LyricsEnabled}|{SettingsManager.Current.TwoLineLyricsEnabled}|{SettingsManager.Current.CapsuleNextLinePreviewEnabled}|{SettingsManager.Current.LyricsLanguageMode}|{SettingsManager.Current.LyricsSecondaryLine}|{string.Join(',', LyricsSecondaryLinePolicy.ResolveOrder(SettingsManager.Current.LyricsSecondaryLine))}|{SettingsManager.Current.TaskbarExperience}|{SpectrumSurfaceWidth:0.##}|{SettingsManager.Current.SpectrumComponent.ContentHeightDip:0.##}|{_snapshot.IsConnected}|{_snapshot.Duration > 0}|{_isRestLayerEmpty}|{string.Join(',', SettingsManager.Current.TaskbarExperience.IdleComponents ?? [])}";
 
             // 没有订阅者的请求不会被任何宿主消费，因此不能记入指纹；否则订阅后的首次请求会被去重丢弃，
             // 媒体栏在上一次媒体连接之前一直停留在预设长度。
@@ -3846,6 +4046,49 @@ namespace AFMediaBar.Components
         /// <summary>请求宿主打开完整层；细杠、快捷键入口与点击绑定都走这一条路径。 / Requests the host to open the full layer; the thin bar, the click bindings, and any other entry all go through this one path.</summary>
         public void RequestOpenFullPanel() => OpenFullPanelRequested?.Invoke(this, EventArgs.Empty);
 
+        private bool IsPointerOverDedicatedAudioWheelControl() =>
+            !IsVolumeWaterActive && (TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
+                TaskbarOutputDeviceSurface.IsMouseOver || TaskbarVolumeSurface.IsMouseOver);
+
+        /// <summary>
+        /// 处理被鼠标驱动或触控板折算成横向滚动消息（WM_MOUSEHWHEEL）的 Shift+滚轮手势。
+        /// Handles Shift+Wheel gestures translated into WM_MOUSEHWHEEL by mouse drivers or precision touchpads.
+        /// </summary>
+        internal bool TryHandleShiftHorizontalWheel(int horizontalDelta)
+        {
+            if (horizontalDelta == 0 || !_isConnected || _currentMode != WindowMode.Taskbar || IsPointerOverDedicatedAudioWheelControl())
+                return false;
+
+            var normalizedDelta = GlobalWheelGesturePolicy.NormalizeShiftHorizontalWheelDelta(horizontalDelta);
+            return TryDispatchTaskbarSurfaceWheel(normalizedDelta, shiftDown: true);
+        }
+
+        private bool TryDispatchTaskbarSurfaceWheel(int delta, bool shiftDown)
+        {
+            if (delta == 0)
+                return false;
+
+            var leftDown = Mouse.LeftButton == MouseButtonState.Pressed;
+            var rightDown = Mouse.RightButton == MouseButtonState.Pressed;
+            var interaction = SettingsManager.Current.Interaction.Normalize();
+            var isChordHeld = GlobalWheelGesturePolicy.IsChordHeld(interaction, shiftDown, leftDown, rightDown);
+            var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, shiftDown, leftDown, rightDown);
+
+            // 当解析动作是当前应用音量，或用户显式按住了组合键（例如 Shift+滚轮）时，整颗胶囊表面直接承接手势
+            // （设备与音量按钮已在上方放行，避免误伤专属音频滚轮）。
+            // When the resolved action is current application volume, or the user explicitly holds the chord modifier
+            // (e.g. Shift+Wheel), the entire connected capsule surface accepts the gesture (device and volume controls already exited above).
+            bool allowWholeCapsule = resolvedAction == WheelAction.CurrentApplicationVolume || isChordHeld;
+            if (!allowWholeCapsule && ResolveGlobalWheelSurface() is null)
+                return false;
+
+            if (resolvedAction == WheelAction.Disabled)
+                return false;
+
+            WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(delta, shiftDown, leftDown, rightDown));
+            return true;
+        }
+
         private void InteractionSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             // Preview events tunnel through this parent before the button handlers.
@@ -3853,8 +4096,7 @@ namespace AFMediaBar.Components
             // 静置层的同名小组件也要放行：它们与悬停层按钮是同一件事的两个入口，滚轮语义必须一致。
             // The rest-layer widgets of the same name are released for the same reason: they are one of two entries for the same thing as
             // the hover-layer buttons, so the wheel semantics have to match.
-            if (!IsVolumeWaterActive && (TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
-                TaskbarOutputDeviceSurface.IsMouseOver || TaskbarVolumeSurface.IsMouseOver))
+            if (IsPointerOverDedicatedAudioWheelControl())
                 return;
 
             if (!_isConnected)
@@ -3869,21 +4111,8 @@ namespace AFMediaBar.Components
 
             if (_currentMode == WindowMode.Taskbar)
             {
-                var leftDown = Mouse.LeftButton == MouseButtonState.Pressed;
-                var rightDown = Mouse.RightButton == MouseButtonState.Pressed;
-                var shiftDown = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-                var interaction = SettingsManager.Current.Interaction.Normalize();
-                var resolvedAction = GlobalWheelGesturePolicy.Resolve(interaction, shiftDown, leftDown, rightDown);
-
-                // 当解析动作是当前应用音量时，整颗胶囊表面从第一格滚轮起直接承接水流音量手势（设备与音量按钮已在上方放行）。
-                // When the resolved action is current application volume, the entire capsule surface accepts water-ripple volume scrolling from the very first tick (output-device and volume buttons already exited above).
-                bool allowWholeWaterCapsule = resolvedAction == WheelAction.CurrentApplicationVolume;
-                if (!allowWholeWaterCapsule && ResolveGlobalWheelSurface() is null)
-                    return;
-
-                if (e.Delta == 0 || resolvedAction == WheelAction.Disabled) return;
-                WheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, shiftDown, leftDown, rightDown));
-                e.Handled = true;
+                if (TryDispatchTaskbarSurfaceWheel(e.Delta, IsShiftKeyDown()))
+                    e.Handled = true;
             }
             else if (e.Delta > 0 && _canSkipPrevious)
             {
@@ -4022,10 +4251,24 @@ namespace AFMediaBar.Components
         {
             var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
             var hasDuration = _snapshot.Duration > 0;
+            var displayedPosition = position;
+            if (_isProgressScrubbing)
+            {
+                displayedPosition = _progressScrubPreviewSeconds;
+            }
+            else if (DateTime.UtcNow < _progressScrubHoldUntilUtc &&
+                     string.Equals(_progressScrubTrackKey, BuildProgressTrackKey(_snapshot), StringComparison.Ordinal))
+            {
+                if (Math.Abs(position - _progressScrubHoldSeconds) <= 1.2)
+                    _progressScrubHoldUntilUtc = DateTime.MinValue;
+                else
+                    displayedPosition = _progressScrubHoldSeconds;
+            }
+
             TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
-            TaskbarRestProgress.Value = position;
+            TaskbarRestProgress.Value = Math.Clamp(displayedPosition, 0, TaskbarRestProgress.Maximum);
             TaskbarHoverProgress.Maximum = Math.Max(1, _snapshot.Duration);
-            TaskbarHoverProgress.Value = position;
+            TaskbarHoverProgress.Value = Math.Clamp(displayedPosition, 0, TaskbarHoverProgress.Maximum);
             if (_currentMode == WindowMode.Taskbar)
             {
                 var experience = SettingsManager.Current.TaskbarExperience;
@@ -4035,12 +4278,450 @@ namespace AFMediaBar.Components
                 TaskbarHoverProgress.Visibility = !_isVertical && hasDuration && experience.HoverControls.ProgressVisible
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+                UpdateProgressSeekSurfaceState();
             }
 
             if (_isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
             {
                 UpdateLyricProgress(position);
             }
+        }
+
+        private bool CanSeekRestProgress =>
+            _currentMode == WindowMode.Taskbar &&
+            !_isVertical &&
+            _isConnected &&
+            !_isTaskbarHoverVisible &&
+            _snapshot.Duration > 0 &&
+            _snapshot.CanSeek &&
+            SettingsManager.Current.TaskbarExperience.RestProgressVisible &&
+            SettingsManager.Current.TaskbarExperience.CapsuleProgressSeekEnabled &&
+            SongInfoStackPanel.Visibility == Visibility.Visible &&
+            TaskbarRestProgress.Visibility == Visibility.Visible;
+
+        private void UpdateProgressSeekSurfaceState()
+        {
+            bool seekable = CanSeekRestProgress;
+            if (!seekable)
+            {
+                CancelProgressScrub(immediate: true);
+                TaskbarRestProgressHitRail.Visibility = Visibility.Collapsed;
+                TaskbarRestProgressHitRail.IsHitTestVisible = false;
+                return;
+            }
+
+            TaskbarRestProgressHitRail.Visibility = Visibility.Visible;
+            TaskbarRestProgressHitRail.IsHitTestVisible = true;
+        }
+
+        private void UpdateProgressScrubVisualPolarity()
+        {
+            if (TaskbarRestProgressScrubThumb is null || TaskbarRestProgressScrubGlowInner is null || TaskbarRestProgressScrubGlowOuter is null)
+                return;
+
+            if (_isDarkAppearance)
+            {
+                TaskbarRestProgressScrubThumb.Fill = Brushes.White;
+                TaskbarRestProgressScrubThumb.Stroke = new SolidColorBrush(Color.FromArgb(0x48, 0x00, 0x00, 0x00));
+                TaskbarRestProgressScrubGlowInner.Color = Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF);
+                TaskbarRestProgressScrubGlowOuter.Color = Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF);
+            }
+            else
+            {
+                TaskbarRestProgressScrubThumb.Fill = new SolidColorBrush(Color.FromRgb(0x1C, 0x20, 0x29));
+                TaskbarRestProgressScrubThumb.Stroke = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF));
+                TaskbarRestProgressScrubGlowInner.Color = Color.FromArgb(0x72, 0x1C, 0x20, 0x29);
+                TaskbarRestProgressScrubGlowOuter.Color = Color.FromArgb(0x00, 0x1C, 0x20, 0x29);
+            }
+        }
+
+        private void AnimateProgressRailHoverState(bool active, bool scrubbing, bool immediate = false)
+        {
+            bool animate = !immediate && CurrentMotion.UseTransitions && !IsAdvancePruned && !_isHostVisibilitySuspended;
+            var duration = TimeSpan.FromMilliseconds(active ? 140 : 170);
+            double targetScaleY = active ? 2.0 : 1.0; // 1.5px -> 3.0px
+            double targetThumbOpacity = scrubbing ? 1.0 : (active ? 0.92 : 0.0);
+            double targetGlowOpacity = scrubbing ? 0.90 : (active ? 0.55 : 0.0);
+
+            GlassControlMotion.Animate(TaskbarRestProgressScale, ScaleTransform.ScaleYProperty, targetScaleY, duration, animate);
+            GlassControlMotion.Animate(TaskbarRestProgressScrubThumb, OpacityProperty, targetThumbOpacity, duration, animate);
+            GlassControlMotion.Animate(TaskbarRestProgressScrubGlow, OpacityProperty, targetGlowOpacity, duration, animate);
+
+            if (_currentMode == WindowMode.Taskbar && _isConnected)
+                UpdateCapsuleAppearance(InteractionSurface.IsMouseOver, immediate);
+        }
+
+        /// <summary>
+        /// 计算圆角胶囊在距底边 <paramref name="edgeOffset"/> 处的圆弧弦内缩最小值，防止隐藏封面时进度条戳出左/右圆角。
+        /// Computes the minimum horizontal chord inset for a rounded capsule corner at <paramref name="edgeOffset"/> from the edge so the progress rail never pokes past the rounded caps.
+        /// </summary>
+        internal static double ResolveCapsuleChordInset(double cornerRadius, double edgeOffset)
+        {
+            if (!double.IsFinite(cornerRadius) || cornerRadius <= 0)
+                return 0.0;
+
+            double clampedOffset = double.IsFinite(edgeOffset)
+                ? Math.Clamp(edgeOffset, 0.0, cornerRadius)
+                : 0.0;
+            double dy = cornerRadius - clampedOffset;
+            return Math.Max(0.0, cornerRadius - Math.Sqrt(Math.Max(0.0, cornerRadius * cornerRadius - dy * dy)));
+        }
+
+        /// <summary>
+        /// 按进度条与命中带实际底部边距计算滑块圆点在命中带坐标系中的垂直中心 Y。
+        /// Computes the vertical center Y of the progress rail inside the scrub hit-rail coordinate space from actual bottom margins.
+        /// </summary>
+        internal static double ResolveProgressScrubCenterY(
+            double hitRailHeight,
+            double progressBottom,
+            double hitRailBottom,
+            double railHeight)
+        {
+            if (!double.IsFinite(hitRailHeight) || hitRailHeight <= 0)
+                return 0.0;
+
+            double safeProgressBottom = double.IsFinite(progressBottom) ? progressBottom : 0.0;
+            double safeHitRailBottom = double.IsFinite(hitRailBottom) ? hitRailBottom : 0.0;
+            double safeRailHeight = double.IsFinite(railHeight) && railHeight > 0 ? railHeight : 1.5;
+            return Math.Clamp(hitRailHeight - (safeProgressBottom - safeHitRailBottom + safeRailHeight / 2.0), 0.0, hitRailHeight);
+        }
+
+        private void PositionProgressScrubVisuals(double pointerX, double targetSeconds)
+        {
+            double railWidth = Math.Max(1.0, TaskbarRestProgressHitRail.ActualWidth);
+            double clampedX = Math.Clamp(pointerX, 0.0, railWidth);
+            double hitRailHeight = TaskbarRestProgressHitRail.ActualHeight > 0
+                ? TaskbarRestProgressHitRail.ActualHeight
+                : (double.IsFinite(TaskbarRestProgressHitRail.Height) && TaskbarRestProgressHitRail.Height > 0 ? TaskbarRestProgressHitRail.Height : 8.0);
+            double railHeight = TaskbarRestProgress.ActualHeight > 0
+                ? TaskbarRestProgress.ActualHeight
+                : (double.IsFinite(TaskbarRestProgress.Height) && TaskbarRestProgress.Height > 0 ? TaskbarRestProgress.Height : 1.5);
+            double centerY = ResolveProgressScrubCenterY(
+                hitRailHeight,
+                TaskbarRestProgress.Margin.Bottom,
+                TaskbarRestProgressHitRail.Margin.Bottom,
+                railHeight);
+
+            Canvas.SetLeft(TaskbarRestProgressScrubThumb, clampedX - TaskbarRestProgressScrubThumb.Width / 2.0);
+            Canvas.SetTop(TaskbarRestProgressScrubThumb, centerY - TaskbarRestProgressScrubThumb.Height / 2.0);
+            Canvas.SetLeft(TaskbarRestProgressScrubGlow, clampedX - TaskbarRestProgressScrubGlow.Width / 2.0);
+            Canvas.SetTop(TaskbarRestProgressScrubGlow, centerY - TaskbarRestProgressScrubGlow.Height / 2.0);
+
+            var tipText = FormatProgressSeekTooltip(targetSeconds, _snapshot.Duration);
+            if (!string.Equals(_progressSeekTooltip.Content as string, tipText, StringComparison.Ordinal))
+                _progressSeekTooltip.Content = tipText;
+
+            _progressSeekTooltip.PlacementTarget = TaskbarRestProgressHitRail;
+            _progressSeekTooltip.HorizontalOffset = Math.Clamp(clampedX - 36.0, -8.0, Math.Max(0.0, railWidth - 56.0));
+            _progressSeekTooltip.VerticalOffset = _taskbarEdge == TaskbarEdge.Top ? 12.0 : -28.0;
+            if (!_progressSeekTooltip.IsOpen)
+                _progressSeekTooltip.IsOpen = true;
+        }
+
+        private void CancelProgressScrub(bool immediate = false)
+        {
+            bool wasActive = _isProgressScrubbing || _isProgressRailHovered;
+            _isProgressScrubbing = false;
+            _isProgressRailHovered = false;
+            if (TaskbarRestProgressHitRail is not null && TaskbarRestProgressHitRail.IsMouseCaptured)
+                TaskbarRestProgressHitRail.ReleaseMouseCapture();
+            if (_progressSeekTooltip is not null)
+                _progressSeekTooltip.IsOpen = false;
+            if (wasActive && TaskbarRestProgressScale is not null)
+                AnimateProgressRailHoverState(active: false, scrubbing: false, immediate: immediate);
+        }
+
+        private void TaskbarRestProgressHitRail_MouseEnter(object sender, MouseEventArgs e)
+        {
+            if (!CanSeekRestProgress)
+                return;
+
+            _isProgressRailHovered = true;
+            _hoverOpenTimer.Stop();
+            CloseWheelTooltips();
+            var pointer = e.GetPosition(TaskbarRestProgressHitRail);
+            var targetSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);
+            PositionProgressScrubVisuals(pointer.X, targetSeconds);
+            AnimateProgressRailHoverState(active: true, scrubbing: _isProgressScrubbing);
+        }
+
+        private void TaskbarRestProgressHitRail_MouseLeave(object sender, MouseEventArgs e)
+        {
+            _isProgressRailHovered = false;
+            if (_isProgressScrubbing)
+                return;
+
+            _progressSeekTooltip.IsOpen = false;
+            AnimateProgressRailHoverState(active: false, scrubbing: false);
+        }
+
+        private void TaskbarRestProgressHitRail_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || !CanSeekRestProgress)
+                return;
+
+            _isProgressScrubbing = true;
+            _isProgressRailHovered = true;
+            _hoverOpenTimer.Stop();
+            CloseWheelTooltips();
+            TaskbarRestProgressHitRail.CaptureMouse();
+
+            var pointer = e.GetPosition(TaskbarRestProgressHitRail);
+            _progressScrubPreviewSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);
+            TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
+            TaskbarRestProgress.Value = _progressScrubPreviewSeconds;
+            PositionProgressScrubVisuals(pointer.X, _progressScrubPreviewSeconds);
+            AnimateProgressRailHoverState(active: true, scrubbing: true);
+            e.Handled = true;
+        }
+
+        private void TaskbarRestProgressHitRail_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!CanSeekRestProgress)
+            {
+                CancelProgressScrub(immediate: true);
+                return;
+            }
+
+            var pointer = e.GetPosition(TaskbarRestProgressHitRail);
+            var targetSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);
+            PositionProgressScrubVisuals(pointer.X, targetSeconds);
+            if (_isProgressScrubbing)
+            {
+                _progressScrubPreviewSeconds = targetSeconds;
+                TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
+                TaskbarRestProgress.Value = targetSeconds;
+                e.Handled = true;
+            }
+        }
+
+        private void TaskbarRestProgressHitRail_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || !_isProgressScrubbing)
+                return;
+
+            var pointer = e.GetPosition(TaskbarRestProgressHitRail);
+            var targetSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);
+            _isProgressScrubbing = false;
+            if (TaskbarRestProgressHitRail.IsMouseCaptured)
+                TaskbarRestProgressHitRail.ReleaseMouseCapture();
+
+            SuppressNextSurfaceClick();
+            _progressScrubHoldSeconds = targetSeconds;
+            _progressScrubTrackKey = BuildProgressTrackKey(_snapshot);
+            _progressScrubHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(650);
+            TaskbarRestProgress.Maximum = Math.Max(1, _snapshot.Duration);
+            TaskbarRestProgress.Value = targetSeconds;
+            ProgressSeekRequested?.Invoke(this, targetSeconds);
+
+            if (TaskbarRestProgressHitRail.IsMouseOver)
+            {
+                _isProgressRailHovered = true;
+                PositionProgressScrubVisuals(pointer.X, targetSeconds);
+                AnimateProgressRailHoverState(active: true, scrubbing: false);
+            }
+            else
+            {
+                _isProgressRailHovered = false;
+                _progressSeekTooltip.IsOpen = false;
+                AnimateProgressRailHoverState(active: false, scrubbing: false);
+            }
+
+            e.Handled = true;
+        }
+
+        private void TaskbarRestProgressHitRail_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (!_isProgressScrubbing)
+                return;
+
+            CancelProgressScrub(immediate: false);
+            UpdateTaskbarProgress();
+        }
+
+        private static string BuildProgressTrackKey(MediaSnapshot snapshot) =>
+            $"{snapshot.SourceId}|{snapshot.Title}|{snapshot.Artist}|{snapshot.Duration:0.##}";
+
+        /// <summary>按水平指针位置计算进度比例 [0, 1]。 / Computes clamped progress ratio [0, 1] from horizontal pointer X and rail width.</summary>
+        internal static double ComputeProgressSeekRatio(double pointerX, double railWidth)
+        {
+            if (!double.IsFinite(pointerX) || !double.IsFinite(railWidth) || railWidth <= 0)
+                return 0.0;
+
+            return Math.Clamp(pointerX / railWidth, 0.0, 1.0);
+        }
+
+        /// <summary>按水平指针位置与总时长计算跳转目标秒数。 / Computes target seek position in seconds from horizontal pointer X, rail width, and total duration.</summary>
+        internal static double ComputeProgressSeekSeconds(double pointerX, double railWidth, double durationSeconds)
+        {
+            if (!double.IsFinite(durationSeconds) || durationSeconds <= 0)
+                return 0.0;
+
+            return ComputeProgressSeekRatio(pointerX, railWidth) * durationSeconds;
+        }
+
+        /// <summary>格式化播放时间为 mm:ss（超过一小时为 h:mm:ss）。 / Formats playback time as mm:ss (or h:mm:ss for durations >= 1 hour).</summary>
+        internal static string FormatProgressTime(double seconds)
+        {
+            if (!double.IsFinite(seconds) || seconds < 0)
+                seconds = 0;
+
+            var ts = TimeSpan.FromSeconds(Math.Floor(seconds));
+            return ts.TotalHours >= 1
+                ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+                : $"{ts.Minutes:00}:{ts.Seconds:00}";
+        }
+
+        /// <summary>格式化进度条悬停/拖拽目标时间提示（mm:ss / mm:ss）。 / Formats the scrub tooltip text as mm:ss / mm:ss.</summary>
+        internal static string FormatProgressSeekTooltip(double targetSeconds, double durationSeconds) =>
+            $"{FormatProgressTime(targetSeconds)} / {FormatProgressTime(durationSeconds)}";
+
+        /// <summary>计算 sRGB 颜色的 WCAG 相对亮度（0 = 纯黑，1 = 纯白）。 / Computes WCAG relative luminance [0, 1] for an sRGB color.</summary>
+        internal static double ComputeRelativeLuminance(Color color)
+        {
+            static double Linearize(byte channel)
+            {
+                double s = channel / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+
+            return 0.2126 * Linearize(color.R) + 0.7152 * Linearize(color.G) + 0.0722 * Linearize(color.B);
+        }
+
+        /// <summary>
+        /// 解析自定义纯色胶囊背景的填充色（含 20–100% 不透明度）、明暗表面极性与 1px 对比描边色。
+        /// Resolves solid capsule background fill (with 20–100% opacity), surface luminance polarity, and crisp adaptive 1px hairline border stops.
+        /// </summary>
+        internal static SolidCapsuleVisualStyle ResolveSolidCapsuleStyle(string? hexColor, int opacityPercent, bool isPlaying, bool isHovered)
+        {
+            if (!ColorHex.TryParse(hexColor, out var baseColor))
+                ColorHex.TryParse(TaskbarExperienceSettings.DefaultCapsuleSolidColorHex, out baseColor);
+
+            int clampedOpacity = opacityPercent <= 0
+                ? TaskbarExperienceSettings.DefaultCapsuleSolidOpacityPercent
+                : Math.Clamp(opacityPercent,
+                    TaskbarExperienceSettings.MinimumCapsuleSolidOpacityPercent,
+                    TaskbarExperienceSettings.MaximumCapsuleSolidOpacityPercent);
+            int effectiveOpacity = isHovered ? Math.Min(100, clampedOpacity + 4) : clampedOpacity;
+            byte fillAlpha = (byte)Math.Round(effectiveOpacity / 100.0 * 255.0);
+            var fillColor = Color.FromArgb(fillAlpha, baseColor.R, baseColor.G, baseColor.B);
+
+            bool isLightSurface = ComputeRelativeLuminance(baseColor) >= 0.42;
+            Color strokeRgb = isLightSurface ? Color.FromRgb(0x18, 0x1C, 0x24) : Color.FromRgb(0xFF, 0xFF, 0xFF);
+            byte topAlpha, midAlpha, endAlpha;
+            if (isLightSurface)
+            {
+                topAlpha = (byte)(isHovered ? 0x3A : isPlaying ? 0x2C : 0x22);
+                midAlpha = (byte)(isHovered ? 0x22 : isPlaying ? 0x18 : 0x12);
+                endAlpha = (byte)(isHovered ? 0x14 : isPlaying ? 0x0E : 0x0A);
+            }
+            else
+            {
+                topAlpha = (byte)(isHovered ? 0x44 : isPlaying ? 0x32 : 0x24);
+                midAlpha = (byte)(isHovered ? 0x24 : isPlaying ? 0x1A : 0x12);
+                endAlpha = (byte)(isHovered ? 0x16 : isPlaying ? 0x10 : 0x0A);
+            }
+
+            return new SolidCapsuleVisualStyle(
+                fillColor,
+                isLightSurface,
+                Color.FromArgb(topAlpha, strokeRgb.R, strokeRgb.G, strokeRgb.B),
+                Color.FromArgb(midAlpha, strokeRgb.R, strokeRgb.G, strokeRgb.B),
+                Color.FromArgb(endAlpha, strokeRgb.R, strokeRgb.G, strokeRgb.B));
+        }
+
+        /// <summary>
+        /// 解析磨砂玻璃胶囊的光学雾面底色、高光倒角描边与微晶纹理不透明度；纯矢量与冻结瓦片零离屏显存开销，无圆角方形灰边。
+        /// Resolves frosted-glass capsule vertical frost wash stops, specular bevel border stops, and sheen/grain opacities using zero-offscreen-VRAM vector layers.
+        /// </summary>
+        internal static FrostedCapsuleVisualStyle ResolveFrostedCapsuleStyle(bool isLightSurface, int intensityPercent, bool isPlaying, bool isHovered)
+        {
+            int clampedIntensity = intensityPercent <= 0
+                ? TaskbarExperienceSettings.DefaultCapsuleFrostedIntensityPercent
+                : Math.Clamp(intensityPercent,
+                    TaskbarExperienceSettings.MinimumCapsuleFrostedIntensityPercent,
+                    TaskbarExperienceSettings.MaximumCapsuleFrostedIntensityPercent);
+            double norm = clampedIntensity / 100.0;
+            double stateBoost = (isHovered ? 0.05 : 0.0) + (isPlaying ? 0.02 : 0.0);
+
+            static byte ToByteAlpha(double value) => (byte)Math.Clamp((int)Math.Round(value * 255.0), 0, 255);
+
+            if (isLightSurface)
+            {
+                double baseAlpha = Math.Clamp(0.32 + norm * 0.56 + stateBoost, 0.32, 0.94);
+                var topFill = Color.FromArgb(ToByteAlpha(Math.Min(0.96, baseAlpha * 1.07)), 0xFC, 0xFD, 0xFF);
+                var midFill = Color.FromArgb(ToByteAlpha(baseAlpha * 0.94), 0xEE, 0xF2, 0xF8);
+                var bottomFill = Color.FromArgb(ToByteAlpha(Math.Min(0.95, baseAlpha * 1.01)), 0xE2, 0xE8, 0xF2);
+                var borderRgb = Color.FromRgb(0x1B, 0x22, 0x30);
+                byte topBorder = (byte)(isHovered ? 0x3E : isPlaying ? 0x30 : 0x26);
+                byte midBorder = (byte)(isHovered ? 0x28 : isPlaying ? 0x1E : 0x18);
+                byte endBorder = (byte)(isHovered ? 0x1C : isPlaying ? 0x14 : 0x10);
+                double sheenOpacity = Math.Clamp(0.62 + norm * 0.36 + (isHovered ? 0.08 : 0.0), 0.62, 1.0);
+                double grainOpacity = Math.Clamp(0.05 + norm * 0.035, 0.05, 0.09);
+
+                return new FrostedCapsuleVisualStyle(
+                    topFill,
+                    midFill,
+                    bottomFill,
+                    IsLightSurface: true,
+                    Color.FromArgb(topBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    Color.FromArgb(midBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    Color.FromArgb(endBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    sheenOpacity,
+                    grainOpacity);
+            }
+            else
+            {
+                double baseAlpha = Math.Clamp(0.26 + norm * 0.60 + stateBoost, 0.26, 0.92);
+                var topFill = Color.FromArgb(ToByteAlpha(Math.Min(0.95, baseAlpha * 1.08)), 0x36, 0x3E, 0x4F);
+                var midFill = Color.FromArgb(ToByteAlpha(baseAlpha * 0.95), 0x24, 0x2A, 0x37);
+                var bottomFill = Color.FromArgb(ToByteAlpha(Math.Min(0.94, baseAlpha * 1.02)), 0x1A, 0x1F, 0x2B);
+                var borderRgb = Color.FromRgb(0xF6, 0xF9, 0xFF);
+                byte topBorder = (byte)(isHovered ? 0x70 : isPlaying ? 0x58 : 0x46);
+                byte midBorder = (byte)(isHovered ? 0x38 : isPlaying ? 0x2A : 0x20);
+                byte endBorder = (byte)(isHovered ? 0x24 : isPlaying ? 0x1A : 0x14);
+                double sheenOpacity = Math.Clamp(0.58 + norm * 0.40 + (isHovered ? 0.10 : 0.0), 0.58, 1.0);
+                double grainOpacity = Math.Clamp(0.055 + norm * 0.045, 0.055, 0.10);
+
+                return new FrostedCapsuleVisualStyle(
+                    topFill,
+                    midFill,
+                    bottomFill,
+                    IsLightSurface: false,
+                    Color.FromArgb(topBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    Color.FromArgb(midBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    Color.FromArgb(endBorder, borderRgb.R, borderRgb.G, borderRgb.B),
+                    sheenOpacity,
+                    grainOpacity);
+            }
+        }
+
+        /// <summary>
+        /// 构建磨砂玻璃顶部液态高光倒角与底部微弱反光的冻结渐变画刷。
+        /// Creates a frozen vertical specular sheen brush giving frosted glass its crisp top catchlight and soft lower refraction bounce.
+        /// </summary>
+        internal static LinearGradientBrush CreateFrostedSheenBrush(bool isLightSurface)
+        {
+            var stops = isLightSurface
+                ? new GradientStopCollection
+                {
+                    new(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF), 0.00),
+                    new(Color.FromArgb(0x68, 0xFF, 0xFF, 0xFF), 0.07),
+                    new(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF), 0.36),
+                    new(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.72),
+                    new(Color.FromArgb(0x16, 0x7A, 0x8A, 0xA6), 1.00)
+                }
+                : new GradientStopCollection
+                {
+                    new(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 0.00),
+                    new(Color.FromArgb(0x24, 0xF6, 0xFA, 0xFF), 0.07),
+                    new(Color.FromArgb(0x0E, 0xEA, 0xF2, 0xFF), 0.38),
+                    new(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.76),
+                    new(Color.FromArgb(0x14, 0xE6, 0xF0, 0xFF), 1.00)
+                };
+            var brush = new LinearGradientBrush(stops, new Point(0, 0), new Point(0, 1));
+            brush.Freeze();
+            return brush;
         }
 
         private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject

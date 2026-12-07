@@ -132,6 +132,8 @@
   }
 
   function chooseTier(frame) {
+    const tier = document.body?.dataset?.perfTier || 'high';
+    if (tier === 'efficiency' || tier === 'balanced') return hd;
     const dpr = window.devicePixelRatio || 1;
     const pw = frame.w * dpr;
     const ph = frame.h * dpr;

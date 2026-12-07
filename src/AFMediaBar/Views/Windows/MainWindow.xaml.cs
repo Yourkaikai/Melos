@@ -3,6 +3,7 @@ using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Audio;
@@ -76,6 +77,10 @@ namespace AFMediaBar.Views.Windows
         private string? _pendingPostUpdateVersion;
         private bool _updateCardPresentedThisSession;
         private DispatcherTimer? _firstRunOnboardingTimer;
+        private DispatcherTimer? _fullscreenSecondaryCardTimer;
+        private FullscreenSecondaryCardState _fullscreenSecondaryCardState = FullscreenSecondaryCardState.Default;
+        private bool _lastPrimaryFullscreenDetected;
+        private (bool IsConnected, bool IsPlaying)? _lastSecondaryCardSnapshotPlayback;
         private ApplicationBackdropMode? _watchedBackdropMode;
         private CancellationTokenSource? _taskbarRecoveryCancellation;
 
@@ -191,6 +196,7 @@ namespace AFMediaBar.Views.Windows
             ViewModel.OpenSettingsRequested += ViewModel_OpenSettingsRequested;
             _updateService.UpdateStateChanged += UpdateService_OnStateChanged;
             Translations.LanguageChanged += Translations_OnLanguageChanged;
+            _memoryPruneCoordinator.LevelChanged += MemoryPruneCoordinator_LevelChanged;
             ApplyTrayUpdateMenuItem(_updateService.CurrentState);
 
             // evaluate the initial state once the window is loaded
@@ -232,6 +238,8 @@ namespace AFMediaBar.Views.Windows
 
             _isClosing = true;
             _taskbarTopologyTimer.Stop();
+            _fullscreenSecondaryCardTimer?.Stop();
+            _fullscreenSecondaryCardTimer = null;
             _firstRunOnboardingTimer?.Stop();
             _firstRunOnboardingTimer = null;
             _taskbarRecoveryCancellation?.Cancel();
@@ -304,6 +312,7 @@ namespace AFMediaBar.Views.Windows
             ViewModel.OpenSettingsRequested -= ViewModel_OpenSettingsRequested;
             _updateService.UpdateStateChanged -= UpdateService_OnStateChanged;
             Translations.LanguageChanged -= Translations_OnLanguageChanged;
+            _memoryPruneCoordinator.LevelChanged -= MemoryPruneCoordinator_LevelChanged;
             // Make sure that closing this window will begin the process of closing the application.
             Application.Current.Shutdown();
         }
@@ -520,6 +529,19 @@ namespace AFMediaBar.Views.Windows
             foreach (var taskbarWindow in _taskbarWindows)
                 taskbarWindow.ApplyMediaSessionSnapshot(snapshot);
             _dynamicIslandWindow?.ApplyMediaSessionSnapshot(snapshot);
+
+            var playbackState = (snapshot.IsConnected, snapshot.IsPlaying);
+            bool playbackTransitioned = _lastSecondaryCardSnapshotPlayback != playbackState;
+            _lastSecondaryCardSnapshotPlayback = playbackState;
+
+            var cardSettings = SettingsManager.Current.DesktopCard;
+            if (playbackTransitioned &&
+                cardSettings.AutoShowOnSecondaryWhenPrimaryFullscreen &&
+                snapshot.IsConnected && snapshot.IsPlaying &&
+                !cardSettings.IsOpen && !_fullscreenSecondaryCardState.IsAutoShown)
+            {
+                EvaluateFullscreenSecondaryCard();
+            }
         }
 
         private void MediaSessionService_OnSessionsChanged(IReadOnlyList<MediaSessionOption> options)
@@ -739,7 +761,11 @@ namespace AFMediaBar.Views.Windows
             _effectiveTaskbarTargetSignature = ResolveEffectiveTaskbarTargetSignature();
             ActivateWindowMode(SettingsManager.Current.WindowMode);
             SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard);
-            _taskbarTopologyTimer.Start();
+            SyncFullscreenSecondaryCardWatcher();
+            if (SettingsManager.Current.DesktopCard.AutoShowOnSecondaryWhenPrimaryFullscreen)
+                EvaluateFullscreenSecondaryCard();
+            if (_memoryPruneCoordinator.CurrentLevel < MemoryPruneLevel.DisplayOff)
+                _taskbarTopologyTimer.Start();
             var isFirstRun = App.Services.GetService<SettingsPersistenceService>() is { IsFirstRun: true };
             var currentVersion = _updateService.CurrentVersion;
             if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
@@ -833,7 +859,15 @@ namespace AFMediaBar.Views.Windows
             Dispatcher.BeginInvoke(() => ApplyEffectiveTaskbarMonitorChange());
 
         private void DisplayMonitorService_OnMonitorsChanged(object? sender, EventArgs e) =>
-            Dispatcher.BeginInvoke(() => ApplyEffectiveTaskbarMonitorChange());
+            Dispatcher.BeginInvoke(() =>
+            {
+                ApplyEffectiveTaskbarMonitorChange();
+                if (SettingsManager.Current.DesktopCard.AutoShowOnSecondaryWhenPrimaryFullscreen ||
+                    _fullscreenSecondaryCardState.IsAutoShown)
+                {
+                    EvaluateFullscreenSecondaryCard();
+                }
+            });
 
         private void ApplyEffectiveTaskbarMonitorChange()
         {
@@ -1300,6 +1334,23 @@ namespace AFMediaBar.Views.Windows
         private void Translations_OnLanguageChanged(object? sender, EventArgs e) =>
             Dispatcher.BeginInvoke(() => ApplyTrayUpdateMenuItem(_updateService.CurrentState));
 
+        private void MemoryPruneCoordinator_LevelChanged(object? sender, MemoryPruneLevelChangedEventArgs e)
+        {
+            if (_isClosing)
+                return;
+
+            if (e.Level >= MemoryPruneLevel.DisplayOff)
+            {
+                _taskbarTopologyTimer.Stop();
+                _fullscreenSecondaryCardTimer?.Stop();
+                return;
+            }
+
+            if (IsLoaded && !_taskbarTopologyTimer.IsEnabled)
+                _taskbarTopologyTimer.Start();
+            SyncFullscreenSecondaryCardWatcher();
+        }
+
         private void ApplyTrayUpdateMenuItem(UpdateState state)
         {
             if (_isClosing || TrayUpdateMenuItem is null)
@@ -1353,7 +1404,13 @@ namespace AFMediaBar.Views.Windows
         private void SettingsManager_OnDesktopCardSettingsChanged(object? sender, EventArgs e)
         {
             if (_isClosing) return;
-            Dispatcher.BeginInvoke(() => SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard));
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isClosing) return;
+                SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard);
+                SyncFullscreenSecondaryCardWatcher();
+                EvaluateFullscreenSecondaryCard();
+            });
         }
 
         private void SyncDesktopMusicCardWindow(DesktopCardSettings settings)
@@ -1361,26 +1418,58 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing) return;
             if (!settings.IsOpen)
             {
+                if (_desktopMusicCardWindow is { IsAutoSecondarySession: true } autoCard)
+                {
+                    if (settings.AutoShowOnSecondaryWhenPrimaryFullscreen)
+                        autoCard.ApplyDesktopCardSettings(settings, reposition: false);
+                    return;
+                }
                 CloseDesktopMusicCardWindow();
                 return;
             }
 
-            if (_desktopMusicCardWindow is { IsLoaded: true } existing)
+            if (_desktopMusicCardWindow is { } existing && (existing.IsLoaded || existing.IsAutoSecondarySession || existing.IsAutoHideInFlight))
             {
-                existing.ApplyDesktopCardSettings(settings, reposition: settings.Left is null && settings.Top is null);
+                if (existing.IsAutoSecondarySession || existing.IsAutoHideInFlight)
+                {
+                    _fullscreenSecondaryCardState = FullscreenSecondaryCardState.Default;
+                    existing.PromoteAutoSecondaryToUserOwned(settings);
+                }
+                else
+                {
+                    existing.CancelPendingAutoHide();
+                    existing.ApplyDesktopCardSettings(settings, reposition: settings.Left is null && settings.Top is null);
+                }
+
                 if (!existing.IsVisible)
                     existing.Show();
                 existing.Activate();
                 return;
             }
 
+            var card = CreateDesktopMusicCardWindow();
+            card.Show();
+        }
+
+        private DesktopMusicCardWindow CreateDesktopMusicCardWindow()
+        {
             var factory = App.Services.GetService<Func<DesktopMusicCardWindow>>();
             var card = factory is not null
                 ? factory()
                 : App.Services.GetRequiredService<DesktopMusicCardWindow>();
             card.Closed += DesktopMusicCardWindow_Closed;
+            card.AutoSecondaryDismissedByUser += DesktopMusicCardWindow_AutoSecondaryDismissedByUser;
             _desktopMusicCardWindow = card;
-            card.Show();
+            return card;
+        }
+
+        private void DesktopMusicCardWindow_AutoSecondaryDismissedByUser(object? sender, EventArgs e)
+        {
+            if (_isClosing) return;
+            bool primaryFullscreen = _lastPrimaryFullscreenDetected || IsPrimaryMonitorFullscreenActive();
+            _fullscreenSecondaryCardState = FullscreenSecondaryCardPolicy.MarkUserDismissed(
+                _fullscreenSecondaryCardState,
+                primaryFullscreen);
         }
 
         private void DesktopMusicCardWindow_Closed(object? sender, EventArgs e)
@@ -1388,8 +1477,11 @@ namespace AFMediaBar.Views.Windows
             if (sender is DesktopMusicCardWindow card)
             {
                 card.Closed -= DesktopMusicCardWindow_Closed;
+                card.AutoSecondaryDismissedByUser -= DesktopMusicCardWindow_AutoSecondaryDismissedByUser;
                 if (ReferenceEquals(_desktopMusicCardWindow, card))
                     _desktopMusicCardWindow = null;
+                if (_fullscreenSecondaryCardState.IsAutoShown)
+                    _fullscreenSecondaryCardState = _fullscreenSecondaryCardState with { IsAutoShown = false };
             }
         }
 
@@ -1399,8 +1491,152 @@ namespace AFMediaBar.Views.Windows
             _desktopMusicCardWindow = null;
             if (card is null) return;
             card.Closed -= DesktopMusicCardWindow_Closed;
+            card.AutoSecondaryDismissedByUser -= DesktopMusicCardWindow_AutoSecondaryDismissedByUser;
             try { card.Close(); }
             catch (InvalidOperationException) { }
+        }
+
+        private void SyncFullscreenSecondaryCardWatcher()
+        {
+            bool shouldWatch = !_isClosing &&
+                IsLoaded &&
+                SettingsManager.Current.DesktopCard.AutoShowOnSecondaryWhenPrimaryFullscreen &&
+                _memoryPruneCoordinator.CurrentLevel < MemoryPruneLevel.DisplayOff;
+
+            if (!shouldWatch)
+            {
+                _fullscreenSecondaryCardTimer?.Stop();
+                return;
+            }
+
+            if (_fullscreenSecondaryCardTimer is null)
+            {
+                _fullscreenSecondaryCardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                _fullscreenSecondaryCardTimer.Tick += (_, _) => EvaluateFullscreenSecondaryCard();
+            }
+
+            if (!_fullscreenSecondaryCardTimer.IsEnabled)
+                _fullscreenSecondaryCardTimer.Start();
+        }
+
+        private void EvaluateFullscreenSecondaryCard()
+        {
+            if (_isClosing) return;
+
+            var cardSettings = SettingsManager.Current.DesktopCard;
+            bool featureEnabled = cardSettings.AutoShowOnSecondaryWhenPrimaryFullscreen;
+            if (!featureEnabled &&
+                !_fullscreenSecondaryCardState.IsAutoShown &&
+                !_fullscreenSecondaryCardState.DismissedForCurrentFullscreenSession)
+            {
+                return;
+            }
+
+            bool isPrimaryFullscreen = featureEnabled && IsPrimaryMonitorFullscreenActive();
+            _lastPrimaryFullscreenDetected = isPrimaryFullscreen;
+
+            var secondaryMonitor = FullscreenSecondaryCardPolicy.SelectSecondaryMonitor(_displayMonitorService.GetMonitors());
+            bool isPlaying = _mediaSessionService.CurrentSnapshot is { IsConnected: true, IsPlaying: true };
+            bool currentlyAutoShown = _fullscreenSecondaryCardState.IsAutoShown &&
+                _desktopMusicCardWindow is { IsVisible: true, IsAutoSecondarySession: true };
+
+            var decision = FullscreenSecondaryCardPolicy.Evaluate(
+                featureEnabled,
+                isPrimaryFullscreen,
+                secondaryMonitor is not null,
+                isPlaying,
+                cardSettings.IsOpen,
+                currentlyAutoShown,
+                _fullscreenSecondaryCardState.DismissedForCurrentFullscreenSession);
+            _fullscreenSecondaryCardState = decision.NextState;
+
+            switch (decision.Action)
+            {
+                case FullscreenSecondaryCardAction.AutoShow when secondaryMonitor is not null:
+                {
+                    var card = _desktopMusicCardWindow ?? CreateDesktopMusicCardWindow();
+                    card.ShowAutoSecondaryForFullscreen(secondaryMonitor);
+                    break;
+                }
+                case FullscreenSecondaryCardAction.AutoRetract:
+                    _desktopMusicCardWindow?.HideAutoSecondaryForFullscreen();
+                    break;
+            }
+        }
+
+        private bool IsPrimaryMonitorFullscreenActive()
+        {
+            try
+            {
+                var hwnd = GetForegroundWindow();
+
+                // 若用户正在点击副屏上自动弹出的桌面卡片切歌/暂停，保持当前全屏判定不误收起卡片。
+                // Keep the fullscreen state stable while the user interacts directly with the auto-shown secondary card.
+                if (hwnd != IntPtr.Zero &&
+                    _fullscreenSecondaryCardState.IsAutoShown &&
+                    _desktopMusicCardWindow is { IsVisible: true, IsAutoSecondarySession: true } autoCard)
+                {
+                    GetWindowThreadProcessId(hwnd, out var activePid);
+                    var autoCardHandle = new WindowInteropHelper(autoCard).Handle;
+                    if (activePid == Environment.ProcessId &&
+                        (hwnd == autoCardHandle || autoCard.IsActive || autoCard.IsMouseOver))
+                    {
+                        return _lastPrimaryFullscreenDetected;
+                    }
+                }
+
+                bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
+                    state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
+                if (exclusive)
+                {
+                    if (hwnd == IntPtr.Zero)
+                        return true;
+
+                    var exclusiveMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    var exclusiveInfo = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                    return exclusiveMonitor == IntPtr.Zero ||
+                        !GetMonitorInfo(exclusiveMonitor, ref exclusiveInfo) ||
+                        (exclusiveInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                }
+
+                if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+                    return false;
+
+                GetWindowThreadProcessId(hwnd, out var processId);
+                bool isOwnProcess = processId == Environment.ProcessId;
+                var classNameBuilder = new System.Text.StringBuilder(256);
+                _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
+                int style = GetWindowLong(hwnd, -16);
+                int exStyle = GetWindowLong(hwnd, -20);
+                bool hasCaption = (style & 0x00C0_0000) == 0x00C0_0000;
+                bool isToolWindow = (exStyle & 0x0000_0080) != 0;
+
+                if (!GetWindowRect(hwnd, out var windowRect))
+                    return false;
+
+                var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                var monitorInfo = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo))
+                    return false;
+
+                if ((monitorInfo.dwFlags & MONITORINFOF_PRIMARY) == 0)
+                    return false;
+
+                double windowWidth = Math.Max(0, Math.Min(windowRect.Right, monitorInfo.rcMonitor.Right) -
+                    Math.Max(windowRect.Left, monitorInfo.rcMonitor.Left));
+                double windowHeight = Math.Max(0, Math.Min(windowRect.Bottom, monitorInfo.rcMonitor.Bottom) -
+                    Math.Max(windowRect.Top, monitorInfo.rcMonitor.Top));
+                double monitorWidth = Math.Max(1, monitorInfo.rcMonitor.Right - monitorInfo.rcMonitor.Left);
+                double monitorHeight = Math.Max(1, monitorInfo.rcMonitor.Bottom - monitorInfo.rcMonitor.Top);
+                double coverage = windowWidth * windowHeight / (monitorWidth * monitorHeight);
+
+                return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
+                    isOwnProcess, isToolWindow, hasCaption, classNameBuilder.ToString(), coverage, false);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void ReloadTaskbarHostMenuItem_Click(object sender, RoutedEventArgs e) =>

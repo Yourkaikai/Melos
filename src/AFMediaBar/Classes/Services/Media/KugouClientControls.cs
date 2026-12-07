@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Accessibility;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
@@ -224,15 +225,38 @@ internal static partial class KugouClientControls
         return null;
     }
 
+    private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
+    private static readonly Regex TrailingParentheticalRegex = new(
+        @"\s*(?:\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】)\s*$",
+        RegexOptions.Compiled);
+    private static readonly Regex PunctuationSpacingRegex = new(
+        @"\s*([,.:;!?/\\\-'" + "\"" + @"·•])\s*",
+        RegexOptions.Compiled);
+    private static readonly Regex CaptionSuffixRegex = new(
+        @"\s*[-–—]\s*酷狗音乐$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CaptionSeparatorRegex = new(
+        @"\s+[-–—]\s+",
+        RegexOptions.Compiled);
+    private static readonly char[] ArtistSeparators = ['/', '、', ',', '&', ';', '\\'];
+
     private static bool HasTrack(IAccessible[] group, MediaSnapshot snapshot, ICollection<IAccessible> acquired)
     {
         var title = group.SelectMany(item => Children(item, acquired)).Any(item =>
-            Role(item) == LinkRole && string.Equals(Name(item), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase));
+            Role(item) == LinkRole && TitlesMatchLoosely(Name(item), snapshot.Title));
         if (!title)
             return false;
 
-        return string.IsNullOrWhiteSpace(snapshot.Artist) || group.Any(item => Role(item) == LinkRole &&
-            NetEaseClientFavorite.SameArtist(Name(item), snapshot.Artist));
+        if (string.IsNullOrWhiteSpace(snapshot.Artist))
+            return true;
+
+        var artistLinks = group
+            .Where(item => Role(item) == LinkRole)
+            .Select(Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToArray();
+        return artistLinks.Any(name => ArtistsMatchLoosely(name, snapshot.Artist)) ||
+            (artistLinks.Length > 1 && ArtistsMatchLoosely(string.Join("/", artistLinks), snapshot.Artist));
     }
 
     private static IAccessible? FindFooter(IAccessible node, int depth, CancellationToken token, ICollection<IAccessible> acquired)
@@ -382,31 +406,206 @@ internal static partial class KugouClientControls
         _ => MediaRepeatMode.Unavailable
     };
 
-    internal static bool MatchesCaption(string caption, string title, string artist)
+    internal static bool MatchesCaption(string caption, string title, string artist) =>
+        MatchesCaptionNormalized(caption, title, artist);
+
+    internal static bool MatchesCaptionNormalized(string caption, string title, string artist)
     {
-        if (string.IsNullOrWhiteSpace(title))
+        if (string.IsNullOrWhiteSpace(caption) || string.IsNullOrWhiteSpace(title))
             return false;
 
-        var trimmedCaption = caption.Trim();
-        var trimmedTitle = title.Trim();
-        if (IsCurrentCaption(trimmedTitle + WindowSuffix))
+        if (!TryExtractCaptionBody(caption, out var body) || string.IsNullOrWhiteSpace(body))
+            return false;
+
+        if (TitlesMatchLoosely(body, title))
             return true;
         if (string.IsNullOrWhiteSpace(artist))
             return false;
 
-        var trimmedArtist = artist.Trim();
-        return IsCurrentCaption(trimmedTitle + " - " + trimmedArtist + WindowSuffix) ||
-               IsCurrentCaption(trimmedArtist + " - " + trimmedTitle + WindowSuffix);
-
-        bool IsCurrentCaption(string expected)
+        foreach (Match separator in CaptionSeparatorRegex.Matches(body))
         {
-            if (string.Equals(trimmedCaption, expected, StringComparison.OrdinalIgnoreCase)) return true;
-            // KuGou scrolls its window caption one character at a time, including a separator
-            // space between repetitions. Require a full rotation of the expected track caption.
-            var marquee = expected + " ";
-            return caption.Length == marquee.Length &&
-                string.Concat(marquee, marquee).Contains(caption, StringComparison.OrdinalIgnoreCase);
+            var left = body[..separator.Index].Trim();
+            var right = body[(separator.Index + separator.Length)..].Trim();
+            if (left.Length == 0 || right.Length == 0)
+                continue;
+
+            if ((TitlesMatchLoosely(left, title) && ArtistsMatchLoosely(right, artist)) ||
+                (ArtistsMatchLoosely(left, artist) && TitlesMatchLoosely(right, title)))
+                return true;
         }
+
+        return false;
+    }
+
+    internal static bool TitlesMatchLoosely(string candidate, string expectedTitle)
+    {
+        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(expectedTitle))
+            return false;
+
+        var left = NormalizeTrackText(candidate);
+        var right = NormalizeTrackText(expectedTitle);
+        if (left.Length == 0 || right.Length == 0)
+            return false;
+
+        if (string.Equals(left, right, StringComparison.Ordinal))
+            return true;
+
+        var leftBase = StripTrailingParenthetical(left);
+        var rightBase = StripTrailingParenthetical(right);
+        if (string.Equals(leftBase, rightBase, StringComparison.Ordinal))
+            return true;
+
+        if (string.Equals(CollapsePunctuationSpacing(leftBase), CollapsePunctuationSpacing(rightBase), StringComparison.Ordinal))
+            return true;
+
+        return MatchesEllipsisPrefix(left, right) ||
+               MatchesEllipsisPrefix(right, left) ||
+               MatchesEllipsisPrefix(left, rightBase) ||
+               MatchesEllipsisPrefix(right, leftBase);
+    }
+
+    internal static bool ArtistsMatchLoosely(string candidate, string expectedArtist)
+    {
+        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(expectedArtist))
+            return false;
+
+        var left = NormalizeTrackText(candidate);
+        var right = NormalizeTrackText(expectedArtist);
+        if (left.Length == 0 || right.Length == 0)
+            return false;
+
+        if (string.Equals(left, right, StringComparison.Ordinal))
+            return true;
+
+        var leftTokens = SplitArtists(left);
+        var rightTokens = SplitArtists(right);
+        if (leftTokens.Length > 0 && leftTokens.Length == rightTokens.Length)
+        {
+            if (leftTokens.SequenceEqual(rightTokens, StringComparer.Ordinal))
+                return true;
+
+            var leftStripped = leftTokens.Select(StripTrailingParenthetical).ToArray();
+            var rightStripped = rightTokens.Select(StripTrailingParenthetical).ToArray();
+            if (leftStripped.SequenceEqual(rightStripped, StringComparer.Ordinal))
+                return true;
+
+            if (new HashSet<string>(leftStripped, StringComparer.Ordinal).SetEquals(rightStripped))
+                return true;
+        }
+
+        var canonicalLeft = CanonicalizeArtistForEllipsis(left);
+        var canonicalRight = CanonicalizeArtistForEllipsis(right);
+        return MatchesEllipsisPrefix(canonicalLeft, canonicalRight) ||
+               MatchesEllipsisPrefix(canonicalRight, canonicalLeft);
+    }
+
+    private static bool TryExtractCaptionBody(string caption, out string body)
+    {
+        body = string.Empty;
+        var trimmed = caption.Trim();
+        var suffixMatch = CaptionSuffixRegex.Match(trimmed);
+        if (suffixMatch.Success)
+        {
+            body = trimmed[..suffixMatch.Index].Trim();
+            return true;
+        }
+
+        // KuGou scrolls its window caption one character at a time, including a separator
+        // space between repetitions. Unrotate a full cycle ending in " - 酷狗音乐 ".
+        const string marqueeSuffix = WindowSuffix + " ";
+        if (caption.Length <= marqueeSuffix.Length)
+            return false;
+
+        var doubled = string.Concat(caption, caption);
+        var suffixIndex = doubled.IndexOf(marqueeSuffix, StringComparison.OrdinalIgnoreCase);
+        if (suffixIndex < 0 || suffixIndex >= caption.Length)
+            return false;
+
+        var duplicateIndex = doubled.IndexOf(marqueeSuffix, suffixIndex + marqueeSuffix.Length, StringComparison.OrdinalIgnoreCase);
+        if (duplicateIndex >= 0 && duplicateIndex < suffixIndex + caption.Length)
+            return false;
+
+        body = doubled.Substring(suffixIndex + marqueeSuffix.Length, caption.Length - marqueeSuffix.Length).Trim();
+        return body.Length > 0;
+    }
+
+    private static string NormalizeTrackText(string value)
+    {
+        var normalized = value.Trim().Normalize(NormalizationForm.FormKC)
+            .Replace('\u2018', '\'')
+            .Replace('\u2019', '\'')
+            .Replace('\u201C', '"')
+            .Replace('\u201D', '"')
+            .Replace('\u2013', '-')
+            .Replace('\u2014', '-')
+            .Replace('\u2212', '-')
+            .Replace('\u2010', '-');
+        return WhitespaceRegex.Replace(normalized, " ").Trim().ToLowerInvariant();
+    }
+
+    private static string StripTrailingParenthetical(string normalized)
+    {
+        var current = normalized;
+        while (true)
+        {
+            var match = TrailingParentheticalRegex.Match(current);
+            if (!match.Success)
+                break;
+
+            var stripped = current[..match.Index].Trim();
+            if (stripped.Length == 0)
+                break;
+
+            current = stripped;
+        }
+
+        return current;
+    }
+
+    private static string CollapsePunctuationSpacing(string normalized) =>
+        PunctuationSpacingRegex.Replace(normalized, "$1");
+
+    private static string[] SplitArtists(string normalized) =>
+        normalized.Split(ArtistSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    private static string CanonicalizeArtistForEllipsis(string normalized)
+    {
+        var endsWithEllipsis = normalized.EndsWith("...", StringComparison.Ordinal);
+        var core = endsWithEllipsis ? normalized[..^3].TrimEnd() : normalized;
+        var tokens = SplitArtists(core).Select(StripTrailingParenthetical).Where(t => t.Length > 0).ToArray();
+        var joined = tokens.Length > 0 ? string.Join(" / ", tokens) : core;
+        return endsWithEllipsis ? joined + "..." : joined;
+    }
+
+    private static bool MatchesEllipsisPrefix(string truncatedCandidate, string fullText)
+    {
+        if (!truncatedCandidate.EndsWith("...", StringComparison.Ordinal))
+            return false;
+
+        var prefix = truncatedCandidate[..^3].TrimEnd();
+        if (!HasSufficientTruncationPrefix(prefix))
+            return false;
+
+        return fullText.Length >= prefix.Length &&
+               fullText.StartsWith(prefix, StringComparison.Ordinal);
+    }
+
+    private static bool HasSufficientTruncationPrefix(string prefix)
+    {
+        if (prefix.Length == 0)
+            return false;
+
+        var letterOrDigitCount = 0;
+        var hasNonAsciiLetter = false;
+        foreach (var ch in prefix)
+        {
+            if (char.IsLetterOrDigit(ch))
+                letterOrDigitCount++;
+            if (ch > 0x7F && char.IsLetter(ch))
+                hasNonAsciiLetter = true;
+        }
+
+        return hasNonAsciiLetter ? letterOrDigitCount >= 2 : letterOrDigitCount >= 4;
     }
 
     internal static bool TryReadClock(string clock, out double position, out double duration)

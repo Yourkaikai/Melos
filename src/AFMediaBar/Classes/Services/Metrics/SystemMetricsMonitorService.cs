@@ -17,14 +17,20 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
 
     private readonly SystemMetricsService _sampler;
     private readonly DispatcherTimer _timer = new();
+    private readonly Dispatcher _dispatcher;
     private readonly List<Subscription> _subscriptions = [];
+    private readonly object _samplerGate = new();
     private double _intervalScale = 1d;
-    private bool _displaySuspended;
-    private bool _disposed;
+    private volatile bool _displaySuspended;
+    private volatile bool _hasGpuSubscribers;
+    private volatile bool _disposed;
+    private int _sampleInFlight;
+    private bool _resamplePending;
 
     public SystemMetricsMonitorService(SystemMetricsService sampler)
     {
         _sampler = sampler;
+        _dispatcher = _timer.Dispatcher;
         _timer.Tick += OnTick;
     }
 
@@ -52,7 +58,8 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
         if (_displaySuspended)
         {
             _timer.Stop();
-            _sampler.ReleaseGpu();
+            _resamplePending = false;
+            ScheduleReleaseGpuIfUnused();
             return;
         }
 
@@ -66,6 +73,7 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
         var subscription = new Subscription(this, metrics.Distinct().ToArray(),
             TimeSpan.FromMilliseconds(Math.Clamp(interval.TotalMilliseconds, 250, 60000)), callback);
         _subscriptions.Add(subscription);
+        _hasGpuSubscribers = _subscriptions.Any(item => !item.IsDisposed && item.Metrics.Contains(MetricKind.SystemGpu));
         ReconfigureTimer();
         SampleDue(force: subscription);
         return subscription;
@@ -79,37 +87,122 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
         var now = DateTime.UtcNow;
         var due = _subscriptions.Where(item => ReferenceEquals(item, force) || item.NextDueUtc <= now).ToArray();
         if (due.Length == 0) return;
-        var includeGpu = _subscriptions.Any(item => !item.IsDisposed && item.Metrics.Contains(MetricKind.SystemGpu));
-        var snapshot = _sampler.Sample(includeGpu);
-        foreach (var item in due)
-        {
-            // 前一个回调可能同步关闭另一个显示器宿主；快照里的已释放订阅绝不能再回调旧控件。
-            // A preceding callback may synchronously close another monitor host; a disposed subscription captured in this snapshot must not reach stale UI.
-            if (item.IsDisposed)
-                continue;
 
-            item.NextDueUtc = now + item.Interval;
-            try
+        // 防止 PDH GPU 查询在慢速驱动上叠加重入，同时将阻塞采集彻底移出 WPF UI 线程。
+        // Prevent overlapping PDH queries on slow drivers and keep blocking sampling completely off the WPF UI thread.
+        if (Interlocked.CompareExchange(ref _sampleInFlight, 1, 0) != 0)
+        {
+            _resamplePending = true;
+            return;
+        }
+
+        var includeGpu = _subscriptions.Any(item => !item.IsDisposed && item.Metrics.Contains(MetricKind.SystemGpu));
+        _ = SampleInBackgroundAsync(due, includeGpu);
+    }
+
+    private async Task SampleInBackgroundAsync(Subscription[] due, bool includeGpu)
+    {
+        SystemMetricsSnapshot? snapshot = null;
+        try
+        {
+            snapshot = await Task.Run(() =>
             {
-                item.Callback(snapshot);
-            }
-            catch (Exception exception)
+                lock (_samplerGate)
+                {
+                    if (_disposed || _displaySuspended)
+                    {
+                        return (SystemMetricsSnapshot?)null;
+                    }
+
+                    return _sampler.Sample(includeGpu);
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            AppLogService.Current?.Warn(
+                "Metrics",
+                $"后台性能采样失败 / background metrics sampling failed: {exception.Message}");
+        }
+
+        if (_disposed || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            Interlocked.Exchange(ref _sampleInFlight, 0);
+            return;
+        }
+
+        try
+        {
+            await _dispatcher.InvokeAsync(() =>
             {
-                // 一个显示器上的控件失效不能中断其余订阅者或 DispatcherTimer；记录后让下一项继续。
-                // A stale control on one monitor must not interrupt other subscribers or the DispatcherTimer; log it and continue.
-                AppLogService.Current?.Warn(
-                    "Metrics",
-                    $"性能采样订阅回调失败 / metrics subscriber callback failed: {exception.Message}");
-            }
+                try
+                {
+                    if (_disposed || _displaySuspended || snapshot is not { } resolved)
+                    {
+                        return;
+                    }
+
+                    var completedAt = DateTime.UtcNow;
+                    foreach (var item in due)
+                    {
+                        // 前一个回调可能同步关闭另一个显示器宿主；快照里的已释放订阅绝不能再回调旧控件。
+                        // A preceding callback may synchronously close another monitor host; a disposed subscription captured in this snapshot must not reach stale UI.
+                        if (item.IsDisposed)
+                            continue;
+
+                        item.NextDueUtc = completedAt + item.Interval;
+                        try
+                        {
+                            item.Callback(resolved);
+                        }
+                        catch (Exception exception)
+                        {
+                            // 一个显示器上的控件失效不能中断其余订阅者或 DispatcherTimer；记录后让下一项继续。
+                            // A stale control on one monitor must not interrupt other subscribers or the DispatcherTimer; log it and continue.
+                            AppLogService.Current?.Warn(
+                                "Metrics",
+                                $"性能采样订阅回调失败 / metrics subscriber callback failed: {exception.Message}");
+                        }
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _sampleInFlight, 0);
+                    if (_resamplePending)
+                    {
+                        _resamplePending = false;
+                        SampleDue();
+                    }
+                }
+            }, DispatcherPriority.Background);
+        }
+        catch (TaskCanceledException)
+        {
+            Interlocked.Exchange(ref _sampleInFlight, 0);
         }
     }
 
     private void Remove(Subscription subscription)
     {
         _subscriptions.Remove(subscription);
+        _hasGpuSubscribers = _subscriptions.Any(item => !item.IsDisposed && item.Metrics.Contains(MetricKind.SystemGpu));
         ReconfigureTimer();
-        if (_subscriptions.All(item => !item.Metrics.Contains(MetricKind.SystemGpu)))
-            _sampler.ReleaseGpu();
+        if (!_hasGpuSubscribers)
+            ScheduleReleaseGpuIfUnused();
+    }
+
+    private void ScheduleReleaseGpuIfUnused()
+    {
+        _ = Task.Run(() =>
+        {
+            lock (_samplerGate)
+            {
+                if (_disposed || _displaySuspended || !_hasGpuSubscribers)
+                {
+                    _sampler.ReleaseGpu();
+                }
+            }
+        });
     }
 
     private void ReconfigureTimer()
@@ -128,7 +221,10 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
         _timer.Stop();
         _timer.Tick -= OnTick;
         _subscriptions.Clear();
-        _sampler.ReleaseGpu();
+        lock (_samplerGate)
+        {
+            _sampler.ReleaseGpu();
+        }
     }
 
     private sealed class Subscription(

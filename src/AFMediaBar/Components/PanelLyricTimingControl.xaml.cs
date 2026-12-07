@@ -1,19 +1,24 @@
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Resources;
 using AFMediaBar.Views.Windows;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace AFMediaBar.Components;
 
-/// <summary>调节当前曲目的歌词时间偏移。 / Adjusts lyric timing for the active recording.</summary>
+/// <summary>调节当前曲目与当前播放器的歌词时间偏移。 / Adjusts lyric timing for the active recording and player default.</summary>
 public partial class PanelLyricTimingControl : UserControl
 {
     private TaskbarFullPanelWindow? _player;
     private PanelLyricTimingTarget? _target;
     private int? _shownOffset;
+    private int? _shownPlayerDefault;
+    private int? _shownTrackDelta;
 
     public PanelLyricTimingControl()
     {
@@ -43,17 +48,23 @@ public partial class PanelLyricTimingControl : UserControl
         _player = null;
         _target = null;
         _shownOffset = null;
+        _shownPlayerDefault = null;
+        _shownTrackDelta = null;
     }
 
     private void Settings_Changed(object? sender, SettingsChangedEventArgs e)
     {
-        if (e.PropertyName is null or nameof(AppSettings.LyricTimingOffsets))
+        if (e.PropertyName is null or nameof(AppSettings.LyricTimingOffsets) or nameof(AppSettings.PlayerLyricTimingOffsets))
             Dispatcher.InvokeAsync(RefreshTarget);
     }
 
     private void Language_Changed(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
     {
-        if (_shownOffset is { } offset) ShowStatus(offset);
+        if (_target is { } target && _shownOffset is { } offset)
+        {
+            ShowStatus(offset);
+            ShowPlayerDefaultState(target, offset, _shownTrackDelta ?? 0, _shownPlayerDefault ?? 0);
+        }
     });
 
     private void RefreshTarget()
@@ -67,20 +78,25 @@ public partial class PanelLyricTimingControl : UserControl
         if (next is not { } target)
         {
             _shownOffset = null;
+            _shownPlayerDefault = null;
+            _shownTrackDelta = null;
+            PlayerDefaultContainer.Visibility = Visibility.Collapsed;
             return;
         }
 
-        int offset = SettingsManager.GetLyricTimingOffset(target.Key);
-        if (trackChanged || offset != _shownOffset)
+        int trackDelta = SettingsManager.GetLyricTimingOffset(target.Key);
+        int playerDefault = SettingsManager.GetPlayerLyricTimingOffset(target.PlayerKey);
+        int effective = LyricTimingPolicy.ResolveEffectiveOffsetTenths(trackDelta, playerDefault);
+        if (trackChanged || effective != _shownOffset || playerDefault != _shownPlayerDefault || trackDelta != _shownTrackDelta)
         {
-            ShowOffset(offset);
+            ShowTimingState(target, effective, trackDelta, playerDefault);
             if (trackChanged && LyricTimingInput.IsKeyboardFocused) LyricTimingInput.SelectAll();
         }
     }
 
-    private string? GetActiveKey()
+    private PanelLyricTimingTarget? GetActiveTarget()
     {
-        if (_target is { } target && _player?.CurrentLyricTimingTarget == target) return target.Key;
+        if (_target is { } target && _player?.CurrentLyricTimingTarget == target) return target;
 
         RefreshTarget();
         return null;
@@ -105,12 +121,32 @@ public partial class PanelLyricTimingControl : UserControl
 
     private void LyricTimingResetButton_Click(object sender, RoutedEventArgs e)
     {
-        if (GetActiveKey() is { } key) SetOffset(key, 0);
+        if (GetActiveTarget() is not { } target) return;
+
+        LyricTimingPolicy.ResetTrackOrPlayerOffset(target.Key, target.PlayerKey);
+        RefreshTarget();
+    }
+
+    private void SetPlayerDefaultButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetActiveTarget() is not { PlayerKey: { Length: > 0 } playerKey } target) return;
+
+        int effective = LyricTimingPolicy.ResolveEffectiveOffsetTenths(target.Key, target.SourceId, target.SourceName);
+        LyricTimingPolicy.SaveAsPlayerDefault(target.Key, playerKey, effective);
+        RefreshTarget();
+    }
+
+    private void ClearPlayerDefaultButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetActiveTarget() is not { PlayerKey: { Length: > 0 } playerKey } target) return;
+
+        LyricTimingPolicy.ClearPlayerDefault(target.Key, playerKey);
+        RefreshTarget();
     }
 
     private void ApplyInput()
     {
-        if (GetActiveKey() is not { } key) return;
+        if (GetActiveTarget() is not { } target) return;
 
         const NumberStyles numberStyles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
         var input = LyricTimingInput.Text.Trim().Replace('−', '-');
@@ -125,33 +161,36 @@ public partial class PanelLyricTimingControl : UserControl
             return;
         }
 
-        SetOffset(key, (int)(seconds * 10m));
+        SetEffectiveOffset(target, (int)(seconds * 10m));
         if (LyricTimingInput.IsKeyboardFocused) LyricTimingInput.SelectAll();
     }
 
     private void StepTiming(int delta)
     {
-        if (GetActiveKey() is not { } key) return;
+        if (GetActiveTarget() is not { } target) return;
 
-        int offset = Math.Clamp(SettingsManager.GetLyricTimingOffset(key) + delta,
-            LyricTimingAdjustment.MinimumTenths, LyricTimingAdjustment.MaximumTenths);
-        SetOffset(key, offset);
+        int current = LyricTimingPolicy.ResolveEffectiveOffsetTenths(target.Key, target.SourceId, target.SourceName);
+        int next = Math.Clamp(current + delta, LyricTimingAdjustment.MinimumTenths, LyricTimingAdjustment.MaximumTenths);
+        SetEffectiveOffset(target, next);
     }
 
-    private void SetOffset(string key, int offset)
+    private void SetEffectiveOffset(PanelLyricTimingTarget target, int desiredEffective)
     {
-        SettingsManager.SetLyricTimingOffset(key, offset);
-        ShowOffset(SettingsManager.GetLyricTimingOffset(key));
+        LyricTimingPolicy.ApplyTrackEffectiveOffset(target.Key, target.PlayerKey, desiredEffective);
+        RefreshTarget();
     }
 
-    private void ShowOffset(int offset)
+    private void ShowTimingState(PanelLyricTimingTarget target, int effective, int trackDelta, int playerDefault)
     {
-        _shownOffset = offset;
-        LyricTimingEarlierButton.IsEnabled = offset < LyricTimingAdjustment.MaximumTenths;
-        LyricTimingLaterButton.IsEnabled = offset > LyricTimingAdjustment.MinimumTenths;
-        LyricTimingInput.Text = (offset / 10m).ToString("0.0", CultureInfo.CurrentCulture);
+        _shownOffset = effective;
+        _shownPlayerDefault = playerDefault;
+        _shownTrackDelta = trackDelta;
+        LyricTimingEarlierButton.IsEnabled = effective < LyricTimingAdjustment.MaximumTenths;
+        LyricTimingLaterButton.IsEnabled = effective > LyricTimingAdjustment.MinimumTenths;
+        LyricTimingInput.Text = (effective / 10m).ToString("0.0", CultureInfo.CurrentCulture);
         LyricTimingErrorText.Visibility = Visibility.Collapsed;
-        ShowStatus(offset);
+        ShowStatus(effective);
+        ShowPlayerDefaultState(target, effective, trackDelta, playerDefault);
     }
 
     private void ShowStatus(int offset) => LyricTimingStatusText.Text = offset switch
@@ -160,4 +199,95 @@ public partial class PanelLyricTimingControl : UserControl
         < 0 => Translations.Format("Panel.LyricTiming.CurrentLater", -offset / 10m),
         _ => Translations.Get("Panel.LyricTiming.Original")
     };
+
+    private void ShowPlayerDefaultState(PanelLyricTimingTarget target, int effective, int trackDelta, int playerDefault)
+    {
+        bool canResetToPlayerDefault = trackDelta != 0 && playerDefault != 0;
+        LyricTimingResetButton.Content = canResetToPlayerDefault
+            ? TranslateOrFallback("Panel.LyricTiming.ResetToPlayerDefault", "恢复默认")
+            : Translations.Get("Panel.LyricTiming.Reset");
+        LyricTimingResetButton.IsEnabled = effective != 0 || trackDelta != 0 || playerDefault != 0;
+
+        var playerName = ResolvePlayerDisplayName(target);
+        if (string.IsNullOrWhiteSpace(target.PlayerKey) || string.IsNullOrWhiteSpace(playerName))
+        {
+            PlayerDefaultContainer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool hasPlayerDefault = playerDefault != 0;
+        bool matchesPlayerDefault = effective == playerDefault;
+        if (!hasPlayerDefault && effective == 0)
+        {
+            PlayerDefaultContainer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PlayerDefaultContainer.Visibility = Visibility.Visible;
+        if (matchesPlayerDefault && hasPlayerDefault)
+        {
+            var activeLabel = FormatOrFallback("Panel.LyricTiming.PlayerDefaultActive", "已设为 {0} 默认", playerName);
+            PlayerDefaultActiveText.Text = activeLabel;
+            PlayerDefaultActiveBadge.ToolTip = activeLabel;
+            PlayerDefaultActiveBadge.Visibility = Visibility.Visible;
+            PlayerDefaultOverriddenBadge.Visibility = Visibility.Collapsed;
+            SetPlayerDefaultButton.Visibility = Visibility.Collapsed;
+        }
+        else if (effective != 0)
+        {
+            var actionLabel = FormatOrFallback("Panel.LyricTiming.SetPlayerDefault", "设为 {0} 默认", playerName);
+            SetPlayerDefaultText.Text = actionLabel;
+            SetPlayerDefaultButton.ToolTip = actionLabel;
+            AutomationProperties.SetName(SetPlayerDefaultButton, actionLabel);
+            SetPlayerDefaultButton.Visibility = Visibility.Visible;
+            PlayerDefaultActiveBadge.Visibility = Visibility.Collapsed;
+            PlayerDefaultOverriddenBadge.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var overriddenLabel = FormatOrFallback(
+                "Panel.LyricTiming.PlayerDefaultOverriddenFormat",
+                "{0}默认 {1} · 本曲已归零",
+                playerName,
+                FormatOffset(playerDefault));
+            PlayerDefaultOverriddenText.Text = overriddenLabel;
+            PlayerDefaultOverriddenBadge.ToolTip = overriddenLabel;
+            AutomationProperties.SetName(PlayerDefaultOverriddenBadge, overriddenLabel);
+            PlayerDefaultOverriddenBadge.Visibility = Visibility.Visible;
+            SetPlayerDefaultButton.Visibility = Visibility.Collapsed;
+            PlayerDefaultActiveBadge.Visibility = Visibility.Collapsed;
+        }
+
+        ClearPlayerDefaultButton.Visibility = hasPlayerDefault ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FormatOffset(int offsetTenths)
+    {
+        decimal seconds = offsetTenths / 10m;
+        string sign = offsetTenths > 0 ? "+" : string.Empty;
+        return string.Concat(sign, seconds.ToString("0.0", CultureInfo.CurrentCulture), "s");
+    }
+
+    private static string ResolvePlayerDisplayName(PanelLyricTimingTarget target)
+    {
+        if (!string.IsNullOrWhiteSpace(target.SourceName))
+            return target.SourceName.Trim();
+        if (!string.IsNullOrWhiteSpace(target.SourceId))
+            return MediaSourceNameFormatter.GetDisplayName(target.SourceId, string.Empty);
+        return string.Empty;
+    }
+
+    private static string TranslateOrFallback(string key, string fallback)
+    {
+        var value = Translations.Get(key);
+        return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+    }
+
+    private static string FormatOrFallback(string key, string fallbackFormat, params object?[] args)
+    {
+        var template = Translations.Get(key);
+        if (string.Equals(template, key, StringComparison.Ordinal))
+            template = fallbackFormat;
+        return string.Format(CultureInfo.CurrentCulture, template, args);
+    }
 }

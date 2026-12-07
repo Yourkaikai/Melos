@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 using AFMediaBar.Resources;
 using AFMediaBar.ViewModels.Pages;
@@ -9,12 +11,12 @@ using Wpf.Ui.Abstractions.Controls;
 namespace AFMediaBar.Views.Pages
 {
     /// <summary>
-    /// 应用页：版本与更新、开机自启、界面语言、默认设置、设置文件与诊断日志。
+    /// 应用页：版本与更新、开机自启、界面语言、硬件性能模式、默认设置、设置文件与诊断日志。
     ///
     /// 它由原「应用与关于」页拆出。拆分的目的不是把一页变小，而是把两类内容分开：这一页全是"改了会影响程序怎么跑"的设置，
     /// 而「关于」只承载人、赞助与许可。导航顺序上它紧跟在「外观」后面，两者都是应用自身的设置。
-    /// Application page: version and updates, run-at-startup, interface language, user defaults, the settings file, and
-    /// diagnostics.
+    /// Application page: version and updates, run-at-startup, interface language, hardware performance mode, user defaults,
+    /// the settings file, and diagnostics.
     ///
     /// It was split out of the former "application and about" page. The point was not to make one page smaller but to separate
     /// two kinds of content: everything here changes how the program behaves, while "about" carries only people, sponsors, and
@@ -27,6 +29,8 @@ namespace AFMediaBar.Views.Pages
         private readonly SettingsPersistenceService _persistence;
         private readonly AppLogService _log;
         private readonly MemoryPruneCoordinator _pruneCoordinator;
+        private bool _syncingPerformanceMode;
+        private bool _performanceSubscriptionsAttached;
 
         /// <summary>
         /// 创建应用页并注入它需要的三个入口服务：设置文件、日志与内存回收。
@@ -49,10 +53,151 @@ namespace AFMediaBar.Views.Pages
             DataContext = this;
 
             InitializeComponent();
+            Loaded += OnApplicationPageLoaded;
+            Unloaded += OnApplicationPageUnloaded;
+            RefreshPerformanceModeUi();
         }
 
         /// <summary>页面首次加载时执行入场揭示。/ Reveals the page on first load.</summary>
         private void OnPageLoaded(object sender, RoutedEventArgs e) => SettingsRevealAnimator.Play(sender as Panel);
+
+        private void OnApplicationPageLoaded(object sender, RoutedEventArgs e)
+        {
+            if (!_performanceSubscriptionsAttached)
+            {
+                _performanceSubscriptionsAttached = true;
+                Translations.LanguageChanged += OnPerformanceDisplayContextChanged;
+                HardwarePerformanceTierPolicy.TierChanged += OnPerformanceTierChanged;
+                SettingsManager.SettingsChanged += OnSettingsChanged;
+            }
+
+            RefreshPerformanceModeUi();
+        }
+
+        private void OnApplicationPageUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (!_performanceSubscriptionsAttached)
+                return;
+
+            _performanceSubscriptionsAttached = false;
+            Translations.LanguageChanged -= OnPerformanceDisplayContextChanged;
+            HardwarePerformanceTierPolicy.TierChanged -= OnPerformanceTierChanged;
+            SettingsManager.SettingsChanged -= OnSettingsChanged;
+        }
+
+        private void OnPerformanceDisplayContextChanged(object? sender, EventArgs e) =>
+            Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
+
+        private void OnPerformanceTierChanged(object? sender, HardwarePerformanceTierChangedEventArgs e) =>
+            Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
+
+        private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+        {
+            if (e.PropertyName is null or nameof(AppSettings.PerformanceMode))
+                Dispatcher.BeginInvoke(RefreshPerformanceModeUi);
+        }
+
+        private void PerformanceModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingPerformanceMode || PerformanceModeComboBox.SelectedValue is not PerformanceTierPreference preference)
+                return;
+
+            if (SettingsManager.Current.PerformanceMode != preference)
+            {
+                SettingsManager.SetPerformanceMode(preference);
+            }
+        }
+
+        private void RefreshPerformanceModeUi()
+        {
+            PerformanceModeRow.Title = LocalizeOrFallback(
+                "About.PerformanceMode.Title",
+                "性能模式",
+                "效能模式",
+                "Performance mode");
+
+            PerformanceModeAutoItem.Content = LocalizeOrFallback(
+                "About.PerformanceMode.Auto",
+                "自动识别 (推荐)",
+                "自動識別 (建議)",
+                "Auto (Recommended)");
+
+            PerformanceModeHighItem.Content = LocalizeOrFallback(
+                "About.PerformanceMode.High",
+                "高性能",
+                "高效能",
+                "High");
+
+            PerformanceModeBalancedItem.Content = LocalizeOrFallback(
+                "About.PerformanceMode.Balanced",
+                "均衡",
+                "均衡",
+                "Balanced");
+
+            PerformanceModeEfficiencyItem.Content = LocalizeOrFallback(
+                "About.PerformanceMode.Efficiency",
+                "轻量节能",
+                "輕量節能",
+                "Efficiency");
+
+            PerformanceModeRow.Description = BuildPerformanceModeDescription();
+
+            _syncingPerformanceMode = true;
+            try
+            {
+                PerformanceModeComboBox.SelectedValue = SettingsManager.Current.PerformanceMode;
+            }
+            finally
+            {
+                _syncingPerformanceMode = false;
+            }
+        }
+
+        private static string BuildPerformanceModeDescription()
+        {
+            var budget = HardwarePerformanceTierPolicy.CurrentBudget;
+            var tierLabel = budget.Tier switch
+            {
+                HardwarePerformanceTier.High => LocalizeOrFallback("About.PerformanceMode.High", "高性能", "高效能", "High"),
+                HardwarePerformanceTier.Efficiency => LocalizeOrFallback("About.PerformanceMode.Efficiency", "轻量节能", "輕量節能", "Efficiency"),
+                _ => LocalizeOrFallback("About.PerformanceMode.Balanced", "均衡", "均衡", "Balanced")
+            };
+
+            var hardwareSummary = HardwarePerformanceTierPolicy.FormatHardwareSummary(
+                HardwarePerformanceTierPolicy.CurrentCapabilities,
+                HardwarePerformanceTierPolicy.CurrentPowerProfile);
+
+            if (string.IsNullOrWhiteSpace(hardwareSummary))
+            {
+                var shortFormat = LocalizeOrFallback(
+                    "About.PerformanceMode.StatusNoHardware",
+                    "当前生效：{0}（动画上限 {1} Hz）",
+                    "目前生效：{0}（動畫上限 {1} Hz）",
+                    "Active: {0} (up to {1} Hz)");
+                return string.Format(shortFormat, tierLabel, budget.MaxAnimationFrameRateHz);
+            }
+
+            var fullFormat = LocalizeOrFallback(
+                "About.PerformanceMode.StatusWithHardware",
+                "当前生效：{0}（{1} Hz）· {2}",
+                "目前生效：{0}（{1} Hz）· {2}",
+                "Active: {0} ({1} Hz) · {2}");
+            return string.Format(fullFormat, tierLabel, budget.MaxAnimationFrameRateHz, hardwareSummary);
+        }
+
+        private static string LocalizeOrFallback(string key, string zhHans, string zhHant, string en)
+        {
+            var localized = Translations.Get(key);
+            if (!string.Equals(localized, key, StringComparison.Ordinal))
+                return localized;
+
+            return Translations.ActiveLanguage switch
+            {
+                LocalizationLanguage.TraditionalChinese => zhHant,
+                LocalizationLanguage.English => en,
+                _ => zhHans
+            };
+        }
 
         private void OpenSettingsFolder_Click(object sender, RoutedEventArgs e)
         {

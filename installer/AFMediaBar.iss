@@ -149,6 +149,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\Assets\Focus\*"; DestDir: "{app}\Assets\Focus"; Flags: ignoreversion recursesubdirs
 Source: "{#PublishDir}\COPYING"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -213,10 +214,12 @@ begin
   if not HasReg then Exit;
   if (Major < 14) or ((Major = 14) and (Minor < 38)) then Exit;
 
-  { Verify the core x64 runtime DLLs actually exist on disk, catching stripped OS images. }
+  { Verify all four essential x64 CRT/UCRT DLLs actually exist on disk, catching stripped Win10/LTSC ghost images. }
   Result :=
     FileExists(ExpandConstant('{sys}\vcruntime140.dll')) and
-    FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'));
+    FileExists(ExpandConstant('{sys}\vcruntime140_1.dll')) and
+    FileExists(ExpandConstant('{sys}\msvcp140.dll')) and
+    FileExists(ExpandConstant('{sys}\ucrtbase.dll'));
 end;
 
 function IsWebView2Installed: Boolean;

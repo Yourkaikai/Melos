@@ -1569,6 +1569,10 @@
                         </Border.RenderTransform>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="Selected">
+                            <Setter TargetName="SwatchSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                            <Setter TargetName="SwatchSurface" Property="BorderThickness" Value="2.2" />
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="SwatchSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
                             <Setter TargetName="SwatchSurface" Property="BorderThickness" Value="1.5" />

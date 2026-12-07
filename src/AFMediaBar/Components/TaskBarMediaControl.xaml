@@ -24,6 +24,8 @@
         <SolidColorBrush x:Key="TaskbarHoverButtonPressedBrush" Color="#2CFFFFFF" />
         <SolidColorBrush x:Key="TaskbarHoverButtonHoverBorderBrush" Color="#26FFFFFF" />
         <SolidColorBrush x:Key="TaskbarHoverButtonPressedBorderBrush" Color="#32FFFFFF" />
+        <SolidColorBrush x:Key="TaskbarWidgetChipBackgroundBrush" Color="#12FFFFFF" />
+        <SolidColorBrush x:Key="TaskbarWidgetChipBorderBrush" Color="#18FFFFFF" />
         <LinearGradientBrush x:Key="TaskbarHoverButtonRimGradientBrush" StartPoint="0.5,0" EndPoint="0.5,1">
             <GradientStop Color="#0CFFFFFF" Offset="0" />
             <GradientStop Color="#00FFFFFF" Offset="0.55" />
@@ -196,17 +198,17 @@
                         <Grid Background="Transparent" ClipToBounds="False">
                             <Border x:Name="PART_Track" CornerRadius="1"
                                     Background="{DynamicResource TaskbarRestProgressTrackBrush}" />
-                            <!-- 柔光外框光晕：紧随已播段宽度，像胶囊外框光效一样向四周柔和弥散，不改变任何布局尺寸 -->
+                            <!-- 零离屏模糊柔和光晕：用垂直羽化渐变替代 20Hz Gaussian BlurEffect，观感等效且零 D3D9Ex 显存开销 -->
                             <Border x:Name="PART_Glow"
                                     Width="{Binding ActualWidth, ElementName=PART_Indicator}"
+                                    Height="4.5"
+                                    Margin="0,-1.5"
                                     HorizontalAlignment="Left"
-                                    CornerRadius="1.5"
+                                    VerticalAlignment="Center"
+                                    CornerRadius="2.25"
                                     IsHitTestVisible="False"
-                                    Background="{DynamicResource TaskbarRestProgressGlowBrush}">
-                                <Border.Effect>
-                                    <BlurEffect Radius="2" KernelType="Gaussian" />
-                                </Border.Effect>
-                            </Border>
+                                    Opacity="0.46"
+                                    Background="{DynamicResource TaskbarRestProgressGlowBrush}" />
                             <!-- A single fine rail carries the album gradient; the tip catches the moving light. -->
                             <Border x:Name="PART_Indicator"
                                     CornerRadius="1"
@@ -272,35 +274,35 @@
         <Grid x:Name="CapsuleShellInterior"
               Clip="{Binding ShellGeometry, ElementName=CapsuleRimGlow}"
               ClipToBounds="False">
-            <Grid x:Name="CapsuleSurfaceReflection" IsHitTestVisible="False" ClipToBounds="False"
-                  Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}">
-                <Grid.OpacityMask>
-                    <RadialGradientBrush x:Name="ReflectionReadingMask" MappingMode="Absolute">
-                        <GradientStop Color="#50FFFFFF" Offset="0" />
-                        <GradientStop Color="#58FFFFFF" Offset="0.62" />
-                        <GradientStop Color="#ABFFFFFF" Offset="0.85" />
-                        <GradientStop Color="White" Offset="1" />
-                    </RadialGradientBrush>
-                </Grid.OpacityMask>
-                <Rectangle Margin="-10"
-                           Fill="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
-                           OpacityMask="{Binding SurfaceReflectionMask, ElementName=CapsuleRimGlow}" />
-            </Grid>
-            <Rectangle x:Name="CapsuleInnerBreathOverlay"
-                       Fill="{Binding InnerBreathBrush, ElementName=CapsuleRimGlow}"
-                       Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
-                       IsHitTestVisible="False" />
+            <!-- Zero-VRAM frosted glass optical sheen & cached 128x128 blue-noise micro-grain (active only in FrostedGlass mode) -->
+            <Rectangle x:Name="CapsuleFrostedSheen"
+                       IsHitTestVisible="False"
+                       Visibility="Collapsed" />
+            <Rectangle x:Name="CapsuleFrostedGrain"
+                       IsHitTestVisible="False"
+                       Visibility="Collapsed" />
+            <!-- Direct retained DrawingGroup layers (zero DrawingBrush offscreen D3D9 tile texture allocation during FollowContent resize) -->
+            <local:DrawingGroupLayer x:Name="CapsuleSurfaceReflection"
+                                     Drawing="{Binding SurfaceReflectionDrawing, ElementName=CapsuleRimGlow}"
+                                     Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
+                                     IsHitTestVisible="False"
+                                     ClipToBounds="False" />
+            <local:DrawingGroupLayer x:Name="CapsuleInnerBreathOverlay"
+                                     Drawing="{Binding InnerBreathDrawing, ElementName=CapsuleRimGlow}"
+                                     Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
+                                     IsHitTestVisible="False"
+                                     ClipToBounds="False" />
             <Grid x:Name="CapsuleGlowBreathHost" IsHitTestVisible="False" ClipToBounds="False">
+                <!-- Direct tinted RadialGradientBrush background (zero 60 FPS OpacityMask offscreen render target) -->
                 <Border x:Name="ArtworkAuroraGlow"
                         Margin="1"
-                        Background="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"
                         CornerRadius="20"
                         BorderThickness="0"
                         IsHitTestVisible="False"
                         Opacity="0">
-                    <Border.OpacityMask>
+                    <Border.Background>
                         <RadialGradientBrush x:Name="ArtworkAuroraBrush"
                                              MappingMode="Absolute"
                                              Center="22,22" GradientOrigin="22,22"
@@ -311,20 +313,19 @@
                             <GradientStop x:Name="AuroraGlowGradEdge" Color="#0AFFFFFF" Offset="0.88"/>
                             <GradientStop x:Name="AuroraGlowGradFade" Color="#00FFFFFF" Offset="1"/>
                         </RadialGradientBrush>
-                    </Border.OpacityMask>
+                    </Border.Background>
                 </Border>
 
-                <!-- 专辑色氛围微光渐变 — 极简透气的环境微晕，保持黑曜石玻璃深邃纯净底色 -->
+                <!-- 专辑色氛围微光渐变 — 极简透气的环境微晕，直接作为 Background 绘制以消除每帧离屏 OpacityMask 显存开销 -->
                 <Border x:Name="AmbientGlow"
                         Margin="-6"
-                        Background="{Binding AccentBrush, ElementName=CapsuleRimGlow}"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"
                         CornerRadius="20"
                         BorderThickness="0"
                         IsHitTestVisible="False"
                         Opacity="0">
-                    <Border.OpacityMask>
+                    <Border.Background>
                         <LinearGradientBrush StartPoint="0,0.2" EndPoint="1,0.8">
                             <LinearGradientBrush.RelativeTransform>
                                 <!--
@@ -343,7 +344,7 @@
                             <GradientStop x:Name="AmbientGlowGradMid" Color="#00FFFFFF" Offset="0.40"/>
                             <GradientStop x:Name="AmbientGlowGradEnd" Color="#00FFFFFF" Offset="1"/>
                         </LinearGradientBrush>
-                    </Border.OpacityMask>
+                    </Border.Background>
                 </Border>
             </Grid>
             <local:CapsuleKineticStage x:Name="CapsuleKineticStageLayer"
@@ -351,13 +352,13 @@
                                        IsHitTestVisible="False" />
             <Ellipse x:Name="CapsuleBeatAccent" MaxWidth="64" Height="6" Margin="16,0"
                      VerticalAlignment="Bottom" Opacity="0" IsHitTestVisible="False">
-                <Ellipse.OpacityMask>
+                <Ellipse.Fill>
                     <RadialGradientBrush>
-                        <GradientStop Color="#FFFFFFFF" Offset="0" />
-                        <GradientStop Color="#60FFFFFF" Offset="0.52" />
-                        <GradientStop Color="#00FFFFFF" Offset="1" />
+                        <GradientStop x:Name="CapsuleBeatAccentStop0" Color="#FFFFFFFF" Offset="0" />
+                        <GradientStop x:Name="CapsuleBeatAccentStop1" Color="#60FFFFFF" Offset="0.52" />
+                        <GradientStop x:Name="CapsuleBeatAccentStop2" Color="#00FFFFFF" Offset="1" />
                     </RadialGradientBrush>
-                </Ellipse.OpacityMask>
+                </Ellipse.Fill>
             </Ellipse>
         </Grid>
         <Canvas IsHitTestVisible="False">
@@ -368,10 +369,11 @@
         </Canvas>
         <Grid x:Name="CapsuleWireframeHost" IsHitTestVisible="False"
               Opacity="{Binding Opacity, ElementName=CapsuleRimBreathHost}">
-            <Rectangle x:Name="CapsuleWireframeLight"
-                       Fill="{Binding WireframeLightBrush, ElementName=CapsuleRimGlow}"
-                       Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
-                       IsHitTestVisible="False" />
+            <local:DrawingGroupLayer x:Name="CapsuleWireframeLight"
+                                     Drawing="{Binding WireframeLightDrawing, ElementName=CapsuleRimGlow}"
+                                     Opacity="{Binding Opacity, ElementName=CapsuleRimGlow}"
+                                     IsHitTestVisible="False"
+                                     ClipToBounds="False" />
         </Grid>
     </Grid>
     <Border Name="MainBorder" CornerRadius="20"
@@ -439,6 +441,20 @@
                             ToolTipService.Placement="Top"
                             ToolTipService.ShowDuration="10000">
                         <Grid>
+                            <!-- 零着色器径向渐变封面阴影：替代旋转封面上的 GPU DropShadowEffect，消除每帧 D3D9 离屏重栅格化开销 -->
+                            <Ellipse x:Name="SongImageDropShadow"
+                                     Margin="-4,-3,-4,-5"
+                                     IsHitTestVisible="False"
+                                     Opacity="0">
+                                <Ellipse.Fill>
+                                    <RadialGradientBrush Center="0.5,0.52" GradientOrigin="0.5,0.52" RadiusX="0.5" RadiusY="0.5">
+                                        <GradientStop Color="#72000000" Offset="0.00" />
+                                        <GradientStop Color="#4C000000" Offset="0.62" />
+                                        <GradientStop Color="#1A000000" Offset="0.82" />
+                                        <GradientStop Color="#00000000" Offset="1.00" />
+                                    </RadialGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
                             <!-- Keep the circular hit surface at the artwork's layout position. -->
                             <Path Fill="Transparent" Data="{Binding Clip, ElementName=SongImageDiscArtwork}" />
                             <Grid IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
@@ -608,28 +624,51 @@
                                         <ImageBrush x:Name="SongImage" Stretch="UniformToFill" />
                                     </Border.Background>
                                 </Border>
-                                <!-- The grooves catch the shell light in screen space while the cover turns underneath. -->
+                                <!-- The grooves catch the shell light in screen space while the cover turns underneath (direct gradient strokes, zero OpacityMask). -->
                                 <Viewbox x:Name="DiscLightFace" Opacity="0">
                                     <Canvas Width="32" Height="32" RenderTransformOrigin="0.5,0.5">
                                         <Canvas.RenderTransform>
                                             <RotateTransform x:Name="DiscLightAngle" />
                                         </Canvas.RenderTransform>
-                                        <Canvas.OpacityMask>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                <GradientStop Color="#00FFFFFF" Offset="0.51" />
-                                                <GradientStop Color="#36FFFFFF" Offset="0.71" />
-                                                <GradientStop Color="#D8FFFFFF" Offset="0.90" />
-                                                <GradientStop Color="White" Offset="1" />
-                                            </LinearGradientBrush>
-                                        </Canvas.OpacityMask>
-                                        <Ellipse Width="32" Height="32" Opacity="0.34"
-                                                 Fill="{Binding AccentBrush, ElementName=CapsuleRimGlow}" />
-                                        <Ellipse Width="30.4" Height="30.4" Canvas.Left="0.8" Canvas.Top="0.8"
-                                                 Stroke="#E4FFFFFF" StrokeThickness="0.95" />
-                                        <Ellipse Width="26.8" Height="26.8" Canvas.Left="2.6" Canvas.Top="2.6"
-                                                 Stroke="#750B1424" StrokeThickness="0.8" />
-                                        <Ellipse Width="25" Height="25" Canvas.Left="3.5" Canvas.Top="3.5"
-                                                 Stroke="#BCFFFFFF" StrokeThickness="0.7" />
+                                        <Ellipse Width="32" Height="32" Opacity="0.22">
+                                            <Ellipse.Fill>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Color="#00FFFFFF" Offset="0.54" />
+                                                    <GradientStop Color="#44FFFFFF" Offset="0.78" />
+                                                    <GradientStop Color="#CCFFFFFF" Offset="1.00" />
+                                                </LinearGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <Ellipse Width="30.4" Height="30.4" Canvas.Left="0.8" Canvas.Top="0.8" StrokeThickness="0.95">
+                                            <Ellipse.Stroke>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Color="#00FFFFFF" Offset="0.52" />
+                                                    <GradientStop Color="#42FFFFFF" Offset="0.74" />
+                                                    <GradientStop Color="#D8FFFFFF" Offset="0.92" />
+                                                    <GradientStop Color="#E8FFFFFF" Offset="1.00" />
+                                                </LinearGradientBrush>
+                                            </Ellipse.Stroke>
+                                        </Ellipse>
+                                        <Ellipse Width="26.8" Height="26.8" Canvas.Left="2.6" Canvas.Top="2.6" StrokeThickness="0.8">
+                                            <Ellipse.Stroke>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Color="#000B1424" Offset="0.52" />
+                                                    <GradientStop Color="#260B1424" Offset="0.74" />
+                                                    <GradientStop Color="#6E0B1424" Offset="0.92" />
+                                                    <GradientStop Color="#780B1424" Offset="1.00" />
+                                                </LinearGradientBrush>
+                                            </Ellipse.Stroke>
+                                        </Ellipse>
+                                        <Ellipse Width="25" Height="25" Canvas.Left="3.5" Canvas.Top="3.5" StrokeThickness="0.7">
+                                            <Ellipse.Stroke>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Color="#00FFFFFF" Offset="0.52" />
+                                                    <GradientStop Color="#32FFFFFF" Offset="0.74" />
+                                                    <GradientStop Color="#A8FFFFFF" Offset="0.92" />
+                                                    <GradientStop Color="#BCFFFFFF" Offset="1.00" />
+                                                </LinearGradientBrush>
+                                            </Ellipse.Stroke>
+                                        </Ellipse>
                                     </Canvas>
                                 </Viewbox>
                             </Grid>
@@ -815,9 +854,58 @@
                          HorizontalAlignment="Stretch"
                          Minimum="0"
                          Maximum="1"
-                         Panel.ZIndex="8"
+                         Panel.ZIndex="5"
+                         RenderTransformOrigin="0.5,0.5"
                          Style="{StaticResource TaskbarRestProgressBarStyle}"
-                         Visibility="Collapsed" />
+                         Visibility="Collapsed">
+                <ProgressBar.RenderTransform>
+                    <ScaleTransform x:Name="TaskbarRestProgressScale" ScaleX="1" ScaleY="1" />
+                </ProgressBar.RenderTransform>
+            </ProgressBar>
+
+            <!-- 底部进度条直接悬停/拖拽跳转命中带（仅横向静置层且开启进度条拖拽时启用，绝不与面板点击或位置拖动冲突） -->
+            <Grid x:Name="TaskbarRestProgressHitRail"
+                  Margin="48,0,14,9"
+                  Height="8"
+                  VerticalAlignment="Bottom"
+                  HorizontalAlignment="Stretch"
+                  Background="Transparent"
+                  Panel.ZIndex="8"
+                  Cursor="Hand"
+                  ClipToBounds="False"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False"
+                  MouseEnter="TaskbarRestProgressHitRail_MouseEnter"
+                  MouseLeave="TaskbarRestProgressHitRail_MouseLeave"
+                  PreviewMouseLeftButtonDown="TaskbarRestProgressHitRail_PreviewMouseLeftButtonDown"
+                  PreviewMouseMove="TaskbarRestProgressHitRail_PreviewMouseMove"
+                  PreviewMouseLeftButtonUp="TaskbarRestProgressHitRail_PreviewMouseLeftButtonUp"
+                  LostMouseCapture="TaskbarRestProgressHitRail_LostMouseCapture">
+                <Canvas x:Name="TaskbarRestProgressScrubCanvas"
+                        IsHitTestVisible="False"
+                        ClipToBounds="False">
+                    <Ellipse x:Name="TaskbarRestProgressScrubGlow"
+                             Width="12"
+                             Height="12"
+                             Opacity="0"
+                             IsHitTestVisible="False">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop x:Name="TaskbarRestProgressScrubGlowInner" Color="#A0FFFFFF" Offset="0" />
+                                <GradientStop x:Name="TaskbarRestProgressScrubGlowOuter" Color="#00FFFFFF" Offset="1" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Ellipse x:Name="TaskbarRestProgressScrubThumb"
+                             Width="6"
+                             Height="6"
+                             Fill="#FFFFFFFF"
+                             Stroke="#48000000"
+                             StrokeThickness="0.65"
+                             Opacity="0"
+                             IsHitTestVisible="False" />
+                </Canvas>
+            </Grid>
 
             <!--
                 静置层的四个"小组件"（频谱、性能、输出设备、音量）都是同一种结构：外层悬停表面负责显隐、命中测试与 hover，
@@ -921,8 +1009,8 @@
                 <Border x:Name="TaskbarPerformanceSurface"
                         Width="74" Height="24"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="12" Background="#12FFFFFF"
-                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        CornerRadius="12" Background="{DynamicResource TaskbarWidgetChipBackgroundBrush}"
+                        BorderBrush="{DynamicResource TaskbarWidgetChipBorderBrush}" BorderThickness="1"
                         Cursor="Arrow" Visibility="Collapsed">
                     <TextBlock x:Name="TaskbarPerformanceText" Text="MEM —" FontSize="11"
                                FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -948,8 +1036,8 @@
                 <Border x:Name="TaskbarOutputDeviceSurface"
                         Width="24" Height="24"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="12" Background="#12FFFFFF"
-                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        CornerRadius="12" Background="{DynamicResource TaskbarWidgetChipBackgroundBrush}"
+                        BorderBrush="{DynamicResource TaskbarWidgetChipBorderBrush}" BorderThickness="1"
                         Cursor="Hand" Tag="MediaAction" Visibility="Collapsed"
                         MouseEnter="TaskbarOutputDeviceSurface_MouseEnter"
                         PreviewMouseWheel="TaskbarOutputDeviceSurface_PreviewMouseWheel"
@@ -978,8 +1066,8 @@
                 <Border x:Name="TaskbarVolumeSurface"
                         Width="24" Height="24"
                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="12" Background="#12FFFFFF"
-                        BorderBrush="#18FFFFFF" BorderThickness="1"
+                        CornerRadius="12" Background="{DynamicResource TaskbarWidgetChipBackgroundBrush}"
+                        BorderBrush="{DynamicResource TaskbarWidgetChipBorderBrush}" BorderThickness="1"
                         Cursor="Hand" Tag="MediaAction" Visibility="Collapsed"
                         MouseEnter="TaskbarVolumeSurface_MouseEnter"
                         PreviewMouseWheel="TaskbarVolumeSurface_PreviewMouseWheel"

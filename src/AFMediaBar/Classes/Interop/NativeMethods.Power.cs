@@ -28,7 +28,10 @@ public static partial class NativeMethods
     /// <summary>用户主动唤醒后的恢复通知。/ The resume notification that follows a user-initiated wake.</summary>
     public const int PBT_APMRESUMESUSPEND = 0x0007;
 
-    /// <summary>某项电源设置的取值发生变化（本应用只关心显示器开关）。/ A power setting changed; this app only cares about the display state.</summary>
+    /// <summary>系统电源状态发生变化（如插拔电源或电量变化）。/ The system power status changed (such as AC/battery transitions).</summary>
+    public const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
+
+    /// <summary>某项电源设置的取值发生变化（如显示器开关或节电模式）。/ A power setting changed (such as display state or Battery Saver).</summary>
     public const int PBT_POWERSETTINGCHANGE = 0x8013;
 
     /// <summary>把电源设置通知投递到窗口句柄（而不是服务回调）。/ Delivers power-setting notifications to a window handle instead of a service callback.</summary>
@@ -39,6 +42,49 @@ public static partial class NativeMethods
     /// The power-setting GUID for the display state (`GUID_CONSOLE_DISPLAY_STATE`; the payload is 0 off, 1 on, 2 dimmed).
     /// </summary>
     public static readonly Guid GuidConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+
+    /// <summary>
+    /// Windows 节电模式状态对应的电源设置 GUID（`GUID_POWER_SAVING_STATUS`，0 关闭、1 开启）。
+    /// The power-setting GUID for Windows Battery Saver (`GUID_POWER_SAVING_STATUS`; 0 off, 1 on).
+    /// </summary>
+    public static readonly Guid GuidPowerSavingStatus = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
+
+    /// <summary>交流电源离线（正在使用电池供电）。/ AC power is offline (running on battery).</summary>
+    public const byte AcLineOffline = 0;
+
+    /// <summary>系统节电模式处于开启状态。/ Windows Battery Saver is active.</summary>
+    public const byte SystemStatusBatterySaverOn = 1;
+
+    /// <summary>用于检测远程桌面会话的系统指标常量（<c>SM_REMOTESESSION</c>）。/ System-metric index indicating a Remote Desktop session (<c>SM_REMOTESESSION</c>).</summary>
+    public const int SmRemoteSession = 0x1000;
+
+    /// <summary>系统电池与节电模式状态快照（<c>SYSTEM_POWER_STATUS</c>）。/ Snapshot of system AC/battery and Battery Saver status (<c>SYSTEM_POWER_STATUS</c>).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SystemPowerStatus
+    {
+        /// <summary>交流电源状态（0 电池供电，1 交流供电，255 未知）。/ AC power status (0 offline/battery, 1 online/AC, 255 unknown).</summary>
+        public byte ACLineStatus;
+
+        /// <summary>电池充电状态位掩码。/ Battery charge status bitmask.</summary>
+        public byte BatteryFlag;
+
+        /// <summary>剩余电量百分比（0–100，255 未知）。/ Remaining battery charge percentage (0–100, or 255 if unknown).</summary>
+        public byte BatteryLifePercent;
+
+        /// <summary>系统状态标志（位 0 为 1 表示开启节电模式）。/ System status flag (1 indicates Battery Saver is on).</summary>
+        public byte SystemStatusFlag;
+
+        /// <summary>预计剩余续航秒数（<c>uint.MaxValue</c> 表示未知）。/ Estimated remaining battery seconds, or <c>uint.MaxValue</c> if unknown.</summary>
+        public uint BatteryLifeTime;
+
+        /// <summary>满电预计续航秒数（<c>uint.MaxValue</c> 表示未知）。/ Estimated full-charge battery seconds, or <c>uint.MaxValue</c> if unknown.</summary>
+        public uint BatteryFullLifeTime;
+    }
+
+    /// <summary>读取当前交流电/电池与 Windows 节电模式状态。/ Reads the current AC/battery and Windows Battery Saver status.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
     /// <summary>显示器已关闭。/ The display is off.</summary>
     public const uint ConsoleDisplayStateOff = 0;

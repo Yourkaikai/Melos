@@ -236,18 +236,23 @@ public sealed class CapsuleKineticStage : FrameworkElement
     private sealed class PoolPaint(double inner = 0.32, double outer = 0.68, double innerAlpha = 0.54, double outerAlpha = 0.16)
     {
         private Color _color;
-        private (byte Peak, byte Inner, byte Outer) _alphas;
         private RadialGradientBrush? _brush;
 
-        public RadialGradientBrush Get(Color color, double peak)
+        public RadialGradientBrush Get(Color color)
         {
-            var alphas = (Peak: ToAlpha(peak), Inner: ToAlpha(peak * innerAlpha), Outer: ToAlpha(peak * outerAlpha));
-            if (_brush is not null && color == _color && alphas == _alphas) return _brush;
+            if (_brush is not null && color == _color) return _brush;
             _color = color;
-            _alphas = alphas;
             Color Ink(byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
-            _brush = new RadialGradientBrush { GradientStops = [new(Ink(alphas.Peak), 0), new(Ink(alphas.Inner), inner),
-                new(Ink(alphas.Outer), outer), new(Ink(0), 1)] };
+            _brush = new RadialGradientBrush
+            {
+                GradientStops =
+                [
+                    new(Ink(255), 0),
+                    new(Ink(ToAlpha(innerAlpha)), inner),
+                    new(Ink(ToAlpha(outerAlpha)), outer),
+                    new(Ink(0), 1)
+                ]
+            };
             _brush.Freeze();
             return _brush;
         }
@@ -256,7 +261,11 @@ public sealed class CapsuleKineticStage : FrameworkElement
     private static void DrawFeatheredPool(DrawingContext dc, PoolPaint paint, Point center,
         double rx, double ry, Color color, double peakAlpha)
     {
-        dc.DrawEllipse(paint.Get(color, peakAlpha), null, center, rx, ry);
+        double clamped = Math.Clamp(peakAlpha, 0, 1);
+        if (clamped <= 0.002) return;
+        dc.PushOpacity(clamped);
+        dc.DrawEllipse(paint.Get(color), null, center, rx, ry);
+        dc.Pop();
     }
 
     private double AverageBandRange(int startInclusive, int endExclusive)

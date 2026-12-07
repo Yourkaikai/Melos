@@ -46,7 +46,8 @@ public sealed class LyricLinePresenter
         var lines = document.Lines;
         var index = LyricLineIndexPolicy.FindIndex(lines, position);
         var currentLine = index >= 0 ? lines[index] : null;
-        var nextText = index >= 0 && index + 1 < lines.Count ? lines[index + 1].Text : string.Empty;
+        var nextLine = index >= 0 && index + 1 < lines.Count ? lines[index + 1] : null;
+        var nextText = nextLine?.Text ?? string.Empty;
         var changed = sourceChanged || index != _lastIndex;
 
         _lastIndex = index;
@@ -56,7 +57,8 @@ public sealed class LyricLinePresenter
             currentLine?.Translation ?? string.Empty,
             currentLine?.Romanization ?? string.Empty,
             changed,
-            currentLine);
+            currentLine,
+            nextLine);
     }
 }
 
@@ -70,10 +72,12 @@ public sealed class LyricLinePresenter
 /// <param name="RomanizationText">当前句音译，缺失为空 / The active line's romanization, empty when absent.</param>
 /// <param name="Changed">当前句或文档是否变化 / Whether the active line or the document changed.</param>
 /// <param name="CurrentLine">当前行对象，用于逐字擦亮；位置早于第一行时为 null / The active line object used for syllable highlighting; null before the first line.</param>
+/// <param name="NextLine">下一句行对象，末尾为 null / The next line object, null at the end of the document.</param>
 public readonly record struct LyricLineUpdate(
     string Text,
     string NextText,
     string TranslationText,
     string RomanizationText,
     bool Changed,
-    LyricLine? CurrentLine);
+    LyricLine? CurrentLine,
+    LyricLine? NextLine = null);

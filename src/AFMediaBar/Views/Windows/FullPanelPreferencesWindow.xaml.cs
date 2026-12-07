@@ -50,9 +50,12 @@ public partial class FullPanelPreferencesWindow : Window
     private bool _closed;
     private bool _userPositioned;
     private bool _dismissing;
+    private bool _updatingSolidHexInput;
     private int _refreshQueued;
     private FullPanelPresentationSettings? _displayed;
     private TaskbarFullPanelSettings? _displayedSections;
+    private LyricsLanguageMode? _displayedLanguageMode;
+    private bool? _displayedCapsuleNextLine;
     private readonly TranslateTransform _sheetOffset = new();
     private Vector _towardCard = new(0, 6);
     private (int X, int Y, int W, int H)? _lastDockedRect;
@@ -233,12 +236,17 @@ public partial class FullPanelPreferencesWindow : Window
 
         var preferences = SettingsManager.Current.FullPanelPresentation;
         var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
+        var languageMode = SettingsManager.Current.LyricsLanguageMode;
+        var capsuleNextLine = SettingsManager.Current.CapsuleNextLinePreviewEnabled;
         var previous = _displayed;
-        if (previous == preferences && _displayedSections == sections && !rebuildPresetOptions && !reconcileControls) return;
+        if (previous == preferences && _displayedSections == sections &&
+            _displayedLanguageMode == languageMode && _displayedCapsuleNextLine == capsuleNextLine &&
+            !rebuildPresetOptions && !reconcileControls) return;
         _loading = true;
         try
         {
             bool themeChanged = previous?.VisualTheme != preferences.VisualTheme;
+            bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase);
             if (_displayedSections != sections || reconcileControls)
                 SectionPicker.ShowSections(sections);
             if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
@@ -258,8 +266,11 @@ public partial class FullPanelPreferencesWindow : Window
                 DefaultThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Default;
                 CausticsThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Caustics;
                 AuroraThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.Aurora;
+                SolidColorThemeButton.IsChecked = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
                 if (themeChanged) MaterialStatus.Text = string.Empty;
             }
+            if (themeChanged || solidColorChanged || reconcileControls)
+                RefreshSolidColorPicker(preferences, syncTextBox: true);
             if (previous?.MotionIntensityPercent != preferences.MotionIntensityPercent || reconcileControls)
             {
                 RefreshControlMotionStrength(preferences);
@@ -267,25 +278,159 @@ public partial class FullPanelPreferencesWindow : Window
                 MotionValue.Text = preferences.MotionIntensityPercent.ToString(CultureInfo.CurrentCulture) + "%";
             }
             if (!Equals(MelodyStyleCombo.SelectedValue, preferences.MelodyStyle)) MelodyStyleCombo.SelectedValue = preferences.MelodyStyle;
+            if (_displayedLanguageMode != languageMode || reconcileControls)
+            {
+                BilingualLanguageButton.IsChecked = languageMode == LyricsLanguageMode.Bilingual;
+                OriginalLanguageButton.IsChecked = languageMode == LyricsLanguageMode.OriginalOnly;
+                TranslationFirstLanguageButton.IsChecked = languageMode == LyricsLanguageMode.TranslationFirst;
+            }
+            if (LyricDrumCheckBox.IsChecked != preferences.LyricDrumEnabled) LyricDrumCheckBox.IsChecked = preferences.LyricDrumEnabled;
+            if (CapsuleNextLineCheckBox.IsChecked != capsuleNextLine) CapsuleNextLineCheckBox.IsChecked = capsuleNextLine;
             if (FocusPaletteCheckBox.IsChecked != preferences.UseFocusPalette) FocusPaletteCheckBox.IsChecked = preferences.UseFocusPalette;
             if (CompactCheckBox.IsChecked != preferences.Compact) CompactCheckBox.IsChecked = preferences.Compact;
             if (StayOpenCheckBox.IsChecked != preferences.StayOpen) StayOpenCheckBox.IsChecked = preferences.StayOpen;
             if (rebuildPresetOptions) RefreshMaterialPresetOptions();
+            var materialRefreshPreferences = preferences.VisualTheme == PlayerVisualTheme.SolidColor
+                ? preferences with { VisualTheme = PlayerVisualTheme.Default }
+                : preferences;
             if (themeChanged || reconcileControls || rebuildPresetOptions || previous?.GetMaterial() != preferences.GetMaterial())
-                RefreshMaterialValues(preferences);
-            else if (previous?.UseFocusPalette != preferences.UseFocusPalette && preferences.GetMaterial().FollowArtwork)
+                RefreshMaterialValues(materialRefreshPreferences);
+            else if (previous?.UseFocusPalette != preferences.UseFocusPalette &&
+                     preferences.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora &&
+                     preferences.GetMaterial().FollowArtwork)
                 RefreshMaterialColors(preferences.GetMaterial());
             RefreshResetAvailability();
             _displayed = preferences;
             _displayedSections = sections;
+            _displayedLanguageMode = languageMode;
+            _displayedCapsuleNextLine = capsuleNextLine;
         }
         finally { _loading = false; }
         var oldMaterial = previous?.GetMaterial();
         var material = preferences.GetMaterial();
         if (previous?.VisualTheme != preferences.VisualTheme || previous?.UseFocusPalette != preferences.UseFocusPalette ||
+            !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
             oldMaterial?.FollowArtwork != material.FollowArtwork || oldMaterial?.Color1 != material.Color1 ||
             oldMaterial?.Color2 != material.Color2 || oldMaterial?.Color3 != material.Color3 || oldMaterial?.Scale != material.Scale)
             RefreshGlassPalette();
+        if (IsLoaded && previous?.VisualTheme != preferences.VisualTheme)
+            PositionBesideCard();
+    }
+
+    private void RefreshSolidColorPicker(FullPanelPresentationSettings preferences, bool syncTextBox)
+    {
+        string normalizedHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
+        var solidColor = SolidCardThemePalette.ParseSolidColor(normalizedHex);
+        var swatchInk = SolidCardThemePalette.ResolvePrimaryInk(solidColor);
+
+        Resources["SolidThemeSwatchPreviewBrush"] = new SolidColorBrush(solidColor);
+        Resources["SolidThemeSwatchInkBrush"] = new SolidColorBrush(swatchInk);
+
+        bool showPicker = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
+        SolidColorPickerSection.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
+        SolidColorActiveHexText.Text = normalizedHex;
+
+        foreach (var child in SolidColorSwatchGrid.Children)
+        {
+            if (child is Button { CommandParameter: string swatchHex } btn)
+            {
+                btn.Tag = string.Equals(swatchHex, normalizedHex, StringComparison.OrdinalIgnoreCase)
+                    ? "Selected"
+                    : null;
+            }
+        }
+
+        if (syncTextBox || !SolidColorHexTextBox.IsKeyboardFocused)
+        {
+            _updatingSolidHexInput = true;
+            try
+            {
+                SolidColorHexTextBox.Text = normalizedHex;
+            }
+            finally
+            {
+                _updatingSolidHexInput = false;
+            }
+            SolidColorInputPreview.Background = new SolidColorBrush(solidColor);
+            SolidColorHexTextBox.Tag = null;
+            SolidColorErrorText.Visibility = Visibility.Collapsed;
+            SolidColorApplyButton.IsEnabled = true;
+        }
+    }
+
+    private void SolidSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not Button { CommandParameter: string hex }) return;
+        CommitSolidBackgroundColor(hex);
+    }
+
+    private void SolidColorHex_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loading || _updatingSolidHexInput) return;
+
+        string raw = SolidColorHexTextBox.Text.Trim();
+        if (ColorHex.TryParse(raw, out var parsed))
+        {
+            SolidColorInputPreview.Background = new SolidColorBrush(Color.FromRgb(parsed.R, parsed.G, parsed.B));
+            SolidColorHexTextBox.Tag = null;
+            SolidColorErrorText.Visibility = Visibility.Collapsed;
+            SolidColorApplyButton.IsEnabled = true;
+            return;
+        }
+
+        bool hasText = raw.Length > 0;
+        SolidColorHexTextBox.Tag = hasText ? "Invalid" : null;
+        SolidColorErrorText.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+        SolidColorApplyButton.IsEnabled = false;
+    }
+
+    private void SolidColorHex_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        TryApplyTypedSolidColor();
+    }
+
+    private void SolidColorHex_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _closed) return;
+        if (string.IsNullOrWhiteSpace(SolidColorHexTextBox.Text))
+            RefreshSolidColorPicker(SettingsManager.Current.FullPanelPresentation, syncTextBox: true);
+    }
+
+    private void SolidColorApply_Click(object sender, RoutedEventArgs e) => TryApplyTypedSolidColor();
+
+    private void TryApplyTypedSolidColor()
+    {
+        if (_loading || _closed) return;
+        string raw = SolidColorHexTextBox.Text.Trim();
+        if (!ColorHex.TryParse(raw, out var parsed))
+        {
+            SolidColorHexTextBox.Tag = "Invalid";
+            SolidColorErrorText.Visibility = Visibility.Visible;
+            SolidColorApplyButton.IsEnabled = false;
+            return;
+        }
+
+        CommitSolidBackgroundColor(ColorHex.Format(parsed));
+    }
+
+    private void CommitSolidBackgroundColor(string rawHex)
+    {
+        string normalized = SolidCardThemePalette.NormalizeHex(rawHex);
+        var current = SettingsManager.Current.FullPanelPresentation;
+        if (current.VisualTheme == PlayerVisualTheme.SolidColor &&
+            string.Equals(current.SolidBackgroundColor, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshSolidColorPicker(current, syncTextBox: true);
+            return;
+        }
+
+        SettingsManager.SetFullPanelPresentationSettings(current with
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidBackgroundColor = normalized
+        });
     }
 
     private void Theme_Checked(object sender, RoutedEventArgs e)
@@ -316,18 +461,38 @@ public partial class FullPanelPreferencesWindow : Window
         if (_loading || sender is not CheckBox checkBox) return;
         var current = SettingsManager.Current.FullPanelPresentation;
         bool value = checkBox.IsChecked == true;
-        if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
+        if (sender == LyricDrumCheckBox) current = current with { LyricDrumEnabled = value };
+        else if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
         else if (sender == CompactCheckBox) current = current with { Compact = value };
         else if (sender == StayOpenCheckBox) current = current with { StayOpen = value };
         SettingsManager.SetFullPanelPresentationSettings(current);
     }
+
+    private void LyricLanguage_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not RadioButton { Tag: string name } ||
+            !Enum.TryParse<LyricsLanguageMode>(name, out var mode)) return;
+
+        SettingsManager.SetLyricsLanguageMode(mode);
+    }
+
+    private void CapsuleNextLine_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not CheckBox checkBox) return;
+        SettingsManager.SetCapsuleNextLinePreviewEnabled(checkBox.IsChecked == true);
+    }
+
     private void RefreshResetAvailability() =>
         ResetPreferencesButton.IsEnabled = SettingsManager.Current.FullPanelPresentation != FullPanelPresentationSettings.Default ||
-            SettingsManager.Current.TaskbarExperience.FullPanel != TaskbarFullPanelSettings.Default;
+            SettingsManager.Current.TaskbarExperience.FullPanel != TaskbarFullPanelSettings.Default ||
+            SettingsManager.Current.LyricsLanguageMode != LyricsLanguageMode.Bilingual ||
+            !SettingsManager.Current.CapsuleNextLinePreviewEnabled;
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         SettingsManager.SetFullPanelPresentationSettings(FullPanelPresentationSettings.Default);
+        SettingsManager.SetLyricsLanguageMode(LyricsLanguageMode.Bilingual);
+        SettingsManager.SetCapsuleNextLinePreviewEnabled(true);
         var experience = SettingsManager.Current.TaskbarExperience;
         if (experience.FullPanel != TaskbarFullPanelSettings.Default)
             SettingsManager.SetTaskbarExperienceSettings(experience with { FullPanel = TaskbarFullPanelSettings.Default });
@@ -555,7 +720,8 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void Settings_Changed(object? sender, SettingsChangedEventArgs e)
     {
-        if ((e.PropertyName is null or nameof(AppSettings.FullPanelPresentation) or nameof(AppSettings.TaskbarExperience)) &&
+        if ((e.PropertyName is null or nameof(AppSettings.FullPanelPresentation) or nameof(AppSettings.TaskbarExperience)
+                or nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.CapsuleNextLinePreviewEnabled)) &&
             Interlocked.Increment(ref _refreshQueued) == 1)
             Dispatcher.InvokeAsync(() =>
             {
@@ -571,7 +737,9 @@ public partial class FullPanelPreferencesWindow : Window
         if (_closed) return;
 
         RefreshGlassPalette();
-        RefreshMaterialColors(SettingsManager.Current.FullPanelPresentation.GetMaterial());
+        var presentation = SettingsManager.Current.FullPanelPresentation;
+        if (presentation.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora)
+            RefreshMaterialColors(presentation.GetMaterial());
     });
 
     private void Theme_Changed(ApplicationTheme theme, Color accent) => Dispatcher.InvokeAsync(RefreshGlassPalette);

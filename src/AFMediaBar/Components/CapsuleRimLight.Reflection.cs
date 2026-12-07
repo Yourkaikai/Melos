@@ -1,5 +1,6 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Services;
 
 namespace AFMediaBar.Components;
 
@@ -34,50 +35,43 @@ public sealed partial class CapsuleRimLight
         new(1.66, 0.19, 0.72)
     ];
 
-    private static readonly BitmapSource BevelTexture = CreateEdgeTexture(128, 64, 0.12, 4.2, 2.2);
-    private static readonly BitmapSource SheetTexture = CreateEdgeTexture(128, 96, 0.10, 1.25, 1.45);
-
     private readonly ReflectionLayer[] _sheetLayers;
     private readonly ReflectionLayer[] _bevelLayers;
+    private readonly RadialGradientBrush _reflectionSheetBrush = CreateReflectionStampBrush(0.85, 0.48, 0.14);
+    private readonly RadialGradientBrush _reflectionBevelBrush = CreateReflectionStampBrush(1.00, 0.62, 0.18);
     private double _reflectionEnergy = 0.5;
-    public DrawingBrush SurfaceReflectionMask { get; }
-    public DrawingBrush WireframeLightBrush { get; }
-    public DrawingBrush InnerBreathBrush { get; }
+    internal Rect ReadingDimRect { get; set; } = Rect.Empty;
+
+    /// <summary>直接绘制于胶囊内层的玻璃反光矢量图组（零 DrawingBrush 离屏 D3D9 纹理分配）。 / Direct DrawingGroup for capsule inner surface reflection (zero DrawingBrush offscreen D3D9 tile texture allocation).</summary>
+    public DrawingGroup SurfaceReflectionDrawing { get; }
+
+    /// <summary>直接绘制于胶囊边线层的流光矢量图组（零 DrawingBrush 离屏 D3D9 纹理分配）。 / Direct DrawingGroup for capsule wireframe light (zero DrawingBrush offscreen D3D9 tile texture allocation).</summary>
+    public DrawingGroup WireframeLightDrawing => _wireframeOverlay;
+
+    /// <summary>直接绘制于胶囊内层的呼吸微光矢量图组（零 DrawingBrush 离屏 D3D9 纹理分配）。 / Direct DrawingGroup for capsule inner breath overlay (zero DrawingBrush offscreen D3D9 tile texture allocation).</summary>
+    public DrawingGroup InnerBreathDrawing => _innerBreathOverlay;
 
     public CapsuleRimLight()
     {
+        _tint.Changed += (_, _) => SyncFalloffBrushColors();
         _headSpot.Children.Add(new GeometryDrawing(GlintFeather, null, _headFootprint));
-        var reflection = new DrawingGroup();
-        _sheetLayers = CreateLayers(reflection, SheetTexture, SheetSpecs);
-        _bevelLayers = CreateLayers(reflection, BevelTexture, BevelSpecs);
-        SurfaceReflectionMask = new DrawingBrush(reflection)
-        {
-            ViewboxUnits = BrushMappingMode.Absolute,
-            Stretch = Stretch.Fill,
-            Opacity = 0
-        };
-        WireframeLightBrush = new DrawingBrush(_wireframeOverlay)
-        {
-            ViewboxUnits = BrushMappingMode.Absolute,
-            Stretch = Stretch.Fill
-        };
-        InnerBreathBrush = new DrawingBrush(_innerBreathOverlay)
-        {
-            ViewboxUnits = BrushMappingMode.Absolute,
-            Stretch = Stretch.Fill
-        };
+        SurfaceReflectionDrawing = new DrawingGroup { Opacity = 0 };
+        _sheetLayers = CreateLayers(SurfaceReflectionDrawing, _reflectionSheetBrush, SheetSpecs);
+        _bevelLayers = CreateLayers(SurfaceReflectionDrawing, _reflectionBevelBrush, BevelSpecs);
     }
 
-    private static ReflectionLayer[] CreateLayers(DrawingGroup parent, BitmapSource texture, StampSpec[] specs)
+    private static ReflectionLayer[] CreateLayers(DrawingGroup parent, Brush stampBrush, StampSpec[] specs)
     {
         var layers = new ReflectionLayer[specs.Length];
+        var unitEllipse = new EllipseGeometry(new Point(0, -0.15), 1.0, 0.85);
+        unitEllipse.Freeze();
         for (int i = 0; i < specs.Length; i++)
         {
             var transform = new MatrixTransform();
             var group = new DrawingGroup();
             using (var dc = group.Open())
             {
-                dc.DrawImage(texture, new Rect(-1, -1, 2, 2));
+                dc.DrawGeometry(stampBrush, null, unitEllipse);
             }
             group.Transform = transform;
             group.Opacity = 0;
@@ -87,17 +81,57 @@ public sealed partial class CapsuleRimLight
         return layers;
     }
 
+    private static RadialGradientBrush CreateReflectionStampBrush(double a0, double a1, double a2)
+    {
+        var brush = new RadialGradientBrush
+        {
+            Center = new Point(0.5, 0.25),
+            GradientOrigin = new Point(0.5, 0.15),
+            RadiusX = 0.52,
+            RadiusY = 0.72,
+            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(a0 * 255), 255, 255, 255), 0.00));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(a1 * 255), 255, 255, 255), 0.36));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)Math.Round(a2 * 255), 255, 255, 255), 0.72));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.00));
+        return brush;
+    }
+
+    private void SyncReflectionTint(Color tint)
+    {
+        UpdateStampTint(_reflectionSheetBrush, tint, 0.85, 0.48, 0.14);
+        UpdateStampTint(_reflectionBevelBrush, tint, 1.00, 0.62, 0.18);
+    }
+
+    private static void UpdateStampTint(RadialGradientBrush brush, Color tint, double a0, double a1, double a2)
+    {
+        double baseA = tint.A / 255.0;
+        brush.GradientStops[0].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(baseA * a0 * 255), 0, 255), tint.R, tint.G, tint.B);
+        brush.GradientStops[1].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(baseA * a1 * 255), 0, 255), tint.R, tint.G, tint.B);
+        brush.GradientStops[2].Color = Color.FromArgb((byte)Math.Clamp(Math.Round(baseA * a2 * 255), 0, 255), tint.R, tint.G, tint.B);
+        brush.GradientStops[3].Color = Color.FromArgb(0, tint.R, tint.G, tint.B);
+    }
+
+    private double ReadingZoneAttenuation(Point edge)
+    {
+        if (ReadingDimRect.IsEmpty || ReadingDimRect.Width <= 0)
+            return 1.0;
+        double cx = ReadingDimRect.Left + ReadingDimRect.Width * 0.5;
+        double halfW = ReadingDimRect.Width * 0.5 + 30.0;
+        double dx = Math.Abs(edge.X - cx) / Math.Max(1.0, halfW);
+        return 0.42 + 0.58 * SmoothStep(0.55, 1.05, dx);
+    }
+
     private void PositionSurfaceReflection(double radius, double straight, double distance, double trailScale)
     {
         var bounds = new Rect(RenderSize);
-        if (radius <= 0 || trailScale <= 0.001 || bounds.Width <= 0 || bounds.Height <= 0 || !double.IsFinite(SourcePosition))
+        if (!HardwarePerformanceTierPolicy.CurrentBudget.AllowCapsuleSurfaceReflection ||
+            radius <= 0 || trailScale <= 0.001 || bounds.Width <= 0 || bounds.Height <= 0 || !double.IsFinite(SourcePosition))
         {
-            SurfaceReflectionMask.Opacity = 0;
+            SurfaceReflectionDrawing.Opacity = 0;
             return;
         }
-        // Match the fixed Extent-padded interior surface to keep the reflection registered with the glass.
-        var paintBounds = new Rect(-Extent, -Extent, bounds.Width + 2 * Extent, bounds.Height + 2 * Extent);
-        if (SurfaceReflectionMask.Viewbox != paintBounds) SurfaceReflectionMask.Viewbox = paintBounds;
 
         bool vertical = ActualHeight > ActualWidth;
         bool dark = IsDarkTheme;
@@ -125,7 +159,7 @@ public sealed partial class CapsuleRimLight
             double halfWidth = trailScale * (0.78 + 0.16 * spec.Lag - 0.24 * cap);
             double depth = sheetBaseDepth * spec.DepthScale * (1 - 0.56 * cap) * (1 - 0.52 * bottom);
             PlaceEdgeStamp(layer.Transform, edge, tangent, halfWidth, depth, depth * 0.08);
-            layer.Group.Opacity = sheetBaseOpacity * spec.Weight * (1 - 0.48 * cap) * (1 - 0.68 * bottom) * (1 - 0.14 * leftCap);
+            layer.Group.Opacity = sheetBaseOpacity * spec.Weight * ReadingZoneAttenuation(edge) * (1 - 0.48 * cap) * (1 - 0.68 * bottom) * (1 - 0.14 * leftCap);
         }
 
         double bevelBaseDepth = radius * (dark ? 0.25 : 0.22) * (0.94 + 0.12 * energy);
@@ -142,10 +176,10 @@ public sealed partial class CapsuleRimLight
             double halfWidth = trailScale * (0.56 - 0.08 * cap);
             double depth = bevelBaseDepth * spec.DepthScale * (1 - 0.22 * cap) * (1 - 0.18 * bottom);
             PlaceEdgeStamp(layer.Transform, edge, tangent, halfWidth, depth, depth * 0.10);
-            layer.Group.Opacity = bevelBaseOpacity * spec.Weight * (1 + 0.14 * cap) * (1 - 0.30 * bottom) * (1 - 0.08 * leftCap);
+            layer.Group.Opacity = bevelBaseOpacity * spec.Weight * ReadingZoneAttenuation(edge) * (1 + 0.14 * cap) * (1 - 0.30 * bottom) * (1 - 0.08 * leftCap);
         }
 
-        SurfaceReflectionMask.Opacity = VocalFlow * (dark
+        SurfaceReflectionDrawing.Opacity = VocalFlow * (dark
             ? 0.80 + 0.16 * energy
             : 0.48 + 0.10 * energy);
 
@@ -167,46 +201,34 @@ public sealed partial class CapsuleRimLight
         double t = Math.Clamp((x - edge0) / (edge1 - edge0), 0, 1);
         return t * t * (3 - 2 * t);
     }
+}
 
-    // Monotonic rim-rooted alpha mask: peaks directly at the inner bevel lip and
-    // dissolves cleanly inward and toward the longitudinal ends with static sub-LSB dither.
-    private static BitmapSource CreateEdgeTexture(int width, int height, double peakT, double gaussianDecay, double endPower)
+/// <summary>
+/// 直接在主渲染管线绘制 <see cref="DrawingGroup"/> 的轻量载体，避免 <see cref="DrawingBrush"/> 在胶囊动态拉伸时反复分配 D3D9 离屏纹理。
+/// Lightweight direct host that draws a <see cref="DrawingGroup"/> onto the main WPF pass, eliminating intermediate D3D9 TileBrush VRAM allocations during dynamic capsule resizing.
+/// </summary>
+public sealed class DrawingGroupLayer : FrameworkElement
+{
+    /// <summary>要直接绘制的矢量图组。 / Vector drawing group rendered directly in <see cref="OnRender"/>.</summary>
+    public static readonly DependencyProperty DrawingProperty = DependencyProperty.Register(
+        nameof(Drawing),
+        typeof(DrawingGroup),
+        typeof(DrawingGroupLayer),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>要直接绘制的矢量图组。 / Vector drawing group rendered directly in <see cref="OnRender"/>.</summary>
+    public DrawingGroup? Drawing
     {
-        var pixels = new byte[width * height * 4];
-        for (int y = 0; y < height; y++)
-        {
-            double t = (y + 0.5) / height;
-            double radial;
-            if (t < peakT)
-            {
-                radial = SmoothStep(0, peakT, t);
-            }
-            else
-            {
-                double r = (t - peakT) / (1 - peakT);
-                radial = Math.Exp(-gaussianDecay * r * r) * Math.Pow(1 - r, endPower);
-            }
+        get => (DrawingGroup?)GetValue(DrawingProperty);
+        set => SetValue(DrawingProperty, value);
+    }
 
-            for (int x = 0; x < width; x++)
-            {
-                double u = 2 * (x + 0.5) / width - 1;
-                double uWindow = 1 - u * u;
-                double along = Math.Exp(-0.5 * (u / 0.55) * (u / 0.55)) * uWindow * uWindow;
-                double alpha = radial * along;
-                byte a = 0;
-                if (alpha > 0.0005)
-                {
-                    uint hash = unchecked((uint)(x * 374761393 + y * 668265263));
-                    hash = (hash ^ (hash >> 13)) * 1274126177u;
-                    a = (byte)Math.Clamp((int)Math.Floor(alpha * 255 + (hash & 255) / 255.0), 0, 255);
-                }
-                int i = (y * width + x) * 4;
-                pixels[i] = pixels[i + 1] = pixels[i + 2] = a;
-                pixels[i + 3] = a;
-            }
+    /// <summary>将矢量图组直接提交到保留式渲染树，后续对图组内部的增量更新由 WPF MIL 自动生效。 / Submits the drawing group directly to the retained render graph so subsequent mutations take effect without offscreen tile textures.</summary>
+    protected override void OnRender(DrawingContext drawingContext)
+    {
+        if (Drawing is { } drawing)
+        {
+            drawingContext.DrawDrawing(drawing);
         }
-        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, width * 4);
-        bitmap.Freeze();
-        return bitmap;
     }
 }
