@@ -1226,7 +1226,9 @@ internal static class StringsEn
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "Hide translation sub-lines for a clean single-language layout");
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "Prefer translated Chinese lyrics on the primary line across capsule and card, falling back to original");
         table.Add("Panel.Preferences.LyricDrum", "3D lyric drum");
-        table.Add("Panel.Preferences.LyricDrumHint", "Enable the expanded card's 3D curved optical lyric wheel; turn off for flat vertical scroll");
+        table.Add("Panel.Preferences.LyricDrumHint", "Enable the sculpted 3D curved optical lyric wheel; turn off for the crisp classic flat 3-line view");
+        table.Add("Panel.Preferences.HideArtwork", "Hide album cover");
+        table.Add("Panel.Preferences.HideArtworkHint", "Hide the album artwork on the expanded card for a cleaner, lyrics-first layout");
         table.Add("Panel.Preferences.CapsuleNextLine", "Next-line preview");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "Preview the next lyric line in dimmed text inside the taskbar capsule; turn off to show only the current line");
         table.Add("Lyrics.Row.LanguageMode.Title", "Lyric language");

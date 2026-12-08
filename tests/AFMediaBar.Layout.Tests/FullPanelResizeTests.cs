@@ -216,7 +216,7 @@ public sealed class FullPanelResizeTests
         foreach (var (cardW, cardH) in testCardSizes)
         {
             var moreRect = new Rect(cardW - moreMargin.Right - moreW, moreMargin.Top, moreW, moreH);
-            var progressInteractiveRect = new Rect(12, cardH - progressH, cardW - 24, progressH - 1.0); // inner 11px of 12px slider
+            var progressInteractiveRect = new Rect(16, cardH - progressH, cardW - 32, progressH); // full unobstructed progress slider height
 
             var gripRects = new List<(string Name, Rect Bounds)>();
             foreach (var (name, el) in gripElements)
@@ -228,10 +228,10 @@ public sealed class FullPanelResizeTests
                     $"Resize grip {name} ({bounds}) overlaps PanelMoreButton ({moreRect}) at card size {cardW}x{cardH}.");
             }
 
-            // Bottom grip sits cleanly on the outer perimeter: 6px outside card, at most 1px on bottom rim -> inner 11px of ProgressSlider stays 100% unobstructed
+            // Bottom grip sits strictly outside the bottom rim (6px outside card, 0px inside) -> full 14px ProgressSlider stays 100% unobstructed
             var bottomGripBounds = gripRects.Single(g => g.Name == "PanelResizeGripBottom").Bounds;
-            Assert.AreEqual(cardH - 1.0, bottomGripBounds.Top, 1e-6,
-                $"PanelResizeGripBottom top ({bottomGripBounds.Top}) must sit 1px on the bottom rim at height {cardH}.");
+            Assert.AreEqual(cardH, bottomGripBounds.Top, 1e-6,
+                $"PanelResizeGripBottom top ({bottomGripBounds.Top}) must sit flush outside the bottom rim at height {cardH} so ProgressSlider is 100% unobstructed.");
             Assert.AreEqual(cardH + 6.0, bottomGripBounds.Bottom, 1e-6,
                 $"PanelResizeGripBottom bottom ({bottomGripBounds.Bottom}) must extend 6px outside the card at height {cardH}.");
             var sliderIntersection = Rect.Intersect(bottomGripBounds, progressInteractiveRect);

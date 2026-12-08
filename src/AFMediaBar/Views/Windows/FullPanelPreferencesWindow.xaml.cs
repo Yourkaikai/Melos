@@ -287,6 +287,7 @@ public partial class FullPanelPreferencesWindow : Window
             if (LyricDrumCheckBox.IsChecked != preferences.LyricDrumEnabled) LyricDrumCheckBox.IsChecked = preferences.LyricDrumEnabled;
             if (CapsuleNextLineCheckBox.IsChecked != capsuleNextLine) CapsuleNextLineCheckBox.IsChecked = capsuleNextLine;
             if (FocusPaletteCheckBox.IsChecked != preferences.UseFocusPalette) FocusPaletteCheckBox.IsChecked = preferences.UseFocusPalette;
+            if (HideArtworkCheckBox.IsChecked != preferences.HideArtwork) HideArtworkCheckBox.IsChecked = preferences.HideArtwork;
             if (CompactCheckBox.IsChecked != preferences.Compact) CompactCheckBox.IsChecked = preferences.Compact;
             if (StayOpenCheckBox.IsChecked != preferences.StayOpen) StayOpenCheckBox.IsChecked = preferences.StayOpen;
             if (rebuildPresetOptions) RefreshMaterialPresetOptions();
@@ -469,6 +470,7 @@ public partial class FullPanelPreferencesWindow : Window
         bool value = checkBox.IsChecked == true;
         if (sender == LyricDrumCheckBox) current = current with { LyricDrumEnabled = value };
         else if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
+        else if (sender == HideArtworkCheckBox) current = current with { HideArtwork = value };
         else if (sender == CompactCheckBox) current = current with { Compact = value };
         else if (sender == StayOpenCheckBox) current = current with { StayOpen = value };
         SettingsManager.SetFullPanelPresentationSettings(current);

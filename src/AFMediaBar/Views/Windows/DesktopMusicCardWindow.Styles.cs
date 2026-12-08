@@ -63,6 +63,20 @@ public partial class DesktopMusicCardWindow
     private double _scaleResetCenterX;
     private double _scaleResetCenterY;
 
+    // Zero-layout GPU RenderTransform resize envelope state (eliminates per-frame LayoutTransform/Width/Height/SetWindowPos churn).
+    private bool _gpuDesktopResizeActive;
+    private bool _gpuDesktopResizeDragSubscribed;
+    private bool _gpuDesktopResizeIsCenteredReset;
+    private double _gpuDesktopResizeBaseScale = DesktopCardSettings.DefaultScale;
+    private double _gpuDesktopResizeTargetScale = DesktopCardSettings.DefaultScale;
+    private double _gpuDesktopResizeVisualScale = DesktopCardSettings.DefaultScale;
+    private double _gpuDesktopResizeEnvOriginX;
+    private double _gpuDesktopResizeEnvOriginY;
+    private long _gpuDesktopResizeLastFrameTicks;
+    private ScaleTransform? _gpuDesktopResizeScaleTransform;
+    private TranslateTransform? _gpuDesktopResizeTranslateTransform;
+    private TransformGroup? _gpuDesktopResizeTransformGroup;
+
     private void ApplyStyleAndScaleGeometry(DesktopCardStyle style, double scale, bool lyricsVisible, bool reposition)
     {
         style = Enum.IsDefined(style) ? style : DesktopCardStyle.PortraitVinyl;
@@ -981,6 +995,175 @@ public partial class DesktopMusicCardWindow
         SetDesktopOpticalSpotlightOpacity(0.88, 1.0, 120);
         GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.56, TimeSpan.FromMilliseconds(150), CanUseResizeTransitions(), easing: EaseOutCubic);
         ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+
+        if (TryBeginGpuDesktopResizeEnvelope(DesktopCardSettings.MinimumScale, DesktopCardSettings.MaximumScale, edge, centeredReset: false))
+            SubscribeGpuDesktopDragRendering();
+    }
+
+    private Rect ComputeDesktopWindowRectForScale(double scale, string edge, bool centeredReset)
+    {
+        var spec = DesktopCardLayoutPolicy.Resolve(_activeStyle, scale, _lyricsVisible);
+        if (centeredReset)
+        {
+            double winLeft = _scaleResetCenterX - spec.WindowWidth * 0.5;
+            double winTop = _scaleResetCenterY - spec.WindowHeight * 0.5;
+            return new Rect(winLeft, winTop, spec.WindowWidth, spec.WindowHeight);
+        }
+
+        bool anchorRightEdge = edge is "Left" or "TopLeft" or "BottomLeft";
+        bool anchorBottomEdge = edge is "Top" or "TopLeft" or "TopRight";
+        double left = anchorRightEdge
+            ? _resizeAnchorRight + spec.ShadowMarginHorizontal - spec.WindowWidth
+            : _resizeAnchorLeft - spec.ShadowMarginHorizontal;
+        double top = anchorBottomEdge
+            ? _resizeAnchorBottom + spec.ShadowMarginBottom - spec.WindowHeight
+            : _resizeAnchorTop - spec.ShadowMarginTop;
+        return new Rect(left, top, spec.WindowWidth, spec.WindowHeight);
+    }
+
+    private bool TryBeginGpuDesktopResizeEnvelope(double minScale, double maxScale, string edge, bool centeredReset)
+    {
+        if (_gpuDesktopResizeActive || !IsVisible || _isClosing || PresentationSource.FromVisual(this) is null ||
+            (centeredReset && _isAutoSecondarySession))
+        {
+            return false;
+        }
+
+        double clampedMin = Math.Clamp(minScale, DesktopCardSettings.MinimumScale, DesktopCardSettings.MaximumScale);
+        double clampedMax = Math.Clamp(maxScale, clampedMin, DesktopCardSettings.MaximumScale);
+        double baseScale = Math.Clamp(_activeScale, DesktopCardSettings.MinimumScale, DesktopCardSettings.MaximumScale);
+
+        Rect rectMin = ComputeDesktopWindowRectForScale(clampedMin, edge, centeredReset);
+        Rect rectMax = ComputeDesktopWindowRectForScale(clampedMax, edge, centeredReset);
+        Rect rectBase = ComputeDesktopWindowRectForScale(baseScale, edge, centeredReset);
+        Rect unionDip = Rect.Union(Rect.Union(rectMin, rectMax), rectBase);
+        unionDip.Inflate(2.0, 2.0);
+
+        if (!double.IsFinite(unionDip.Left) || !double.IsFinite(unionDip.Top) ||
+            unionDip.Width <= 1 || unionDip.Height <= 1)
+        {
+            return false;
+        }
+
+        _gpuDesktopResizeBaseScale = baseScale;
+        _gpuDesktopResizeTargetScale = baseScale;
+        _gpuDesktopResizeVisualScale = baseScale;
+        _gpuDesktopResizeIsCenteredReset = centeredReset;
+        _gpuDesktopResizeEnvOriginX = Math.Floor(unionDip.Left);
+        _gpuDesktopResizeEnvOriginY = Math.Floor(unionDip.Top);
+        double envW = Math.Ceiling(unionDip.Right) - _gpuDesktopResizeEnvOriginX;
+        double envH = Math.Ceiling(unionDip.Bottom) - _gpuDesktopResizeEnvOriginY;
+
+        if (_gpuDesktopResizeTransformGroup is null)
+        {
+            _gpuDesktopResizeScaleTransform = new ScaleTransform(1.0, 1.0);
+            _gpuDesktopResizeTranslateTransform = new TranslateTransform(0.0, 0.0);
+            _gpuDesktopResizeTransformGroup = new TransformGroup();
+            _gpuDesktopResizeTransformGroup.Children.Add(_gpuDesktopResizeScaleTransform);
+            _gpuDesktopResizeTransformGroup.Children.Add(_gpuDesktopResizeTranslateTransform);
+        }
+
+        _gpuDesktopResizeActive = true;
+        CardRoot.Margin = new Thickness(0);
+        CardDeck.HorizontalAlignment = HorizontalAlignment.Left;
+        CardDeck.VerticalAlignment = VerticalAlignment.Top;
+        CardDeck.RenderTransformOrigin = new Point(0, 0);
+        CardDeck.RenderTransform = _gpuDesktopResizeTransformGroup;
+
+        ApplyGpuDesktopResizeFrame(baseScale, edge);
+        Left = _gpuDesktopResizeEnvOriginX;
+        Top = _gpuDesktopResizeEnvOriginY;
+        Width = envW;
+        Height = envH;
+        UpdateLayout();
+        return true;
+    }
+
+    private void ApplyGpuDesktopResizeFrame(double scale, string edge)
+    {
+        if (!_gpuDesktopResizeActive || _gpuDesktopResizeScaleTransform is null || _gpuDesktopResizeTranslateTransform is null)
+            return;
+
+        double clamped = Math.Clamp(scale, DesktopCardSettings.MinimumScale, DesktopCardSettings.MaximumScale);
+        var spec = DesktopCardLayoutPolicy.Resolve(_activeStyle, clamped, _lyricsVisible);
+        _activeScale = spec.ScaleFactor;
+        _activeSpec = spec;
+        _gpuDesktopResizeVisualScale = spec.ScaleFactor;
+
+        double ratio = spec.ScaleFactor / Math.Max(0.05, _gpuDesktopResizeBaseScale);
+        Rect targetWin = ComputeDesktopWindowRectForScale(spec.ScaleFactor, edge, _gpuDesktopResizeIsCenteredReset);
+        double cardLeftDip = targetWin.Left + spec.ShadowMarginHorizontal;
+        double cardTopDip = targetWin.Top + spec.ShadowMarginTop;
+
+        _gpuDesktopResizeScaleTransform.ScaleX = ratio;
+        _gpuDesktopResizeScaleTransform.ScaleY = ratio;
+        _gpuDesktopResizeTranslateTransform.X = cardLeftDip - _gpuDesktopResizeEnvOriginX;
+        _gpuDesktopResizeTranslateTransform.Y = cardTopDip - _gpuDesktopResizeEnvOriginY;
+    }
+
+    private void EndGpuDesktopResizeEnvelope(double commitScale, string edge, bool clampToWorkArea)
+    {
+        UnsubscribeGpuDesktopDragRendering();
+        bool wasCentered = _gpuDesktopResizeIsCenteredReset;
+        if (_gpuDesktopResizeActive)
+        {
+            _gpuDesktopResizeActive = false;
+            _gpuDesktopResizeIsCenteredReset = false;
+            CardDeck.RenderTransform = null;
+            CardDeck.HorizontalAlignment = HorizontalAlignment.Center;
+            CardDeck.VerticalAlignment = VerticalAlignment.Top;
+        }
+        if (_isClosing)
+            return;
+
+        if (wasCentered)
+            ApplyResetScaleFrame(commitScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea);
+        else
+            ApplyAnchoredLiveDesktopResize(commitScale, edge);
+    }
+
+    private void SubscribeGpuDesktopDragRendering()
+    {
+        if (_gpuDesktopResizeDragSubscribed)
+            return;
+        _gpuDesktopResizeLastFrameTicks = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnGpuDesktopDragRendering;
+        _gpuDesktopResizeDragSubscribed = true;
+    }
+
+    private void UnsubscribeGpuDesktopDragRendering()
+    {
+        if (!_gpuDesktopResizeDragSubscribed)
+            return;
+        CompositionTarget.Rendering -= OnGpuDesktopDragRendering;
+        _gpuDesktopResizeDragSubscribed = false;
+    }
+
+    private void OnGpuDesktopDragRendering(object? sender, EventArgs e)
+    {
+        if (!_isResizing || !_gpuDesktopResizeActive || _isClosing)
+        {
+            UnsubscribeGpuDesktopDragRendering();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        double dt = Math.Clamp(Stopwatch.GetElapsedTime(_gpuDesktopResizeLastFrameTicks, now).TotalSeconds, 0.001, 0.050);
+        _gpuDesktopResizeLastFrameTicks = now;
+
+        double target = _gpuDesktopResizeTargetScale;
+        double current = _gpuDesktopResizeVisualScale;
+        double diff = target - current;
+        if (Math.Abs(diff) < 0.0004)
+            return;
+
+        double alpha = _wasAtDetent100 && DesktopCardResizePolicy.IsAtNativeDetent(target)
+            ? 1.0 - Math.Exp(-dt * 64.0)
+            : 1.0 - Math.Exp(-dt * 44.0);
+        double next = Math.Abs(diff) < 0.0015 ? target : current + diff * alpha;
+
+        ApplyGpuDesktopResizeFrame(next, _resizeEdge);
+        ShowResizeScaleBadge(_gpuDesktopResizeTargetScale, triggerDetentPulse: false);
     }
 
     private void ApplyAnchoredLiveDesktopResize(double targetScale, string edge)
@@ -1031,8 +1214,30 @@ public partial class DesktopMusicCardWindow
             _activeSpec.BaseWidth,
             _activeSpec.BaseHeight);
 
-        if (Math.Abs(targetScale - _activeScale) < 0.002)
+        if (Math.Abs(targetScale - _activeScale) < 0.002 && !_gpuDesktopResizeActive)
             return;
+
+        if (_gpuDesktopResizeActive)
+        {
+            if (Math.Abs(targetScale - _gpuDesktopResizeTargetScale) < 0.001 && !(snappedToNative && !_wasAtDetent100))
+                return;
+
+            _resizeScaleChanged = true;
+            bool enteredNative = snappedToNative && !_wasAtDetent100;
+            _wasAtDetent100 = snappedToNative;
+            _pendingLiveResizeScale = targetScale;
+            _gpuDesktopResizeTargetScale = targetScale;
+            if (enteredNative)
+            {
+                ApplyGpuDesktopResizeFrame(targetScale, _resizeEdge);
+                ShowResizeScaleBadge(targetScale, triggerDetentPulse: true);
+            }
+            else
+            {
+                ShowResizeScaleBadge(targetScale, triggerDetentPulse: false);
+            }
+            return;
+        }
 
         _resizeScaleChanged = true;
         bool crossedIntoNativeDetent = snappedToNative && !_wasAtDetent100;
@@ -1086,7 +1291,15 @@ public partial class DesktopMusicCardWindow
         if (grip is { IsMouseCaptured: true })
             grip.ReleaseMouseCapture();
 
-        if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _activeScale) >= 0.001)
+        double finalScale = double.IsFinite(pendingScale) ? pendingScale : _activeScale;
+        if (_gpuDesktopResizeActive)
+        {
+            double commitScale = persist && !_isClosing ? finalScale : _resizeStartScale;
+            EndGpuDesktopResizeEnvelope(commitScale, finishedEdge, clampToWorkArea: false);
+            if (persist && !_isClosing)
+                ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+        }
+        else if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _activeScale) >= 0.001)
         {
             ApplyAnchoredLiveDesktopResize(pendingScale, finishedEdge);
             ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
@@ -1208,6 +1421,10 @@ public partial class DesktopMusicCardWindow
         _scaleResetCenterY = centerY;
         _scaleResetStartTicks = Stopwatch.GetTimestamp();
 
+        double envMin = Math.Min(_scaleResetStartScale, DesktopCardSettings.DefaultScale) - 0.05;
+        double envMax = Math.Max(_scaleResetStartScale, DesktopCardSettings.DefaultScale) + 0.05;
+        TryBeginGpuDesktopResizeEnvelope(envMin, envMax, string.Empty, centeredReset: true);
+
         SyncDesktopResizeOpticalBrushes(_activeStyle);
         GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.50, TimeSpan.FromMilliseconds(120), CanUseResizeTransitions(), easing: EaseOutCubic);
         ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
@@ -1233,11 +1450,10 @@ public partial class DesktopMusicCardWindow
         bool finished = progress >= 1.0 || Math.Abs(nextScale - DesktopCardSettings.DefaultScale) < 0.0005;
         double appliedScale = finished ? DesktopCardSettings.DefaultScale : nextScale;
 
-        ApplyResetScaleFrame(appliedScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea: finished);
-
         if (finished)
         {
-            CancelScaleResetAnimation();
+            CancelScaleResetAnimation(restoreEnvelope: false);
+            EndGpuDesktopResizeEnvelope(DesktopCardSettings.DefaultScale, string.Empty, clampToWorkArea: true);
             PersistCurrentScale(DesktopCardSettings.DefaultScale);
             GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(220), CanUseResizeTransitions(), easing: EaseOutCubic);
             ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
@@ -1245,6 +1461,10 @@ public partial class DesktopMusicCardWindow
         }
         else
         {
+            if (_gpuDesktopResizeActive)
+                ApplyGpuDesktopResizeFrame(appliedScale, string.Empty);
+            else
+                ApplyResetScaleFrame(appliedScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea: false);
             UpdateResizeScaleBadgeVisual(appliedScale);
         }
     }
@@ -1265,13 +1485,15 @@ public partial class DesktopMusicCardWindow
         }
     }
 
-    private void CancelScaleResetAnimation()
+    private void CancelScaleResetAnimation(bool restoreEnvelope = true)
     {
         if (!_scaleResetSubscribed)
             return;
 
         CompositionTarget.Rendering -= OnScaleResetRendering;
         _scaleResetSubscribed = false;
+        if (restoreEnvelope && _gpuDesktopResizeActive && !_isResizing)
+            EndGpuDesktopResizeEnvelope(_activeScale, string.Empty, clampToWorkArea: true);
     }
 
     private void ShowResizeScaleBadge(double scale, bool triggerDetentPulse)

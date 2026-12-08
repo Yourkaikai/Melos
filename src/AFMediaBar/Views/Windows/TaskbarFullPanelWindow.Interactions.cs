@@ -35,6 +35,8 @@ public partial class TaskbarFullPanelWindow
     private bool _seekFeedbackOwnsTooltip;
     private long _lastPositionDisplaySeconds = long.MinValue;
     private long _lastHoverTimeSeconds = long.MinValue;
+    private double _lastProgressTooltipOffset = double.NaN;
+    private long _lastScrubLyricPreviewTicks;
     private Track? _cachedProgressTrack;
 
     private void InitializePanelInteractions()
@@ -43,6 +45,7 @@ public partial class TaskbarFullPanelWindow
         IsVisibleChanged += PanelInteractions_IsVisibleChanged;
         MediaDevice.DefaultAudioRenderDeviceChanged += OnAudioEnvironmentChanged;
         // Use one captured gesture for presses on both the rail and the thumb.
+        ProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
         ProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
             new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
     }
@@ -123,6 +126,7 @@ public partial class TaskbarFullPanelWindow
         _isKeyboardSeeking = false;
         _seekGrabOffset = offset;
         _isSeeking = true;
+        _mediaSessionService.PrewarmSeekTarget();
         if (_seekFeedbackOwnsTooltip) HideAudioFeedback();
         UpdatePointerTime(e.GetPosition(ProgressSlider));
     }
@@ -145,7 +149,17 @@ public partial class TaskbarFullPanelWindow
             PointerTime(track, ProgressSlider.TranslatePoint(pointer, track).X) is not double position) return;
 
         var target = Math.Clamp(position - _seekGrabOffset, ProgressSlider.Minimum, ProgressSlider.Maximum);
-        if (_isSeeking) ProgressSlider.Value = target;
+        if (_isSeeking)
+        {
+            ProgressSlider.Value = target;
+            long nowTicks = Stopwatch.GetTimestamp();
+            if (_lastScrubLyricPreviewTicks == 0 ||
+                Stopwatch.GetElapsedTime(_lastScrubLyricPreviewTicks, nowTicks).TotalMilliseconds >= 55.0)
+            {
+                _lastScrubLyricPreviewTicks = nowTicks;
+                UpdateLyrics();
+            }
+        }
         long hoverSeconds = (long)Math.Max(0, Math.Floor(target));
         if (hoverSeconds != _lastHoverTimeSeconds)
         {
@@ -154,10 +168,16 @@ public partial class TaskbarFullPanelWindow
         }
         if (ProgressSlider.ToolTip is ToolTip tooltip)
         {
-            tooltip.PlacementTarget = ProgressSlider;
+            if (!ReferenceEquals(tooltip.PlacementTarget, ProgressSlider))
+                tooltip.PlacementTarget = ProgressSlider;
             double width = tooltip.ActualWidth > 0 ? tooltip.ActualWidth : 48;
-            tooltip.HorizontalOffset = Math.Clamp(pointer.X - width / 2,
+            double nextOffset = Math.Clamp(pointer.X - width / 2,
                 0, Math.Max(0, ProgressSlider.ActualWidth - width));
+            if (double.IsNaN(_lastProgressTooltipOffset) || Math.Abs(nextOffset - _lastProgressTooltipOffset) >= 1.5)
+            {
+                _lastProgressTooltipOffset = nextOffset;
+                tooltip.HorizontalOffset = nextOffset;
+            }
         }
     }
 
@@ -165,6 +185,7 @@ public partial class TaskbarFullPanelWindow
     {
         _isSeeking = false;
         _seekGrabOffset = 0;
+        _lastScrubLyricPreviewTicks = 0;
         if (ProgressSlider.IsMouseCaptured) ProgressSlider.ReleaseMouseCapture();
     }
 

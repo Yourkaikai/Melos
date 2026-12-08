@@ -79,4 +79,23 @@ public sealed class LyricDrumProjectionPolicyTests
         Assert.AreEqual((from.ScaleY + to.ScaleY) / 2.0, mid.ScaleY, 1e-6);
         Assert.AreEqual((from.BlurRadius + to.BlurRadius) / 2.0, mid.BlurRadius, 1e-6);
     }
+
+    [TestMethod]
+    public void Evaluate_3DDrumOnVersusFlatOff_HasClearVisualDistinction()
+    {
+        var flatNext = LyricDrumProjectionPolicy.Evaluate(LyricDrumProjectionPolicy.NextRestAngleDegrees, motionStrength: 0.0, allowBlur: false);
+        var drumNext = LyricDrumProjectionPolicy.Evaluate(LyricDrumProjectionPolicy.NextRestAngleDegrees, motionStrength: 1.0, allowBlur: false);
+        var drumNext2 = LyricDrumProjectionPolicy.Evaluate(LyricDrumProjectionPolicy.Next2RestAngleDegrees, motionStrength: 1.0, allowBlur: false);
+
+        // Flat mode must be strictly orthographic (1:1 scale, zero curved offset).
+        Assert.AreEqual(1.0, flatNext.ScaleX, 1e-6);
+        Assert.AreEqual(1.0, flatNext.ScaleY, 1e-6);
+        Assert.AreEqual(0.0, flatNext.OffsetX, 1e-6);
+
+        // 3D drum mode must produce unmistakable cylindrical foreshortening and inward arc indentation.
+        Assert.IsTrue(drumNext.ScaleY <= 0.83, $"Expected visible 3D foreshortening at NextRestAngle, got {drumNext.ScaleY:0.000}");
+        Assert.IsTrue(drumNext.OffsetX >= 6.0, $"Expected clear inward arc offset at NextRestAngle, got {drumNext.OffsetX:0.00}");
+        Assert.IsTrue(drumNext2.ScaleY <= 0.62, $"Expected strong horizon foreshortening at Next2RestAngle, got {drumNext2.ScaleY:0.000}");
+        Assert.IsTrue(drumNext2.OffsetX >= 14.0, $"Expected deep horizon arc indentation at Next2RestAngle, got {drumNext2.OffsetX:0.00}");
+    }
 }

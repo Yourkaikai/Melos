@@ -34,6 +34,8 @@ public readonly record struct FullPanelPresentationSettings
     public bool StayOpen { get; init; }
     public bool SquareSleeve { get; init; }
     public bool LyricsVisible { get; init; } = true;
+    /// <summary>是否在展开卡片中隐藏专辑封面，呈现更简洁的纯歌词播放卡片（默认关闭以保持现有展示）。 / Hides album artwork on the expanded card for a cleaner lyrics-focused presentation (off by default).</summary>
+    public bool HideArtwork { get; init; }
     /// <summary>卡片自定义纯色主题的默认颜色（#RRGGBB）。 / Default custom solid background hex color (#RRGGBB) for cards.</summary>
     public const string DefaultSolidBackgroundColorHex = "#171B24";
 

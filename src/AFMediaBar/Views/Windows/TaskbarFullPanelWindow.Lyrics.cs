@@ -302,15 +302,30 @@ public partial class TaskbarFullPanelWindow
             return;
 
         bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width <= 592);
+        bool drumEnabled = PanelPreferences.LyricDrumEnabled;
         bool bilingual = (PanelTranslationLyric?.Visibility == Visibility.Visible) ||
             (PanelPrevSubLyric?.Visibility == Visibility.Visible) ||
             (PanelNextSubLyric?.Visibility == Visibility.Visible);
 
         PanelLyricViewport.Height = bilingual ? 30 : 32;
-        PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8));
-        NextLyricHost.Margin = new Thickness(0, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8), 0, 0);
-        if (Next2LyricHost is not null)
-            Next2LyricHost.Margin = new Thickness(0, bilingual ? 2.5 : (compact ? 4 : 5), 0, 0);
+        if (!drumEnabled)
+        {
+            // Classic original flat 3-row editorial layout: crisp breathing room, zero 4th horizon line.
+            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? 6 : 10);
+            NextLyricHost.Margin = new Thickness(0, bilingual ? 6 : 10, 0, 0);
+            if (Next2LyricHost is not null)
+                Next2LyricHost.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8));
+            NextLyricHost.Margin = new Thickness(0, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8), 0, 0);
+            if (Next2LyricHost is not null)
+            {
+                Next2LyricHost.Visibility = PanelPreferences.LyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+                Next2LyricHost.Margin = new Thickness(0, bilingual ? 2.5 : (compact ? 4 : 5), 0, 0);
+            }
+        }
         if (PanelTranslationLyric is not null)
             PanelTranslationLyric.Margin = new Thickness(0, bilingual ? 2 : 2.5, 0, 0);
     }

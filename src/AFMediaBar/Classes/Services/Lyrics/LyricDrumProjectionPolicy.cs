@@ -58,19 +58,19 @@ public static class LyricDrumProjectionPolicy
         double cos = Math.Cos(radians);
         double absSin = Math.Abs(Math.Sin(radians));
 
-        // 精细光学柱面透视曲线：焦点中脊 (0°) 恒保持 1:1 绝对清晰；相邻上下行 (±41°–±44°) 呈克制的垂直压扁 (0.84–0.87)
-        // 与细腻的向内弧面微移，清晰拉开主唱行与上下文行的视觉主次。
-        double targetScaleY = 0.44 + 0.56 * cos;
-        double targetScaleX = 0.84 + 0.16 * cos;
+        // 雕塑感 3D 光学柱面透视曲线：焦点中脊 (0°) 恒保持 1:1 绝对清晰；上下坡面 (±41°–±44°) 呈鲜明柱面压扁 (0.76–0.79)
+        // 与清晰弧面内收（OffsetX 最大 ~34 DIP），远景行（64°）大幅收窄溶入弧底，与关闭时的经典平面模式拉开一眼可见的差异。
+        double targetScaleY = 0.18 + 0.82 * cos;
+        double targetScaleX = 0.68 + 0.32 * cos;
         double scaleY = 1.0 + (targetScaleY - 1.0) * strength;
         double scaleX = 1.0 + (targetScaleX - 1.0) * strength;
-        double offsetX = (1.0 - cos) * 16.0 * strength;
+        double offsetX = (1.0 - cos) * 34.0 * strength;
 
-        // 大气景深渐隐：中脊 1.0 耀眼清晰，相邻行落在 0.46–0.52 的通透层次，远景平滑溶入专辑色场。
-        double opacity = Math.Clamp(Math.Pow(Math.Max(0.0, cos), 2.35), 0.0, 1.0);
+        // 大气景深渐隐：中脊 1.0 耀眼清晰，相邻行呈柱面斜坡景深衰减，远景行柔和隐入专辑色场弧底。
+        double opacity = Math.Clamp(Math.Pow(Math.Max(0.0, cos), 2.65), 0.0, 1.0);
         if (strength < 1.0)
         {
-            double flatFallback = Math.Clamp(1.0 - absSin * 0.52, 0.34, 1.0);
+            double flatFallback = Math.Clamp(1.0 - absSin * 0.42, 0.56, 1.0);
             opacity = flatFallback + (opacity - flatFallback) * strength;
         }
 

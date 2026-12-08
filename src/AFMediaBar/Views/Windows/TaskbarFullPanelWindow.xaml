@@ -65,6 +65,14 @@
                 <GradientStop Color="#68FFFFFF" Offset="0.83" />
                 <GradientStop Color="Transparent" Offset="1" />
             </LinearGradientBrush>
+            <LinearGradientBrush x:Key="DrumCylinderFadeMask" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#00FFFFFF" Offset="0.00" />
+                <GradientStop Color="#72FFFFFF" Offset="0.04" />
+                <GradientStop Color="#FFFFFFFF" Offset="0.11" />
+                <GradientStop Color="#FFFFFFFF" Offset="0.86" />
+                <GradientStop Color="#5CFFFFFF" Offset="0.95" />
+                <GradientStop Color="#00FFFFFF" Offset="1.00" />
+            </LinearGradientBrush>
             <SolidColorBrush x:Key="HeroPlayButtonGlyphBrush" Color="#FFFFFF" />
             <Style x:Key="HiFiConnectPrimaryPillButton" TargetType="Button">
                 <Setter Property="Cursor" Value="Hand" />
@@ -585,6 +593,26 @@
                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         </StackPanel>
                         <DockPanel x:Name="ReadingArea" Margin="24,14,22,56">
+                            <!-- Refined single-line track eyebrow shown automatically when album artwork is hidden -->
+                            <Grid x:Name="CompactTrackHeader" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,38,6" IsHitTestVisible="False">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" MaxWidth="250" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Text, ElementName=TitleText}"
+                                           FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.92"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="·" Margin="5,0" FontSize="11.5"
+                                           Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.46"
+                                           Visibility="{Binding Visibility, ElementName=ArtistText}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="{Binding Text, ElementName=ArtistText}"
+                                           Visibility="{Binding Visibility, ElementName=ArtistText}"
+                                           FontSize="11.5" FontWeight="Normal"
+                                           Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.68"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </Grid>
                             <Border DockPanel.Dock="Bottom" IsHitTestVisible="False">
                                 <Border.Style>
                                     <Style TargetType="Border">
@@ -661,17 +689,8 @@
                                     </Border>
                                 </Grid>
 
-                                <Grid x:Name="LyricLinesFadeHost" VerticalAlignment="Stretch">
-                                    <Grid.OpacityMask>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                            <GradientStop Color="#00FFFFFF" Offset="0.00" />
-                                            <GradientStop Color="#88FFFFFF" Offset="0.03" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="0.08" />
-                                            <GradientStop Color="#FFFFFFFF" Offset="0.90" />
-                                            <GradientStop Color="#88FFFFFF" Offset="0.96" />
-                                            <GradientStop Color="#00FFFFFF" Offset="1.00" />
-                                        </LinearGradientBrush>
-                                    </Grid.OpacityMask>
+                                <Grid x:Name="LyricLinesFadeHost" VerticalAlignment="Stretch"
+                                      OpacityMask="{StaticResource DrumCylinderFadeMask}">
                                     <!-- Departing top-line ghost rolling back over the upper 3D drum crest -->
                                     <Grid x:Name="PanelDepartingLyricHost" MinHeight="19" VerticalAlignment="Top"
                                           Margin="0,0,28,0" HorizontalAlignment="Stretch" IsHitTestVisible="False"
@@ -1161,9 +1180,9 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Grid x:Name="TimelineAvailable" Height="12" ClipToBounds="False">
+                        <Grid x:Name="TimelineAvailable" Height="14" ClipToBounds="False">
                             <Slider x:Name="ProgressSlider" AutomationProperties.Name="{DynamicResource Loc.Panel.FullPanel.Progress}"
-                                    Minimum="0" Maximum="1" SmallChange="5" LargeChange="10" Height="12" Margin="0"
+                                    Minimum="0" Maximum="1" SmallChange="5" LargeChange="10" Height="14" Margin="0"
                                     Style="{StaticResource HiFiEdgeProgressSlider}" IsMoveToPointEnabled="False" Tag="MediaAction"
                                     ToolTipService.InitialShowDelay="120"
                                     MouseMove="ProgressSlider_MouseMove"
@@ -1418,7 +1437,7 @@
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
                         MouseLeftButtonUp="PanelResizeGrip_MouseLeftButtonUp" LostMouseCapture="PanelResizeGrip_LostMouseCapture" />
-                <Border x:Name="PanelResizeGripBottom" Height="7" Margin="18,0,18,0" VerticalAlignment="Bottom"
+                <Border x:Name="PanelResizeGripBottom" Height="6" Margin="18,0,18,0" VerticalAlignment="Bottom"
                         Background="#01000000" Cursor="SizeNS" Tag="Bottom"
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
@@ -1444,12 +1463,12 @@
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
                         MouseLeftButtonUp="PanelResizeGrip_MouseLeftButtonUp" LostMouseCapture="PanelResizeGrip_LostMouseCapture" />
-                <Border x:Name="PanelResizeGripBottomLeft" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                <Border x:Name="PanelResizeGripBottomLeft" Width="16" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                         Background="#01000000" Cursor="SizeNESW" Tag="BottomLeft"
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
                         MouseLeftButtonUp="PanelResizeGrip_MouseLeftButtonUp" LostMouseCapture="PanelResizeGrip_LostMouseCapture" />
-                <Border x:Name="PanelResizeGripBottomRight" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                <Border x:Name="PanelResizeGripBottomRight" Width="16" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Background="#01000000" Cursor="SizeNWSE" Tag="BottomRight"
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"

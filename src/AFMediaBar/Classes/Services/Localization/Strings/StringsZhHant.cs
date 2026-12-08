@@ -1226,7 +1226,9 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "隱藏譯文副行，保持緊湊單語排佈");
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "有譯文時直接以中文翻譯為主歌詞（膠囊與卡片同步生效），無譯文自動回退原文");
         table.Add("Panel.Preferences.LyricDrum", "3D 歌詞滾輪");
-        table.Add("Panel.Preferences.LyricDrumHint", "開啟展開卡片的 3D 光學柱面滾輪與景深轉場；關閉後改為平面順滑捲動");
+        table.Add("Panel.Preferences.LyricDrumHint", "開啟 3D 光學柱面滾輪與弧面景深轉場；關閉後切回最初經典平面三行歌詞");
+        table.Add("Panel.Preferences.HideArtwork", "隱藏專輯封面");
+        table.Add("Panel.Preferences.HideArtworkHint", "隱藏展開卡片上的專輯封面，以更簡潔的純歌詞卡片展示目前曲目");
         table.Add("Panel.Preferences.CapsuleNextLine", "下句預告");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "在工作列膠囊目前句後方以小字預告下一句；關閉後只顯示目前句");
         table.Add("Lyrics.Row.LanguageMode.Title", "歌詞語言顯示");

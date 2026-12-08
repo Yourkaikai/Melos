@@ -177,10 +177,10 @@ public partial class TaskbarFullPanelWindow
     {
         double absAngle = Math.Abs(restAngleDegrees);
         if (drumStrength <= 0.01)
-            return absAngle >= 58.0 ? 0.30 : 0.50;
+            return absAngle >= 58.0 ? 0.0 : 0.64;
         return absAngle >= 58.0
-            ? Math.Clamp(Math.Max(0.24, poseOpacity * 1.45), 0.22, 0.42)
-            : Math.Clamp(poseOpacity, 0.42, 0.54);
+            ? Math.Clamp(Math.Max(0.20, poseOpacity * 1.45), 0.18, 0.34)
+            : Math.Clamp(poseOpacity, 0.38, 0.48);
     }
 
     private void ApplyRestingDrumGeometry()
@@ -223,14 +223,28 @@ public partial class TaskbarFullPanelWindow
 
     private void SyncDrumOpticalVisibility()
     {
+        bool drumActive = EffectiveDrumStrength > 0.01 && !SystemParameters.HighContrast;
+        if (LyricLinesFadeHost is not null)
+        {
+            var desiredMask = drumActive ? TryFindResource("DrumCylinderFadeMask") as Brush : null;
+            if (!ReferenceEquals(LyricLinesFadeHost.OpacityMask, desiredMask))
+                LyricLinesFadeHost.OpacityMask = desiredMask;
+        }
+        if (Next2LyricHost is not null)
+        {
+            var desiredNext2 = PanelPreferences.LyricsVisible && PanelPreferences.LyricDrumEnabled
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (Next2LyricHost.Visibility != desiredNext2)
+                Next2LyricHost.Visibility = desiredNext2;
+        }
         if (DrumOpticalAccentsHost is null) return;
         bool hasLyrics = _panelLyricDocument is { Lines.Count: > 0 } &&
             (_panelLyricLine is not null || _panelLyricRows.Next is not null || ShowsMelody);
         bool show = PanelPreferences.LyricsVisible &&
             MediaControlsSection.Visibility == Visibility.Visible &&
             hasLyrics &&
-            !SystemParameters.HighContrast &&
-            EffectiveDrumStrength > 0.01;
+            drumActive;
         DrumOpticalAccentsHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -260,11 +274,11 @@ public partial class TaskbarFullPanelWindow
         ridgeBrush.Freeze();
         DrumFocusRidgeGlow.Background = ridgeBrush;
 
-        _drumRidgeBaseOpacity = light ? 0.16 : 0.12;
+        _drumRidgeBaseOpacity = light ? 0.30 : 0.26;
         double strength = EffectiveDrumStrength;
         if (_panelLyricGlide is null)
             GlassControlMotion.Animate(DrumFocusRidgeGlow, UIElement.OpacityProperty,
-                _drumRidgeBaseOpacity * Math.Max(0.45, strength), duration, animate);
+                strength > 0.01 ? _drumRidgeBaseOpacity * Math.Max(0.55, strength) : 0.0, duration, animate);
 
         ApplyRestingDrumGeometry();
     }
@@ -314,10 +328,10 @@ public partial class TaskbarFullPanelWindow
             ? PanelNextLyricButton.Opacity * NextLyricHost.Opacity
             : PanelPrevLyricButton.Opacity * PrevLyricHost.Opacity;
 
-        // 顺播切行时抓取即将离场的上一句（含双语副行）作为顶部幽灵行，沿滚筒上弧顶翻滚消散，绝不凭空闪没。
-        // Capture the retiring top lyric row (including bilingual sub-line) so it rolls cleanly over the upper drum crest.
+        // 仅在 3D 光学滚轮开启时抓取顶部离场幽灵行沿滚筒上弧顶翻滚；经典平面模式保持干净三行切换，无 3D 翻顶残影。
+        // Only capture the upper-crest departing ghost in 3D drum mode; classic flat mode stays crisp 3-line editorial.
         DepartingLyricPose? departing = null;
-        if (forwardStep && !string.IsNullOrWhiteSpace(PanelPrevLyric.Text) && PanelPrevLyricButton.Visibility == Visibility.Visible)
+        if (EffectiveDrumStrength > 0.01 && forwardStep && !string.IsNullOrWhiteSpace(PanelPrevLyric.Text) && PanelPrevLyricButton.Visibility == Visibility.Visible)
         {
             double prevTopY = PrevLyricHost.TranslatePoint(new Point(0, 0), LyricLinesFadeHost).Y;
             string subText = PanelPrevSubLyric?.Visibility == Visibility.Visible ? PanelPrevSubLyric.Text : string.Empty;
@@ -325,7 +339,7 @@ public partial class TaskbarFullPanelWindow
                 PanelPrevLyric.Text,
                 subText,
                 prevTopY,
-                -(subText.Length > 0 ? 30.0 : 24.0) * Math.Max(0.68, PanelMotionStrength),
+                -(subText.Length > 0 ? 34.0 : 28.0) * Math.Max(0.72, PanelMotionStrength),
                 PanelPrevLyricButton.Opacity * PrevLyricHost.Opacity);
         }
 
@@ -375,48 +389,48 @@ public partial class TaskbarFullPanelWindow
         double drumStrength = EffectiveDrumStrength;
         bool flatMode = drumStrength <= 0.01;
         double baseDuration = flatMode
-            ? 0.21
+            ? 0.15
             : previewEntry
-                ? 0.36 + 0.05 * strength
+                ? 0.38 + 0.05 * strength
                 : smoothJump
-                    ? 0.38 + 0.04 * strength
-                    : 0.38 + 0.06 * strength;
+                    ? 0.40 + 0.04 * strength
+                    : 0.42 + 0.06 * strength;
         double lineSpan = Math.Max(0.20, (line.End - line.Start) * 0.92);
         double duration = previewEntry || smoothJump
             ? baseDuration
-            : Math.Max(flatMode ? 0.16 : 0.22, Math.Min(baseDuration, lineSpan));
+            : Math.Max(flatMode ? 0.12 : 0.24, Math.Min(baseDuration, lineSpan));
         double activeY = LyricCenter(PanelLyricViewport);
 
         double activeStartAngle = smoothJump
-            ? flowDir * 48.0
+            ? flowDir * 52.0
             : flowDir > 0
                 ? LyricDrumProjectionPolicy.NextRestAngleDegrees
                 : LyricDrumProjectionPolicy.PreviousRestAngleDegrees;
 
         LyricPose activePose = flatMode
-            ? new LyricPose(flowDir * 8.0, Scale: 0.98, Opacity: 0.45, StartAngle: 0, EndAngle: 0)
+            ? new LyricPose(flowDir * 5.0, Scale: 1.0, Opacity: 0.58, StartAngle: 0, EndAngle: 0)
             : smoothJump
-                ? new LyricPose(flowDir * 22.0 * strength, Scale: 0.91, Opacity: 0.46,
+                ? new LyricPose(flowDir * 24.0 * strength, Scale: 0.88, Opacity: 0.42,
                     StartAngle: activeStartAngle, EndAngle: LyricDrumProjectionPolicy.ActiveRestAngleDegrees)
                 : new LyricPose(previewY - activeY,
-                    Math.Clamp(previewFontSize / KineticLyricStage.CurrentFontSize, 0.72, 0.94),
-                    Opacity: 0.46,
+                    Math.Clamp(previewFontSize / KineticLyricStage.CurrentFontSize, 0.70, 0.92),
+                    Opacity: 0.42,
                     StartAngle: activeStartAngle, EndAngle: LyricDrumProjectionPolicy.ActiveRestAngleDegrees);
 
         LyricPose prevPose = flatMode
-            ? new LyricPose(flowDir * 8.0, Scale: 1.0, Opacity: 0.55, StartAngle: 0, EndAngle: 0)
+            ? new LyricPose(flowDir * 4.0, Scale: 1.0, Opacity: 0.42, StartAngle: 0, EndAngle: 0)
             : carryPrevious
                 ? new LyricPose(oldActiveY - LyricCenter(PanelPrevLyric),
-                    Math.Clamp(oldActiveFontSize / PanelPrevLyric.FontSize, 1.02, 1.32),
+                    Math.Clamp(oldActiveFontSize / PanelPrevLyric.FontSize, 1.04, 1.36),
                     Opacity: 0.96,
                     StartAngle: LyricDrumProjectionPolicy.ActiveRestAngleDegrees,
                     EndAngle: LyricDrumProjectionPolicy.PreviousRestAngleDegrees)
-                : new LyricPose(flowDir * 16.0 * strength, Scale: 0.94, Opacity: 0.12,
+                : new LyricPose(flowDir * 16.0 * strength, Scale: 0.92, Opacity: 0.10,
                     StartAngle: flowDir > 0 ? -16.0 : LyricDrumProjectionPolicy.DepartingEndAngleDegrees,
                     EndAngle: LyricDrumProjectionPolicy.PreviousRestAngleDegrees);
 
         LyricPose nextPose = flatMode
-            ? new LyricPose(flowDir * 8.0, Scale: 1.0, Opacity: 0.35, StartAngle: 0, EndAngle: 0)
+            ? new LyricPose(flowDir * 4.0, Scale: 1.0, Opacity: 0.36, StartAngle: 0, EndAngle: 0)
             : carryNextFromNext2
                 ? new LyricPose(oldFollowingY - LyricCenter(PanelNextLyric),
                     PanelNext2Lyric.FontSize / PanelNextLyric.FontSize,
@@ -507,7 +521,7 @@ public partial class TaskbarFullPanelWindow
 
         if (flatMode)
         {
-            // Drum-OFF mode: crisp 210ms calm vertical ease-out glide (+8 DIP -> 0, Scale 0.98 -> 1.0, Opacity 0.45 -> 1.0).
+            // Classic Flat Original Melos mode: crisp 150ms orthographic crossfade (+5 DIP -> 0, Scale strictly 1.0, zero 3D cylinder distortion).
             double eased = LyricDrumProjectionPolicy.EvaluateDecelerationCurve(clamped);
             double remaining = 1.0 - eased;
             if (ActiveLyricDrumScale is not null)
@@ -517,8 +531,7 @@ public partial class TaskbarFullPanelWindow
                 ActiveLyricShift.X = 0.0;
                 ActiveLyricShift.Y = glide.Active.Y * remaining;
             }
-            double flatScale = 0.98 + 0.02 * eased;
-            KineticLyricStage.SetFocus(glide.PreviewColor, flatScale, 0.45 + 0.55 * eased);
+            KineticLyricStage.SetFocus(glide.PreviewColor, 1.0, 0.58 + 0.42 * eased);
             if (DrumFocusRidgeGlow is not null)
                 DrumFocusRidgeGlow.Opacity = 0.0;
 
@@ -526,15 +539,13 @@ public partial class TaskbarFullPanelWindow
                 return;
 
             ApplyFlatContextPose(glide.Previous, PrevLyricHost, PrevLyricShift, _panelPrevLyricScale, PrevLyricDrumScale,
-                ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.PreviousRestAngleDegrees, 0.5, 0.0), eased);
+                ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.PreviousRestAngleDegrees, 0.64, 0.0), eased);
             ApplyFlatContextPose(glide.Next, NextLyricHost, NextLyricShift, _panelNextLyricScale, NextLyricDrumScale,
-                ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.NextRestAngleDegrees, 0.5, 0.0), eased);
-            ApplyFlatContextPose(glide.Next2, Next2LyricHost, Next2LyricShift, null, Next2LyricDrumScale,
-                ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.Next2RestAngleDegrees, 0.3, 0.0), eased);
+                ResolveRestingContextHostOpacity(LyricDrumProjectionPolicy.NextRestAngleDegrees, 0.64, 0.0), eased);
 
             if (PanelTranslationShift is not null)
-                PanelTranslationShift.Y = (forward ? 4.0 : -4.0) * remaining;
-            PanelTranslationLyric.Opacity = 0.45 + 0.39 * eased;
+                PanelTranslationShift.Y = (forward ? 2.5 : -2.5) * remaining;
+            PanelTranslationLyric.Opacity = 0.58 + 0.26 * eased;
             return;
         }
 
@@ -559,8 +570,8 @@ public partial class TaskbarFullPanelWindow
             ? Math.Max(0.70, glide.Active.Scale + (1.0 - glide.Active.Scale) * activeEase)
             : LyricDrumProjectionPolicy.EvaluateFocalBloomScale(
                 clamped,
-                startScale: Math.Clamp(glide.Active.Scale, 0.84, 0.95),
-                crestOvershoot: 0.012 * PanelMotionStrength);
+                startScale: Math.Clamp(glide.Active.Scale, 0.84, 0.92),
+                crestOvershoot: 0.018 * PanelMotionStrength);
 
         double activeAngle = glide.Active.EndAngle + (glide.Active.StartAngle - glide.Active.EndAngle) * activeRemaining;
         var activeDrum = LyricDrumProjectionPolicy.Evaluate(activeAngle, drumStrength, allowBlur: false);
@@ -578,9 +589,9 @@ public partial class TaskbarFullPanelWindow
         KineticLyricStage.SetFocus(glide.PreviewColor, activeScale, focusIllumination);
 
         // Warm luminous focal crest pulse sweeping gently across the 0° focal ridge as the new line settles.
-        double crestPulse = Math.Sin(Math.PI * Math.Clamp((clamped - 0.08) / 0.80, 0.0, 1.0));
+        double crestPulse = Math.Sin(Math.PI * Math.Clamp((clamped - 0.06) / 0.82, 0.0, 1.0));
         if (DrumFocusRidgeGlow is not null)
-            DrumFocusRidgeGlow.Opacity = (_drumRidgeBaseOpacity + (glide.PreviewEntry ? 0.0 : 0.20 * crestPulse * crestPulse)) * Math.Max(0.55, drumStrength);
+            DrumFocusRidgeGlow.Opacity = (_drumRidgeBaseOpacity + (glide.PreviewEntry ? 0.0 : 0.26 * crestPulse * crestPulse)) * Math.Max(0.60, drumStrength);
 
         if (glide.Departing is { } departing && PanelDepartingLyricHost is not null)
         {

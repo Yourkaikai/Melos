@@ -49,6 +49,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _isLoadingDevices;
     private bool _isSeeking;
     private bool _audioControlsVisible;
+    private bool _sectionMediaInfoVisible = true;
     private bool _isClosing;
     private long _panelExitVersion;
     private long _deferredOpenRefreshVersion;
@@ -748,11 +749,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var settings = SettingsManager.Current.TaskbarExperience.FullPanel.Normalize();
         bool refreshAudio = settings.AudioControlsVisible && !_audioControlsVisible && IsVisible;
         _audioControlsVisible = settings.AudioControlsVisible;
+        _sectionMediaInfoVisible = settings.MediaInfoVisible;
         var motion = ResolvePanelMotion();
         bool transition = animate && IsVisible && motion.UseTransitions;
         if (!settings.AudioControlsVisible) AudioFlyoutPopup.IsOpen = false;
 
-        SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible);
+        SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible && !PanelPreferences.HideArtwork);
         SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible);
         SetSectionVisibility(TransportButtons, settings.MediaControlsVisible);
         SetSectionVisibility(AudioControlsSection, settings.AudioControlsVisible);

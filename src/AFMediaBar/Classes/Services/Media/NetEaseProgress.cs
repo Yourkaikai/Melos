@@ -30,10 +30,13 @@ internal static class NetEaseProgress
     private const int SliderRole = 51;
     private const int MaxAccessibleNodes = 1200;
     private const int ColdStartRetryDelayMs = 350;
-    private const int PointerSettleDelayMs = 30;
-    private const int ReadbackPollIntervalMs = 35;
-    private const int ReadbackPollAttempts = 18;
+    private const int PointerSettleDelayMs = 15;
+    private const int ReadbackPollIntervalMs = 20;
+    private const int ReadbackPollAttempts = 26;
     private static readonly SemaphoreSlim Gate = new(1);
+    private static readonly object BarCacheGate = new();
+    private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
+    private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, BarTarget Bar, DateTimeOffset CachedAt)? _cachedBar;
 
     internal static bool CanSeek(int processId)
     {
@@ -56,12 +59,14 @@ internal static class NetEaseProgress
         Func<bool> stillSelected,
         NetEaseLiveClockReader readClock)
     {
-        if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0)
+        if (!double.IsFinite(targetSeconds) || !double.IsFinite(durationSeconds) || durationSeconds <= 0 || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (!stillSelected())
+                return NetEaseSeekResult.Skipped;
             return await Task.Run(() => SeekAsync(
                 processId,
                 targetSeconds,
@@ -151,7 +156,18 @@ internal static class NetEaseProgress
         if (!Owns(host, processId) || NativeMethods.IsIconic(host) || !stillSelected())
             return NetEaseSeekResult.Skipped;
 
-        var bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
+        var usedCachedBar = false;
+        var bar = TryGetCachedBar(host, processId);
+        if (bar.HasValue)
+        {
+            usedCachedBar = true;
+        }
+        else
+        {
+            bar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
+            if (bar is { } located)
+                CacheBar(host, processId, located);
+        }
         if (bar is not { } targetBar)
             return NetEaseSeekResult.Skipped;
 
@@ -175,14 +191,55 @@ internal static class NetEaseProgress
         await Task.Delay(PointerSettleDelayMs).ConfigureAwait(false);
         var up = SendPointerWithWindowDpi(targetBar.Renderer, 0x202, 0, clickX, targetBar.Y);
         if (!(down && up))
+        {
+            if (usedCachedBar) ClearBarCache();
             return NetEaseSeekResult.Unconfirmed;
+        }
 
-        return await PollSeekConfirmationAsync(
+        var result = await PollSeekConfirmationAsync(
             initialPositionSeconds,
             targetSeconds,
             stillSelected,
             readClock,
             targetBar.Width).ConfigureAwait(false);
+        if (!result.Confirmed && usedCachedBar)
+            ClearBarCache();
+        return result;
+    }
+
+    private static BarTarget? TryGetCachedBar(nint host, int processId)
+    {
+        lock (BarCacheGate)
+        {
+            if (_cachedBar is not { } cached ||
+                cached.Host != host ||
+                cached.Pid != processId ||
+                DateTimeOffset.UtcNow - cached.CachedAt > BarCacheLifetime ||
+                !Owns(cached.Renderer, processId) ||
+                !GetClientRect(cached.Renderer, out var client) ||
+                client.Right != cached.ClientWidth ||
+                client.Bottom != cached.ClientHeight)
+            {
+                return null;
+            }
+            return cached.Bar;
+        }
+    }
+
+    private static void CacheBar(nint host, int processId, BarTarget bar)
+    {
+        if (!GetClientRect(bar.Renderer, out var client) || client.Right <= 0 || client.Bottom <= 0)
+            return;
+        lock (BarCacheGate)
+        {
+            _cachedBar = (host, bar.Renderer, processId, client.Right, client.Bottom, bar, DateTimeOffset.UtcNow);
+        }
+    }
+
+    private static void ClearBarCache()
+    {
+        lock (BarCacheGate)
+            _cachedBar = null;
     }
 
     private static async Task<BarTarget?> LocateProgressBarAsync(nint host, int processId, Func<bool> stillSelected)

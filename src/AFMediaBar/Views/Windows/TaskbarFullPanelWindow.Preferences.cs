@@ -93,7 +93,9 @@ public partial class TaskbarFullPanelWindow
             bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle;
             bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||
-                next.LyricsVisible != _lastPanelPreferences.LyricsVisible || next.SquareSleeve != _lastPanelPreferences.SquareSleeve;
+                next.LyricsVisible != _lastPanelPreferences.LyricsVisible ||
+                next.SquareSleeve != _lastPanelPreferences.SquareSleeve ||
+                next.HideArtwork != _lastPanelPreferences.HideArtwork;
             bool scaleChanged = Math.Abs(next.PanelScale - _lastPanelPreferences.PanelScale) > 0.0005;
             bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
             bool drumChanged = next.LyricDrumEnabled != _lastPanelPreferences.LyricDrumEnabled;
@@ -131,7 +133,7 @@ public partial class TaskbarFullPanelWindow
                 SettlePanelLyricTransition();
                 ApplyRestingDrumGeometry();
             }
-            if (densityChanged || themeChanged || (scaleChanged && !_isResizing && !_isSpringResetting))
+            if (densityChanged || themeChanged || drumChanged || (scaleChanged && !_isResizing && !_isSpringResetting))
             {
                 ApplyPanelDensity();
                 UpdateLayout();
@@ -159,19 +161,31 @@ public partial class TaskbarFullPanelWindow
         double wideCardWidth = Math.Clamp(availableWidth, 568, preferredWidth);
         bool compact = PanelPreferences.Compact || wideCardWidth <= 592;
         bool lyricsOn = PanelPreferences.LyricsVisible;
-        bool infoVisible = MediaInfoSection.Visibility == Visibility.Visible;
+        bool hideArtwork = PanelPreferences.HideArtwork;
+        bool infoVisible = _sectionMediaInfoVisible && !hideArtwork;
+        MediaInfoSection.Visibility = infoVisible ? Visibility.Visible : Visibility.Collapsed;
+        MediaInfoSection.IsHitTestVisible = infoVisible;
+        if (infoVisible && MediaInfoSection.Opacity < 0.05)
+            MediaInfoSection.Opacity = 1.0;
+
         bool controlsVisible = MediaControlsSection.Visibility == Visibility.Visible;
         bool audioVisible = AudioControlsSection.Visibility == Visibility.Visible;
         bool transportVisible = TransportButtons.Visibility == Visibility.Visible;
         bool dockVisible = transportVisible || audioVisible;
 
         bool showSleeve = !lyricsOn && infoVisible && controlsVisible;
+        bool hideArtworkNoLyricsCard = !lyricsOn && hideArtwork && controlsVisible;
         _showSquareSleeve = showSleeve && PanelPreferences.SquareSleeve;
         bool panoramic = showSleeve && !PanelPreferences.SquareSleeve;
-        double cardWidth = _showSquareSleeve ? (compact ? 276 : 292) : wideCardWidth;
+        double pureLyricsWidth = Math.Clamp(availableWidth, 432, compact ? 444 : 476);
+        double cardWidth = _showSquareSleeve
+            ? (compact ? 276 : 292)
+            : (infoVisible ? wideCardWidth : pureLyricsWidth);
         double cardHeight = infoVisible
             ? (compact ? 214 : 224)
-            : (lyricsOn ? (compact ? 200 : 210) : 86);
+            : (lyricsOn
+                ? (compact ? 228 : 240)
+                : (hideArtworkNoLyricsCard ? (compact ? 128 : 138) : 86));
 
         if (_showSquareSleeve) cardHeight = cardWidth + 82;
         if (!infoVisible && !controlsVisible)
@@ -199,8 +213,11 @@ public partial class TaskbarFullPanelWindow
         PanoramicPortrait.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
         ArtworkImage.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
         MediaInfoSection.OpacityMask = panoramic ? (Brush)FindResource("PanoramicCoverFade") : null;
-        MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
-        PanoramicBackdrop.Visibility = PanoramicCaption.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic || !infoVisible ? Visibility.Collapsed : Visibility.Visible;
+        PanoramicBackdrop.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        PanoramicCaption.Visibility = panoramic || hideArtworkNoLyricsCard ? Visibility.Visible : Visibility.Collapsed;
+        if (CompactTrackHeader is not null)
+            CompactTrackHeader.Visibility = !infoVisible && lyricsOn && controlsVisible ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = _showSquareSleeve ? 18 : 15;
         TitleViewport.Height = TitleText.MaxHeight = _showSquareSleeve ? 26 : 22;
         PanelMoreButton.Tag = _showSquareSleeve ? "SquareSleeve" : null;
@@ -228,7 +245,8 @@ public partial class TaskbarFullPanelWindow
         NextLyricHost.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(0, 8, 0, 0);
         if (Next2LyricHost is not null)
         {
-            Next2LyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+            bool showNext2 = lyricsOn && PanelPreferences.LyricDrumEnabled;
+            Next2LyricHost.Visibility = showNext2 ? Visibility.Visible : Visibility.Collapsed;
             Next2LyricHost.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(0, 5, 0, 0);
         }
 
@@ -239,12 +257,14 @@ public partial class TaskbarFullPanelWindow
         DockDivider.Visibility = Visibility.Collapsed;
 
         // Keep the transport on the bottom rail in both cover layouts; in 86px strip mode give clearance to PanelMoreButton.
-        bool compactStrip = !infoVisible && !lyricsOn;
-        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        bool compactStrip = !infoVisible && !lyricsOn && !hideArtworkNoLyricsCard;
+        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve || hideArtworkNoLyricsCard ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         if (panoramic)
             PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 48, 70);
+        else if (hideArtworkNoLyricsCard)
+            PanoramicCaption.Margin = new Thickness(24, 14, 48, 52);
         CantileverDockHost.Margin = panoramic ? new Thickness(22, 0, 22, 11)
-            : lyricsOn || showSleeve ? new Thickness(20, 0, 16, 16)
+            : lyricsOn || showSleeve || hideArtworkNoLyricsCard ? new Thickness(20, 0, 16, 16)
             : compactStrip ? new Thickness(20, 0, 48, 4)
             : new Thickness(20, 0, 16, 4);
         if (PanelMoreButton is not null)

@@ -64,6 +64,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private LyricLine? _activeLyricLine;
     private double? _prevLyricSeekSeconds;
     private double? _nextLyricSeekSeconds;
+    private readonly PanelSeekConfirmation _seekConfirmation = new();
+    private int _seekDispatchVersion;
+    private long _lastScrubLyricPreviewTicks;
     private bool _isSeeking;
     private bool _updatingSlider;
     private bool _updatingLyricsToggle;
@@ -151,6 +154,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         _resizeBadgeHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DesktopCardResizePolicy.BadgeLingerMs) };
         _resizeBadgeHideTimer.Tick += OnResizeBadgeHideTimerTick;
+
+        ProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
+        WideProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
+        ProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
+        WideProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
 
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         _qqMusicFavorite.StateChanged += OnFavoriteStateChanged;
@@ -806,6 +816,12 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void ApplySnapshot(MediaSnapshot snapshot)
     {
         if (_isClosing) return;
+        if (!PanelSeekConfirmation.SameTrack(_snapshot, snapshot))
+        {
+            _seekDispatchVersion++;
+            _seekConfirmation.Cancel();
+            _isSeeking = false;
+        }
         _snapshot = snapshot;
 
         bool connected = snapshot.IsConnected;
@@ -864,16 +880,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private double ResolveLivePositionSeconds()
     {
         if (!_snapshot.IsConnected) return 0;
-        double position = _snapshot.Position;
-        if (_snapshot.IsPlaying && _snapshot.TimelineUpdatedAt > DateTimeOffset.MinValue)
-        {
-            double elapsed = (DateTimeOffset.UtcNow - _snapshot.TimelineUpdatedAt).TotalSeconds;
-            if (elapsed > 0 && elapsed < 120)
-                position += elapsed * (_snapshot.PlaybackRate > 0 ? _snapshot.PlaybackRate : 1.0);
-        }
+        var presentation = _seekConfirmation.Read(_snapshot, DateTimeOffset.UtcNow);
         return _snapshot.Duration > 0
-            ? Math.Clamp(position, 0, _snapshot.Duration)
-            : Math.Max(0, position);
+            ? Math.Clamp(presentation.Position, 0, _snapshot.Duration)
+            : Math.Max(0, presentation.Position);
     }
 
     private void UpdateTimingAndLyrics(bool forceLyricUpdate)
@@ -1735,11 +1745,59 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void ArtworkActionStateChanged(object sender, DependencyPropertyChangedEventArgs e) =>
         ArtworkActionInputChanged(sender, new RoutedEventArgs());
 
+    private void ProgressSlider_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Slider slider || !slider.IsEnabled || _snapshot.Duration <= 0.1 || slider.ActualWidth <= 1)
+            return;
+
+        if (!slider.CaptureMouse())
+            return;
+        slider.Focus();
+        e.Handled = true;
+        _seekDispatchVersion++;
+        _seekConfirmation.Cancel();
+        _isSeeking = true;
+        _lastScrubLyricPreviewTicks = 0;
+        _mediaSessionService.PrewarmSeekTarget();
+        UpdateDesktopSliderFromPointer(slider, e.GetPosition(slider).X, updateLyrics: true);
+    }
+
+    private void UpdateDesktopSliderFromPointer(Slider slider, double pointerX, bool updateLyrics)
+    {
+        if (slider.ActualWidth <= 1 || _snapshot.Duration <= 0.1)
+            return;
+        double ratio = Math.Clamp(pointerX / slider.ActualWidth, 0, 1);
+        _updatingSlider = true;
+        try
+        {
+            ProgressSlider.Value = ratio;
+            WideProgressSlider.Value = ratio;
+        }
+        finally { _updatingSlider = false; }
+
+        double seconds = ratio * _snapshot.Duration;
+        string pos = FormatClock(seconds);
+        PositionText.Text = pos;
+        WidePositionText.Text = pos;
+
+        if (updateLyrics)
+        {
+            long nowTicks = Stopwatch.GetTimestamp();
+            if (_lastScrubLyricPreviewTicks == 0 ||
+                Stopwatch.GetElapsedTime(_lastScrubLyricPreviewTicks, nowTicks).TotalMilliseconds >= 55.0)
+            {
+                _lastScrubLyricPreviewTicks = nowTicks;
+                UpdateTimingAndLyrics(forceLyricUpdate: false);
+            }
+        }
+    }
+
     private void ProgressSlider_MouseMove(object sender, MouseEventArgs e)
     {
         if (sender is not Slider slider || slider.ActualWidth <= 1 || _snapshot.Duration <= 0.1)
             return;
-        double ratio = Math.Clamp(e.GetPosition(slider).X / slider.ActualWidth, 0, 1);
+        double pointerX = e.GetPosition(slider).X;
+        double ratio = Math.Clamp(pointerX / slider.ActualWidth, 0, 1);
         if (ReferenceEquals(slider, ProgressSlider))
         {
             double hoverTarget = ratio * _snapshot.Duration;
@@ -1751,42 +1809,35 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             }
         }
 
-        if (e.LeftButton == MouseButtonState.Pressed && slider.IsEnabled)
+        if (_isSeeking && e.LeftButton == MouseButtonState.Pressed && slider.IsEnabled)
         {
-            _isSeeking = true;
-            _updatingSlider = true;
-            try
-            {
-                ProgressSlider.Value = ratio;
-                WideProgressSlider.Value = ratio;
-            }
-            finally { _updatingSlider = false; }
-            string pos = FormatClock(ratio * _snapshot.Duration);
-            PositionText.Text = pos;
-            WidePositionText.Text = pos;
+            UpdateDesktopSliderFromPointer(slider, pointerX, updateLyrics: true);
         }
     }
 
     private async void ProgressSlider_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not Slider slider || !slider.IsEnabled || _snapshot.Duration <= 0.1)
+        if (sender is not Slider slider || !_isSeeking || !slider.IsEnabled || _snapshot.Duration <= 0.1)
             return;
 
         double ratio = slider.ActualWidth > 1
             ? Math.Clamp(e.GetPosition(slider).X / slider.ActualWidth, 0, 1)
             : slider.Value;
+        e.Handled = true;
         _isSeeking = false;
-        _updatingSlider = true;
-        try
-        {
-            ProgressSlider.Value = ratio;
-            WideProgressSlider.Value = ratio;
-        }
-        finally { _updatingSlider = false; }
-        await _mediaSessionService.SeekAsync(ratio * _snapshot.Duration);
+        _lastScrubLyricPreviewTicks = 0;
+        if (slider.IsMouseCaptured)
+            slider.ReleaseMouseCapture();
+        await CommitDesktopSeekAsync(ratio * _snapshot.Duration);
     }
 
-    private void ProgressSlider_LostMouseCapture(object sender, MouseEventArgs e) => _isSeeking = false;
+    private void ProgressSlider_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (!_isSeeking) return;
+        _isSeeking = false;
+        _lastScrubLyricPreviewTicks = 0;
+        UpdateTimingAndLyrics(forceLyricUpdate: false);
+    }
 
     private async void ProgressSlider_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -1802,7 +1853,36 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (delta == 0) return;
         e.Handled = true;
         double next = Math.Clamp(ResolveLivePositionSeconds() + delta, 0, _snapshot.Duration);
-        await _mediaSessionService.SeekAsync(next);
+        await CommitDesktopSeekAsync(next);
+    }
+
+    private async Task CommitDesktopSeekAsync(double targetSeconds)
+    {
+        if (_isClosing || !_snapshot.CanSeek || _snapshot.Duration <= 0.1)
+            return;
+
+        var dispatch = ++_seekDispatchVersion;
+        var track = _snapshot;
+        double clamped = Math.Clamp(targetSeconds, 0, track.Duration);
+        _seekConfirmation.Begin(track, clamped, DateTimeOffset.UtcNow);
+        UpdateTimingAndLyrics(forceLyricUpdate: false);
+
+        bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
+        try
+        {
+            var verified = await _mediaSessionService.SeekWithReadbackAsync(clamped, CurrentRequest);
+            if (verified && CurrentRequest() &&
+                _mediaSessionService.CurrentSnapshot is { } confirmed &&
+                PanelSeekConfirmation.SameTrack(track, confirmed))
+            {
+                _seekConfirmation.Cancel();
+                ApplySnapshot(confirmed);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[DesktopMusicCardWindow] Seek failed: {ex.Message}");
+        }
     }
 
     private void ProgressSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

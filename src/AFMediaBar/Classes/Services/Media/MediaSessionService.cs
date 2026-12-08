@@ -663,6 +663,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     /// </summary>
     public Task SkipNextAsync() => SendTransportAsync("next", s => s.TrySkipNextAsync().AsTask());
 
+    /// <summary>在用户悬停或按下进度条时提前预热原生进度条坐标缓存，消除首次跳转时的跨进程查找延迟。 / Pre-warms native progress-bar geometry cache on slider hover/press so the first seek dispatches immediately.</summary>
+    internal void PrewarmSeekTarget()
+    {
+        if (CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed)
+            return;
+        if (GetQQSeekOwner(displayed) is { } owner)
+            QQMusicProgress.PrewarmBarCache(displayed, owner);
+    }
+
     /// <summary>跳转到当前媒体的相对播放位置。 / Seeks to a relative position in the selected media item.</summary>
     public Task SeekAsync(double positionSeconds) => SeekWithReadbackAsync(positionSeconds);
 
@@ -680,9 +689,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (GetQQSeekOwner(displayed) is { } owner && TryGetSelectedControlSession(out var qqSession))
         {
             bool SameQQTrack() => StillSelected() && GetQQSeekOwner(displayed) == owner;
+            // Lock-free fast predicate for the background polling loop: avoids 30+ synchronous UI-thread Dispatcher.Invoke hops per seek.
+            bool StillSelectedFast() => !_isDisposed && !_dispatcher.HasShutdownStarted &&
+                (isCurrentRequest?.Invoke() ?? true) &&
+                connectionVersion == _catalog.ConnectionVersion &&
+                string.Equals(key, _selection.SelectedKey, StringComparison.Ordinal);
             QQMusicTrackTimeline.Reading? readback = null;
             var result = await QQMusicProgress.TrySeekAsync(displayed, positionSeconds, owner, qqSession,
-                    () => !_dispatcher.HasShutdownStarted && _dispatcher.Invoke(SameQQTrack),
+                    StillSelectedFast,
                     sample => readback = sample);
             AppLogService.Current?.Info("Transport", $"QQ seek target={positionSeconds:F2} native={result?.ToString() ?? "unavailable"} readback={readback?.Position:F2}");
             if (result.HasValue)

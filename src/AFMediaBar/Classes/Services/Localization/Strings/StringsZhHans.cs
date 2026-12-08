@@ -1226,7 +1226,9 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "隐藏译文副行，保持紧凑单语排布");
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "有译文时直接以中文翻译为主歌词（胶囊与卡片同步生效），无译文自动回退原文");
         table.Add("Panel.Preferences.LyricDrum", "3D 歌词滚轮");
-        table.Add("Panel.Preferences.LyricDrumHint", "开启展开卡片的 3D 光学柱面滚轮与景深转场；关闭后改为平面顺滑滚动");
+        table.Add("Panel.Preferences.LyricDrumHint", "开启 3D 光学柱面滚轮与弧面景深转场；关闭后切回最初经典平面三行歌词");
+        table.Add("Panel.Preferences.HideArtwork", "隐藏专辑封面");
+        table.Add("Panel.Preferences.HideArtworkHint", "隐藏展开卡片上的专辑封面，以更简洁的纯歌词卡片展示当前曲目");
         table.Add("Panel.Preferences.CapsuleNextLine", "下句预告");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "在任务栏胶囊当前句后方以小字预告下一句；关闭后只显示当前句");
         table.Add("Lyrics.Row.LanguageMode.Title", "歌词语言显示");

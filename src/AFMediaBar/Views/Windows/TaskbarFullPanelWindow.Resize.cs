@@ -228,6 +228,31 @@ public partial class TaskbarFullPanelWindow
     private RadialGradientBrush? _panelOpticalOuterSpotlight;
     private RadialGradientBrush? _panelOpticalInnerSpotlight;
 
+    // Zero-layout GPU RenderTransform resize envelope state (eliminates per-frame LayoutTransform/UpdateLayout/SetWindowPos churn).
+    private bool _gpuResizeActive;
+    private double _gpuResizeBaseScale = FullPanelPresentationSettings.DefaultPanelScale;
+    private double _gpuResizeTargetScale = FullPanelPresentationSettings.DefaultPanelScale;
+    private double _gpuResizeVisualScale = FullPanelPresentationSettings.DefaultPanelScale;
+    private double _gpuResizeMaxFit = FullPanelPresentationSettings.MaximumPanelScale;
+    private double _gpuResizeCardWidth = 636.0;
+    private double _gpuResizeCardHeight = 224.0;
+    private double _gpuResizeExtraHeight;
+    private double _gpuResizeDpiX = 1.0;
+    private double _gpuResizeDpiY = 1.0;
+    private Rect _gpuResizeWorkPhys;
+    private double _gpuResizeEnvOriginDipX;
+    private double _gpuResizeEnvOriginDipY;
+    private bool _gpuResizeHasAnchorPlacement;
+    private double _gpuResizeFallbackAnchorLeft;
+    private double _gpuResizeFallbackAnchorRight;
+    private double _gpuResizeFallbackAnchorTop;
+    private double _gpuResizeFallbackAnchorBottom;
+    private bool _gpuResizeDragRenderSubscribed;
+    private long _gpuResizeLastFrameTicks;
+    private ScaleTransform? _gpuResizeScaleTransform;
+    private TranslateTransform? _gpuResizeTranslateTransform;
+    private TransformGroup? _gpuResizeTransformGroup;
+
     private static CubicEase CreateFrozenResizeEaseOut()
     {
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -455,7 +480,7 @@ public partial class TaskbarFullPanelWindow
         if (PanelResizeScaleBadge is null)
             return;
 
-        bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 460);
+        bool compact = HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 380;
         if (compact)
         {
             PanelResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Center;
@@ -638,6 +663,225 @@ public partial class TaskbarFullPanelWindow
         });
     }
 
+    private bool TryBeginGpuPanelResizeEnvelope(double minScale, double maxScale, string edge)
+    {
+        if (_gpuResizeActive || HeroDeck is null || PanelRoot is null || PanelStack is null || WorkAreaScale is null ||
+            !IsVisible || _isClosing || PresentationSource.FromVisual(this) is null)
+        {
+            return false;
+        }
+
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        double cardW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
+        double cardH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
+        double extraH = GetSourceFollowStripExtraHeight();
+        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, _panelWorkArea);
+        double clampedMin = Math.Clamp(minScale, FullPanelResizePolicy.MinimumFitScale, maxFit);
+        double clampedMax = Math.Clamp(maxScale, clampedMin, maxFit);
+        double baseScale = Math.Clamp(_effectivePanelScale, FullPanelResizePolicy.MinimumFitScale, maxFit);
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
+        bool hasAnchorPlacement = false;
+        Rect workPhys = Rect.Empty;
+        if (_anchor is { } anchor && _targetMonitorDeviceId is { } monitorId)
+        {
+            var monitor = _displayMonitorService.ResolveFixedMonitor(monitorId);
+            if (monitor is not null && monitor.WorkArea.Width > 0 && monitor.WorkArea.Height > 0)
+            {
+                sx = Math.Max(1d / 96d, monitor.DpiX / 96d);
+                sy = Math.Max(1d / 96d, monitor.DpiY / 96d);
+                workPhys = monitor.WorkArea;
+                hasAnchorPlacement = true;
+            }
+        }
+
+        _gpuResizeBaseScale = baseScale;
+        _gpuResizeTargetScale = baseScale;
+        _gpuResizeVisualScale = baseScale;
+        _gpuResizeMaxFit = maxFit;
+        _gpuResizeCardWidth = cardW;
+        _gpuResizeCardHeight = cardH;
+        _gpuResizeExtraHeight = extraH;
+        _gpuResizeDpiX = sx;
+        _gpuResizeDpiY = sy;
+        _gpuResizeWorkPhys = workPhys;
+        _gpuResizeHasAnchorPlacement = hasAnchorPlacement;
+
+        var baseLayout = FullPanelResizePolicy.ResolveLayout(cardW, cardH, extraH, baseScale, _panelWorkArea);
+        if (!hasAnchorPlacement)
+        {
+            double curLeft = double.IsFinite(Left) ? Left : 0;
+            double curTop = double.IsFinite(Top) ? Top : 0;
+            double curW = ActualWidth > 1 ? ActualWidth : baseLayout.WindowWidth;
+            double curH = ActualHeight > 1 ? ActualHeight : baseLayout.WindowHeight;
+            _gpuResizeFallbackAnchorLeft = curLeft + baseLayout.MarginHorizontal;
+            _gpuResizeFallbackAnchorRight = curLeft + curW - baseLayout.MarginHorizontal;
+            _gpuResizeFallbackAnchorTop = curTop + baseLayout.MarginTop;
+            _gpuResizeFallbackAnchorBottom = curTop + curH - baseLayout.MarginBottom;
+        }
+
+        Rect rectMin = ComputePanelWindowRectDipForScale(clampedMin, edge);
+        Rect rectMax = ComputePanelWindowRectDipForScale(clampedMax, edge);
+        Rect rectBase = ComputePanelWindowRectDipForScale(baseScale, edge);
+        Rect unionDip = Rect.Union(Rect.Union(rectMin, rectMax), rectBase);
+        unionDip.Inflate(2.0, 2.0);
+
+        int physX = (int)Math.Floor(unionDip.Left * sx);
+        int physY = (int)Math.Floor(unionDip.Top * sy);
+        int physW = Math.Max(1, (int)Math.Ceiling(unionDip.Right * sx) - physX);
+        int physH = Math.Max(1, (int)Math.Ceiling(unionDip.Bottom * sy) - physY);
+        _gpuResizeEnvOriginDipX = physX / sx;
+        _gpuResizeEnvOriginDipY = physY / sy;
+
+        if (_gpuResizeTransformGroup is null)
+        {
+            _gpuResizeScaleTransform = new ScaleTransform(1.0, 1.0);
+            _gpuResizeTranslateTransform = new TranslateTransform(0.0, 0.0);
+            _gpuResizeTransformGroup = new TransformGroup();
+            _gpuResizeTransformGroup.Children.Add(_gpuResizeScaleTransform);
+            _gpuResizeTransformGroup.Children.Add(_gpuResizeTranslateTransform);
+        }
+
+        _gpuResizeActive = true;
+        SizeToContent = SizeToContent.Manual;
+        PanelRoot.Margin = new Thickness(0);
+        PanelStack.HorizontalAlignment = HorizontalAlignment.Left;
+        PanelStack.VerticalAlignment = VerticalAlignment.Top;
+        PanelStack.RenderTransformOrigin = new Point(0, 0);
+        PanelStack.RenderTransform = _gpuResizeTransformGroup;
+
+        ApplyGpuPanelResizeFrame(baseScale, edge);
+        Width = physW / sx;
+        Height = physH / sy;
+        UpdateLayout();
+        NativeMethods.SetWindowPos(hwnd, 0, physX, physY, physW, physH,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        return true;
+    }
+
+    private Rect ComputePanelWindowRectDipForScale(double scale, string edge)
+    {
+        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, _panelWorkArea);
+        if (_gpuResizeHasAnchorPlacement && _anchor is { } anchor)
+        {
+            double gap = _anchorEdge is TaskbarEdge.Left or TaskbarEdge.Right ? 8 * _gpuResizeDpiX : 8 * _gpuResizeDpiY;
+            var originPhys = TaskbarPopupPlacement.CalculateOrigin(
+                _gpuResizeWorkPhys,
+                anchor,
+                new Size(Math.Ceiling(layout.WindowWidth * _gpuResizeDpiX), Math.Ceiling(layout.WindowHeight * _gpuResizeDpiY)),
+                gap,
+                alignRight: false,
+                _anchorEdge);
+            return new Rect(originPhys.X / _gpuResizeDpiX, originPhys.Y / _gpuResizeDpiY, layout.WindowWidth, layout.WindowHeight);
+        }
+
+        bool anchorRight = edge is "Left" or "TopLeft" or "BottomLeft";
+        bool anchorBottom = edge is "Top" or "TopLeft" or "TopRight";
+        double left = anchorRight
+            ? _gpuResizeFallbackAnchorRight + layout.MarginHorizontal - layout.WindowWidth
+            : _gpuResizeFallbackAnchorLeft - layout.MarginHorizontal;
+        double top = anchorBottom
+            ? _gpuResizeFallbackAnchorBottom + layout.MarginBottom - layout.WindowHeight
+            : _gpuResizeFallbackAnchorTop - layout.MarginTop;
+        return new Rect(left, top, layout.WindowWidth, layout.WindowHeight);
+    }
+
+    private void ApplyGpuPanelResizeFrame(double scale, string edge)
+    {
+        if (!_gpuResizeActive || _gpuResizeScaleTransform is null || _gpuResizeTranslateTransform is null)
+            return;
+
+        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, _panelWorkArea);
+        _activePanelScale = layout.RequestedScale;
+        _effectivePanelScale = layout.EffectiveScale;
+        _gpuResizeVisualScale = layout.EffectiveScale;
+
+        double ratio = layout.EffectiveScale / Math.Max(0.05, _gpuResizeBaseScale);
+        Rect targetWinDip = ComputePanelWindowRectDipForScale(layout.EffectiveScale, edge);
+        double cardLeftDip = targetWinDip.Left + layout.MarginHorizontal;
+        double cardTopDip = targetWinDip.Top + layout.MarginTop;
+
+        _gpuResizeScaleTransform.ScaleX = ratio;
+        _gpuResizeScaleTransform.ScaleY = ratio;
+        _gpuResizeTranslateTransform.X = cardLeftDip - _gpuResizeEnvOriginDipX;
+        _gpuResizeTranslateTransform.Y = cardTopDip - _gpuResizeEnvOriginDipY;
+    }
+
+    private void EndGpuPanelResizeEnvelope(double commitScale)
+    {
+        UnsubscribeGpuPanelDragRendering();
+        if (!_gpuResizeActive)
+        {
+            if (!_isClosing)
+                ApplyPanelLiveScale(commitScale);
+            return;
+        }
+
+        _gpuResizeActive = false;
+        if (PanelStack is not null)
+        {
+            PanelStack.RenderTransform = null;
+            PanelStack.HorizontalAlignment = HorizontalAlignment.Left;
+            PanelStack.VerticalAlignment = VerticalAlignment.Top;
+        }
+        if (_isClosing)
+            return;
+        Height = double.NaN;
+        SizeToContent = SizeToContent.Height;
+        ApplyPanelLiveScale(commitScale);
+    }
+
+    private void SubscribeGpuPanelDragRendering()
+    {
+        if (_gpuResizeDragRenderSubscribed)
+            return;
+        _gpuResizeLastFrameTicks = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnGpuPanelDragRendering;
+        _gpuResizeDragRenderSubscribed = true;
+    }
+
+    private void UnsubscribeGpuPanelDragRendering()
+    {
+        if (!_gpuResizeDragRenderSubscribed)
+            return;
+        CompositionTarget.Rendering -= OnGpuPanelDragRendering;
+        _gpuResizeDragRenderSubscribed = false;
+    }
+
+    private void OnGpuPanelDragRendering(object? sender, EventArgs e)
+    {
+        if (!_isResizing || !_gpuResizeActive || _isClosing || _surfaceDisposed)
+        {
+            UnsubscribeGpuPanelDragRendering();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        double dt = Math.Clamp(Stopwatch.GetElapsedTime(_gpuResizeLastFrameTicks, now).TotalSeconds, 0.001, 0.050);
+        _gpuResizeLastFrameTicks = now;
+
+        double target = _gpuResizeTargetScale;
+        double current = _gpuResizeVisualScale;
+        double diff = target - current;
+        if (Math.Abs(diff) < 0.0004)
+            return;
+
+        // Critically-responsive native-Hz chase (44 rad/s): eliminates mouse polling staircase on 120/240Hz monitors with zero lag.
+        double alpha = _resizeWasAtDefaultDetent && Math.Abs(target - FullPanelPresentationSettings.DefaultPanelScale) < 0.0005
+            ? 1.0 - Math.Exp(-dt * 64.0)
+            : 1.0 - Math.Exp(-dt * 44.0);
+        double next = Math.Abs(diff) < 0.0015 ? target : current + diff * alpha;
+
+        ApplyGpuPanelResizeFrame(next, _activeResizeEdge);
+        ShowPanelResizeScaleBadge(_gpuResizeTargetScale, pulseDetent: false);
+    }
+
     private void ApplyPanelLiveScale(double requestedScale)
     {
         if (HeroDeck is null || PanelRoot is null || WorkAreaScale is null)
@@ -772,6 +1016,9 @@ public partial class TaskbarFullPanelWindow
         SetPanelOpticalSpotlightOpacity(outerTarget: 0.88, innerTarget: 1.0, durationMs: 120);
         SetPanelResizeRimGlow(targetOpacity: 0.56, durationMs: 150);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
+
+        if (TryBeginGpuPanelResizeEnvelope(FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale, edge))
+            SubscribeGpuPanelDragRendering();
     }
 
     private void PanelResizeGrip_MouseMove(object sender, MouseEventArgs e)
@@ -815,10 +1062,25 @@ public partial class TaskbarFullPanelWindow
         _resizeWasAtDefaultDetent = snappedToDefault;
         _pendingLiveResizeScale = targetScale;
 
+        if (_gpuResizeActive)
+        {
+            _gpuResizeTargetScale = targetScale;
+            if (enteredDetent)
+            {
+                ApplyGpuPanelResizeFrame(targetScale, _activeResizeEdge);
+                ShowPanelResizeScaleBadge(targetScale, pulseDetent: true);
+            }
+            else
+            {
+                ShowPanelResizeScaleBadge(targetScale, pulseDetent: false);
+            }
+            return;
+        }
+
         if (Math.Abs(targetScale - _effectivePanelScale) < 0.001 && !enteredDetent)
             return;
 
-        // Frame-cadence throttle (~60Hz) prevents raw 1000Hz mouse polling from churning dozens of D3D9Ex layered render targets.
+        // Non-envelope fallback (headless/offscreen tests).
         long nowTicks = Stopwatch.GetTimestamp();
         if (!enteredDetent &&
             _lastLiveResizeCommitTicks != 0 &&
@@ -882,7 +1144,15 @@ public partial class TaskbarFullPanelWindow
         if (grip is { IsMouseCaptured: true })
             grip.ReleaseMouseCapture();
 
-        if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _effectivePanelScale) >= 0.001)
+        double finalTargetScale = double.IsFinite(pendingScale) ? pendingScale : _effectivePanelScale;
+        if (_gpuResizeActive)
+        {
+            double commitScale = persist && !_isClosing ? finalTargetScale : _resizeOriginalPersistedScale;
+            EndGpuPanelResizeEnvelope(commitScale);
+            if (persist && !_isClosing)
+                ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
+        }
+        else if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _effectivePanelScale) >= 0.001)
         {
             ApplyPanelLiveScale(pendingScale);
             ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
@@ -954,6 +1224,10 @@ public partial class TaskbarFullPanelWindow
         _springResetFromScale = _effectivePanelScale;
         _springResetTargetScale = targetEffective;
 
+        double envMin = Math.Min(_springResetFromScale, _springResetTargetScale) - 0.04;
+        double envMax = Math.Max(_springResetFromScale, _springResetTargetScale) + 0.04;
+        TryBeginGpuPanelResizeEnvelope(envMin, envMax, string.Empty);
+
         SyncPanelResizeOpticalBrushes();
         SetPanelResizeRimGlow(targetOpacity: 0.50, durationMs: 120);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
@@ -973,8 +1247,8 @@ public partial class TaskbarFullPanelWindow
 
         if (normalized >= 1.0)
         {
-            StopPanelScaleSpringReset();
-            ApplyPanelLiveScale(FullPanelPresentationSettings.DefaultPanelScale);
+            StopPanelScaleSpringReset(restoreEnvelope: false);
+            EndGpuPanelResizeEnvelope(FullPanelPresentationSettings.DefaultPanelScale);
             PersistPanelScale(FullPanelPresentationSettings.DefaultPanelScale);
             SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 220);
             ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: true);
@@ -983,17 +1257,22 @@ public partial class TaskbarFullPanelWindow
         }
 
         double currentScale = FullPanelResizePolicy.EvaluateResetScale(_springResetFromScale, _springResetTargetScale, normalized);
-        ApplyPanelLiveScale(currentScale);
+        if (_gpuResizeActive)
+            ApplyGpuPanelResizeFrame(currentScale, string.Empty);
+        else
+            ApplyPanelLiveScale(currentScale);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
     }
 
-    private void StopPanelScaleSpringReset()
+    private void StopPanelScaleSpringReset(bool restoreEnvelope = true)
     {
         if (!_isSpringResetting)
             return;
 
         _isSpringResetting = false;
         CompositionTarget.Rendering -= OnPanelResizeSpringResetTick;
+        if (restoreEnvelope && _gpuResizeActive && !_isResizing)
+            EndGpuPanelResizeEnvelope(_effectivePanelScale);
     }
 
     private void CleanupPanelResizeForClose()
