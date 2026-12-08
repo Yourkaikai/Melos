@@ -5,6 +5,7 @@ using AFMediaBar;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -36,6 +37,8 @@ internal static class Program
         var document = LyricsTextParser.Parse(Raw, durationSeconds: 20, filterInfoLines: false);
         Require(document.Lines.Count == 5, "Generated LRC must parse to five lines.");
         var row = (TextBlock)panel.FindName("PanelCurrentLyric");
+        var stage = (KineticLyricPresenter)panel.FindName("KineticLyricStage");
+        var stageTextField = typeof(KineticLyricPresenter).GetField("_currentText", Hidden)!;
 
         var baseSnapshot = MediaSnapshot.Disconnected with
         {
@@ -82,8 +85,10 @@ internal static class Program
         {
             apply.Invoke(panel, new object[] { snapshot });
             panel.UpdateLayout();
-            Console.WriteLine($"{label}; position={snapshot.Position}; duration={snapshot.Duration}; row={row.Text}");
-            Require(row.Text == expected, $"Expected '{expected}' in the real panel, got '{row.Text}' for {label}.");
+            var stageText = (string?)stageTextField.GetValue(stage);
+            Console.WriteLine($"{label}; position={snapshot.Position}; duration={snapshot.Duration}; row={row.Text}; stage={stageText}; visible={stage.IsVisible}; textWidth={stage.CurrentLineWidth:F1}");
+            Require(row.Text == expected && stageText == expected && stage.IsVisible && stage.CurrentLineWidth > 0,
+                $"Expected '{expected}' in the active WPF lyric renderer, got '{stageText}' / '{row.Text}' for {label}.");
         }
     }
 

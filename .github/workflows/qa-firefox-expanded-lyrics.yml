@@ -39,5 +39,9 @@ jobs:
         run: |
           $p = '.\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj'
           if ($env:VERSION -eq 'v12') { $p = '.\v12\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj' }
-          dotnet run --project $p -c Release
+          dotnet restore $p -r win-x64 --disable-parallel -v normal
+          if ($LASTEXITCODE -ne 0) { throw "Expanded panel restore failed ($LASTEXITCODE)" }
+          dotnet build $p -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+          if ($LASTEXITCODE -ne 0) { throw "Expanded panel compilation failed ($LASTEXITCODE)" }
+          dotnet run --project $p -c Release --no-build --no-restore
           if ($LASTEXITCODE -ne 0) { throw "Expanded panel probe failed ($LASTEXITCODE)" }
