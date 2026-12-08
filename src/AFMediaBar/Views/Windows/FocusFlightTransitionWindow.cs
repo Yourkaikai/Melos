@@ -180,15 +180,8 @@ public sealed class FocusFlightTransitionWindow : Window
         if (FocusLyricsWindow.IsOpen)
         {
             FocusLyricsWindow.TryActivateExisting(fallbackTarget);
-            if (dismissSourceWindow && sourceWindow is not null)
-            {
-                try
-                {
-                    if (sourceWindow.IsVisible) sourceWindow.Hide();
-                    if (sourceWindow.IsLoaded) sourceWindow.Close();
-                }
-                catch (InvalidOperationException) { }
-            }
+            FocusEntryExperiment.Record("reactivated-existing");
+            DismissSourceIfRequested(sourceWindow, dismissSourceWindow);
             onFlightCompleted?.Invoke();
             return;
         }
@@ -201,12 +194,14 @@ public sealed class FocusFlightTransitionWindow : Window
             !cardElement.IsVisible ||
             PresentationSource.FromVisual(cardElement) is null)
         {
+            FocusEntryExperiment.Record("fallback-policy-or-source");
             FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
             return;
         }
 
         if (!TryCaptureCardBounds(cardElement, out Rect startRect, out DpiScale sourceDpi))
         {
+            FocusEntryExperiment.Record("fallback-bounds");
             FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
             return;
         }
@@ -214,13 +209,27 @@ public sealed class FocusFlightTransitionWindow : Window
         var targetRect = targetMonitor.monitorArea;
         if (targetRect.IsEmpty || targetRect.Width <= 0 || targetRect.Height <= 0)
         {
+            FocusEntryExperiment.Record("fallback-target");
             FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            return;
+        }
+
+        // Process-only A/B for animation-eligible entries. Accessibility and existing-window
+        // fallbacks above remain authoritative; the real lyrics renderer and monitor are unchanged.
+        if (FocusEntryExperiment.Arm == FocusEntryArm.Direct)
+        {
+            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            DismissSourceIfRequested(sourceWindow, dismissSourceWindow);
+            // No flight started. Completion still signals a successful handoff, as on reactivation.
+            onFlightCompleted?.Invoke();
+            FocusEntryExperiment.Record("direct-opened");
             return;
         }
 
         var snapshot = TryCaptureCardSnapshot(cardElement, sourceDpi);
         if (snapshot is null)
         {
+            FocusEntryExperiment.Record("fallback-snapshot");
             FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
             return;
         }
@@ -708,8 +717,9 @@ public sealed class FocusFlightTransitionWindow : Window
 
         // First frame is now committed on top of the source card at exact pixel coordinates;
         // hide/close the transient source panel immediately so there is zero double-card ghost.
-        DismissSourceIfRequested();
+        DismissSourceIfRequested(_sourceWindow, _dismissSourceWindow);
         _onFlightStarted?.Invoke();
+        FocusEntryExperiment.Record("flight-first-frame");
 
         _flightStarted = true;
         _flightStartTimestamp = Stopwatch.GetTimestamp();
@@ -1006,17 +1016,17 @@ public sealed class FocusFlightTransitionWindow : Window
         }
     }
 
-    private void DismissSourceIfRequested()
+    private static void DismissSourceIfRequested(Window? sourceWindow, bool dismiss)
     {
-        if (!_dismissSourceWindow || _sourceWindow is null)
+        if (!dismiss || sourceWindow is null)
             return;
 
         try
         {
-            if (_sourceWindow.IsVisible)
-                _sourceWindow.Hide();
-            if (_sourceWindow.IsLoaded)
-                _sourceWindow.Close();
+            if (sourceWindow.IsVisible)
+                sourceWindow.Hide();
+            if (sourceWindow.IsLoaded)
+                sourceWindow.Close();
         }
         catch (InvalidOperationException)
         {
