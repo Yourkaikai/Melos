@@ -20,7 +20,7 @@ $summary=[ordered]@{
     os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     shellArchitecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     userInteractive=[Environment]::UserInteractive; session=(Get-Process -Id $PID).SessionId
-    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; error=$null
+    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; musicPlayer2Initial=$null; error=$null
 }
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
 $script:firewalls=[Collections.Generic.List[string]]::new()
@@ -163,11 +163,11 @@ function InstallPlayer {
             if($candidates.Count -ne 1) { throw 'Official MusicPlayer2 portable ZIP did not contain one executable' }
             $exe=$candidates[0].FullName
             $signature=Sign $exe
-            $kind='official upstream GitHub portable x64 package V2.78, pinned ZIP hash'
+            $kind='official upstream GitHub portable x64 package V2.78, pinned ZIP hash; built-in FFmpeg playback core (not the stock BASS default)'
             $programDirectory=Split-Path -Parent $exe
             # Use the publisher-documented portable setting; the actual app creates the favourite playlist.
             @('[config]','portable_mode=1') | Set-Content -LiteralPath (Join-Path $programDirectory 'global_cfg.ini') -Encoding ascii
-            @('[config]','use_media_trans_control=1') | Set-Content -LiteralPath (Join-Path $programDirectory 'config.ini') -Encoding ascii
+            @('[config]','use_media_trans_control=1','use_ffmpeg=1','use_mci=0','ffmpeg_core_enable_WASAPI=0') | Set-Content -LiteralPath (Join-Path $programDirectory 'config.ini') -Encoding ascii
         }
         'edge' {
             $website='https://www.microsoft.com/edge'
@@ -333,7 +333,7 @@ function ObserveReleaseUi([Diagnostics.Process]$p,[string]$profile,[string]$uri)
         $until=[DateTime]::UtcNow.AddSeconds(15); $win=$null
         while([DateTime]::UtcNow -lt $until -and !$p.HasExited) {
             foreach($candidate in @(OwnWindows $p.Id)) {
-                foreach($name in @('MelosQA-Tone-Alpha','MelosQA-Tone-Beta')) {
+                foreach($name in @('MelosQA-Tone-Alpha','MelosQA-Tone-Beta','MelosQA-Tone-Alpha.wav','MelosQA-Tone-Beta.wav')) {
                     $label=FindUia $candidate ($ae::NameProperty) $name
                     if($label -and !$label.Current.IsOffscreen) {
                         $win=$candidate; $result.cardFound=$true
@@ -381,9 +381,9 @@ function ReadMusicPlayer2Playlist([string]$file,[string]$fixtureA) {
     $lines=@(Get-Content -LiteralPath $file)
     $exact=@($lines|Where-Object { $_ -and $_.IndexOf($fixtureA,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
     $name=[IO.Path]::GetFileName($fixtureA)
-    $matches=@($lines|Where-Object { $_ -and $_.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    $fixtureLines=@($lines|Where-Object { $_ -and $_.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
     $foreign=@($lines|Where-Object { $_ -match '\.(wav|flac|mp3)(?:\s|$|\|)' -and $_ -notmatch [regex]::Escape($name) })
-    return @{exists=$true; exactEntries=$exact.Count; fixtureEntries=$matches.Count; foreignAudioEntries=$foreign.Count; sha256=(Get-FileHash -LiteralPath $file).Hash}
+    return @{exists=$true; exactEntries=$exact.Count; fixtureEntries=$fixtureLines.Count; foreignAudioEntries=$foreign.Count; sha256=(Get-FileHash -LiteralPath $file).Hash}
 }
 function WaitMusicPlayer2Playlist([string]$file,[string]$fixtureA,[int]$want) {
     $until=[DateTime]::UtcNow.AddSeconds(7); $state=$null
@@ -403,6 +403,7 @@ function CardHeart([Diagnostics.Process]$p,[string]$wantedLabel,[int]$seconds) {
         foreach($win in @(OwnWindows $p.Id)) {
             try {
                 $track=FindUia $win ($ae::NameProperty) 'MelosQA-Tone-Alpha'
+                if(!$track -or $track.Current.IsOffscreen) { $track=FindUia $win ($ae::NameProperty) 'MelosQA-Tone-Alpha.wav' }
                 if(!$track -or $track.Current.IsOffscreen) { continue }
                 foreach($id in @('FavoriteButton','WideFavoriteButton','BarFavoriteButton','SquareFavoriteButton')) {
                     $heart=FindUia $win ($ae::AutomationIdProperty) $id
@@ -568,6 +569,14 @@ try {
     $probeExe=(Resolve-Path -LiteralPath $Probe).Path
     BlockExternal $probeExe
     $result=RunSourceProbe 'tagged-adapter'
+    if($Player -eq 'musicplayer2' -and $result.nativeFixture -and !$result.nativePlaying -and !$result.melosPlaying) {
+        $summary.musicPlayer2Initial=$result
+        # The official CLI routes this through the existing player; not a synthetic SMTC session.
+        Say 'MusicPlayer2 loaded the WAV but is paused: trying its official -play_pause command once.'
+        $null=StartOwned $binary '-play_pause'
+        Start-Sleep -Milliseconds 900
+        $result=RunSourceProbe 'musicplayer2-after-native-play'
+    }
     $summary.sourceProbe=$result
     if($null -eq $summary.fixture) {
         $summary.fixture=@{fixturePlayback=([bool]$result.elapsedNative -or [bool]$result.elapsedEngine)
