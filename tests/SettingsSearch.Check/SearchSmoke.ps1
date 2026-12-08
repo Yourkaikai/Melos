@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][string]$Application)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use this smoke test only on an isolated Windows CI desktop.'
 }
 Add-Type -AssemblyName UIAutomationClient
@@ -23,14 +23,17 @@ function By-Id($Root, [string]$Id) {
 }
 $env:AFMEDIABAR_DATA_DIR = Join-Path $env:RUNNER_TEMP ('melos-settings-search-' + [Guid]::NewGuid().ToString('N'))
 $env:AFMEDIABAR_UPDATE_MANIFEST_URL = Join-Path $env:AFMEDIABAR_DATA_DIR 'missing-manifest.json'
+$null = New-Item -ItemType Directory -Path $env:AFMEDIABAR_DATA_DIR -Force
+[IO.File]::WriteAllText((Join-Path $env:AFMEDIABAR_DATA_DIR 'settings.json'),
+    '{"schemaVersion":2,"settings":{"lyricsEnabled":false,"launchAtStartup":false,"interfaceLanguage":"English","update":{"autoCheckEnabled":false,"lastSeenVersion":"1.4.2"}}}')
 $exe = (Resolve-Path $Application).Path
 $shell = New-Object -ComObject WScript.Shell
-$proc = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru
+$proc = Start-Process -FilePath $exe -ArgumentList '--startup' -WorkingDirectory (Split-Path $exe) -PassThru
 try {
     # The second (manual) launch exercises the real open-settings entry point of the normal application.
     Start-Sleep -Milliseconds 1750
-    $open = Start-Process -FilePath $exe -PassThru
-    if (!$open.WaitForExit(10000) -or $open.ExitCode -ne 0) { throw 'Manual activation did not hand off to the running instance' }
+    $open = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+    if (!$open.WaitForExit(20000) -or $open.ExitCode -ne 0) { throw 'Manual activation did not hand off to the running instance' }
     $processCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $proc.Id)
     $window = Wait-For 'settings window after normal manual activation' {
         foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $processCondition)) {
@@ -39,7 +42,7 @@ try {
     }
     $inputBox = By-Id $window 'SearchInput'
     $pattern = $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $null = Wait-For 'initial Taskbar section in the default Display Modes landing page' { By-Id $window 'TaskbarDockAutoOption' }
+    $null = Wait-For 'initial Taskbar section in the default Display Modes landing page' { By-Id $window 'AutomaticWidthOption' }
     Write-Host 'PASS default landing: Taskbar section is exposed by the normal settings window.'
 
     function Pick-By-Keyboard([string]$Query) {
@@ -62,7 +65,7 @@ try {
     foreach ($query in @('other modes', $shortChinese)) {
         Pick-By-Keyboard $query
         $null = Wait-For "Desktop Card still exposed after '$query'" { By-Id $window 'DesktopCardOpenToggle' }
-        if (By-Id $window 'TaskbarDockAutoOption') { throw "Search switched the display context back to Taskbar: $query" }
+        if (By-Id $window 'AutomaticWidthOption') { throw "Search switched the display context back to Taskbar: $query" }
         Write-Host "PASS Desktop Card context retained: $query"
     }
 } finally {

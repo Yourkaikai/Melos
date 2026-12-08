@@ -29,4 +29,6 @@ jobs:
         run: dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true -p:BuildInParallel=false -o .\artifacts\search-probe
       - name: Open settings and check live keyboard search against the card section
         shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: .\tests\SettingsSearch.Check\SearchSmoke.ps1 -Application .\artifacts\search-probe\AFMediaBar.exe
