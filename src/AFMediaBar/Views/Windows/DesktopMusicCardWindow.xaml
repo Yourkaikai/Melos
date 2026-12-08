@@ -1503,7 +1503,14 @@
                             </LinearGradientBrush>
                         </Border.BorderBrush>
                     </Border>
-                    <!-- Z=5: Multi-layer zero-shader optical liquid-glass resize rim (pointer-tracking specular highlight + perimeter refraction + 100% detent flash) -->
+                    <!-- Z=5: Conformal zero-shader liquid-glass resize rim (inward chamfer bloom + pointer-tracking specular hairline + 100% detent flash, 100% clipped inside CardClipGrid) -->
+                    <Border x:Name="ResizeOpticalOuterHalo"
+                            Panel.ZIndex="5"
+                            Margin="0"
+                            CornerRadius="22"
+                            BorderThickness="3.0"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
                     <Border x:Name="ResizeActiveRimGlow"
                             Panel.ZIndex="5"
                             CornerRadius="22"
@@ -1514,156 +1521,156 @@
                     <Border x:Name="ResizeOpticalInnerEdge"
                             Panel.ZIndex="5"
                             CornerRadius="22"
-                            BorderThickness="1.5"
+                            BorderThickness="1.25"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="ResizeDetentFlashRim"
                             Panel.ZIndex="5"
                             CornerRadius="22"
-                            BorderThickness="1.75"
+                            BorderThickness="1.5"
                             Opacity="0"
                             IsHitTestVisible="False" />
 
-                    <!-- Z=6: Tapered luminous corner arcs & edge glass-bevel filaments (0 at rest, album-tinted pearlescent sheen) -->
+                    <!-- Z=6: Flush bevel-conformal luminous corner arcs & edge glass-bevel filaments (centerline rides directly on active CornerRadius — zero double lines) -->
                     <Path x:Name="ResizeArcTopLeft"
                           Panel.ZIndex="6"
                           HorizontalAlignment="Left"
                           VerticalAlignment="Top"
-                          Margin="3.5,3.5,0,0"
-                          Width="18"
-                          Height="18"
-                          Data="M 1.5,16.5 A 15,15 0 0 1 16.5,1.5"
+                          Margin="0"
+                          Width="24"
+                          Height="24"
+                          Data="M 0.75,22 A 21.25,21.25 0 0 1 22,0.75"
                           Stroke="{DynamicResource HiFiDockInkStrongBrush}"
-                          StrokeThickness="1.65"
+                          StrokeThickness="1.5"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           RenderTransformOrigin="0.25,0.25"
                           Opacity="0"
                           IsHitTestVisible="False">
                         <Path.RenderTransform>
-                            <ScaleTransform x:Name="ResizeArcTopLeftScale" ScaleX="0.90" ScaleY="0.90" />
+                            <ScaleTransform x:Name="ResizeArcTopLeftScale" ScaleX="0.985" ScaleY="0.985" />
                         </Path.RenderTransform>
                     </Path>
                     <Path x:Name="ResizeArcTopRight"
                           Panel.ZIndex="6"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Top"
-                          Margin="0,3.5,3.5,0"
-                          Width="18"
-                          Height="18"
-                          Data="M 1.5,1.5 A 15,15 0 0 1 16.5,16.5"
+                          Margin="0"
+                          Width="24"
+                          Height="24"
+                          Data="M 2,0.75 A 21.25,21.25 0 0 1 23.25,22"
                           Stroke="{DynamicResource HiFiDockInkStrongBrush}"
-                          StrokeThickness="1.65"
+                          StrokeThickness="1.5"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           RenderTransformOrigin="0.75,0.25"
                           Opacity="0"
                           IsHitTestVisible="False">
                         <Path.RenderTransform>
-                            <ScaleTransform x:Name="ResizeArcTopRightScale" ScaleX="0.90" ScaleY="0.90" />
+                            <ScaleTransform x:Name="ResizeArcTopRightScale" ScaleX="0.985" ScaleY="0.985" />
                         </Path.RenderTransform>
                     </Path>
                     <Path x:Name="ResizeArcBottomLeft"
                           Panel.ZIndex="6"
                           HorizontalAlignment="Left"
                           VerticalAlignment="Bottom"
-                          Margin="3.5,0,0,3.5"
-                          Width="18"
-                          Height="18"
-                          Data="M 16.5,16.5 A 15,15 0 0 1 1.5,1.5"
+                          Margin="0"
+                          Width="24"
+                          Height="24"
+                          Data="M 22,23.25 A 21.25,21.25 0 0 1 0.75,2"
                           Stroke="{DynamicResource HiFiDockInkStrongBrush}"
-                          StrokeThickness="1.65"
+                          StrokeThickness="1.5"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           RenderTransformOrigin="0.25,0.75"
                           Opacity="0"
                           IsHitTestVisible="False">
                         <Path.RenderTransform>
-                            <ScaleTransform x:Name="ResizeArcBottomLeftScale" ScaleX="0.90" ScaleY="0.90" />
+                            <ScaleTransform x:Name="ResizeArcBottomLeftScale" ScaleX="0.985" ScaleY="0.985" />
                         </Path.RenderTransform>
                     </Path>
                     <Path x:Name="ResizeArcBottomRight"
                           Panel.ZIndex="6"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Bottom"
-                          Margin="0,0,3.5,3.5"
-                          Width="18"
-                          Height="18"
-                          Data="M 16.5,1.5 A 15,15 0 0 1 1.5,16.5"
+                          Margin="0"
+                          Width="24"
+                          Height="24"
+                          Data="M 23.25,2 A 21.25,21.25 0 0 1 2,23.25"
                           Stroke="{DynamicResource HiFiDockInkStrongBrush}"
-                          StrokeThickness="1.65"
+                          StrokeThickness="1.5"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           RenderTransformOrigin="0.75,0.75"
                           Opacity="0"
                           IsHitTestVisible="False">
                         <Path.RenderTransform>
-                            <ScaleTransform x:Name="ResizeArcBottomRightScale" ScaleX="0.90" ScaleY="0.90" />
+                            <ScaleTransform x:Name="ResizeArcBottomRightScale" ScaleX="0.985" ScaleY="0.985" />
                         </Path.RenderTransform>
                     </Path>
 
                     <Border x:Name="ResizeBarTop"
                             Panel.ZIndex="6"
-                            Width="46"
-                            Height="1.85"
-                            CornerRadius="0.92"
+                            Width="52"
+                            Height="1.5"
+                            CornerRadius="0.75"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Top"
-                            Margin="0,3,0,0"
+                            Margin="0"
                             Background="{DynamicResource HiFiDockInkStrongBrush}"
                             RenderTransformOrigin="0.5,0.5"
                             Opacity="0"
                             IsHitTestVisible="False">
                         <Border.RenderTransform>
-                            <ScaleTransform x:Name="ResizeBarTopScale" ScaleX="0.88" ScaleY="0.88" />
+                            <ScaleTransform x:Name="ResizeBarTopScale" ScaleX="0.92" ScaleY="1.0" />
                         </Border.RenderTransform>
                     </Border>
                     <Border x:Name="ResizeBarBottom"
                             Panel.ZIndex="6"
-                            Width="46"
-                            Height="1.85"
-                            CornerRadius="0.92"
+                            Width="52"
+                            Height="1.5"
+                            CornerRadius="0.75"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Bottom"
-                            Margin="0,0,0,3"
+                            Margin="0"
                             Background="{DynamicResource HiFiDockInkStrongBrush}"
                             RenderTransformOrigin="0.5,0.5"
                             Opacity="0"
                             IsHitTestVisible="False">
                         <Border.RenderTransform>
-                            <ScaleTransform x:Name="ResizeBarBottomScale" ScaleX="0.88" ScaleY="0.88" />
+                            <ScaleTransform x:Name="ResizeBarBottomScale" ScaleX="0.92" ScaleY="1.0" />
                         </Border.RenderTransform>
                     </Border>
                     <Border x:Name="ResizeBarLeft"
                             Panel.ZIndex="6"
-                            Width="1.85"
-                            Height="46"
-                            CornerRadius="0.92"
+                            Width="1.5"
+                            Height="48"
+                            CornerRadius="0.75"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Center"
-                            Margin="3,0,0,0"
+                            Margin="0"
                             Background="{DynamicResource HiFiDockInkStrongBrush}"
                             RenderTransformOrigin="0.5,0.5"
                             Opacity="0"
                             IsHitTestVisible="False">
                         <Border.RenderTransform>
-                            <ScaleTransform x:Name="ResizeBarLeftScale" ScaleX="0.88" ScaleY="0.88" />
+                            <ScaleTransform x:Name="ResizeBarLeftScale" ScaleX="1.0" ScaleY="0.92" />
                         </Border.RenderTransform>
                     </Border>
                     <Border x:Name="ResizeBarRight"
                             Panel.ZIndex="6"
-                            Width="1.85"
-                            Height="46"
-                            CornerRadius="0.92"
+                            Width="1.5"
+                            Height="48"
+                            CornerRadius="0.75"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Center"
-                            Margin="0,0,3,0"
+                            Margin="0"
                             Background="{DynamicResource HiFiDockInkStrongBrush}"
                             RenderTransformOrigin="0.5,0.5"
                             Opacity="0"
                             IsHitTestVisible="False">
                         <Border.RenderTransform>
-                            <ScaleTransform x:Name="ResizeBarRightScale" ScaleX="0.88" ScaleY="0.88" />
+                            <ScaleTransform x:Name="ResizeBarRightScale" ScaleX="1.0" ScaleY="0.92" />
                         </Border.RenderTransform>
                     </Border>
 
@@ -1722,15 +1729,6 @@
                     </Border>
                 </Grid>
             </Border>
-
-            <!-- Unclipped outer prismatic atmospheric glass bloom radiating softly beyond the beveled card edge (zero BlurEffect / zero VRAM pass) -->
-            <Border x:Name="ResizeOpticalOuterHalo"
-                    Panel.ZIndex="8"
-                    Margin="-3.2"
-                    CornerRadius="25.2"
-                    BorderThickness="4.6"
-                    Opacity="0"
-                    IsHitTestVisible="False" />
 
             <!-- Outer-perimeter zero-overlap free drag-to-resize grips (#01000000 ensures DWM hit-testing on AllowsTransparency layered window; double-click resets 100%) -->
             <Grid x:Name="ResizeHandlesOverlay" Panel.ZIndex="10" Margin="-6" Background="{x:Null}" ClipToBounds="False">

@@ -47,6 +47,17 @@ public sealed class OpticalResizeAndCursorTests
         // forceDarkGlass overrides light field cleanly (used by SquareSleeve & MinimalLyricBar)
         var forcedDark = OpticalResizeVisualPolicy.ResolvePalette(lightMono, forceDarkGlass: true);
         Assert.IsFalse(forcedDark.IsLightSurface);
+
+        // Warm dark espresso/bronze album must keep warm champagne-gold refraction — never inject cold blue!
+        var warmEspresso = default(PanelColorFieldPolicy.ColorFieldPalette) with
+        {
+            IsLightSurface = false,
+            AccentHighlight = Color.FromRgb(0x8C, 0x5E, 0x38),
+            Orb1Core = Color.FromRgb(0x6B, 0x44, 0x23)
+        };
+        var warmPalette = OpticalResizeVisualPolicy.ResolvePalette(warmEspresso);
+        Assert.IsTrue(warmPalette.LuminousAccent.R > warmPalette.LuminousAccent.B,
+            $"Warm dark album optical accent must stay warm (R > B), got {warmPalette.LuminousAccent}.");
     }
 
     [TestMethod]

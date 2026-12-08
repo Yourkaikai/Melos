@@ -395,10 +395,10 @@ public partial class TaskbarFullPanelWindow
         _panelOpticalInnerSpotlight.Center = uv;
         _panelOpticalInnerSpotlight.GradientOrigin = uv;
 
-        _panelOpticalOuterSpotlight.RadiusX = activeDrag ? 0.44 : 0.26;
-        _panelOpticalOuterSpotlight.RadiusY = activeDrag ? 0.62 : 0.40;
-        _panelOpticalInnerSpotlight.RadiusX = activeDrag ? 0.36 : 0.20;
-        _panelOpticalInnerSpotlight.RadiusY = activeDrag ? 0.52 : 0.32;
+        _panelOpticalOuterSpotlight.RadiusX = activeDrag ? 0.28 : 0.17;
+        _panelOpticalOuterSpotlight.RadiusY = activeDrag ? 0.46 : 0.30;
+        _panelOpticalInnerSpotlight.RadiusX = activeDrag ? 0.22 : 0.13;
+        _panelOpticalInnerSpotlight.RadiusY = activeDrag ? 0.36 : 0.24;
     }
 
     private static Point DefaultPointForEdge(string edge, double w, double h) => edge switch
@@ -466,7 +466,7 @@ public partial class TaskbarFullPanelWindow
         {
             if (activeEdge is not null && string.Equals(edge, activeEdge, StringComparison.Ordinal))
                 continue;
-            AnimateResizeCue(edge, 0.0, 0.90, 160, forceAnimate: animate);
+            AnimateResizeCue(edge, 0.0, 0.985, 160, forceAnimate: animate);
         }
     }
 
@@ -1007,8 +1007,8 @@ public partial class TaskbarFullPanelWindow
             _hoveredResizeEdge = edge;
             SyncPanelResizeOpticalBrushes();
             UpdatePanelOpticalSpotlight(e, edge, activeDrag: false);
-            AnimateResizeCue(edge, targetOpacity: 0.86, targetScale: 1.0, durationMs: 140);
-            SetPanelOpticalSpotlightOpacity(outerTarget: 0.65, innerTarget: 0.92, durationMs: 150);
+            AnimateResizeCue(edge, targetOpacity: 0.72, targetScale: 1.0, durationMs: 140);
+            SetPanelOpticalSpotlightOpacity(outerTarget: 0.55, innerTarget: 0.85, durationMs: 150);
         }
     }
 
@@ -1023,7 +1023,7 @@ public partial class TaskbarFullPanelWindow
         if (_isResizing && ReferenceEquals(sender, _activeResizeGrip))
             return;
 
-        AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.90, durationMs: 180);
+        AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.985, durationMs: 180);
         if (string.IsNullOrEmpty(_hoveredResizeEdge) && !_isResizing && !_isSpringResetting)
             SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 200);
     }
@@ -1061,9 +1061,9 @@ public partial class TaskbarFullPanelWindow
         SyncPanelResizeOpticalBrushes();
         UpdatePanelOpticalSpotlight(e, edge, activeDrag: true);
         ResetOtherResizeCues(edge, animate: ResolvePanelMotion().UseTransitions);
-        AnimateResizeCue(edge, targetOpacity: 1.0, targetScale: 1.06, durationMs: 110);
-        SetPanelOpticalSpotlightOpacity(outerTarget: 0.88, innerTarget: 1.0, durationMs: 120);
-        SetPanelResizeRimGlow(targetOpacity: 0.56, durationMs: 150);
+        AnimateResizeCue(edge, targetOpacity: 0.92, targetScale: 1.0, durationMs: 110);
+        SetPanelOpticalSpotlightOpacity(outerTarget: 0.78, innerTarget: 0.96, durationMs: 120);
+        SetPanelResizeRimGlow(targetOpacity: 0.38, durationMs: 150);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
 
         if (TryBeginGpuPanelResizeEnvelope(FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale, edge))
@@ -1208,12 +1208,12 @@ public partial class TaskbarFullPanelWindow
         {
             if (grip is { IsMouseOver: true } && !_isClosing)
             {
-                AnimateResizeCue(edge, targetOpacity: 0.86, targetScale: 1.0, durationMs: 160);
-                SetPanelOpticalSpotlightOpacity(outerTarget: 0.65, innerTarget: 0.92, durationMs: 180);
+                AnimateResizeCue(edge, targetOpacity: 0.72, targetScale: 1.0, durationMs: 160);
+                SetPanelOpticalSpotlightOpacity(outerTarget: 0.55, innerTarget: 0.85, durationMs: 180);
             }
             else
             {
-                AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.90, durationMs: 180);
+                AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.985, durationMs: 180);
                 SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 200);
             }
         }

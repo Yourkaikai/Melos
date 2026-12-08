@@ -117,6 +117,12 @@ public sealed class DesktopCardResizeInteractionTests
             Assert.AreEqual("False", (string?)opticalLayer.Attribute("IsHitTestVisible"), $"{opticalLayerName} must never intercept pointer events.");
         }
 
+        // ResizeOpticalOuterHalo must sit strictly inside CardClipGrid with Margin=0 so WPF never layout-clips it to a 90° square corner
+        var cardClipGrid = FindByName(doc, "CardClipGrid");
+        var outerHaloInClip = cardClipGrid.Descendants().SingleOrDefault(e => string.Equals((string?)e.Attribute(XamlNs + "Name"), "ResizeOpticalOuterHalo", StringComparison.Ordinal));
+        Assert.IsNotNull(outerHaloInClip, "ResizeOpticalOuterHalo must sit inside CardClipGrid for 100% rounded-corner conformity.");
+        Assert.AreEqual("0", (string?)outerHaloInClip.Attribute("Margin"), "ResizeOpticalOuterHalo must use Margin=0.");
+
         foreach (string indicatorName in ExpectedIndicatorNames)
         {
             var indicator = FindByName(doc, indicatorName);

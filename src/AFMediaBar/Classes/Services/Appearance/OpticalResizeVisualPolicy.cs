@@ -60,45 +60,45 @@ internal static class OpticalResizeVisualPolicy
 
         if (light)
         {
-            // Light frosted glass: luminous pearlescent highlight + clear chromatic prism refraction + whisper silver bevel.
+            // Light frosted glass: crisp pearlescent specular edge + delicate inward bevel sheen in the album's own hue.
             return new OpticalResizePalette(
                 IsLightSurface: true,
                 LuminousAccent: accent,
-                SpotlightCore: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-                SpotlightMid: Color.FromArgb(0xE8, accent.R, accent.G, accent.B),
-                SpotlightEdge: Color.FromArgb(0x4E, accent.R, accent.G, accent.B),
-                OuterHaloCore: Color.FromArgb(0xCC, accent.R, accent.G, accent.B),
-                OuterHaloEdge: Color.FromArgb(0x40, accent.R, accent.G, accent.B),
+                SpotlightCore: Color.FromArgb(0xFA, warmWhite.R, warmWhite.G, warmWhite.B),
+                SpotlightMid: Color.FromArgb(0xC0, accent.R, accent.G, accent.B),
+                SpotlightEdge: Color.FromArgb(0x2A, accent.R, accent.G, accent.B),
+                OuterHaloCore: Color.FromArgb(0x64, accent.R, accent.G, accent.B),
+                OuterHaloEdge: Color.FromArgb(0x18, accent.R, accent.G, accent.B),
                 FiligreePeak: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-                FiligreeWing: Color.FromArgb(0xEE, accent.R, accent.G, accent.B),
-                FiligreeUnderEtch: Color.FromArgb(0x4E, accent.R, accent.G, accent.B),
-                PerimeterStart: Color.FromArgb(0xCC, warmWhite.R, warmWhite.G, warmWhite.B),
-                PerimeterMid: Color.FromArgb(0xB4, accent.R, accent.G, accent.B),
-                PerimeterEnd: Color.FromArgb(0x64, warmWhite.R, warmWhite.G, warmWhite.B),
+                FiligreeWing: Color.FromArgb(0xCC, accent.R, accent.G, accent.B),
+                FiligreeUnderEtch: Color.FromArgb(0x36, accent.R, accent.G, accent.B),
+                PerimeterStart: Color.FromArgb(0x78, warmWhite.R, warmWhite.G, warmWhite.B),
+                PerimeterMid: Color.FromArgb(0x52, accent.R, accent.G, accent.B),
+                PerimeterEnd: Color.FromArgb(0x2C, warmWhite.R, warmWhite.G, warmWhite.B),
                 DetentFlashCore: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-                DetentFlashWing: Color.FromArgb(0xEC, accent.R, accent.G, accent.B),
+                DetentFlashWing: Color.FromArgb(0xC8, accent.R, accent.G, accent.B),
                 GaugeFill: accent,
                 DetentHomeTick: accent);
         }
 
-        // Dark obsidian glass: crystal starlight core + vibrant album-tinted luminous halo.
+        // Dark obsidian glass: pure starlight specular crest + restrained warm/cool album-matched crystal chamfer.
         return new OpticalResizePalette(
             IsLightSurface: false,
             LuminousAccent: accent,
-            SpotlightCore: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-            SpotlightMid: Color.FromArgb(0xEC, accent.R, accent.G, accent.B),
-            SpotlightEdge: Color.FromArgb(0x52, accent.R, accent.G, accent.B),
-            OuterHaloCore: Color.FromArgb(0xCC, accent.R, accent.G, accent.B),
-            OuterHaloEdge: Color.FromArgb(0x44, accent.R, accent.G, accent.B),
+            SpotlightCore: Color.FromArgb(0xFA, warmWhite.R, warmWhite.G, warmWhite.B),
+            SpotlightMid: Color.FromArgb(0x9E, accent.R, accent.G, accent.B),
+            SpotlightEdge: Color.FromArgb(0x1E, accent.R, accent.G, accent.B),
+            OuterHaloCore: Color.FromArgb(0x48, accent.R, accent.G, accent.B),
+            OuterHaloEdge: Color.FromArgb(0x12, accent.R, accent.G, accent.B),
             FiligreePeak: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-            FiligreeWing: Color.FromArgb(0xE8, accent.R, accent.G, accent.B),
-            FiligreeUnderEtch: Color.FromArgb(0x4C, accent.R, accent.G, accent.B),
-            PerimeterStart: Color.FromArgb(0xC8, warmWhite.R, warmWhite.G, warmWhite.B),
-            PerimeterMid: Color.FromArgb(0xAE, accent.R, accent.G, accent.B),
-            PerimeterEnd: Color.FromArgb(0x5E, warmWhite.R, warmWhite.G, warmWhite.B),
+            FiligreeWing: Color.FromArgb(0xA8, accent.R, accent.G, accent.B),
+            FiligreeUnderEtch: Color.FromArgb(0x32, accent.R, accent.G, accent.B),
+            PerimeterStart: Color.FromArgb(0x6E, warmWhite.R, warmWhite.G, warmWhite.B),
+            PerimeterMid: Color.FromArgb(0x4A, accent.R, accent.G, accent.B),
+            PerimeterEnd: Color.FromArgb(0x26, warmWhite.R, warmWhite.G, warmWhite.B),
             DetentFlashCore: Color.FromArgb(0xFF, warmWhite.R, warmWhite.G, warmWhite.B),
-            DetentFlashWing: Color.FromArgb(0xF0, accent.R, accent.G, accent.B),
-            GaugeFill: Mix(warmWhite, accent, 0.38),
+            DetentFlashWing: Color.FromArgb(0xC6, accent.R, accent.G, accent.B),
+            GaugeFill: Mix(warmWhite, accent, 0.42),
             DetentHomeTick: accent);
     }
 
@@ -115,30 +115,30 @@ internal static class OpticalResizeVisualPolicy
         double min = Math.Min(r, Math.Min(g, b));
         double chroma = max - min;
 
-        // If album art is near-monochrome (greyscale/white/black), use refined optical sapphire-iris tint
-        if (chroma < 0.09)
+        // If album art is near-monochrome (greyscale/white/black), use refined neutral platinum/sapphire glass highlight
+        if (chroma < 0.08)
         {
             return isLightSurface
-                ? Color.FromRgb(0x3B, 0x6B, 0xE6)
-                : Color.FromRgb(0x8E, 0xBC, 0xFF);
+                ? Color.FromRgb(0x4E, 0x72, 0xC8)
+                : Color.FromRgb(0xE4, 0xEA, 0xF4);
         }
 
-        // Lift luminance on dark surfaces and deepen/saturate moderately on light frosted glass so refraction reads jewel-like
+        // Preserve the album's own warm/cool hue! Never inject cold blue into warm bronze/amber/crimson albums.
+        double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         if (isLightSurface)
         {
-            // Keep rich translucent prism tone (avoid muddy black or washed-out white)
-            double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if (luma > 0.72)
-                return Mix(source, Color.FromRgb(0x3B, 0x66, 0xD6), 0.42);
-            if (luma < 0.22)
-                return Mix(source, Color.FromRgb(0x6D, 0x94, 0xF2), 0.45);
-            return Mix(source, Color.FromRgb(0x52, 0x7E, 0xEC), 0.16);
+            // Keep rich translucent prism tone on light glass (avoid muddy black or washed-out white)
+            if (luma > 0.74)
+                return Mix(source, Color.FromRgb(0x30, 0x36, 0x44), 0.32);
+            if (luma < 0.24)
+                return Mix(source, Color.FromRgb(0xFF, 0xFF, 0xFF), 0.36);
+            return source;
         }
 
-        double darkLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        if (darkLuma < 0.42)
-            return Mix(source, Color.FromRgb(0xB8, 0xD4, 0xFF), 0.48);
-        return Mix(source, Colors.White, 0.22);
+        // On dark obsidian/espresso glass, lift purely along the album's own hue toward luminous warm-neutral white
+        if (luma < 0.44)
+            return Mix(source, Color.FromRgb(0xFF, 0xFC, 0xF7), 0.56);
+        return Mix(source, Colors.White, 0.28);
     }
 
     /// <summary>

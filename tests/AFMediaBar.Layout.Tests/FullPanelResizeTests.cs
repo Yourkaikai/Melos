@@ -182,6 +182,13 @@ public sealed class FullPanelResizeTests
                 $"{cueName} must not use GPU DropShadowEffect.");
         }
 
+        // Outer halo must sit strictly inside CardClipGrid with Margin=0 (never negative Margin outside SleeveSurface, which WPF layout-clips to a 90° square)
+        var cardClipGrid = FindByName("CardClipGrid");
+        var outerHaloInClip = cardClipGrid.Descendants().FirstOrDefault(e => (string?)e.Attribute(WpfXNamespace + "Name") == "PanelResizeOpticalOuterHalo");
+        Assert.IsNotNull(outerHaloInClip, "PanelResizeOpticalOuterHalo must live inside CardClipGrid so rounded clipping stays 100% conformal with CornerRadius=20.");
+        Assert.AreEqual("0", (string?)outerHaloInClip.Attribute("Margin"), "PanelResizeOpticalOuterHalo must use Margin=0 (zero negative-margin square clipping).");
+        Assert.AreEqual("20", (string?)outerHaloInClip.Attribute("CornerRadius"), "PanelResizeOpticalOuterHalo must match the card's CornerRadius=20.");
+
         // Verify zero-collision top-right telemetry pill placement aligned beside PanelMoreButton (clear of lyrics)
         var badge = FindByName("PanelResizeScaleBadge");
         Assert.AreEqual("Right", (string?)badge.Attribute("HorizontalAlignment"));
