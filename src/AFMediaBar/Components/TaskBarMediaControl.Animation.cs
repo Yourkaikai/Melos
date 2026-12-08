@@ -199,8 +199,7 @@ public partial class TaskBarMediaControl
         if (!string.Equals(element.Text, state.Window, StringComparison.Ordinal))
             state.Base = element.Text ?? string.Empty;
 
-        if (!state.Advancing)
-            state.Alignment = ResolveConfiguredAlignment(element);
+        state.Alignment = ResolveConfiguredAlignment(element);
         if (ReferenceEquals(element, SongLyrics) && SongLyricsPanel.Visibility == Visibility.Visible)
             state.Base = ResolveFittingLyricText(available);
 
@@ -833,7 +832,10 @@ public partial class TaskBarMediaControl
         state.SungWidthDip = revealedWidth - windowLeftWidth;
         state.WindowWidthDip = state.ContentWidth - windowLeftWidth;
 
-        if (windowStart != state.WindowStart || !ShowsMarqueeWindow(state))
+        if (windowStart != state.WindowStart ||
+            !ShowsMarqueeWindow(state) ||
+            Math.Abs(state.Element.Width - state.AvailableWidth) > 0.01 ||
+            state.Element.TextAlignment != TextAlignment.Left)
         {
             state.WindowStart = windowStart;
             WriteMarqueeWindow(state);

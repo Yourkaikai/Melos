@@ -356,7 +356,7 @@ public partial class TaskBarMediaControl
     /// 让跑马灯按"这一行现在有没有推进中的歌词时间轴"重新决策。擦亮开关不参与该决策。
     /// Lets the marquee re-decide whether this line has an advancing lyric timeline. The highlight switch does not participate.
     /// </summary>
-    private void ReapplyLyricMarquee() => ApplyMarqueeLayout(Math.Max(0, SongInfoStackPanel.Width));
+    private void ReapplyLyricMarquee() => ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
 
     private void EnsureLyricTextWidth(LyricLine line)
     {
