@@ -510,6 +510,9 @@ public readonly record struct TaskbarExperienceSettings(
     /// <summary>静置层是否显示媒体控制按钮组（上一首、播放/暂停、下一首）。 / Whether the rest layer shows media controls buttons.</summary>
     public bool MediaControlsVisible { get; init; } = true;
 
+    /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件（竖向任务栏自动保留封面避免空白）。 / Whether to hide album artwork on the horizontal taskbar capsule while connected, keeping lyrics/title and remaining components (vertical taskbars keep the disc to avoid a blank pill).</summary>
+    public bool HideCapsuleArtwork { get; init; }
+
     /// <summary>兼容旧版配置的性能组件开关；V1.1 已下线任务栏性能监测，规范化时固定关闭。 / Legacy performance-monitor flag retained for older settings files; retired in V1.1 and always normalized to false.</summary>
     public bool PerformanceVisible { get; init; } = false;
 

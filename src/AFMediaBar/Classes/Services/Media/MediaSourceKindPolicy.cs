@@ -33,6 +33,7 @@ public static class MediaSourceKindPolicy
     internal static readonly string[] QobuzIdFragments = ["qobuz"];
     internal static readonly string[] DeezerIdFragments = ["deezer"];
     internal static readonly string[] SoundCloudIdFragments = ["soundcloud"];
+    internal static readonly string[] SpotifyIdFragments = ["spotify", "open.spotify", "spotify-web"];
     internal static readonly string[] SpotifyWebIdFragments = ["open.spotify", "spotify-web"];
     internal static readonly string[] YouTubeMusicIdFragments =
     [
@@ -115,7 +116,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
         if (MatchesSourceId(sourceId, AppleMusicIdFragments)) return "applemusic";
         if (MatchesSourceId(sourceId, YesPlayMusicIdFragments)) return "yesplaymusic";
-        if (MatchesSourceId(sourceId, SpotifyWebIdFragments)) return "spotify";
+        if (MatchesSourceId(sourceId, SpotifyIdFragments)) return "spotify";
         if (MatchesSourceId(sourceId, CiderIdFragments)) return "cider";
         if (MatchesSourceId(sourceId, TidalIdFragments)) return "tidal";
         if (MatchesSourceId(sourceId, QobuzIdFragments)) return "qobuz";

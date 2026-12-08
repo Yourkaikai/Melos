@@ -1299,6 +1299,19 @@ internal static class StringsZhHant
         table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "象牙白 (#F2F4F8)");
         table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "醇酒紅 (#2B1820)");
         table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "暖沙棕 (#2A241E)");
+
+        // ---- Capsule & Desktop Card Hide Artwork, Secondary Corner Picker & QQ Legacy Notice ----
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Title", "隱藏專輯封面");
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Description", "隱藏橫向工作列膠囊裡的封面圓盤，僅保留歌詞或標題與其餘元件（直向窄工作列自動保留封面）");
+        table.Add("DesktopCard.Settings.HideArtwork.Title", "隱藏專輯封面");
+        table.Add("DesktopCard.Settings.HideArtwork.Description", "隱藏桌面卡片上的專輯封面，僅保留歌詞與播控（方形黑膠樣式保留封面以維持卡片主體）");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "副螢幕彈出位置");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Description", "選擇主螢幕全螢幕時桌面卡片於副螢幕工作區自動停靠的角落");
+        table.Add("DisplayModes.SecondaryCorner.BottomRight", "右下角");
+        table.Add("DisplayModes.SecondaryCorner.BottomLeft", "左下角");
+        table.Add("DisplayModes.SecondaryCorner.TopRight", "右上角");
+        table.Add("DisplayModes.SecondaryCorner.TopLeft", "左上角");
+        table.Add("Panel.FullPanel.QQMusicLegacyNotice", "QQ 音樂 v{0} 版本較低，可能無法讀取進度或拖曳跳轉，建議升級至新版用戶端。");
     }
 }
 

@@ -66,11 +66,28 @@ public static class LyricsSourceCatalog
          sourceAppId.Contains("Apple Music", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// 按播放来源返回推荐的歌词源优先级顺序：Apple Music（含网页版）会将 <see cref="Lrclib"/> 提升至主源梯队
-    /// （紧邻 <see cref="QQMusic"/>，若无 QQ 音乐则置顶），避免美区或海外曲目因 LRCLIB 沉底而错过匹配。
-    /// Returns the recommended lyric source priority order for the given player source: for Apple Music (desktop and web),
-    /// boosts <see cref="Lrclib"/> alongside primary sources (immediately after <see cref="QQMusic"/>, or first when QQ Music
-    /// is absent) instead of leaving it last.
+    /// 判断媒体来源标识是否为 Spotify（桌面端、微软商店版或网页版 <c>open.spotify.com</c>）。
+    /// Determines whether a media source identifier belongs to Spotify (desktop app, Microsoft Store package, or <c>open.spotify.com</c> web player).
+    /// </summary>
+    /// <param name="sourceAppId">媒体来源标识（SMTC AUMId 或播放器名）。/ Media source identifier (SMTC AUMId or player name).</param>
+    public static bool IsSpotifySource(string? sourceAppId) =>
+        !string.IsNullOrWhiteSpace(sourceAppId) &&
+        MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.SpotifyIdFragments);
+
+    /// <summary>
+    /// 判断媒体来源是否属于海外曲库占比高的播放器（涵盖 Apple Music 与 Spotify 桌面端及网页版）。
+    /// Determines whether a media source belongs to an international-catalog-heavy player (Apple Music and Spotify desktop/web).
+    /// </summary>
+    /// <param name="sourceAppId">媒体来源标识（SMTC AUMId 或播放器名）。/ Media source identifier (SMTC AUMId or player name).</param>
+    public static bool IsInternationalCatalogSource(string? sourceAppId) =>
+        IsAppleMusicSource(sourceAppId) || IsSpotifySource(sourceAppId);
+
+    /// <summary>
+    /// 按播放来源返回推荐的歌词源优先级顺序：Apple Music 与 Spotify（含桌面端与网页版）会将 <see cref="Lrclib"/>
+    /// 提升至主源梯队（紧邻 <see cref="QQMusic"/>，若无 QQ 音乐则置顶），避免美区或海外曲目因 LRCLIB 沉底而错过匹配。
+    /// Returns the recommended lyric source priority order for the given player source: for Apple Music and Spotify
+    /// (desktop and web), boosts <see cref="Lrclib"/> alongside primary sources (immediately after <see cref="QQMusic"/>,
+    /// or first when QQ Music is absent) instead of leaving it last.
     /// </summary>
     /// <param name="sourceAppId">媒体来源标识。/ Media source identifier.</param>
     /// <param name="baseOrder">基础来源顺序；省略时使用 <see cref="DefaultOrder"/>。/ Base source order; defaults to <see cref="DefaultOrder"/>.</param>
@@ -79,7 +96,7 @@ public static class LyricsSourceCatalog
         IReadOnlyList<string>? baseOrder = null)
     {
         var order = (baseOrder ?? DefaultOrder).ToList();
-        if (!IsAppleMusicSource(sourceAppId) || order.Count <= 1)
+        if (!IsInternationalCatalogSource(sourceAppId) || order.Count <= 1)
         {
             return order;
         }

@@ -1299,6 +1299,19 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "象牙白 (#F2F4F8)");
         table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "醇酒红 (#2B1820)");
         table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "暖沙棕 (#2A241E)");
+
+        // ---- Capsule & Desktop Card Hide Artwork, Secondary Corner Picker & QQ Legacy Notice ----
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Title", "隐藏专辑封面");
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Description", "隐藏横向任务栏胶囊里的封面圆盘，仅保留歌词或标题与其余组件（竖向窄任务栏自动保留封面）");
+        table.Add("DesktopCard.Settings.HideArtwork.Title", "隐藏专辑封面");
+        table.Add("DesktopCard.Settings.HideArtwork.Description", "隐藏桌面卡片上的专辑封面，仅保留歌词与播控（方形黑胶样式保留封面以维持卡片主体）");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "副屏弹出位置");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Description", "选择主屏全屏时桌面卡片在副屏工作区自动停靠的角落");
+        table.Add("DisplayModes.SecondaryCorner.BottomRight", "右下角");
+        table.Add("DisplayModes.SecondaryCorner.BottomLeft", "左下角");
+        table.Add("DisplayModes.SecondaryCorner.TopRight", "右上角");
+        table.Add("DisplayModes.SecondaryCorner.TopLeft", "左上角");
+        table.Add("Panel.FullPanel.QQMusicLegacyNotice", "QQ 音乐 v{0} 版本较低，可能无法读取进度或拖动跳转，建议升级至新版客户端。");
     }
 }
 

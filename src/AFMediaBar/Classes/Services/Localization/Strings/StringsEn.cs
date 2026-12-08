@@ -1299,6 +1299,19 @@ internal static class StringsEn
         table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "Ivory (#F2F4F8)");
         table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "Wine (#2B1820)");
         table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "Warm Sand (#2A241E)");
+
+        // ---- Capsule & Desktop Card Hide Artwork, Secondary Corner Picker & QQ Legacy Notice ----
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Title", "Hide album cover");
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Description", "Hide the cover disc on horizontal taskbar capsules to show lyrics/title and widgets only (vertical taskbars keep the disc)");
+        table.Add("DesktopCard.Settings.HideArtwork.Title", "Hide album cover");
+        table.Add("DesktopCard.Settings.HideArtwork.Description", "Hide album artwork on the desktop card for a lyrics-and-controls layout (Square Sleeve always keeps its cover)");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "Secondary display corner");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Description", "Choose which corner of the secondary monitor work area the desktop card appears in during fullscreen");
+        table.Add("DisplayModes.SecondaryCorner.BottomRight", "Bottom right");
+        table.Add("DisplayModes.SecondaryCorner.BottomLeft", "Bottom left");
+        table.Add("DisplayModes.SecondaryCorner.TopRight", "Top right");
+        table.Add("DisplayModes.SecondaryCorner.TopLeft", "Top left");
+        table.Add("Panel.FullPanel.QQMusicLegacyNotice", "QQ Music v{0} is an older version and may not support progress reading or seeking. Updating to a newer client is recommended.");
     }
 }
 

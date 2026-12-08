@@ -3,7 +3,9 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
+using AFMediaBar.Resources;
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -20,6 +22,7 @@ public partial class TaskbarFullPanelWindow
     private bool _preferencesDisposed;
     private bool _restoreSettingsButtonFocus;
     private bool _showSquareSleeve;
+    private bool _qqLegacyNoticeDismissed;
 
     internal FullPanelPresentationSettings PanelPreferences => SettingsManager.Current.FullPanelPresentation;
     internal bool IsPanelPinned => PanelPreferences.StayOpen;
@@ -118,6 +121,7 @@ public partial class TaskbarFullPanelWindow
                     ApplyCapsuleGlassAppearance();
                 }
                 ApplyPlayerVisualTheme();
+                ApplyQQMusicLegacyStripTheme();
                 SyncStandbyVisualState();
                 UpdatePlaybackMotion();
             }
@@ -207,6 +211,8 @@ public partial class TaskbarFullPanelWindow
         HeroDeck.Height = cardHeight;
         if (SourceFollowStrip is not null)
             SourceFollowStrip.Width = cardWidth;
+        if (QQMusicLegacyStrip is not null)
+            QQMusicLegacyStrip.Width = cardWidth;
         CardClipGeometry.Rect = new Rect(0, 0, cardWidth, cardHeight);
 
         double coverSide = _showSquareSleeve ? cardWidth : infoVisible ? cardHeight : 0;
@@ -508,5 +514,95 @@ public partial class TaskbarFullPanelWindow
         SystemParameters.StaticPropertyChanged -= PanelSystemParameters_Changed;
         HoverTitleMarquee.SetEnabled(TitleText, false);
         CloseOwnedPanelPreferences();
+    }
+
+    private void SyncQQMusicLegacyNotice()
+    {
+        if (QQMusicLegacyStrip is null || QQMusicLegacyNoticeText is null)
+            return;
+
+        bool shouldShow = !_qqLegacyNoticeDismissed &&
+            _snapshot.IsConnected &&
+            string.Equals(_snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase) &&
+            QQMusicProgress.IsLegacyClientDetected;
+
+        if (!shouldShow)
+        {
+            if (QQMusicLegacyStrip.Visibility != Visibility.Collapsed)
+            {
+                QQMusicLegacyStrip.Visibility = Visibility.Collapsed;
+                RepositionAfterLegacyStripChange();
+            }
+            return;
+        }
+
+        string version = !string.IsNullOrWhiteSpace(QQMusicProgress.LegacyClientVersion)
+            ? QQMusicProgress.LegacyClientVersion.Trim()
+            : $"<{QQMusicProgress.MinimumSupportedMajorVersion}";
+        QQMusicLegacyNoticeText.Text = string.Format(
+            CultureInfo.CurrentCulture,
+            Translations.Get("Panel.FullPanel.QQMusicLegacyNotice"),
+            version);
+        if (HeroDeck is { Width: > 0 })
+            QQMusicLegacyStrip.Width = HeroDeck.Width;
+
+        bool becameVisible = QQMusicLegacyStrip.Visibility != Visibility.Visible;
+        if (becameVisible)
+            QQMusicLegacyStrip.Visibility = Visibility.Visible;
+
+        ApplyQQMusicLegacyStripTheme();
+
+        if (becameVisible)
+            RepositionAfterLegacyStripChange();
+    }
+
+    private void ApplyQQMusicLegacyStripTheme()
+    {
+        if (QQMusicLegacyStrip is null || QQMusicLegacyStrip.Visibility != Visibility.Visible)
+            return;
+
+        bool light = _activeColorField.IsLightSurface;
+        var fieldMid = _activeColorField.FieldMid;
+        var bg = new SolidColorBrush(Color.FromArgb(light ? (byte)0xF4 : (byte)0xEC, fieldMid.R, fieldMid.G, fieldMid.B));
+        bg.Freeze();
+        var rim = new SolidColorBrush(light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        rim.Freeze();
+        var strongInk = new SolidColorBrush(_activeColorField.DockInkStrong);
+        strongInk.Freeze();
+        var softInk = new SolidColorBrush(_activeColorField.DockInk);
+        softInk.Freeze();
+
+        QQMusicLegacyStrip.Background = bg;
+        QQMusicLegacyStrip.BorderBrush = rim;
+        if (QQMusicLegacyNoticeIcon is not null)
+            QQMusicLegacyNoticeIcon.Foreground = strongInk;
+        if (QQMusicLegacyNoticeText is not null)
+            QQMusicLegacyNoticeText.Foreground = strongInk;
+        if (QQMusicLegacyDismissButton is not null)
+            QQMusicLegacyDismissButton.Foreground = softInk;
+    }
+
+    private void QQMusicLegacyDismissButton_Click(object sender, RoutedEventArgs e)
+    {
+        _qqLegacyNoticeDismissed = true;
+        if (QQMusicLegacyStrip is not null)
+            QQMusicLegacyStrip.Visibility = Visibility.Collapsed;
+        RepositionAfterLegacyStripChange();
+    }
+
+    private void QQMusicLegacyStrip_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged && QQMusicLegacyStrip is { Visibility: Visibility.Visible })
+            RepositionAfterLegacyStripChange();
+    }
+
+    private void RepositionAfterLegacyStripChange()
+    {
+        if (IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        {
+            UpdateLayout();
+            PositionNear(anchor, monitor);
+        }
     }
 }

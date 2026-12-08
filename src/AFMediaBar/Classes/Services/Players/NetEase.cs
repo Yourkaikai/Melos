@@ -42,6 +42,10 @@ public sealed class NetEase : IDisposable
     private string? _rejectedIdentity;
     private string? _rejectedExpectedTitle;
     private long _retryMetadataAt;
+    private string? _firstMissIdentity;
+    private long _firstMissTick;
+    private bool _cachedIsFallback;
+    private long _nextFallbackUpgradeTick;
 
     private const string AudioPlayerPattern
         = "48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 90 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 05 ? ? ? ? 48 8D A5 ? ? ? ? 5F 5D C3 CC CC CC CC CC 48 89 4C 24 ? 55 57 48 81 EC ? ? ? ? 48 8D 6C 24 ? 48 8D 7C 24";
@@ -128,15 +132,22 @@ public sealed class NetEase : IDisposable
         => pid == _pid;
 
     /// <summary>
-    /// 读取当前曲目信息；元数据先查正在播放列表，未命中再回退到私人FM 队列。
-    /// Reads the current track; metadata comes from the playing list first and falls back to the private-FM queue.
+    /// 读取当前曲目信息；元数据先查正在播放列表，未命中再回退到私人FM 队列，
+    /// 若两者均缺失（如 3.1.44 相似歌曲推荐或心动模式）则在短暂宽限后采用 SMTC 元数据兜底以保留内存 song id 与实时进度。
+    /// Reads the current track; metadata comes from the playing list first, then the private-FM queue,
+    /// and falls back to SMTC metadata after a brief grace window when absent from both files
+    /// (such as 3.1.44 similar-track recommendations or Heartbeat mode), preserving the live song id and clock.
     /// </summary>
     /// <param name="expectedTitle">
-    /// SMTC 报出的曲名，仅用于校验"按 currentIndex 取出的私人FM 曲目"确实是当前曲目；为空时不做该校验。
-    /// The title SMTC reports, used only to verify that a private-FM track taken by <c>currentIndex</c> really is the current one; an empty value
-    /// skips the check.
+    /// SMTC 报出的曲名，用于校验私人FM 队列条目以及双文件均未命中时的 SMTC 元数据兜底；为空时跳过。
+    /// The title SMTC reports, used to verify private-FM fallback entries and build SMTC fallback metadata when both files miss; empty skips both.
     /// </param>
-    public PlayerInfo? GetPlayerInfo(string? expectedTitle = null)
+    /// <param name="expectedArtist">SMTC 报出的歌手，仅用于 SMTC 兜底元数据。/ Artist reported by SMTC, used only for SMTC fallback metadata.</param>
+    /// <param name="expectedAlbum">SMTC 报出的专辑名，仅用于 SMTC 兜底元数据。/ Album name reported by SMTC, used only for SMTC fallback metadata.</param>
+    public PlayerInfo? GetPlayerInfo(
+        string? expectedTitle = null,
+        string? expectedArtist = null,
+        string? expectedAlbum = null)
     {
         var status = GetPlayerStatus();
 
@@ -152,22 +163,97 @@ public sealed class NetEase : IDisposable
             return null;
         }
 
-        var normalizedExpectedTitle = string.IsNullOrWhiteSpace(expectedTitle) ? null : expectedTitle.Trim();
-        if (!string.Equals(identity, _cachedIdentity, StringComparison.Ordinal) &&
-            ((string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) &&
-              string.Equals(normalizedExpectedTitle, _rejectedExpectedTitle, StringComparison.OrdinalIgnoreCase) &&
-              Environment.TickCount64 < _retryMetadataAt) ||
-             !TryLoadTrackMetadata(identity, normalizedExpectedTitle)))
-        {
-            // the player rewrites playingList asynchronously, so right after a song
-            // switch the new id may not be in the file yet; the caller's debounce
-            // absorbs this and we retry on the next loop.
-            return null;
-        }
-
         var duration = GetSongDuration();
         var position = GetSchedule();
-        if (!double.IsFinite(duration) || duration <= 0 || !double.IsFinite(position))
+        var hasValidDuration = double.IsFinite(duration) && duration > 0 && double.IsFinite(position);
+
+        var normalizedExpectedTitle = string.IsNullOrWhiteSpace(expectedTitle) ? null : expectedTitle.Trim();
+        var normalizedExpectedArtist = string.IsNullOrWhiteSpace(expectedArtist) ? null : expectedArtist.Trim();
+        var normalizedExpectedAlbum = string.IsNullOrWhiteSpace(expectedAlbum) ? null : expectedAlbum.Trim();
+        var nowTick = Environment.TickCount64;
+
+        if (string.Equals(identity, _cachedIdentity, StringComparison.Ordinal))
+        {
+            if (_cachedIsFallback)
+            {
+                if (nowTick >= _nextFallbackUpgradeTick)
+                {
+                    if (!TryLoadFromPlayingList(identity) &&
+                        !TryLoadFromFmQueue(identity, normalizedExpectedTitle))
+                    {
+                        _nextFallbackUpgradeTick = nowTick + 2000;
+                    }
+                }
+
+                if (_cachedIsFallback &&
+                    NetEaseTrackMetadataReader.TryCreateSmtcFallbackMetadata(
+                        normalizedExpectedTitle,
+                        normalizedExpectedArtist,
+                        normalizedExpectedAlbum,
+                        out var refreshedFallback) &&
+                    (!string.Equals(_cachedTitle, refreshedFallback.Title, StringComparison.Ordinal) ||
+                     !string.Equals(_cachedArtists, refreshedFallback.Artists, StringComparison.Ordinal) ||
+                     !string.Equals(_cachedAlbum, refreshedFallback.Album, StringComparison.Ordinal)))
+                {
+                    _cachedTitle = refreshedFallback.Title;
+                    _cachedArtists = refreshedFallback.Artists;
+                    _cachedAlbum = refreshedFallback.Album;
+                }
+            }
+        }
+        else
+        {
+            if (string.Equals(identity, _rejectedIdentity, StringComparison.Ordinal) &&
+                string.Equals(normalizedExpectedTitle, _rejectedExpectedTitle, StringComparison.OrdinalIgnoreCase) &&
+                nowTick < _retryMetadataAt)
+            {
+                return null;
+            }
+
+            if (!TryLoadFromPlayingList(identity) &&
+                !TryLoadFromFmQueue(identity, normalizedExpectedTitle))
+            {
+                if (!string.Equals(_firstMissIdentity, identity, StringComparison.Ordinal))
+                {
+                    _firstMissIdentity = identity;
+                    _firstMissTick = nowTick;
+                    // the player rewrites playingList asynchronously, so right after a song
+                    // switch the new id may not be in the file yet; wait briefly before falling back.
+                    return null;
+                }
+
+                if (nowTick - _firstMissTick < 450)
+                {
+                    return null;
+                }
+
+                if (hasValidDuration &&
+                    NetEaseTrackMetadataReader.TryCreateSmtcFallbackMetadata(
+                        normalizedExpectedTitle,
+                        normalizedExpectedArtist,
+                        normalizedExpectedAlbum,
+                        out var smtcFallback))
+                {
+                    ApplyMetadata(identity, smtcFallback, isFallback: true, nextFallbackUpgradeTick: nowTick + 2000);
+                    AppLogService.Current?.Info(
+                        "NetEase",
+                        $"SMTC 兜底曲目元数据 / SMTC fallback track metadata: id={identity} name=\"{smtcFallback.Title}\" artists=\"{smtcFallback.Artists}\"");
+                }
+                else
+                {
+                    if (normalizedExpectedTitle is null)
+                    {
+                        _rejectedIdentity = identity;
+                        _rejectedExpectedTitle = normalizedExpectedTitle;
+                        _retryMetadataAt = nowTick + 2000;
+                    }
+
+                    return null;
+                }
+            }
+        }
+
+        if (!hasValidDuration)
             duration = position = 0;
         return new PlayerInfo
         {
@@ -183,34 +269,6 @@ public sealed class NetEase : IDisposable
             // lock
             Url = $"https://music.163.com/#/song?id={identity}",
         };
-    }
-
-    /// <summary>
-    /// 解析某个曲目 id 的元数据：先在正在播放列表里按 id 精确查找，未命中再回退到私人FM 队列。
-    /// 两个文件的解析规则都在 <see cref="NetEaseTrackMetadataReader"/> 里（纯策略，可单元测试），这里只负责读文件与填缓存。
-    /// Resolves the metadata of one track id: an exact id lookup in the playing list first, then the private-FM queue.
-    /// Both files' parsing rules live in <see cref="NetEaseTrackMetadataReader"/> — a pure, unit-testable policy — and this method only reads
-    /// the files and fills the cache.
-    /// </summary>
-    /// <param name="identity">内存里读到的曲目 id。/ Track id read from memory.</param>
-    /// <param name="expectedTitle">SMTC 报出的曲名，用于校验回退结果；为空时不做校验。/ Title SMTC reports, used to verify the fallback result; empty skips it.</param>
-    /// <returns>是否取到元数据。/ Whether metadata was resolved.</returns>
-    private bool TryLoadTrackMetadata(string identity, string? expectedTitle)
-    {
-        if (TryLoadFromPlayingList(identity))
-        {
-            return true;
-        }
-
-        if (TryLoadFromFmQueue(identity, expectedTitle))
-        {
-            return true;
-        }
-
-        _rejectedIdentity = identity;
-        _rejectedExpectedTitle = expectedTitle;
-        _retryMetadataAt = Environment.TickCount64 + 2000;
-        return false;
     }
 
     /// <summary>
@@ -282,9 +340,17 @@ public sealed class NetEase : IDisposable
     /// 写入元数据缓存；只有在这一步，一次成功解析才真正生效。
     /// Fills the metadata cache; a successful lookup only takes effect here.
     /// </summary>
-    private void ApplyMetadata(string identity, in NetEaseTrackMetadata metadata)
+    private void ApplyMetadata(
+        string identity,
+        in NetEaseTrackMetadata metadata,
+        bool isFallback = false,
+        long nextFallbackUpgradeTick = 0)
     {
         _cachedIdentity = identity;
+        _cachedIsFallback = isFallback;
+        _nextFallbackUpgradeTick = isFallback ? nextFallbackUpgradeTick : 0;
+        _firstMissIdentity = null;
+        _firstMissTick = 0;
         _rejectedIdentity = null;
         _rejectedExpectedTitle = null;
         _cachedTitle = metadata.Title;

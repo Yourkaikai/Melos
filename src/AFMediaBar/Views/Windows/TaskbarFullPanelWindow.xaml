@@ -287,6 +287,34 @@
                 </Grid>
             </Border>
 
+            <!-- Compact dismissible legacy QQ Music client upgrade notice docked cleanly above HeroDeck -->
+            <Border x:Name="QQMusicLegacyStrip" Visibility="Collapsed" Width="636"
+                    HorizontalAlignment="Left" Margin="0,0,0,8" Padding="12,7" CornerRadius="13"
+                    Background="#E8141822" BorderBrush="#2EFFFFFF" BorderThickness="1"
+                    SizeChanged="QQMusicLegacyStrip_SizeChanged">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:SymbolIcon x:Name="QQMusicLegacyNoticeIcon" Grid.Column="0" Symbol="Info20" FontSize="13.5"
+                                   Margin="0,1,8,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.86" />
+                    <TextBlock x:Name="QQMusicLegacyNoticeText" Grid.Column="1" FontSize="11.5" FontWeight="Medium"
+                               Foreground="{DynamicResource HiFiDockInkStrongBrush}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button x:Name="QQMusicLegacyDismissButton" Grid.Column="2" Width="22" Height="22"
+                            VerticalAlignment="Center" Margin="8,0,0,0" Padding="0"
+                            ToolTip="{DynamicResource Loc.Common.Close}"
+                            AutomationProperties.Name="{DynamicResource Loc.Common.Close}"
+                            Style="{StaticResource HiFiOnboardingDismissButton}"
+                            Click="QQMusicLegacyDismissButton_Click">
+                        <ui:SymbolIcon Symbol="Dismiss16" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                </Grid>
+            </Border>
+
             <Grid x:Name="HeroDeck" Width="636" Height="224" HorizontalAlignment="Left" VerticalAlignment="Top" Background="{x:Null}" ClipToBounds="False">
             <!-- Zero-VRAM layered Gaussian-calibrated floating desktop elevation shadow -->
             <Border Margin="-7,22,-7,-19" CornerRadius="29" Background="#07000000" IsHitTestVisible="False" />

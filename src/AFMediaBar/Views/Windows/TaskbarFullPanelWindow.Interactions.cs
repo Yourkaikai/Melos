@@ -325,7 +325,15 @@ public partial class TaskbarFullPanelWindow
             {
                 _seekConfirmation.Cancel();
                 if (_seekFeedbackActive) HideAudioFeedback();
-                ApplySnapshot(confirmed);
+                if (ReferenceEquals(_snapshot, confirmed) || Equals(_snapshot, confirmed))
+                {
+                    UpdateProgress();
+                    UpdateLyrics();
+                }
+                else
+                {
+                    ApplySnapshot(confirmed);
+                }
             }
             else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
             {

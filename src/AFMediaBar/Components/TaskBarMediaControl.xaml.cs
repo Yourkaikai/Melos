@@ -196,6 +196,7 @@ namespace AFMediaBar.Components
                 {
                     ApplyResizeExpression(0);
                     StopArtworkSwap();
+                    StopArtworkSpinForUnload();
                 }
             };
             IsKeyboardFocusWithinChanged += (_, _) =>
@@ -1399,7 +1400,10 @@ namespace AFMediaBar.Components
             if (_currentMode == WindowMode.Taskbar && _isConnected)
             {
                 UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: false);
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateArtworkAuroraPulse();
             }
             else
@@ -1653,12 +1657,21 @@ namespace AFMediaBar.Components
 
             UpdateCapsuleRimSource();
             var shellBorder = MainBorder.BorderThickness;
-            double stageDiscRadius = Math.Max(4, SongImageBorder.Width / 2.0);
-            double stageDiscLeft = Canvas.GetLeft(SongImageBorder);
-            double stageDiscTop = Canvas.GetTop(SongImageBorder);
-            if (!double.IsFinite(stageDiscLeft)) stageDiscLeft = 8;
-            if (!double.IsFinite(stageDiscTop)) stageDiscTop = Math.Max(0, (contentHeight - SongImageBorder.Height) / 2.0);
-            var stageDiscCenter = new Point(stageDiscLeft + stageDiscRadius + shellBorder.Left, stageDiscTop + stageDiscRadius + shellBorder.Top);
+            bool hasArtworkPlacement = layout.Find(TaskbarRestComponent.Artwork) is not null;
+            double stageDiscRadius = hasArtworkPlacement ? Math.Max(4, SongImageBorder.Width / 2.0) : 4;
+            Point stageDiscCenter;
+            if (hasArtworkPlacement)
+            {
+                double stageDiscLeft = Canvas.GetLeft(SongImageBorder);
+                double stageDiscTop = Canvas.GetTop(SongImageBorder);
+                if (!double.IsFinite(stageDiscLeft)) stageDiscLeft = 8;
+                if (!double.IsFinite(stageDiscTop)) stageDiscTop = Math.Max(0, (contentHeight - SongImageBorder.Height) / 2.0);
+                stageDiscCenter = new Point(stageDiscLeft + stageDiscRadius + shellBorder.Left, stageDiscTop + stageDiscRadius + shellBorder.Top);
+            }
+            else
+            {
+                stageDiscCenter = new Point(textLeft + shellBorder.Left, contentHeight / 2.0 + shellBorder.Top);
+            }
             var stageReadingRect = textWidth > 0
                 ? new Rect(textLeft + shellBorder.Left, shellBorder.Top, textWidth, contentHeight)
                 : Rect.Empty;
@@ -1801,6 +1814,7 @@ namespace AFMediaBar.Components
         {
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var restVisibility = ResolveRestVisibility(experience);
+            // Vertical taskbars have no horizontal text span; keep the disc visible while connected even if HideCapsuleArtwork is enabled so the vertical capsule never becomes blank.
             var artworkVisible = _isConnected || TaskbarRestLayoutPolicy.IsVisible(TaskbarRestComponent.Artwork, restVisibility);
             _isRestLayerEmpty = !artworkVisible;
 
@@ -1857,6 +1871,8 @@ namespace AFMediaBar.Components
                 ? discInset
                 : Math.Max(0, (innerHeight - discSize) / 2.0);
             SetRestComponentVisible(SongImageBorder, artworkVisible);
+            if (ArtworkAuroraGlow is not null)
+                ArtworkAuroraGlow.Visibility = artworkVisible ? Visibility.Visible : Visibility.Collapsed;
             Canvas.SetLeft(SongImageBorder, discLeft);
             Canvas.SetTop(SongImageBorder, discTop);
             SongImageBorder.Margin = new Thickness(0);
@@ -2155,6 +2171,8 @@ namespace AFMediaBar.Components
             // box is collapsed rather than left blank.
             var artworkVisible = Visible(TaskbarRestComponent.Artwork);
             SetRestComponentVisible(SongImageBorder, artworkVisible);
+            if (ArtworkAuroraGlow is not null)
+                ArtworkAuroraGlow.Visibility = artworkVisible ? Visibility.Visible : Visibility.Collapsed;
             SetRestComponentVisible(SongInfoStackPanel, Visible(TaskbarRestComponent.MediaText));
             if (!artworkVisible)
                 AnimateComponentHover(SongImageHoverOverlay, false);
@@ -2191,7 +2209,7 @@ namespace AFMediaBar.Components
             var visible = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder)
                 .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, visibility)).ToList();
             var availableWidth = Math.Max(0, primaryLength);
-            var leadingInset = GetTaskbarLeadingInset();
+            var leadingInset = GetTaskbarLeadingInset(visible.Contains(TaskbarRestComponent.Artwork));
             var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
             var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
             var protectedTextWidth = Math.Max(TaskbarCompactTextWidth, hoverMinimum);
@@ -2237,7 +2255,7 @@ namespace AFMediaBar.Components
                     }
                 }
             }
-            if (required > availableWidth || visible.Count == 1)
+            if (required > availableWidth || (visible.Count == 1 && visible[0] != TaskbarRestComponent.MediaText))
             {
                 double innerWidth = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
                 return TaskbarRestLayoutPolicy.ArrangeIcons(visible, WidthOf, innerWidth, sectionGap);
@@ -2352,7 +2370,8 @@ namespace AFMediaBar.Components
                 experience.PerformanceVisible,
                 experience.OutputDeviceVisible,
                 experience.VolumeVisible,
-                experience.MediaControlsVisible);
+                experience.MediaControlsVisible,
+                experience.HideCapsuleArtwork);
 
         /// <summary>
         /// 一个静置层组件占用的固定宽度；媒体文字不吃固定宽度，它取剩余长度。
@@ -2396,10 +2415,14 @@ namespace AFMediaBar.Components
         /// "read the current position, then lay out from it" shifts the whole bar further right on every pass — which is exactly what broke the
         /// layout once the artwork was ordered after the text. The preset is the stable authority.
         /// </summary>
-        private double GetTaskbarLeadingInset()
+        private double GetTaskbarLeadingInset(bool artworkVisible = true)
         {
             if (_currentMode == WindowMode.Taskbar && !_isVertical)
             {
+                // When artwork is hidden on a horizontal capsule, match the right end-cap margin so leading lyrics clear the semicircular cap cleanly without a dangling artwork gap.
+                if (!artworkVisible)
+                    return TaskbarTrailingMargin;
+
                 var barHeight = ResolveHorizontalTaskbarHeight();
                 var discSize = ResolveTaskbarDiscSize(barHeight);
                 return Math.Max(0, Math.Round((barHeight - discSize) / 2.0) + TaskbarLeadingExtraInset);
@@ -2598,7 +2621,10 @@ namespace AFMediaBar.Components
             {
                 StopLyricHighlight();
                 ReapplyLyricMarquee();
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -2886,7 +2912,10 @@ namespace AFMediaBar.Components
                         ArtworkAuroraGlow.Opacity = 0;
                     }
                 }
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -3514,7 +3543,10 @@ namespace AFMediaBar.Components
                 UpdateTaskbarProgress();
                 UpdateProgressTimerState();
                 ApplyTaskbarExperienceSettings();
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -4055,9 +4087,10 @@ namespace AFMediaBar.Components
                 var textClearance = lyricsVisible && experience.LengthMode == TaskbarLengthMode.FollowContent ? 16 : 10;
                 var targetTextWidth = Math.Max(textWidth + textClearance, TaskbarCompactTextWidth);
 
+                bool artworkVisible = visibleComponents.Contains(TaskbarRestComponent.Artwork);
                 double ContentWidth(double availableTextWidth) => TaskbarExperiencePolicy.CalculateRestWidth(
                     visibleComponents,
-                    GetTaskbarLeadingInset(),
+                    GetTaskbarLeadingInset(artworkVisible),
                     Math.Max(availableTextWidth, hoverMinimum),
                     TaskbarTrailingMargin,
                     sectionGap,

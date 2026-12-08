@@ -734,13 +734,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 }
             }
 
-            // SMTC 报出的曲名随基线快照一起传进去：私人FM 的 fmPlay 队列在按 id 查不到当前曲目时只按 currentIndex
-            // 兜底，而队列可能是上一次私人FM 会话留下的，因此那一条 MUST 与 SMTC 的曲名对得上才会被采纳。
-            // The title SMTC reports travels with the baseline snapshot: the private-FM fmPlay queue falls back to currentIndex when the
-            // current track cannot be found by id, and that queue may be left over from a previous FM session, so such an entry is
-            // accepted only when its title matches the one SMTC reports.
+            // SMTC 报出的曲名与歌手随基线快照一起传进去：既用于校验私人FM fmPlay 队列按 currentIndex 取出的曲目，
+            // 也用于在 3.1.44 相似歌曲推荐或心动模式（playingList 与 fmPlay 均未收录当前 song id）时兜底构造元数据。
+            // The title and artist SMTC reports travel with the baseline snapshot: used both to verify private-FM currentIndex
+            // entries and as fallback metadata for 3.1.44 similar-track/Heartbeat queues absent from playingList and fmPlay.
             var session = _sessionSnapshot;
-            return _memoryPlayer.GetPlayerInfo(session.IsConnected && CanHandle(session.SourceId) ? session.Title : null);
+            return session.IsConnected && CanHandle(session.SourceId)
+                ? _memoryPlayer.GetPlayerInfo(session.Title, session.Artist)
+                : _memoryPlayer.GetPlayerInfo();
         }
     }
 

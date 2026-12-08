@@ -1,6 +1,7 @@
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
@@ -352,6 +353,43 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
+    /// <summary>独立桌面音乐卡片是否隐藏专辑封面，仅保留歌词与播控。 / Whether to hide album artwork on the standalone desktop music card and keep lyrics and transport controls.</summary>
+    public bool DesktopCardHideArtwork
+    {
+        get => SettingsManager.Current.DesktopCard.HideArtwork;
+        set
+        {
+            if (_isRefreshing)
+                return;
+
+            var current = SettingsManager.Current.DesktopCard;
+            if (current.HideArtwork == value)
+                return;
+
+            SettingsManager.SetDesktopCardSettings(current with { HideArtwork = value });
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>主屏全屏时在副屏工作区自动弹出桌面卡片的目标角落。 / Target corner of the secondary monitor work area where the desktop card auto-shows during primary fullscreen.</summary>
+    public SecondaryMonitorCorner DesktopCardAutoShowSecondaryCorner
+    {
+        get => SettingsManager.Current.DesktopCard.Normalize().AutoShowSecondaryCorner;
+        set
+        {
+            if (_isRefreshing)
+                return;
+
+            var normalized = Enum.IsDefined(value) ? value : SecondaryMonitorCorner.BottomRight;
+            var current = SettingsManager.Current.DesktopCard;
+            if (current.AutoShowSecondaryCorner == normalized)
+                return;
+
+            SettingsManager.SetDesktopCardSettings(current with { AutoShowSecondaryCorner = normalized });
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>胶囊动效引擎模式（静谧原版 / 多频声光剧场）。 / Motion engine mode for the taskbar capsule.</summary>
     public CapsuleMotionMode CapsuleMotionMode
     {
@@ -393,6 +431,13 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         get => SettingsManager.Current.TaskbarExperience.MediaControlsVisible;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { MediaControlsVisible = value });
+    }
+
+    /// <summary>横向任务栏胶囊已连接媒体时是否隐藏专辑封面，仅保留歌词/标题与其余组件。 / Whether to hide album artwork on horizontal taskbar capsules while connected.</summary>
+    public bool HideCapsuleArtwork
+    {
+        get => SettingsManager.Current.TaskbarExperience.HideCapsuleArtwork;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { HideCapsuleArtwork = value });
     }
 
     /// <summary>静置层是否显示性能组件。 / Whether the rest layer shows the performance component.</summary>
@@ -1031,8 +1076,12 @@ public partial class DisplayModesViewModel : ObservableObject
         }
     }
 
-    private void OnDesktopCardSettingsChanged(object? sender, EventArgs e) =>
+    private void OnDesktopCardSettingsChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(DesktopCardHideArtwork));
         OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
+        OnPropertyChanged(nameof(DesktopCardAutoShowSecondaryCorner));
+    }
 
     private void SyncSolidCapsuleColorFromSettings()
     {
@@ -1193,7 +1242,9 @@ public partial class DisplayModesViewModel : ObservableObject
             SyncSolidCapsuleColorFromSettings();
             RaiseExperience(); OnPropertyChanged(nameof(Orientation)); OnPropertyChanged(nameof(TaskbarPosition)); OnPropertyChanged(nameof(IsTaskbarPositionLocked));
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons)); OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+            OnPropertyChanged(nameof(DesktopCardHideArtwork));
             OnPropertyChanged(nameof(DesktopCardAutoShowOnSecondaryFullscreen));
+            OnPropertyChanged(nameof(DesktopCardAutoShowSecondaryCorner));
             RefreshMonitorOptions();
             RaiseNotification();
         }
@@ -1229,6 +1280,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleMotionIntensityText));
         OnPropertyChanged(nameof(SpectrumVisible));
         OnPropertyChanged(nameof(MediaControlsVisible));
+        OnPropertyChanged(nameof(HideCapsuleArtwork));
         OnPropertyChanged(nameof(PerformanceVisible));
         OnPropertyChanged(nameof(HoverPlayPauseVisible)); OnPropertyChanged(nameof(HoverPreviousNextVisible));
         OnPropertyChanged(nameof(HoverOutputDeviceVisible)); OnPropertyChanged(nameof(HoverAudioControlVisible));

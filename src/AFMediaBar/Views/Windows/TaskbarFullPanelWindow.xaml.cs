@@ -51,6 +51,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _isSeeking;
     private bool _audioControlsVisible;
     private bool _sectionMediaInfoVisible = true;
+    private bool _hasAppliedInitialSnapshot;
     private bool _isClosing;
     private long _panelExitVersion;
     private long _deferredOpenRefreshVersion;
@@ -458,20 +459,57 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
         Dispatcher.BeginInvoke(() => ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? snapshot));
 
+    private static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
+        previous.IsConnected == next.IsConnected &&
+        previous.IsPlaying == next.IsPlaying &&
+        string.Equals(previous.SourceId, next.SourceId, StringComparison.Ordinal) &&
+        string.Equals(previous.SourceName, next.SourceName, StringComparison.Ordinal) &&
+        string.Equals(previous.Title, next.Title, StringComparison.Ordinal) &&
+        string.Equals(previous.Artist, next.Artist, StringComparison.Ordinal) &&
+        previous.Duration.Equals(next.Duration) &&
+        previous.PlaybackRate.Equals(next.PlaybackRate) &&
+        previous.CanPlayPause == next.CanPlayPause &&
+        previous.CanSkipPrevious == next.CanSkipPrevious &&
+        previous.CanSkipNext == next.CanSkipNext &&
+        previous.CanSeek == next.CanSeek &&
+        previous.CanChangeRepeat == next.CanChangeRepeat &&
+        previous.RepeatMode == next.RepeatMode &&
+        previous.LyricTimingOffsetTenths == next.LyricTimingOffsetTenths &&
+        ReferenceEquals(previous.Artwork, next.Artwork) &&
+        ReferenceEquals(previous.Lyrics, next.Lyrics) &&
+        string.Equals(previous.LyricTimingKey, next.LyricTimingKey, StringComparison.Ordinal);
+
     private void ApplySnapshot(MediaSnapshot snapshot)
     {
         if (_isClosing)
             return;
-        if (snapshot.SourceId != _snapshot.SourceId || snapshot.Title != _snapshot.Title || snapshot.Artist != _snapshot.Artist)
+        var previous = _snapshot;
+        if (snapshot.SourceId != previous.SourceId || snapshot.Title != previous.Title || snapshot.Artist != previous.Artist)
             _pendingApplePlayback = null;
-        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != _snapshot.SourceId ||
-                               snapshot.Title != _snapshot.Title || snapshot.Artist != _snapshot.Artist ||
+        var toggleLatchCleared = false;
+        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != previous.SourceId ||
+                               snapshot.Title != previous.Title || snapshot.Artist != previous.Artist ||
                                snapshot.IsPlaying == _latchedPlaying ||
                                DateTimeOffset.UtcNow - _lastToggleSentUtc > PanelToggleLatchTimeout))
+        {
             _toggleLatched = false;
+            toggleLatchCleared = true;
+        }
+        if (_hasAppliedInitialSnapshot &&
+            !toggleLatchCleared &&
+            !_forceGuideOpen &&
+            !_awaitingReconnectCollapse &&
+            !_fadeIncomingArtwork &&
+            IsTimelineOnlyUpdate(previous, snapshot))
+        {
+            _snapshot = snapshot;
+            UpdateProgress();
+            UpdateLyrics();
+            return;
+        }
+        _hasAppliedInitialSnapshot = true;
         HandleInteractionSnapshotChange(snapshot);
         BeginTrackPresentationTransition(snapshot);
-        var previous = _snapshot;
         var hadTitle = ConnectionPanelStatePolicy.HasTitledTrack(previous);
         var sourceChanged = snapshot.SourceId != previous.SourceId;
         var trackChanged = sourceChanged || !string.Equals(snapshot.Title, previous.Title, StringComparison.Ordinal);
@@ -525,6 +563,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         UpdateProgress();
         UpdateLyrics();
         SyncStandbyVisualState();
+        SyncQQMusicLegacyNotice();
         SyncPanelGlowColor();
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         if (_currentVolume is null && IsVisible)

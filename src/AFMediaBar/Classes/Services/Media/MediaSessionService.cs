@@ -2426,6 +2426,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 TrimNonDisplayedProviderCaches(nextSourceId);
             }
 
+            if (toPublish.IsConnected && toPublish.CanSeek && GetQQSeekOwner(toPublish) is { } qqOwner)
+            {
+                QQMusicProgress.PrewarmBarCache(toPublish, qqOwner);
+            }
+
             SnapshotChanged?.Invoke(this, toPublish);
         }
     }

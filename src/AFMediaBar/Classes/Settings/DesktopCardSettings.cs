@@ -1,3 +1,5 @@
+using AFMediaBar.Classes.Services.Layout;
+
 namespace AFMediaBar.Classes.Settings;
 
 /// <summary>
@@ -60,6 +62,12 @@ public sealed record DesktopCardSettings(
     /// <summary>主屏进入全屏应用或游戏且正在播放音乐时，是否在副屏角落自动弹出桌面音乐卡片，退出全屏后自动收起（不关闭用户手动打开的卡片）。 / Whether to automatically show the desktop music card on a secondary monitor when the primary monitor enters fullscreen during playback, and retract it upon exiting fullscreen without closing user-opened cards.</summary>
     public bool AutoShowOnSecondaryWhenPrimaryFullscreen { get; init; }
 
+    /// <summary>是否隐藏桌面音乐卡片的专辑封面，仅保留歌词与播控（方形黑胶样式以封面为主体，自动保留封面）。 / Whether to hide album artwork on the desktop music card for a lyrics-and-controls layout (SquareSleeve always retains its cover).</summary>
+    public bool HideArtwork { get; init; }
+
+    /// <summary>主屏全屏时在副屏工作区自动弹出桌面卡片的目标角落（默认右下角）。 / Target corner of the secondary monitor work area where the desktop card auto-shows during primary fullscreen (default BottomRight).</summary>
+    public SecondaryMonitorCorner AutoShowSecondaryCorner { get; init; } = SecondaryMonitorCorner.BottomRight;
+
     /// <summary>桌面卡片允许的最小自由缩放倍率。 / Minimum continuous drag-to-resize scale factor for the desktop music card.</summary>
     public const double MinimumScale = 0.72;
 
@@ -83,6 +91,9 @@ public sealed record DesktopCardSettings(
         Top = Top is { } top && double.IsFinite(top) ? top : null,
         Style = Enum.IsDefined(Style) ? Style : DesktopCardStyle.PortraitVinyl,
         Size = Enum.IsDefined(Size) ? Size : DesktopCardSize.Medium,
-        Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, MinimumScale, MaximumScale) : DefaultScale
+        Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, MinimumScale, MaximumScale) : DefaultScale,
+        AutoShowSecondaryCorner = Enum.IsDefined(AutoShowSecondaryCorner)
+            ? AutoShowSecondaryCorner
+            : SecondaryMonitorCorner.BottomRight
     };
 }

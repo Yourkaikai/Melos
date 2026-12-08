@@ -21,6 +21,8 @@ internal static class QQMusicProgress
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
     private static (nint Window, int Pid, int ClientWidth, int ClientHeight, Bar Bar, DateTimeOffset CachedAt)? _cachedBar;
     private static long _lastPrewarmAttemptTicks;
+    private static int _prewarmRunning;
+    private static int _activeSeekCount;
     private static readonly long PrewarmCooldownTicks = Stopwatch.Frequency * 5;
     private static bool _isLegacyClientDetected;
     private static string? _legacyClientVersion;
@@ -144,7 +146,9 @@ internal static class QQMusicProgress
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         if (window == 0 || processId != owner.Pid ||
             !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
-            HasFreshCachedBarForWindow(window, owner.Pid))
+            HasFreshCachedBarForWindow(window, owner.Pid) ||
+            Volatile.Read(ref _prewarmRunning) != 0 ||
+            Volatile.Read(ref _activeSeekCount) > 0)
             return;
 
         long now = Stopwatch.GetTimestamp();
@@ -154,20 +158,26 @@ internal static class QQMusicProgress
         if (Interlocked.CompareExchange(ref _lastPrewarmAttemptTicks, now, prev) != prev)
             return;
 
-        _ = Task.Run(async () =>
+        _ = Task.Run(() =>
         {
-            if (!await Gate.WaitAsync(0).ConfigureAwait(false))
+            if (Interlocked.CompareExchange(ref _prewarmRunning, 1, 0) != 0)
                 return;
             try
             {
-                if (!Owns(window, processId) ||
+                if (Volatile.Read(ref _activeSeekCount) > 0 ||
+                    !Owns(window, processId) ||
                     !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
                     HasFreshCachedBarForWindow(window, owner.Pid))
                     return;
                 using var process = Process.GetProcessById(owner.Pid);
                 if (!IsOwner(process, owner) || TryGetCachedBar(window, owner.Pid).HasValue)
                     return;
-                if (FindBar(window, snapshot.Duration) is { } found)
+                bool ShouldContinuePrewarm() =>
+                    Volatile.Read(ref _activeSeekCount) == 0 &&
+                    Owns(window, processId) &&
+                    NativeMethods.IsWindowVisible(window) &&
+                    !NativeMethods.IsIconic(window);
+                if (FindBar(window, snapshot.Duration, ShouldContinuePrewarm) is { } found)
                     CacheBar(window, owner.Pid, found);
             }
             catch
@@ -176,7 +186,7 @@ internal static class QQMusicProgress
             }
             finally
             {
-                Gate.Release();
+                Interlocked.Exchange(ref _prewarmRunning, 0);
             }
         });
     }
@@ -198,20 +208,28 @@ internal static class QQMusicProgress
     {
         if (!stillSelected())
             return Skip("superseded before queue");
-        await Gate.WaitAsync().ConfigureAwait(false);
+        Interlocked.Increment(ref _activeSeekCount);
         try
         {
-            if (!stillSelected())
-                return Skip("superseded while queued");
-            return await Task.Run(() => SeekAsync(snapshot, positionSeconds, owner, session, stillSelected, onConfirmed))
-                .ConfigureAwait(false);
+            await Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!stillSelected())
+                    return Skip("superseded while queued");
+                return await Task.Run(() => SeekAsync(snapshot, positionSeconds, owner, session, stillSelected, onConfirmed))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or
+                                       Win32Exception or ArgumentException or UnauthorizedAccessException)
+            {
+                return Skip($"client lookup failed ({ex.GetType().Name})");
+            }
+            finally { Gate.Release(); }
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or
-                                   Win32Exception or ArgumentException or UnauthorizedAccessException)
+        finally
         {
-            return Skip($"client lookup failed ({ex.GetType().Name})");
+            Interlocked.Decrement(ref _activeSeekCount);
         }
-        finally { Gate.Release(); }
     }
 
     private static async Task<bool?> SeekAsync(MediaSnapshot snapshot, double positionSeconds,
@@ -251,13 +269,13 @@ internal static class QQMusicProgress
         {
             // Locate the native time row before reading the dispatch clock. QQ may
             // advance by several seconds during a cross-process accessibility query.
-            resolved = FindBar(window, snapshot.Duration);
+            resolved = FindBar(window, snapshot.Duration, stillSelected);
             if (resolved is null && CanSend() && QQMusicPlaybackModeMenu.RevealControls(window, processId))
             {
                 // In song details, QQ slides the whole footer out of the window.
                 // Read the actual control again after revealing it without moving the cursor.
                 await Task.Delay(200).ConfigureAwait(false);
-                resolved = FindBar(window, snapshot.Duration);
+                resolved = FindBar(window, snapshot.Duration, stillSelected);
             }
             if (resolved is { } found)
                 CacheBar(window, owner.Pid, found);
@@ -312,10 +330,10 @@ internal static class QQMusicProgress
                     return Unconfirmed("selection or recording changed after click");
 
                 // 按需向 Windows 拉取全新的 SMTC 会话（绝不复用会滞后 5~10 秒的长生命周期管理器），
-                // 在关键落点多次采样以兼顾本地秒切与在线缓冲场景。
+                // 在前 ~440ms 内连续采用轻量 WinRT 采样确认（零 UIA 跨进程阻塞），兼顾本地秒切与在线缓冲场景。
                 // Request a genuinely fresh SMTC session on demand (never reusing a stale long-lived manager that lags 5-10s)
-                // across fast/medium/buffered checkpoints.
-                if (attempt is 2 or 7 or 15 or 26 or 38 or 48)
+                // across fast/medium/buffered checkpoints so normal seeks confirm via lightweight WinRT without touching UIA.
+                if (attempt is 2 or 5 or 9 or 13 or 18 or 26 or 36 or 48)
                 {
                     if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } fresh)
                         activeSession = fresh;
@@ -348,23 +366,24 @@ internal static class QQMusicProgress
                     return true;
                 }
 
-                // 若约 220ms 后 SMTC 仍未回吐新位置：先检查缓存坐标是否偏移（切过 QQ 视图立即重定位并补点）；
-                // 未偏移时先观察原生时钟，将未移动时钟的补点延后到 attempt == 14 (~300ms) 以避免在线缓冲误触发重复点击。
-                // At ~220ms, recover immediately if cached coordinates shifted (view change); otherwise observe native clock
-                // and defer unmoved-clock retry until attempt == 14 (~300ms) so buffered streams don't get double-clicked.
-                if (attempt == 10 && !retried)
+                // 仅当 5 轮全新 SMTC 采样（~440ms）仍未确认时才回退到跨进程 UIA 校验与单次补点，
+                // 彻底避免正常跳转期间对 TXGui UI 线程发起 UIA 遍历导致音频/界面卡顿。
+                // Only inspect the native footer via cross-process UIA if 5 fresh SMTC polls (~440ms) still have not confirmed,
+                // eliminating TXGui UI-thread stalls during normal seeks.
+                if (attempt >= 19 && !nativeVerifiedAttempted)
                 {
-                    if (FindBar(window, snapshot.Duration) is { } freshBar)
+                    nativeVerifiedAttempted = true;
+                    if (FindBar(window, snapshot.Duration, stillSelected) is { } verifyBar)
                     {
-                        lastNativeElapsed = freshBar.Elapsed;
+                        lastNativeElapsed = verifyBar.Elapsed;
                         var nowUtc = DateTimeOffset.UtcNow;
                         bool geometryMoved = usedCachedBar &&
-                            (freshBar.X != bar.X || freshBar.Y != bar.Y || freshBar.Width != bar.Width);
+                            (verifyBar.X != bar.X || verifyBar.Y != bar.Y || verifyBar.Width != bar.Width);
                         if (geometryMoved)
                         {
-                            bar = freshBar;
-                            CacheBar(window, owner.Pid, freshBar);
-                            if (CanSend())
+                            bar = verifyBar;
+                            CacheBar(window, owner.Pid, verifyBar);
+                            if (!retried && CanSend())
                             {
                                 dispatchedAt = DateTimeOffset.UtcNow;
                                 (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
@@ -372,76 +391,44 @@ internal static class QQMusicProgress
                             }
                         }
                         else if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
-                            dispatchedAt, freshBar.Elapsed, nowUtc, bar.Width - 1))
+                            dispatchedAt, verifyBar.Elapsed, nowUtc, bar.Width - 1))
                         {
-                            nativeClockConfirmed = freshBar.Elapsed;
+                            nativeClockConfirmed = verifyBar.Elapsed;
                             nativeClockObservedAt = nowUtc;
-                        }
-                    }
-                    else if (usedCachedBar)
-                    {
-                        ClearBarCache();
-                    }
-                }
-                else if (attempt == 14 && !retried && nativeClockConfirmed is null)
-                {
-                    if (FindBar(window, snapshot.Duration) is { } retryBar)
-                    {
-                        lastNativeElapsed = retryBar.Elapsed;
-                        var nowUtc = DateTimeOffset.UtcNow;
-                        bool geometryMoved = usedCachedBar &&
-                            (retryBar.X != bar.X || retryBar.Y != bar.Y || retryBar.Width != bar.Width);
-                        if (geometryMoved)
-                        {
-                            bar = retryBar;
-                            CacheBar(window, owner.Pid, retryBar);
-                            if (CanSend())
+                            if (currentStatus == playback && HasTrack())
                             {
-                                dispatchedAt = DateTimeOffset.UtcNow;
-                                (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
-                                retried = true;
+                                var projectedNative = ProjectNativeClock(verifyBar.Elapsed, nowUtc, nowUtc, paused, duration);
+                                onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
+                                return true;
                             }
                         }
-                        else if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
-                            dispatchedAt, retryBar.Elapsed, nowUtc, bar.Width - 1))
-                        {
-                            nativeClockConfirmed = retryBar.Elapsed;
-                            nativeClockObservedAt = nowUtc;
-                        }
-                        else if (QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
-                            dispatchedAt, retryBar.Elapsed, nowUtc) && CanSend())
+                        else if (!retried &&
+                            QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
+                                dispatchedAt, verifyBar.Elapsed, nowUtc) &&
+                            CanSend())
                         {
                             dispatchedAt = DateTimeOffset.UtcNow;
                             (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
                             retried = true;
                         }
                     }
-                    else if (usedCachedBar)
+                    else if (usedCachedBar && stillSelected())
                     {
                         ClearBarCache();
                     }
                 }
-                else if (((attempt >= 20 && !nativeVerifiedAttempted) || (attempt >= 36 && !lateNativeVerifiedAttempted)) &&
-                    currentStatus == playback && HasTrack())
+                else if (attempt >= 36 && !lateNativeVerifiedAttempted && currentStatus == playback && HasTrack())
                 {
-                    if (attempt >= 36)
-                    {
-                        nativeVerifiedAttempted = true;
-                        lateNativeVerifiedAttempted = true;
-                    }
-                    else
-                    {
-                        nativeVerifiedAttempted = true;
-                    }
+                    lateNativeVerifiedAttempted = true;
 
-                    if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration) is { } verifyBar)
+                    if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration, stillSelected) is { } lateBar)
                     {
                         var observedNow = DateTimeOffset.UtcNow;
-                        lastNativeElapsed = verifyBar.Elapsed;
+                        lastNativeElapsed = lateBar.Elapsed;
                         if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
-                            dispatchedAt, verifyBar.Elapsed, observedNow, bar.Width - 1))
+                            dispatchedAt, lateBar.Elapsed, observedNow, bar.Width - 1))
                         {
-                            nativeClockConfirmed = verifyBar.Elapsed;
+                            nativeClockConfirmed = lateBar.Elapsed;
                             nativeClockObservedAt = observedNow;
                         }
                     }
@@ -477,7 +464,7 @@ internal static class QQMusicProgress
                     return true;
                 }
 
-                if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration) is { } finalBar)
+                if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration, stillSelected) is { } finalBar)
                 {
                     var observedNow = DateTimeOffset.UtcNow;
                     lastNativeElapsed = finalBar.Elapsed;
@@ -498,7 +485,7 @@ internal static class QQMusicProgress
                 }
             }
 
-            if (usedCachedBar)
+            if (usedCachedBar && stillSelected())
                 ClearBarCache();
             return Unconfirmed($"no matching readback for {target:F2}s (down={pressed}, up={released}, actual={lastActual:F2}, native={lastNativeElapsed?.ToString(CultureInfo.InvariantCulture) ?? "none"}, cached={usedCachedBar}, layout={background.NeedsLayout}, retried={retried}, updated={lastUpdated:HH:mm:ss.fff})");
         }
@@ -543,8 +530,11 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Bar? FindBar(nint window, double duration)
+    private static Bar? FindBar(nint window, double duration, Func<bool>? shouldContinue = null)
     {
+        if (shouldContinue is not null && !shouldContinue())
+            return null;
+
         // TXGui's child accessibility boxes are in the player window's DPI
         // context, which can differ from the physical top-level UIA bounds.
         var previousDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
@@ -559,8 +549,11 @@ internal static class QQMusicProgress
             double footerScreenTop = origin.Y + client.Bottom * 0.68;
 
             // Fast pruned footer search: skips the upper 68% playlist/content tree (saves ~700-900ms on cold start).
-            if (TryFindBarInFooterSubtree(element, walker, total, spacedTotal, footerScreenTop, origin, client, window, duration) is { } fastBar)
+            if (TryFindBarInFooterSubtree(element, walker, total, spacedTotal, footerScreenTop, origin, client, window, duration, shouldContinue) is { } fastBar)
                 return fastBar;
+
+            if (shouldContinue is not null && !shouldContinue())
+                return null;
 
             var condition = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
                 new OrCondition(new PropertyCondition(AutomationElement.NameProperty, spacedTotal),
@@ -569,6 +562,8 @@ internal static class QQMusicProgress
             Bar? bar = null;
             foreach (AutomationElement clock in matches)
             {
+                if (shouldContinue is not null && !shouldContinue())
+                    return null;
                 if (TryBuildBarFromClockNode(clock, walker, origin, client, window, duration) is not { } candidate)
                     continue;
                 if (bar.HasValue) return null;
@@ -591,7 +586,8 @@ internal static class QQMusicProgress
         Point origin,
         NativeMethods.RECT client,
         nint window,
-        double duration)
+        double duration,
+        Func<bool>? shouldContinue = null)
     {
         var stack = new Stack<AutomationElement>(64);
         stack.Push(root);
@@ -600,6 +596,9 @@ internal static class QQMusicProgress
 
         while (stack.Count > 0 && visited < 450)
         {
+            if (shouldContinue is not null && (visited & 15) == 0 && !shouldContinue())
+                return null;
+
             var node = stack.Pop();
             visited++;
 
@@ -621,6 +620,25 @@ internal static class QQMusicProgress
                         found = candidate;
                     }
                 }
+                continue;
+            }
+
+            // 跳过绝不可能包含底部进度条的重型内容子树，防止耗尽 450 节点预算后回退到耗时的全树 FindAll。
+            // Skip heavy non-footer subtrees so the footer bar is located quickly without hitting the 450-node cap
+            // and falling back to a slow full-tree FindAll(TreeScope.Descendants).
+            if (!ReferenceEquals(node, root) &&
+                (controlType == ControlType.List ||
+                 controlType == ControlType.ListItem ||
+                 controlType == ControlType.DataGrid ||
+                 controlType == ControlType.Table ||
+                 controlType == ControlType.Tree ||
+                 controlType == ControlType.TreeItem ||
+                 controlType == ControlType.Document ||
+                 controlType == ControlType.ScrollBar ||
+                 controlType == ControlType.Image ||
+                 controlType == ControlType.Menu ||
+                 controlType == ControlType.Header))
+            {
                 continue;
             }
 

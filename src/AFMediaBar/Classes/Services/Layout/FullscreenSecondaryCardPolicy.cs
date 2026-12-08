@@ -4,6 +4,25 @@ using AFMediaBar.Classes.Models;
 namespace AFMediaBar.Classes.Services.Layout;
 
 /// <summary>
+/// 主屏全屏时副屏自动弹出桌面音乐卡片的目标角落位置。
+/// Target corner of the secondary monitor work area where the desktop music card auto-appears during primary fullscreen.
+/// </summary>
+public enum SecondaryMonitorCorner
+{
+    /// <summary>副屏工作区右下角（默认）。 / Bottom-right corner of the secondary monitor work area (default).</summary>
+    BottomRight = 0,
+
+    /// <summary>副屏工作区左下角。 / Bottom-left corner of the secondary monitor work area.</summary>
+    BottomLeft = 1,
+
+    /// <summary>副屏工作区右上角。 / Top-right corner of the secondary monitor work area.</summary>
+    TopRight = 2,
+
+    /// <summary>副屏工作区左上角。 / Top-left corner of the secondary monitor work area.</summary>
+    TopLeft = 3
+}
+
+/// <summary>
 /// 主屏全屏时副屏自动弹出桌面音乐卡片的动作指令。
 /// Action directive produced by <see cref="FullscreenSecondaryCardPolicy"/>.
 /// </summary>
@@ -167,21 +186,30 @@ public static class FullscreenSecondaryCardPolicy
         SelectSecondaryMonitor(monitors) is not null;
 
     /// <summary>
-    /// 计算副屏工作区右下角无裁切的停放坐标（默认距右边与底边各留白 24 DIP，小屏时自动夹紧在工作区内）。
-    /// Computes a non-clipped bottom-right corner position inside the secondary monitor work area with the requested inset.
+    /// 计算副屏工作区指定角落无裁切的停放坐标（默认右下角，距边缘各留白 24 DIP，小屏时自动夹紧在工作区内）。
+    /// Computes a non-clipped corner position inside the secondary monitor work area with the requested inset and corner.
     /// </summary>
     public static Point ComputeSecondaryCornerPosition(
         Rect secondaryWorkArea,
         double cardWidth,
         double cardHeight,
-        double inset = DefaultCornerInsetDip)
+        double inset = DefaultCornerInsetDip,
+        SecondaryMonitorCorner corner = SecondaryMonitorCorner.BottomRight)
     {
         double safeInset = double.IsFinite(inset) ? Math.Max(0, inset) : DefaultCornerInsetDip;
         double safeWidth = double.IsFinite(cardWidth) ? Math.Max(0, cardWidth) : 0;
         double safeHeight = double.IsFinite(cardHeight) ? Math.Max(0, cardHeight) : 0;
+        SecondaryMonitorCorner safeCorner = Enum.IsDefined(corner) ? corner : SecondaryMonitorCorner.BottomRight;
 
-        double desiredX = secondaryWorkArea.Right - safeWidth - safeInset;
-        double desiredY = secondaryWorkArea.Bottom - safeHeight - safeInset;
+        bool isLeft = safeCorner is SecondaryMonitorCorner.BottomLeft or SecondaryMonitorCorner.TopLeft;
+        bool isTop = safeCorner is SecondaryMonitorCorner.TopLeft or SecondaryMonitorCorner.TopRight;
+
+        double desiredX = isLeft
+            ? secondaryWorkArea.Left + safeInset
+            : secondaryWorkArea.Right - safeWidth - safeInset;
+        double desiredY = isTop
+            ? secondaryWorkArea.Top + safeInset
+            : secondaryWorkArea.Bottom - safeHeight - safeInset;
 
         double minX = secondaryWorkArea.Left;
         double maxX = Math.Max(minX, secondaryWorkArea.Right - safeWidth);
@@ -194,14 +222,15 @@ public static class FullscreenSecondaryCardPolicy
     }
 
     /// <summary>
-    /// 按目标副屏的有效 DPI 将卡片 DIP 尺寸与留白换算为物理像素，并计算副屏工作区右下角物理矩形。
-    /// Computes the physical-pixel bottom-right placement rect on the target secondary monitor using its effective DPI.
+    /// 按目标副屏的有效 DPI 将卡片 DIP 尺寸与留白换算为物理像素，并计算副屏工作区指定角落物理矩形。
+    /// Computes the physical-pixel corner placement rect on the target secondary monitor using its effective DPI.
     /// </summary>
     public static Rect ComputePhysicalSecondaryCornerRect(
         DisplayMonitorInfo secondaryMonitor,
         double cardWidthDip,
         double cardHeightDip,
-        double insetDip = DefaultCornerInsetDip)
+        double insetDip = DefaultCornerInsetDip,
+        SecondaryMonitorCorner corner = SecondaryMonitorCorner.BottomRight)
     {
         double scaleX = (secondaryMonitor.DpiX == 0 ? 96u : secondaryMonitor.DpiX) / 96.0;
         double scaleY = (secondaryMonitor.DpiY == 0 ? 96u : secondaryMonitor.DpiY) / 96.0;
@@ -211,10 +240,18 @@ public static class FullscreenSecondaryCardPolicy
         double heightPx = Math.Max(0, (double.IsFinite(cardHeightDip) ? cardHeightDip : 0) * scaleY);
         double insetX = safeInsetDip * scaleX;
         double insetY = safeInsetDip * scaleY;
+        SecondaryMonitorCorner safeCorner = Enum.IsDefined(corner) ? corner : SecondaryMonitorCorner.BottomRight;
+
+        bool isLeft = safeCorner is SecondaryMonitorCorner.BottomLeft or SecondaryMonitorCorner.TopLeft;
+        bool isTop = safeCorner is SecondaryMonitorCorner.TopLeft or SecondaryMonitorCorner.TopRight;
 
         var work = secondaryMonitor.WorkArea;
-        double desiredX = work.Right - widthPx - insetX;
-        double desiredY = work.Bottom - heightPx - insetY;
+        double desiredX = isLeft
+            ? work.Left + insetX
+            : work.Right - widthPx - insetX;
+        double desiredY = isTop
+            ? work.Top + insetY
+            : work.Bottom - heightPx - insetY;
 
         double minX = work.Left;
         double maxX = Math.Max(minX, work.Right - widthPx);

@@ -493,7 +493,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
         bool isSolidTheme = SettingsManager.Current.FullPanelPresentation.VisualTheme == PlayerVisualTheme.SolidColor;
         bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
-        bool standbySpinning = _snapshot.Artwork is null;
+        bool standbySpinning = _snapshot.Artwork is null && !(_hideArtwork && _activeStyle != DesktopCardStyle.SquareSleeve);
         bool shouldRun = !_isClosing && IsVisible && WindowState != WindowState.Minimized &&
             (orbsVisible || standbySpinning) &&
             _snapshot.IsConnected && _snapshot.IsPlaying &&
@@ -527,7 +527,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
         bool isSolidTheme = SettingsManager.Current.FullPanelPresentation.VisualTheme == PlayerVisualTheme.SolidColor;
         bool orbsVisible = !isSolidTheme && !(_activeStyle == DesktopCardStyle.SquareSleeve && _snapshot.Artwork is not null);
-        bool standbySpinning = _snapshot.Artwork is null;
+        bool standbySpinning = _snapshot.Artwork is null && !(_hideArtwork && _activeStyle != DesktopCardStyle.SquareSleeve);
         if (_isClosing || !IsVisible || WindowState == WindowState.Minimized ||
             (!orbsVisible && !standbySpinning) ||
             _pruneLevel >= MemoryPruneLevel.DisplayOff ||
@@ -620,11 +620,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _hasSavedPosition = settings.Left.HasValue && settings.Top.HasValue;
 
         CancelScaleResetAnimation();
-        ApplyStyleAndScaleGeometry(settings.Style, settings.Scale, settings.LyricsVisible, shouldReposition);
+        ApplyStyleAndScaleGeometry(settings.Style, settings.Scale, settings.LyricsVisible, settings.HideArtwork, shouldReposition);
 
         if (_isAutoSecondarySession)
         {
-            PlaceForAutoSecondarySession();
+            PlaceForAutoSecondarySession(showWindow: false);
         }
         else if (shouldReposition)
         {
@@ -788,10 +788,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         double cardW = _activeSpec.WindowWidth;
         double cardH = _activeSpec.WindowHeight;
+        var corner = SettingsManager.Current.DesktopCard.Normalize().AutoShowSecondaryCorner;
 
         if (_autoSecondaryMonitor is { } monitor)
         {
-            var physical = FullscreenSecondaryCardPolicy.ComputePhysicalSecondaryCornerRect(monitor, cardW, cardH);
+            var physical = FullscreenSecondaryCardPolicy.ComputePhysicalSecondaryCornerRect(monitor, cardW, cardH, corner: corner);
             var handle = new WindowInteropHelper(this).Handle;
             if (handle != IntPtr.Zero)
             {
@@ -819,7 +820,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         if (_autoSecondaryWorkAreaDip is { } workArea)
         {
-            var point = FullscreenSecondaryCardPolicy.ComputeSecondaryCornerPosition(workArea, cardW, cardH);
+            var point = FullscreenSecondaryCardPolicy.ComputeSecondaryCornerPosition(workArea, cardW, cardH, corner: corner);
             Left = point.X;
             Top = point.Y;
         }
@@ -1739,7 +1740,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             _updatingLyricsToggle = false;
         }
 
-        ApplyStyleAndScaleGeometry(_activeStyle, _activeScale, visible, reposition: false);
+        ApplyStyleAndScaleGeometry(_activeStyle, _activeScale, visible, _hideArtwork, reposition: false);
+        if (_isAutoSecondarySession)
+            PlaceForAutoSecondarySession(showWindow: false);
         UpdateLyricsToggleTooltip(visible);
         UpdateTimingAndLyrics(forceLyricUpdate: true);
 
@@ -1955,8 +1958,16 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 PanelSeekConfirmation.SameTrack(track, confirmed))
             {
                 _seekConfirmation.Cancel();
-                SyncTickTimerState();
-                ApplySnapshot(confirmed);
+                if (ReferenceEquals(_snapshot, confirmed) || Equals(_snapshot, confirmed))
+                {
+                    UpdateTimingAndLyrics(forceLyricUpdate: false);
+                    SyncTickTimerState();
+                }
+                else
+                {
+                    SyncTickTimerState();
+                    ApplySnapshot(confirmed);
+                }
             }
             else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
             {

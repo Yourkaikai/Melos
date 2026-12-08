@@ -421,12 +421,12 @@
                          ========================================================================= -->
                     <Grid x:Name="FlagshipWidescreenStage" Panel.ZIndex="1" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="236" />
+                            <ColumnDefinition x:Name="WideArtworkColumn" Width="236" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left 1:1 Full-Bleed Album Jacket -->
-                        <Grid Grid.Column="0" ClipToBounds="True">
+                        <Grid x:Name="WideArtworkStageHost" Grid.Column="0" ClipToBounds="True">
                             <Grid x:Name="WideArtworkPlaceholder" IsHitTestVisible="False">
                                 <components:StandbySleeveArt x:Name="WideStandbySleeve" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
                             </Grid>
@@ -502,10 +502,23 @@
                                 <RowDefinition Height="58" />
                             </Grid.RowDefinitions>
 
-                            <!-- Row 0: Whisper Top Utility Actions (Style · Pin · Focus · Close) -->
-                            <StackPanel x:Name="WideTopActionsHost" Grid.Row="0" Orientation="Horizontal"
-                                        HorizontalAlignment="Right" VerticalAlignment="Center"
-                                        Margin="0,6,12,0" Opacity="0.58">
+                            <!-- Row 0: Compact Track Header (when cover hidden + lyrics on) & Whisper Top Utility Actions (Style · Pin · Focus · Close) -->
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock x:Name="WideCompactTrackHeader" Grid.Column="0"
+                                           VerticalAlignment="Center" Margin="22,6,8,0"
+                                           FontSize="11.5" FontWeight="Medium"
+                                           Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.76"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           Visibility="Collapsed" IsHitTestVisible="False" />
+
+                                <StackPanel x:Name="WideTopActionsHost" Grid.Column="1" Orientation="Horizontal"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            Margin="0,6,12,0" Opacity="0.58">
                                 <ui:Button x:Name="WideStyleButton" Width="26" Height="26" Margin="0,0,2,0"
                                            Style="{StaticResource HiFiColorFieldButton}"
                                            ToolTip="{DynamicResource Loc.DesktopCard.Style.ButtonTooltip}"
@@ -538,7 +551,8 @@
                                            Click="CloseButton_Click">
                                     <ui:SymbolIcon Symbol="Dismiss16" FontSize="11.5" Foreground="{Binding Foreground, ElementName=WideCloseButton}" />
                                 </ui:Button>
-                            </StackPanel>
+                                </StackPanel>
+                            </Grid>
 
                             <!-- Row 1: 3-Row Bilingual 3D Optical Cylinder Lyric Stage (or Editorial Track Showcase when lyrics hidden) -->
                             <Grid Grid.Row="1" Margin="22,0,20,0" ClipToBounds="True">
@@ -1201,13 +1215,13 @@
                          ========================================================================= -->
                     <Grid x:Name="MinimalLyricBarStage" Panel.ZIndex="1" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="72" />
+                            <ColumnDefinition x:Name="BarArtworkColumn" Width="72" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Left 54 x 54 Rounded Cover -->
-                        <Border Grid.Column="0" Width="54" Height="54" Margin="11,0,7,0" CornerRadius="12"
+                        <Border x:Name="BarArtworkBorder" Grid.Column="0" Width="54" Height="54" Margin="11,0,7,0" CornerRadius="12"
                                 VerticalAlignment="Center" ClipToBounds="True">
                             <Grid ClipToBounds="True">
                                 <Grid.Clip>
@@ -1235,7 +1249,7 @@
                         </Border>
 
                         <!-- Center 2-Line Lyric Focus (Active + Bilingual Translation / Next Preview) -->
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,2">
+                        <StackPanel x:Name="BarLyricTextStack" Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,2">
                             <TextBlock x:Name="BarPrimaryText" FontSize="15" FontWeight="SemiBold"
                                        Foreground="{DynamicResource HiFiDockInkStrongBrush}"
                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
@@ -1896,7 +1910,7 @@
                                 </Button>
                             </UniformGrid>
 
-                            <!-- Quick Footer Actions (Lyrics toggle + Focus Mode launch) -->
+                            <!-- Quick Footer Actions (Lyrics toggle + Hide Artwork toggle + Focus Mode launch) -->
                             <Grid Margin="0,10,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -1906,10 +1920,13 @@
                                 <Button x:Name="PopLyricsToggleButton" Grid.Column="0" Height="28" Style="{StaticResource SizePillButton}"
                                         Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
                                         Content="{DynamicResource Loc.DesktopCard.Settings.Lyrics.Title}" Click="PopLyricsToggleButton_Click" />
-                                <Button x:Name="PopFocusLaunchButton" Grid.Column="2" Height="28" Style="{StaticResource SizePillButton}"
+                                <Button x:Name="PopHideArtworkToggleButton" Grid.Column="2" Height="28" Style="{StaticResource SizePillButton}"
                                         Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
-                                        Content="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click" />
+                                        Content="{DynamicResource Loc.DesktopCard.Settings.HideArtwork.Title}" Click="PopHideArtworkToggleButton_Click" />
                             </Grid>
+                            <Button x:Name="PopFocusLaunchButton" Margin="0,6,0,0" Height="28" Style="{StaticResource SizePillButton}"
+                                    Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
+                                    Content="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click" />
 
                             <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.ResizeHint}"
                                        Margin="2,8,2,0"
