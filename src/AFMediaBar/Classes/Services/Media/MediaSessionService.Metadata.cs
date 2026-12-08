@@ -59,7 +59,12 @@ public sealed partial class MediaSessionService
         }
 
         if (failure is not null) LogRefreshError("metadata", failure);
-        if (_selection.SelectedKey == session.Id) ScheduleRefresh();
+        if (_selection.SelectedKey == session.Id)
+        {
+            if (!string.Equals(oldTitle, properties?.Title, StringComparison.Ordinal))
+                Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
+            ScheduleRefresh();
+        }
         else if (oldTitle != properties?.Title) ScheduleSessionsRefresh();
         state.NotifyTitleReaders();
     }

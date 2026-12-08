@@ -31,6 +31,7 @@ public sealed class NetEase : IDisposable
     private string _cachedArtists = string.Empty;
     private string _cachedAlbum = string.Empty;
     private string _cachedCover = string.Empty;
+    private double _cachedDuration;
 
     /// <summary>
     /// 已经判定为"不是当前曲目"的 id。私人FM 的 fmPlay 队列在按 id 查不到当前曲目时只作为兜底，一旦那条兜底被
@@ -46,6 +47,15 @@ public sealed class NetEase : IDisposable
     private long _firstMissTick;
     private bool _cachedIsFallback;
     private long _nextFallbackUpgradeTick;
+    private volatile bool _isAwaitingMetadataFallback;
+
+    /// <summary>
+    /// 指示内存读取器当前正处于切歌后的短暂元数据等待窗口（如 450ms 文件刷新宽限或旧 SMTC 滞留等待），
+    /// 供外层轮询保持高频探测而不误落入 2 秒空闲休眠。
+    /// Indicates that the memory reader is currently waiting inside a short post-track-switch metadata grace window
+    /// so the outer poller keeps its fast cadence instead of sleeping for the 2-second idle interval.
+    /// </summary>
+    internal bool IsAwaitingMetadataFallback => _isAwaitingMetadataFallback;
 
     private const string AudioPlayerPattern
         = "48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 90 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 05 ? ? ? ? 48 8D A5 ? ? ? ? 5F 5D C3 CC CC CC CC CC 48 89 4C 24 ? 55 57 48 81 EC ? ? ? ? 48 8D 6C 24 ? 48 8D 7C 24";
@@ -149,6 +159,7 @@ public sealed class NetEase : IDisposable
         string? expectedArtist = null,
         string? expectedAlbum = null)
     {
+        _isAwaitingMetadataFallback = false;
         var status = GetPlayerStatus();
 
         if (status is not (PlayStatus.Playing or PlayStatus.Paused))
@@ -219,11 +230,13 @@ public sealed class NetEase : IDisposable
                     _firstMissTick = nowTick;
                     // the player rewrites playingList asynchronously, so right after a song
                     // switch the new id may not be in the file yet; wait briefly before falling back.
+                    _isAwaitingMetadataFallback = true;
                     return null;
                 }
 
                 if (nowTick - _firstMissTick < 450)
                 {
+                    _isAwaitingMetadataFallback = true;
                     return null;
                 }
 
@@ -234,7 +247,23 @@ public sealed class NetEase : IDisposable
                         normalizedExpectedAlbum,
                         out var smtcFallback))
                 {
+                    if (IsStalePreviousTrackSmtcFallback(
+                            _cachedIdentity,
+                            _cachedTitle,
+                            _cachedArtists,
+                            _cachedDuration,
+                            identity,
+                            smtcFallback.Title,
+                            smtcFallback.Artists,
+                            duration,
+                            nowTick - _firstMissTick))
+                    {
+                        _isAwaitingMetadataFallback = true;
+                        return null;
+                    }
+
                     ApplyMetadata(identity, smtcFallback, isFallback: true, nextFallbackUpgradeTick: nowTick + 2000);
+                    _cachedDuration = duration;
                     AppLogService.Current?.Info(
                         "NetEase",
                         $"SMTC 兜底曲目元数据 / SMTC fallback track metadata: id={identity} name=\"{smtcFallback.Title}\" artists=\"{smtcFallback.Artists}\"");
@@ -255,6 +284,8 @@ public sealed class NetEase : IDisposable
 
         if (!hasValidDuration)
             duration = position = 0;
+        else
+            _cachedDuration = duration;
         return new PlayerInfo
         {
             Identity = identity,
@@ -277,6 +308,46 @@ public sealed class NetEase : IDisposable
     /// </summary>
     /// <param name="identity">曲目 id。/ Track id.</param>
     /// <returns>是否命中。/ Whether the id was found.</returns>
+    /// <summary>
+    /// 判断切歌后 SMTC 兜底元数据是否仍滞留在上一首歌（防止网易云 3.1.44 相似歌曲切歌时 SMTC 延迟数秒更新而把旧歌名贴到新 song id 上）。
+    /// Determines whether SMTC fallback metadata is still stale from the previous track after a song ID switch,
+    /// preventing NetEase 3.1.44's multi-second SMTC title lag on Similar Songs from stamping the old title onto the new track ID.
+    /// </summary>
+    internal static bool IsStalePreviousTrackSmtcFallback(
+        string? previousIdentity,
+        string? previousTitle,
+        string? previousArtists,
+        double previousDuration,
+        string nextIdentity,
+        string nextSmtcTitle,
+        string nextSmtcArtists,
+        double nextDuration,
+        long elapsedMissMs)
+    {
+        if (string.IsNullOrEmpty(previousIdentity) ||
+            string.Equals(previousIdentity, nextIdentity, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(previousTitle))
+        {
+            return false;
+        }
+
+        if (!string.Equals(previousTitle.Trim(), nextSmtcTitle.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(previousArtists) &&
+            !string.IsNullOrWhiteSpace(nextSmtcArtists) &&
+            !string.Equals(previousArtists.Trim(), nextSmtcArtists.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        bool durationDiverged = double.IsFinite(previousDuration) && previousDuration > 0 &&
+            double.IsFinite(nextDuration) && nextDuration > 0 &&
+            Math.Abs(previousDuration - nextDuration) > 2.0;
+        long staleGraceWindowMs = durationDiverged ? 12000 : 1500;
+        return elapsedMissMs < staleGraceWindowMs;
+    }
+
     private bool TryLoadFromPlayingList(string identity)
     {
         string? json;

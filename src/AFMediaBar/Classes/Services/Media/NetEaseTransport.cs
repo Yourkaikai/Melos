@@ -31,7 +31,11 @@ internal static class NetEaseTransport
     private const string ExecutableName = "cloudmusic.exe";
     private const string ProtocolArgument = "--webcmd=\"%1\"";
     private const int ButtonRole = 43;
+    // NetEase 3.1.44 exposes the main bottom play/pause orb as ROLE_SYSTEM_BUTTONMENU (57).
+    private const int ButtonMenuRole = 57;
     private const int ImageRole = 40;
+
+    internal static bool IsTransportButtonRole(int role) => role is ButtonRole or ButtonMenuRole;
     private static readonly TimeSpan AccessibleControlTimeout = TimeSpan.FromSeconds(2);
     private static readonly SemaphoreSlim AccessibleGate = new(1, 1);
 
@@ -296,7 +300,7 @@ internal static class NetEaseTransport
 
                         var anchor = NetEaseClientFavorite.Descendants(document, 18, token, acquired).Take(420)
                             .FirstOrDefault(node =>
-                                NetEaseClientFavorite.Role(node) == ButtonRole &&
+                                IsTransportButtonRole(NetEaseClientFavorite.Role(node)) &&
                                 ClassifyTransportButton(NetEaseClientFavorite.Name(node)) is NetEaseTransportButtonKind.Previous or NetEaseTransportButtonKind.Next);
                         if (anchor?.accParent is not IAccessible transport)
                             break;
@@ -539,7 +543,7 @@ internal static class NetEaseTransport
 
         foreach (var child in children)
         {
-            if (NetEaseClientFavorite.Role(child) == ButtonRole)
+            if (IsTransportButtonRole(NetEaseClientFavorite.Role(child)))
             {
                 buttons.Add(child);
                 continue;

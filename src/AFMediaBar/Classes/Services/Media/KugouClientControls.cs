@@ -479,12 +479,59 @@ internal static partial class KugouClientControls
                     }
 
                     progressSlider.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-                    var x = barLeft - candidateOrigin.X;
-                    var y = barTop - candidateOrigin.Y + height / 2;
-                    if (width < 40 || height <= 0 || x < 0 || x + width > candidateClient.Right + 4 || y < 0 || y >= candidateClient.Bottom)
-                        return false;
+                    int x;
+                    int y;
+                    int mappedWidth;
+                    bool mappedFromRoot = false;
+                    if (candidateHwnd == hwnd)
+                    {
+                        try
+                        {
+                            root.accLocation(out int rootLeft, out int rootTop, out int rootWidth, out int rootHeight, 0);
+                            if (rootWidth > 40 && rootHeight > 40 &&
+                                (rootLeft != candidateOrigin.X || rootTop != candidateOrigin.Y ||
+                                 rootWidth != candidateClient.Right || rootHeight != candidateClient.Bottom))
+                            {
+                                var scaleX = (double)candidateClient.Right / rootWidth;
+                                var scaleY = (double)candidateClient.Bottom / rootHeight;
+                                x = (int)Math.Round((barLeft - rootLeft) * scaleX);
+                                y = (int)Math.Round((barTop - rootTop + height / 2.0) * scaleY);
+                                mappedWidth = (int)Math.Round(width * scaleX);
+                                mappedFromRoot = true;
+                            }
+                            else
+                            {
+                                x = barLeft - candidateOrigin.X;
+                                y = barTop - candidateOrigin.Y + height / 2;
+                                mappedWidth = width;
+                            }
+                        }
+                        catch (COMException)
+                        {
+                            x = barLeft - candidateOrigin.X;
+                            y = barTop - candidateOrigin.Y + height / 2;
+                            mappedWidth = width;
+                        }
+                    }
+                    else
+                    {
+                        x = barLeft - candidateOrigin.X;
+                        y = barTop - candidateOrigin.Y + height / 2;
+                        mappedWidth = width;
+                    }
 
-                    resolvedTarget = new SliderTarget(candidateHwnd, x, y, width, candidateClient.Right);
+                    if (mappedWidth < 40 || height <= 0 || x < 0 || x + mappedWidth > candidateClient.Right + 4 || y < 0 || y >= candidateClient.Bottom)
+                    {
+                        if (!mappedFromRoot)
+                            return false;
+                        x = barLeft - candidateOrigin.X;
+                        y = barTop - candidateOrigin.Y + height / 2;
+                        mappedWidth = width;
+                        if (mappedWidth < 40 || height <= 0 || x < 0 || x + mappedWidth > candidateClient.Right + 4 || y < 0 || y >= candidateClient.Bottom)
+                            return false;
+                    }
+
+                    resolvedTarget = new SliderTarget(candidateHwnd, x, y, mappedWidth, candidateClient.Right);
                     return true;
                 }
                 finally

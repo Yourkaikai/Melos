@@ -287,6 +287,91 @@ public sealed class HistoricalBugRegressionTests
             Assert.IsTrue(bugHistory.Contains($"RULE-{rule:D2}", StringComparison.Ordinal),
                 $"docs/BUG_HISTORY.md must preserve red-line rule RULE-{rule:D2}.");
         }
+        Assert.IsTrue(bugHistory.Contains("BUG-064", StringComparison.Ordinal));
+        Assert.IsTrue(bugHistory.Contains("BUG-065", StringComparison.Ordinal));
+        Assert.IsTrue(bugHistory.Contains("BUG-066", StringComparison.Ordinal));
+        Assert.IsTrue(bugHistory.Contains("BUG-067", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected()
+    {
+        // BUG-064: Real dual-monitor mixed-DPI NetEase 3.1.44 capture (origin=(-1920,363), doc=(-1920,207,1920x1032), bar=(-1920,1156,1920x3)).
+        // Using ClientToScreen directly yielded y=794 (156px too high); doc-relative mapping lands at exact client y=950.
+        Assert.IsTrue(NetEaseProgress.TryMapAccessibleBarToClient(
+            barLeft: -1920, barTop: 1156, barWidth: 1920, barHeight: 3,
+            originX: -1920, originY: 363, clientWidth: 1920, clientHeight: 1032,
+            hasDocBounds: true, docLeft: -1920, docTop: 207, docWidth: 1920, docHeight: 1032,
+            out var mappedX, out var mappedY, out var mappedWidth));
+        Assert.AreEqual(0, mappedX);
+        Assert.AreEqual(950, mappedY);
+        Assert.AreEqual(1920, mappedWidth);
+
+        // Also handles DPI scale ratio (e.g. logical 1097x590 doc vs physical 1920x1032 client).
+        Assert.IsTrue(NetEaseProgress.TryMapAccessibleBarToClient(
+            barLeft: 0, barTop: 542, barWidth: 1097, barHeight: 2,
+            originX: 0, originY: 0, clientWidth: 1920, clientHeight: 1032,
+            hasDocBounds: true, docLeft: 0, docTop: 0, docWidth: 1097, docHeight: 590,
+            out var scaledX, out var scaledY, out var scaledW));
+        Assert.AreEqual(0, scaledX);
+        Assert.IsTrue(scaledY is >= 948 and <= 952, $"Expected ~950, got {scaledY}");
+        Assert.AreEqual(1920, scaledW);
+
+        // BUG-065: NetEase 3.1.44 bottom play/pause orb exposes ROLE_SYSTEM_BUTTONMENU (57) in addition to PUSHBUTTON (43).
+        Assert.IsTrue(NetEaseTransport.IsTransportButtonRole(43));
+        Assert.IsTrue(NetEaseTransport.IsTransportButtonRole(57));
+        Assert.IsFalse(NetEaseTransport.IsTransportButtonRole(40));
+
+        // BUG-066: When memory switches to a new Similar Songs ID (300055, 258.3s) while SMTC still reports
+        // previous track ("自由的你", 296.9s), fallback must wait instead of stamping the stale title.
+        Assert.IsTrue(AFMediaBar.Classes.Services.Players.NetEase.IsStalePreviousTrackSmtcFallback(
+            previousIdentity: "3436855494",
+            previousTitle: "自由的你",
+            previousArtists: "G.E.M.邓紫棋",
+            previousDuration: 296.9,
+            nextIdentity: "300055",
+            nextSmtcTitle: "自由的你",
+            nextSmtcArtists: "G.E.M.邓紫棋",
+            nextDuration: 258.3,
+            elapsedMissMs: 2500));
+
+        // Once SMTC flips to the real new song title, fallback accepts immediately.
+        Assert.IsFalse(AFMediaBar.Classes.Services.Players.NetEase.IsStalePreviousTrackSmtcFallback(
+            previousIdentity: "3436855494",
+            previousTitle: "自由的你",
+            previousArtists: "G.E.M.邓紫棋",
+            previousDuration: 296.9,
+            nextIdentity: "300055",
+            nextSmtcTitle: "你快乐所以我快乐",
+            nextSmtcArtists: "王菲",
+            nextDuration: 258.3,
+            elapsedMissMs: 600));
+
+        // BUG-067: Live window caption rescues Similar Songs when SMTC is disabled OR lagging behind on the previous track.
+        var smtcOff = NetEaseMediaProvider.ResolveExpectedTrackMetadata(
+            MediaSnapshot.Disconnected, hasCaption: true, captionTitle: "遐想", captionArtist: "郑润泽", lastResolvedTitle: "你快乐所以我快乐");
+        Assert.AreEqual(("遐想", "郑润泽"), smtcOff);
+
+        var smtcLagging = NetEaseMediaProvider.ResolveExpectedTrackMetadata(
+            MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "cloudmusic.exe", Title = "你快乐所以我快乐", Artist = "王菲" },
+            hasCaption: true, captionTitle: "遐想", captionArtist: "郑润泽", lastResolvedTitle: "你快乐所以我快乐");
+        Assert.AreEqual(("遐想", "郑润泽"), smtcLagging);
+
+        var smtcFresh = NetEaseMediaProvider.ResolveExpectedTrackMetadata(
+            MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "cloudmusic.exe", Title = "遐想", Artist = "郑润泽" },
+            hasCaption: true, captionTitle: "遐想", captionArtist: "郑润泽", lastResolvedTitle: "你快乐所以我快乐");
+        Assert.AreEqual(("遐想", "郑润泽"), smtcFresh);
+
+        // BUG-067: Active SMTC metadata refresh on NetEase mismatch is rate-limited (1s cooldown, max 3 tries per mismatch key).
+        string? lastKey = null;
+        int attempts = 0;
+        long lastTick = 0;
+        Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 1000));
+        Assert.IsFalse(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 1500));
+        Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 2000));
+        Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 3000));
+        Assert.IsFalse(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 5000));
+        Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("B\u001fC", ref lastKey, ref attempts, ref lastTick, 5050));
     }
 
     private sealed class StubProvider(string sourceName) : ILyricsProvider

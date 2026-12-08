@@ -72,6 +72,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     private int _playbackIntent;
     private int _pendingRefresh;
     private int _artworkRefreshNeeded = 1;
+    private string? _netEaseMetadataMismatchKey;
+    private int _netEaseMetadataMismatchAttempts;
+    private long _lastNetEaseMetadataRefreshTick;
     private MemoryPruneLevel _pruneLevel = MemoryPruneLevel.None;
     private string? _lastTrimmedActiveSourceId;
     private string? _lastRefreshErrorSignature;
@@ -1195,10 +1198,77 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             PublishSessions(FilterSessions(sessions));
         }
 
+        if (provider is NetEaseMediaProvider)
+        {
+            if (_resolvedUsedSourceProvider)
+            {
+                _netEaseMetadataMismatchKey = null;
+                _netEaseMetadataMismatchAttempts = 0;
+            }
+            else if (_sessionSnapshot.IsConnected &&
+                     provider.CanHandle(_sessionSnapshot.SourceId) &&
+                     (snapshot is { IsConnected: true } || previous is { IsConnected: true }))
+            {
+                TryRequestNetEaseSmtcMetadataRefresh(snapshot?.Title ?? string.Empty);
+            }
+        }
+
         if (!_resolvedUsedSourceProvider)
         {
             TryRequestFallbackLyrics();
         }
+    }
+
+    private void TryRequestNetEaseSmtcMetadataRefresh(string providerTitle)
+    {
+        if (_isDisposed || _dispatcher.HasShutdownStarted)
+            return;
+
+        var mismatchKey = $"{_sessionSnapshot.Title}\u001f{providerTitle}";
+        if (!ShouldRequestNetEaseSmtcMetadataRefresh(
+                mismatchKey,
+                ref _netEaseMetadataMismatchKey,
+                ref _netEaseMetadataMismatchAttempts,
+                ref _lastNetEaseMetadataRefreshTick,
+                Environment.TickCount64))
+        {
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (_isDisposed)
+                return;
+            RefreshSnapshot(refreshMetadata: true);
+        }));
+    }
+
+    internal static bool ShouldRequestNetEaseSmtcMetadataRefresh(
+        string mismatchKey,
+        ref string? lastKey,
+        ref int attempts,
+        ref long lastRefreshTick,
+        long nowTick)
+    {
+        const int maxAttemptsPerMismatch = 3;
+        const long cooldownMs = 1000;
+
+        if (!string.Equals(lastKey, mismatchKey, StringComparison.Ordinal))
+        {
+            lastKey = mismatchKey;
+            attempts = 0;
+            lastRefreshTick = 0;
+        }
+
+        if (attempts >= maxAttemptsPerMismatch)
+            return false;
+
+        if (lastRefreshTick != 0 && nowTick - lastRefreshTick < cooldownMs)
+            return false;
+
+        attempts++;
+        lastRefreshTick = nowTick;
+        return true;
     }
 
     /// <summary>Use SMTC metadata when the native source has reported but did not enrich the active SMTC baseline.</summary>

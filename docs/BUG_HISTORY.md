@@ -2,7 +2,7 @@
 
 > 本台账覆盖 Melos 从首个公开版本 **V1.0（2026-12-04）** 至 **V1.4.1 / V1.4.2-dev（2026-12-09）** 的全部真实历史缺陷、红队 P0/P1 审计项与社区值守事故，供后续开发者与 AI Agent 在改动前检索历史踩坑，杜绝同类回归再次引入。
 >
-> **统计总览**：共收录 **63 条**已核实历史 Bug（`BUG-001` ~ `BUG-063`），横跨 6 大子系统；所有提交哈希、代码路径、类名与反馈人昵称均核实自 `C:\Users\XOS\Melos-Release` Git 提交历史、源码及 `C:\Users\XOS\Melos-Marketing\monitors\escalation_queue.jsonl` / `xhs_unified_hub.log`。
+> **统计总览**：共收录 **67 条**已核实历史 Bug（`BUG-001` ~ `BUG-067`），横跨 6 大子系统；所有提交哈希、代码路径、类名与反馈人昵称均核实自 `C:\Users\XOS\Melos-Release` Git 提交历史、源码及 `C:\Users\XOS\Melos-Marketing\monitors\escalation_queue.jsonl` / `xhs_unified_hub.log`。
 
 ---
 
@@ -13,7 +13,7 @@
 | **一** | 使用约定与回归单测准入门禁 | — | — |
 | **二** | 红线禁区清单（10 条架构铁律） | `RULE-01` ~ `RULE-10` | 10 |
 | **A** | 任务栏挂载、Win10/Win11 兼容性与跨进程死锁 | `BUG-001` ~ `BUG-010` | 10 |
-| **B** | 多平台进度跳转与时间轴（QQ / 网易云 / 酷狗 / foobar2000 / 洛雪 / AIMP / 波点 / 通用确认器） | `BUG-011` ~ `BUG-030` | 20 |
+| **B** | 多平台进度跳转与时间轴（QQ / 网易云 / 酷狗 / foobar2000 / 洛雪 / AIMP / 波点 / 通用确认器） | `BUG-011` ~ `BUG-030`, `BUG-064` ~ `BUG-067` | 24 |
 | **C** | 白条残留、UI 渲染、缩放动效、3D 歌词与封面隐藏 | `BUG-031` ~ `BUG-041` | 11 |
 | **D** | 内存泄漏、句柄泄漏、并发崩溃与资源安全 | `BUG-042` ~ `BUG-051` | 10 |
 | **E** | 歌词源、专注模式、设置搜索与安装包 | `BUG-052` ~ `BUG-058` | 7 |
@@ -322,6 +322,54 @@
 - **根因**：① 胶囊底部进度条按下时未通知 `MediaSessionService.PrewarmSeekTarget()`，首次直接拖任务栏进度条总落入冷扫描；② `31e31c2` 前手动选中 `YouTubeMusicWebProvider` 后网页标签关闭，选择状态未清除导致阻断后续会话自动发现。
 - **修复**：`TaskBarMediaControl` 新增 `ProgressSeekPrewarmRequested` 事件由 `TaskbarWindow` 路由至 `MediaSessionService.Current?.PrewarmSeekTarget()`；`31e31c2` 修复 `ResolveSnapshot` 在断连时清理残留手工选态。
 - **回归锚点**：`tests/AFMediaBar.Layout.Tests/StandaloneMediaSelectionTests.cs`
+
+### BUG-064｜网易云 `3.1.44` 在跨屏 / 混合 DPI 副屏下 CEF MSAA 坐标垂直偏移 156 px 导致全部拖动跳转失效并误抢焦点
+- **版本 / 提交**：V1.3–V1.4.1 → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：本机实测网易云 `3.1.44.205670`（4K 175% 主屏 + 1080p 100% 副屏：`ClientToScreen = (-1920, 363)`，而 Chromium MSAA `document.accLocation = (-1920, 207)`，整体向上偏移 156 px）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/NetEaseProgress.cs`、`src/AFMediaBar/Classes/Services/Media/KugouClientControls.cs`
+- **根因**：`NetEaseProgress.TryFindWidestBarInRenderer` 直接用 `barTop - ClientToScreen.Y` 计算 `Chrome_RenderWidgetHostHWND` 客户区点击 Y 坐标，在混合 DPI 副屏下将真实位于 `y=950` 的 3px 进度条误点到 `y=794`（命中中间歌单卡片，导致跳转 100% 超时且意外激活网易云窗口抢焦点）。
+- **修复**：新增 `NetEaseProgress.TryMapAccessibleBarToClient`，优先以同坐标系 `document.accLocation` 为原点并按 `clientSize / docSize` 等比映射为渲染器客户区像素坐标（同步在 `KugouClientControls` 中补齐根文档相对映射兜底）。实机复测 4 组前跳/回跳/暂停跳转全部由 4s 超时变为 `50ms` 确认、误差 `±0.15s`、`fgChanged=False`。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-067｜网易云 `3.1.44` 切歌时 `WindowsMediaController` 事件延迟 6–8 秒且兜底空读误落入 2 秒空闲休眠，导致新曲元数据与进度卡滞
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测网易云 `3.1.44.205670`「相似歌曲」切下一首（`05:34:43.267` 切到《遐想 - 郑润泽》`id=2018733994`，探针 `05:34:44.526` 已直接从 WinRT SMTC 与主窗口标题读到新歌，而运行中的 Melos 直到 `05:34:51.123` 才收到 `OnAnyMediaPropertyChanged`，期间先睡了 2.0s 空闲周期，又被旧 SMTC 拦住 6.6s）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`、`src/AFMediaBar/Classes/Services/Media/NetEaseMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.Metadata.cs`
+- **根因**：① `NetEase.GetPlayerInfo` 在切歌后进入 450ms 元数据宽限返回 `null` 时，`NetEaseMediaProvider.PollAsync` 直接走 `IdlePollIntervalMilliseconds`（2000ms）休眠；② `ReadMemoryPlayerInfo` 仅读取滞后的 `_sessionSnapshot.Title`，忽视已实时切至新曲的主窗口标题（且关闭 SMTC 时无法识别相似歌曲）；③ 当内存提供器已切到新歌或刚退出旧歌而缓存 SMTC 仍停留在上一首时，`MediaSessionService` 未主动触发限频 `RefreshSnapshot(refreshMetadata: true)` 刷新 WinRT SMTC，只能干等 6–8 秒后的迟到事件。
+- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-065｜网易云 `3.1.44` 底部播放/暂停按钮 MSAA Role 变为 `57`（`ROLE_SYSTEM_BUTTONMENU`）导致关 SMTC 后台播控失效
+- **版本 / 提交**：V1.3–V1.4.1 → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：本机实测网易云 `3.1.44.205670`（`TrySendAsync("play"/"pause")` 在窗口前台和最小化态下均返回 `null`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/NetEaseTransport.cs`
+- **根因**：网易云 `3.1.44` 将底栏 40×40 红色播放/暂停大圆钮的 MSAA 角色从 `43`（`ROLE_SYSTEM_PUSHBUTTON`）改为 `57`（`ROLE_SYSTEM_BUTTONMENU`），而 `NetEaseTransport.CollectButtonsForward` 与锚点查找仅匹配 `Role == 43`，跳过主播放/暂停钮导致后台播控永远找不到目标。
+- **修复**：`NetEaseTransport.IsTransportButtonRole` 同时接受 `43` 与 `57`，实机验证无论窗口在后台还是最小化至任务栏（`iconic=True`），`play/pause` 均 100% 即时生效且不弹窗不抢焦点。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-067｜网易云 `3.1.44` 切歌时 `WindowsMediaController` 事件延迟 6–8 秒且兜底空读误落入 2 秒空闲休眠，导致新曲元数据与进度卡滞
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测网易云 `3.1.44.205670`「相似歌曲」切下一首（`05:34:43.267` 切到《遐想 - 郑润泽》`id=2018733994`，探针 `05:34:44.526` 已直接从 WinRT SMTC 与主窗口标题读到新歌，而运行中的 Melos 直到 `05:34:51.123` 才收到 `OnAnyMediaPropertyChanged`，期间先睡了 2.0s 空闲周期，又被旧 SMTC 拦住 6.6s）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`、`src/AFMediaBar/Classes/Services/Media/NetEaseMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.Metadata.cs`
+- **根因**：① `NetEase.GetPlayerInfo` 在切歌后进入 450ms 元数据宽限返回 `null` 时，`NetEaseMediaProvider.PollAsync` 直接走 `IdlePollIntervalMilliseconds`（2000ms）休眠；② `ReadMemoryPlayerInfo` 仅读取滞后的 `_sessionSnapshot.Title`，忽视已实时切至新曲的主窗口标题（且关闭 SMTC 时无法识别相似歌曲）；③ 当内存提供器已切到新歌或刚退出旧歌而缓存 SMTC 仍停留在上一首时，`MediaSessionService` 未主动触发限频 `RefreshSnapshot(refreshMetadata: true)` 刷新 WinRT SMTC，只能干等 6–8 秒后的迟到事件。
+- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-066｜网易云 `3.1.44`「相似歌曲」切歌时 SMTC 标题滞后数秒，兜底逻辑误把上一首歌名贴到新 song id 上
+- **版本 / 提交**：V1.4.2-dev (`565d1db`) → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测网易云 `3.1.44.205670` 点击首页「相似歌曲」（内存从 `id=3436855494`《自由的你》296.9s 切到 `id=300055`《你快乐所以我快乐》258.3s 后，网易云延迟约 7 秒才更新 SMTC 标题）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`
+- **根因**：内存已切换至未入 `playingList`/`fmPlay` 的新 `song id`，但 450ms 宽限期满时网易云 SMTC 仍挂着上一首的旧歌名/歌手；旧逻辑未核对上曲缓存直接采用旧 SMTC 标题，导致错误拉取上一首歌的歌词与封面持续数秒。
+- **修复**：新增 `NetEase.IsStalePreviousTrackSmtcFallback`：当 `identity` 已变且 SMTC 标题/歌手仍与上曲完全一致、且总时长偏差 `>2s` 时，等待 SMTC 翻转后再锁定新曲元数据（最长 12s，同长翻唱仅缓等 1.5s）。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-067｜网易云 `3.1.44` 切歌时 `WindowsMediaController` 事件延迟 6–8 秒且兜底空读误落入 2 秒空闲休眠，导致新曲元数据与进度卡滞
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测网易云 `3.1.44.205670`「相似歌曲」切下一首（`05:34:43.267` 切到《遐想 - 郑润泽》`id=2018733994`，探针 `05:34:44.526` 已直接从 WinRT SMTC 与主窗口标题读到新歌，而运行中的 Melos 直到 `05:34:51.123` 才收到 `OnAnyMediaPropertyChanged`，期间先睡了 2.0s 空闲周期，又被旧 SMTC 拦住 6.6s）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`、`src/AFMediaBar/Classes/Services/Media/NetEaseMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.Metadata.cs`
+- **根因**：① `NetEase.GetPlayerInfo` 在切歌后进入 450ms 元数据宽限返回 `null` 时，`NetEaseMediaProvider.PollAsync` 直接走 `IdlePollIntervalMilliseconds`（2000ms）休眠；② `ReadMemoryPlayerInfo` 仅读取滞后的 `_sessionSnapshot.Title`，忽视已实时切至新曲的主窗口标题（且关闭 SMTC 时无法识别相似歌曲）；③ 当内存提供器已切到新歌或刚退出旧歌而缓存 SMTC 仍停留在上一首时，`MediaSessionService` 未主动触发限频 `RefreshSnapshot(refreshMetadata: true)` 刷新 WinRT SMTC，只能干等 6–8 秒后的迟到事件。
+- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
 
 ---
 

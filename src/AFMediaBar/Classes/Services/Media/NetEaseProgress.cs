@@ -473,6 +473,20 @@ internal static class NetEaseProgress
                 return false;
             }
 
+            // Read Chromium's document viewport bounds in the same MSAA coordinate space as child controls:
+            // on mixed-DPI multi-monitor setups, CEF accLocation can be vertically shifted relative to Win32 ClientToScreen.
+            bool hasDocBounds = false;
+            int docLeft = 0, docTop = 0, docWidth = 0, docHeight = 0;
+            try
+            {
+                document.accLocation(out docLeft, out docTop, out docWidth, out docHeight, 0);
+                hasDocBounds = docWidth > 0 && docHeight > 0;
+            }
+            catch (COMException)
+            {
+                hasDocBounds = false;
+            }
+
             var found = false;
             // Both minibar (slider-default) and vinyl page (slider-vinyl) mount "播放进度调节"; scan all
             // candidates and pick the widest valid in-bounds bar instead of stopping on a collapsed duplicate.
@@ -485,16 +499,18 @@ internal static class NetEaseProgress
                 }
 
                 node.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-                var x = barLeft - origin.X;
-                var y = barTop - origin.Y + height / 2;
-                if (width < 100 || height <= 0 || x < 0 || x + width > client.Right + 2 || y < 0 || y >= client.Bottom)
+                if (!TryMapAccessibleBarToClient(
+                        barLeft, barTop, width, height,
+                        origin.X, origin.Y, client.Right, client.Bottom,
+                        hasDocBounds, docLeft, docTop, docWidth, docHeight,
+                        out var x, out var y, out var mappedWidth))
                 {
                     continue;
                 }
 
-                if (!found || width > bestBar.Width)
+                if (!found || mappedWidth > bestBar.Width)
                 {
-                    bestBar = new BarTarget(renderer, x, y, width, client.Right);
+                    bestBar = new BarTarget(renderer, x, y, mappedWidth, client.Right);
                     found = true;
                 }
             }
@@ -525,6 +541,56 @@ internal static class NetEaseProgress
         {
             if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
         }
+    }
+
+    /// <summary>
+    /// 将 Chromium MSAA <c>accLocation</c> 矩形映射为渲染器真实客户区像素坐标；优先相对文档根视口（<paramref name="hasDocBounds"/>）
+    /// 抵消跨屏混合 DPI 下的 Chromium MSAA 坐标偏移与缩放差异。
+    /// Maps a Chromium MSAA <c>accLocation</c> bar rect into renderer client pixels, preferring document-viewport-relative
+    /// projection to cancel mixed-DPI multi-monitor CEF accessibility coordinate shifts.
+    /// </summary>
+    internal static bool TryMapAccessibleBarToClient(
+        int barLeft,
+        int barTop,
+        int barWidth,
+        int barHeight,
+        int originX,
+        int originY,
+        int clientWidth,
+        int clientHeight,
+        bool hasDocBounds,
+        int docLeft,
+        int docTop,
+        int docWidth,
+        int docHeight,
+        out int mappedX,
+        out int mappedY,
+        out int mappedWidth)
+    {
+        mappedX = mappedY = mappedWidth = 0;
+        if (barWidth <= 0 || barHeight <= 0 || clientWidth <= 100 || clientHeight <= 40)
+            return false;
+
+        if (hasDocBounds && docWidth > 100 && docHeight > 40)
+        {
+            var scaleX = (double)clientWidth / docWidth;
+            var scaleY = (double)clientHeight / docHeight;
+            mappedX = (int)Math.Round((barLeft - docLeft) * scaleX);
+            mappedY = (int)Math.Round((barTop - docTop + barHeight / 2.0) * scaleY);
+            mappedWidth = (int)Math.Round(barWidth * scaleX);
+        }
+        else
+        {
+            mappedX = barLeft - originX;
+            mappedY = barTop - originY + barHeight / 2;
+            mappedWidth = barWidth;
+        }
+
+        return mappedWidth >= 100 &&
+               mappedX >= 0 &&
+               mappedX + mappedWidth <= clientWidth + 2 &&
+               mappedY >= 0 &&
+               mappedY < clientHeight;
     }
 
     private readonly record struct BarTarget(nint Renderer, int X, int Y, int Width, int ClientRight);
