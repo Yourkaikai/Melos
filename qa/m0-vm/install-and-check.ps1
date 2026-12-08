@@ -158,7 +158,12 @@ function Sample($p,[string]$label,[int]$duration,[int]$interval){
   $start=$settled[0];$end=$settled[-1]
   $mem=$settled|Measure-Object privateMiB -Average -Maximum
   $cpuAvg=100*($end.cpuSeconds-$start.cpuSeconds)/(($end.elapsedSec-$start.elapsedSec)*[Environment]::ProcessorCount)
-  $sr=[pscustomobject]@{ samples=$rows.Count;seconds=$end.elapsedSec;privateMean=[math]::Round($mem.Average,2);privatePeak=$mem.Maximum;
+  # Also compare a common early 120-240s window for parity with the four-minute official run.
+  $early=@($settled | Where-Object elapsedSec -le 245)
+  $earlyMean=($early | Measure-Object privateMiB -Average).Average
+  $firstEarly=$early[0];$lastEarly=$early[-1]
+  $earlyCPU=100*($lastEarly.cpuSeconds-$firstEarly.cpuSeconds)/(($lastEarly.elapsedSec-$firstEarly.elapsedSec)*[Environment]::ProcessorCount)
+  $sr=[pscustomobject]@{earlyPrivateMean=[math]::Round($earlyMean,2);earlyCpuPct=[math]::Round($earlyCPU,3); samples=$rows.Count;seconds=$end.elapsedSec;privateMean=[math]::Round($mem.Average,2);privatePeak=$mem.Maximum;
     firstPrivate=$start.privateMiB;lastPrivate=$end.privateMiB;firstThreads=$start.threads;lastThreads=$end.threads;
     firstHandles=$start.handles;lastHandles=$end.handles;cpuWarmPercent=[math]::Round($cpuAvg,3) }
   Say "Idle stats $label, process only, after 120 sec warmup: $($sr | ConvertTo-Json -Compress)"
@@ -250,7 +255,8 @@ if($Lane -eq 'fast-gates'){
     Alive $ap 'installed candidate'
     Check ($ap.Path -eq $exe) 'monitored idle process is the actual installed same-run candidate'
     $measured=Sample $ap 'candidate' 2400 30
-    Say "Same VM procedure, identical no-player fixture; candidate 40-min settled vs official 4-min settled private memory mean: $($measured.privateMean) vs $($baseline.privateMean) MiB, CPU $($measured.cpuWarmPercent)% vs $($baseline.cpuWarmPercent)% across all logical CPUs. Not a repeated controlled benchmark."
+    Say "Same VM procedure, identical no-player fixture, common 120-240s window: candidate vs official mean private memory $($measured.earlyPrivateMean) vs $($baseline.earlyPrivateMean) MiB, CPU $($measured.earlyCpuPct)% vs $($baseline.earlyCpuPct)% of all logical CPUs. One run per build, not a repeated benchmark."
+    Say "Full candidate 40-minute settled means: $($measured.privateMean) MiB private memory and $($measured.cpuWarmPercent)% host CPU."
     ShowSettings $ap $exe 'post-soak'
     CheckFixture $profile
   }finally{
