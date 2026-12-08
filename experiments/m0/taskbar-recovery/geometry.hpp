@@ -23,12 +23,21 @@ inline Wide dipPx(unsigned dip,unsigned dpi) {
     if (dpi < 48 || dpi > 960) dpi=96; // unknown fixture/monitor fallback
     return (static_cast<Wide>(dip)*dpi+48)/96;
 }
+// Squared distance can need 65 bits with int32 virtual coordinates. A carry + low
+// word is exact even on MSVC, where long double has only double precision.
+struct Distance { bool carry; std::uint64_t low; };
+inline bool nearer(Distance a,Distance b) { return a.carry!=b.carry ? !a.carry : a.low<b.low; }
+inline Distance squared(Wide x,Wide y) {
+    auto dx=static_cast<std::uint64_t>(x),dy=static_cast<std::uint64_t>(y);
+    auto a=dx*dx,b=dy*dy,sum=a+b;
+    return {sum<a,sum};
+}
 // Keep an already usable window; a gap in the virtual bounding rectangle is NOT a monitor.
 // Otherwise choose most pixels overlapped, then smallest rectangle-to-rectangle distance;
 // ties are stable by input order. Fit even an oversized card inside the chosen work area.
 inline std::optional<Placement> recover(Rect card,const std::vector<Monitor>& displays) {
     if (!valid(card)) return std::nullopt;
-    std::optional<std::size_t> best; std::uint64_t bestArea=0; long double bestDist=0;
+    std::optional<std::size_t> best; std::uint64_t bestArea=0; Distance bestDist{};
     for (std::size_t i=0;i<displays.size();++i) {
         const auto& m=displays[i]; auto w=m.work;
         if (!valid(w)) continue;
@@ -40,10 +49,8 @@ inline std::optional<Placement> recover(Rect card,const std::vector<Monitor>& di
             card.t>=w.t && static_cast<Wide>(card.t)+strip<=w.b)
             return Placement{card,i,false};
         auto area=static_cast<std::uint64_t>(visibleX)*static_cast<std::uint64_t>(overlap(card.t,card.b,w.t,w.b));
-        auto dx=static_cast<long double>(gap(card.l,card.r,w.l,w.r));
-        auto dy=static_cast<long double>(gap(card.t,card.b,w.t,w.b));
-        auto dist=dx*dx+dy*dy;
-        if (!best || area>bestArea || (area==bestArea && dist<bestDist)) {
+        auto dist=squared(gap(card.l,card.r,w.l,w.r),gap(card.t,card.b,w.t,w.b));
+        if (!best || area>bestArea || (area==bestArea && nearer(dist,bestDist))) {
             best=i; bestArea=area; bestDist=dist;
         }
     }
