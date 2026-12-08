@@ -372,6 +372,24 @@ public sealed class BodianMusicProviderTests
         Assert.AreEqual(3L, f.Read(27)?.SongId, "The next genuine log C must win.");
     }
 
+    [TestMethod]
+    public void BodianDatabaseOnlySongChangeStartsANewPlaybackClock()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(0, f.State(0).PositionSeconds, .001);
+        Assert.AreEqual(59, f.State(59).PositionSeconds, .001);
+
+        f.Add(2, 60);
+        var playingB = f.State(65);
+        Assert.AreEqual(2L, playingB.Track?.SongId);
+        Assert.AreEqual(5, playingB.PositionSeconds, .001, "The new song must not inherit A's minute.");
+        Assert.AreEqual(11, f.State(71).PositionSeconds, .001, "Rechecking the same DB row must not restart B.");
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(17, f.State(77).PositionSeconds, .001, "Last-good fallback must not reset the clock either.");
+        f.Sql("ROLLBACK;");
+    }
+
     private static byte[] ReadSharedBytes(string path)
     {
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -399,6 +417,8 @@ public sealed class BodianMusicProviderTests
             new(Path.Combine(DirectoryPath, "missing.log"), db, Path.Combine(DirectoryPath, "missing.json"));
         internal BodianTrackInfo? Read(double seconds, BodianLocalStateReader? reader = null, DateTimeOffset? session = null) =>
             (reader ?? _reader).Read(4242, session ?? Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds)).Track;
+        internal BodianLocalState State(double seconds) =>
+            _reader.Read(4242, Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds));
         internal (long Length, DateTime Modified) MainStamp() => (new FileInfo(DbPath).Length, File.GetLastWriteTimeUtc(DbPath));
         internal void OpenWriter() =>
             Assert.AreEqual(0, sqlite3_open_v2(Encoding.UTF8.GetBytes(DbPath + "\0"), out _writer, 2 | 4, 0));

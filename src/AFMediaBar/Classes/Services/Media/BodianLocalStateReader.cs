@@ -58,6 +58,7 @@ internal sealed class BodianLocalStateReader
 
     private BodianTrackInfo? _logTrack;
     private DateTimeOffset? _supersededLogBeforeUtc;
+    private (long Ord, long SongId)? _dbPlaybackAnchor;
     private bool? _logIsPlaying;
     private bool _hasPlayedCurrentTrack;
     private double _anchorPositionSeconds;
@@ -128,6 +129,7 @@ internal sealed class BodianLocalStateReader
                 {
                     activeTrack = db.Track;
                     fallbackOnly = dbSample.LastKnownOnly;
+                    if (!fallbackOnly) AdoptDbPlayback(db, hasActiveAudio);
                 }
             }
             else if (!dbSample.LastKnownOnly && db.Track.SongId == activeTrack.SongId)
@@ -148,9 +150,7 @@ internal sealed class BodianLocalStateReader
                 // deleting the DB or expiring its last-good result would leave a phantom track.
                 _logTrack = null;
                 _supersededLogBeforeUtc = db.Track.UpdatedAt;
-                _hasPlayedCurrentTrack = hasActiveAudio;
-                _anchorPositionSeconds = 0;
-                _anchorTimestamp = db.Track.UpdatedAt;
+                AdoptDbPlayback(db, hasActiveAudio);
             }
         }
 
@@ -160,12 +160,22 @@ internal sealed class BodianLocalStateReader
             playing = hasActiveAudio;
             if (!fallbackOnly && hasActiveAudio && _anchorTimestamp == default)
             {
-                _anchorTimestamp = activeTrack.UpdatedAt;
+                _anchorTimestamp = nowUtc;
             }
         }
 
         var position = ComputePositionSeconds(activeTrack, playing == true, nowUtc);
         return new BodianLocalState(activeTrack, playing, position, nowUtc, prefs);
+    }
+
+    private void AdoptDbPlayback((long Ord, BodianTrackInfo Track) db, bool hasActiveAudio)
+    {
+        var identity = (db.Ord, db.Track.SongId);
+        if (_dbPlaybackAnchor == identity) return;
+        _dbPlaybackAnchor = identity;
+        _hasPlayedCurrentTrack = hasActiveAudio;
+        _anchorPositionSeconds = 0;
+        _anchorTimestamp = hasActiveAudio ? db.Track.UpdatedAt : default;
     }
 
     internal double ComputePositionSeconds(BodianTrackInfo? track, bool isPlaying, DateTimeOffset nowUtc)
@@ -267,6 +277,7 @@ internal sealed class BodianLocalStateReader
                 _logTrack = track;
                 if (trackChanged)
                 {
+                    _dbPlaybackAnchor = null;
                     _hasPlayedCurrentTrack = false;
                     _anchorPositionSeconds = 0;
                     _anchorTimestamp = timestamp;
@@ -339,6 +350,7 @@ internal sealed class BodianLocalStateReader
         _dbStamp = null;
         _lastDbSuccessUtc = null;
         _cachedDbTrack = null;
+        _dbPlaybackAnchor = null;
     }
 
     private readonly record struct DbSample((long Ord, BodianTrackInfo Track)? Entry, bool LastKnownOnly);
@@ -370,6 +382,7 @@ internal sealed class BodianLocalStateReader
                 _dbStamp = stamp;
                 _lastDbSuccessUtc = nowUtc;
                 _cachedDbTrack = entry; // A successful empty SELECT clears an old song.
+                if (entry is null) _dbPlaybackAnchor = null;
             }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
