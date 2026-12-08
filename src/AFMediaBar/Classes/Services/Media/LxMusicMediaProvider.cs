@@ -231,6 +231,8 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         try
         {
             using var response = await Http.GetAsync(query, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+                SignalWake();
             return response.IsSuccessStatusCode;
         }
         catch

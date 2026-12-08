@@ -42,7 +42,7 @@ internal static class QQMusicTransport
                 var info = FileVersionInfo.GetVersionInfo(path);
                 if (!string.Equals(info.OriginalFilename, "QQMusic.exe", StringComparison.OrdinalIgnoreCase) ||
                     info.CompanyName?.Contains("Tencent", StringComparison.OrdinalIgnoreCase) != true ||
-                    info.FileMajorPart != 22 || client[0].HasExited)
+                    info.FileMajorPart < QQMusicProgress.MinimumSupportedMajorVersion || client[0].HasExited)
                     return null;
                 var start = new ProcessStartInfo(path)
                 {

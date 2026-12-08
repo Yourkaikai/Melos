@@ -162,6 +162,38 @@ public static class NetEaseTrackMetadataReader
     }
 
     /// <summary>
+    /// 当网易云当前曲目既不在 <c>playingList</c> 也不在 <c>fmPlay</c>（例如 3.1.44 相似歌曲推荐或心动模式临时队列）时，
+    /// 使用 SMTC 报出的曲名、歌手与专辑构造兜底元数据，以保留内存读出的真实 song id、实时进度与时长。
+    /// Builds fallback track metadata from SMTC-reported title, artist, and album when NetEase's active song id is absent
+    /// from both <c>playingList</c> and <c>fmPlay</c> (such as 3.1.44 similar-track recommendations or Heartbeat mode),
+    /// preserving the live memory song id, duration, and playback schedule.
+    /// </summary>
+    /// <param name="expectedTitle">SMTC 报出的曲名；为空或空白时构造失败。/ Title reported by SMTC; returns <see langword="false"/> when null or whitespace.</param>
+    /// <param name="expectedArtist">SMTC 报出的歌手，可为空。/ Artist reported by SMTC, optional.</param>
+    /// <param name="expectedAlbum">SMTC 报出的专辑名，可为空。/ Album name reported by SMTC, optional.</param>
+    /// <param name="metadata">构造出的兜底元数据。/ The constructed fallback metadata.</param>
+    /// <returns>SMTC 曲名非空并成功构造兜底元数据时返回 <see langword="true"/>。/ <see langword="true"/> when SMTC title is non-empty and fallback metadata was created.</returns>
+    public static bool TryCreateSmtcFallbackMetadata(
+        string? expectedTitle,
+        string? expectedArtist,
+        string? expectedAlbum,
+        out NetEaseTrackMetadata metadata)
+    {
+        metadata = default;
+        if (string.IsNullOrWhiteSpace(expectedTitle))
+        {
+            return false;
+        }
+
+        metadata = new NetEaseTrackMetadata(
+            expectedTitle.Trim(),
+            expectedArtist?.Trim() ?? string.Empty,
+            expectedAlbum?.Trim() ?? string.Empty,
+            string.Empty);
+        return true;
+    }
+
+    /// <summary>
     /// 判断 SMTC 报出的曲名与队列里的曲名是不是同一首歌。允许一端是另一端的子串：播放器会在曲名后补
     /// 「(Live)」「(feat. …)」这类修饰，而这条判定只用来排除"整首歌都不一样"的旧队列。
     /// Reports whether the title SMTC gives and the one in the queue describe the same track. One being a substring of the other is accepted:

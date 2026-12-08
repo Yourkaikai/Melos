@@ -56,7 +56,10 @@ public partial class TaskbarWindow : Window
     private static readonly TimeSpan EnvironmentChangeProbeCooldown = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan TaskbarMotionProbeCooldown = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan TaskbarMotionSampleInterval = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan TaskbarPostRevealVerifyDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan TaskbarHiddenTrimDelay = TimeSpan.FromSeconds(30);
+    private static readonly long DragUpdateMinIntervalTicks = Math.Max(1L, Stopwatch.Frequency * 14 / 1000);
+    private const int DragImmediateStepPixels = 48;
 
     private readonly ITaskbarDockService _taskBarService;
     private readonly WindowAppearanceService _appearanceService;
@@ -71,6 +74,7 @@ public partial class TaskbarWindow : Window
     private readonly DispatcherTimer _quickLaunchApplyTimer;
     private readonly DispatcherTimer _volumeApplyTimer;
     private readonly DispatcherTimer _taskbarMotionSettleTimer;
+    private readonly DispatcherTimer _taskbarPostRevealVerifyTimer;
     private readonly DispatcherTimer _taskbarButtonsSettleTimer = new() { Interval = TaskbarMotionProbeCooldown };
     private readonly DispatcherTimer _taskbarHiddenTrimTimer;
     private readonly GlobalInteractionRouter _interactionRouter;
@@ -142,6 +146,13 @@ public partial class TaskbarWindow : Window
     private int _dragStartCursorPrimary;
     private int _dragStartBarPrimary;
     private int _dragPrimaryLimit;
+    private bool _hasDragPreviewPlacement;
+    private TaskbarBarPosition _dragPreviewPosition;
+    private int _dragPreviewManualPadding;
+    private long _lastDragLayoutTicks;
+    private int _lastAppliedDragCursorPrimary;
+    private int _pendingDragCursorPrimary;
+    private bool _hasPendingDragCursor;
     private MediaBarSizeRequest? _pendingSizeRequest;
     private MediaBarSizeRequest? _lastDesiredSizeRequest;
     private readonly AudioMonitorService _audioMonitorService;
@@ -220,6 +231,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged += MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested += MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested += MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
         MediaControl.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
 
         _taskBarService = taskBarService;
@@ -248,7 +260,19 @@ public partial class TaskbarWindow : Window
         // Shell 展开期间 Background 优先级可能被布局与合成工作饿住，表现成任务栏已经出现而媒体栏迟到近一秒。
         // Input priority keeps the bounded stability probe responsive without running it at re-entrant Send priority.
         _taskbarMotionSettleTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TaskbarMotionSampleInterval };
-        _taskbarMotionSettleTimer.Tick += (_, _) => ObserveTaskbarMotion();
+        _taskbarMotionSettleTimer.Tick += (_, _) => ObserveTaskbarMotion(fromSettleTimer: true);
+        _taskbarPostRevealVerifyTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TaskbarPostRevealVerifyDelay };
+        _taskbarPostRevealVerifyTimer.Tick += (_, _) =>
+        {
+            _taskbarPostRevealVerifyTimer.Stop();
+            if (_isClosing || _isEnvironmentSuspended || _isDragging || IsTaskbarPresentationSuspended || _lastTaskbarHandle == IntPtr.Zero)
+                return;
+
+            // Win11 自动隐藏任务栏滑入结束后补做一次几何断言，确保子窗口精准锚定在父客户区 (0, 0)。
+            // Re-assert exact child (0, 0) anchoring once after Win11 auto-hide finishes sliding in.
+            _lastAppliedHostPosition = null;
+            UpdatePosition();
+        };
         _taskbarButtonsSettleTimer.Tick += (_, _) =>
         {
             _taskbarButtonsSettleTimer.Stop();
@@ -497,7 +521,7 @@ public partial class TaskbarWindow : Window
     /// ordinary work resumes in one step only after two consecutive stable samples, geometry and visibility included, so callers do not have to
     /// tell hook events and timer samples apart.
     /// </summary>
-    private void ObserveTaskbarMotion()
+    private void ObserveTaskbarMotion(bool fromSettleTimer = false)
     {
         if (_isClosing || _isEnvironmentSuspended || _lastTaskbarHandle == IntPtr.Zero ||
             !_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var taskbarRect))
@@ -506,6 +530,9 @@ public partial class TaskbarWindow : Window
         }
 
         var previous = _taskbarMotionState;
+        if (!TaskbarMotionPolicy.ShouldAdvanceObservation(previous, taskbarRect, fromSettleTimer))
+            return;
+
         var orientation = _appliedOrientation ??
                           (taskbarRect.Bottom - taskbarRect.Top > taskbarRect.Right - taskbarRect.Left
                               ? LayoutOrientation.Vertical
@@ -542,6 +569,7 @@ public partial class TaskbarWindow : Window
             // 运动开始后旧几何不再有资格恢复可见；必须等稳定矩形重新完成一次 PositionBar 才能显示。
             // Once motion starts the old geometry is no longer eligible for presentation; a stable rectangle must complete PositionBar once before reveal.
             _hasSafePlacement = false;
+            _taskbarPostRevealVerifyTimer.Stop();
             StopSizeAnimation();
             _spectrumTimer.Stop();
             DisposeMetricsSubscription();
@@ -550,10 +578,7 @@ public partial class TaskbarWindow : Window
             PlayerMenu.IsOpen = false;
             if (_isDragging || _isDragPending)
             {
-                _isDragging = false;
-                _isDragPending = false;
-                if (MediaControl.IsMouseCaptured)
-                    MediaControl.ReleaseMouseCapture();
+                EndTaskbarDrag(releaseCapture: true, commitPreview: false, triggerPositionUpdate: false);
             }
 
             if (_taskbarMotionState.IsHidden && !_taskbarMotionState.IsMoving)
@@ -578,7 +603,11 @@ public partial class TaskbarWindow : Window
         _lastAppliedHostPosition = null;
         _lastAppliedPaintRegion = null;
         if (previous.IsHidden || previous.IsMoving)
+        {
             AppLogService.Current?.Info("Taskbar", $"任务栏动画稳定，宿主恢复 / taskbar motion settled; host resumed: {_targetMonitorDeviceId}");
+            _taskbarPostRevealVerifyTimer.Stop();
+            _taskbarPostRevealVerifyTimer.Start();
+        }
 
         // 先恢复定位、输入区与长度，最后才显示窗口。反过来会先画出收起位置的旧帧，用户看到的就是屏幕边缘卡出一截。
         // Restore placement, input region, and length before making the window visible. Reversing the order paints one old hidden-position frame,
@@ -602,19 +631,42 @@ public partial class TaskbarWindow : Window
 
     private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (TaskbarHostMessagePolicy.ShouldPreventMouseActivation(msg))
+        {
+            handled = true;
+            return new IntPtr(TaskbarHostMessagePolicy.MaNoActivate);
+        }
+        if (TaskbarHostMessagePolicy.ShouldCancelDrag(msg))
+        {
+            CancelTaskbarDragFromWindowMessage();
+            return IntPtr.Zero;
+        }
         if (msg is 0x031A or 0x031E) // WM_THEMECHANGED / WM_DWMCOMPOSITIONCHANGED
             Dispatcher.BeginInvoke(ApplyCapsuleAlphaSurface, DispatcherPriority.ContextIdle);
         // The expanded paint region includes light only. Keep its margin transparent to input.
         if (msg == 0x0084 && !_isDragging) // WM_NCHITTEST
         {
-            if (_isClosing || PresentationSource.FromVisual(MediaControl) is null)
-                return IntPtr.Zero;
+            if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended ||
+                PresentationSource.FromVisual(MediaControl) is null ||
+                MediaControl.ActualWidth <= 0 || MediaControl.ActualHeight <= 0)
+            {
+                handled = true;
+                return new IntPtr(-1); // HTTRANSPARENT
+            }
 
             long packed = lParam.ToInt64();
-            var point = MediaControl.PointFromScreen(new Point(
-                unchecked((short)(packed & 0xFFFF)),
-                unchecked((short)((packed >> 16) & 0xFFFF))));
-            if (point.X < 0 || point.Y < 0 || point.X >= MediaControl.ActualWidth || point.Y >= MediaControl.ActualHeight)
+            try
+            {
+                var point = MediaControl.PointFromScreen(new Point(
+                    unchecked((short)(packed & 0xFFFF)),
+                    unchecked((short)((packed >> 16) & 0xFFFF))));
+                if (point.X < 0 || point.Y < 0 || point.X >= MediaControl.ActualWidth || point.Y >= MediaControl.ActualHeight)
+                {
+                    handled = true;
+                    return new IntPtr(-1); // HTTRANSPARENT
+                }
+            }
+            catch (InvalidOperationException)
             {
                 handled = true;
                 return new IntPtr(-1); // HTTRANSPARENT
@@ -640,6 +692,11 @@ public partial class TaskbarWindow : Window
             // block media callbacks immediately so they cannot show an already closed Window.
             _isClosing = true;
             _windowHandle = IntPtr.Zero;
+            _isDragging = false;
+            _isDragPending = false;
+            _isTaskManagerClickPending = false;
+            _hasDragPreviewPlacement = false;
+            _hasPendingDragCursor = false;
             _lastAppliedHostPosition = null;
             _lastAppliedPaintRegion = null;
             _timer.Stop();
@@ -647,6 +704,8 @@ public partial class TaskbarWindow : Window
             _spectrumTimer.Stop();
             _fullscreenProbeTimer?.Stop();
             _taskbarMotionSettleTimer.Stop();
+            _taskbarPostRevealVerifyTimer.Stop();
+            _taskbarButtonsSettleTimer.Stop();
             _taskbarHiddenTrimTimer.Stop();
             UnregisterTaskbarLocationHook();
             DisposeMetricsSubscription();
@@ -919,12 +978,14 @@ public partial class TaskbarWindow : Window
             if (taskbarWidth <= 0 || taskbarHeight <= 0)
                 return;
 
-            // 仅当任务栏宿主几何实际变化时再调用跨进程 SetWindowPos，避免周期性无效重绘冲击 Explorer 任务栏。
-            // Only invoke cross-process SetWindowPos when the host geometry actually changed, avoiding redundant Explorer repaints.
+            // 仅当任务栏宿主几何实际变化，或子窗口因自动隐藏滑入/布局漂移而未对齐父任务栏时，再调用 SetWindowPos。
+            // Only invoke cross-process SetWindowPos when host geometry actually changed or the child drifted out of alignment with the taskbar.
             var desiredHostPosition = (taskbarWindowHandle, taskbarHandle,
                 taskbarRect.Left, taskbarRect.Top, taskbarRect.Right, taskbarRect.Bottom,
                 taskbarWidth, taskbarHeight);
-            if (_lastAppliedHostPosition != desiredHostPosition)
+            bool hostAligned = GetWindowRect(taskbarWindowHandle, out var currentChildRect) &&
+                               IsChildRectAlignedWithTaskbar(currentChildRect, taskbarRect);
+            if (_lastAppliedHostPosition != desiredHostPosition || !hostAligned)
             {
                 _taskBarService.SetWindowPosition(taskbarWindowHandle, taskbarHandle, taskbarRect,
                     taskbarWidth, taskbarHeight);
@@ -1016,6 +1077,9 @@ public partial class TaskbarWindow : Window
         int crossSize = isVertical ? physicalWidth : physicalHeight;
 
         var edgePadding = ResolveEdgePaddingPixels(dpiScale);
+        var manualPadding = _isDragging && _hasDragPreviewPlacement
+            ? _dragPreviewManualPadding
+            : SettingsManager.Current.TaskbarBarManualPadding;
         var placement = TaskbarBarPlacementCalculator.Calculate(
             primaryLength,
             primarySize,
@@ -1023,7 +1087,7 @@ public partial class TaskbarWindow : Window
             crossSize,
             preferredRange,
             _resolvedPosition,
-            SettingsManager.Current.TaskbarBarManualPadding,
+            manualPadding,
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip,
             dpiScale,
             edgePadding);
@@ -1267,7 +1331,9 @@ public partial class TaskbarWindow : Window
 
     /// <summary>
     /// 用最新会话列表与未连接播放器诊断重建右键菜单的"切换媒体源"子菜单；点击通过命令执行。
+    /// 非 UI 线程调用始终以非阻塞方式派发到后台优先级，避免同步 <c>Dispatcher.Invoke</c> 与 Explorer 关联 UI 线程互等死锁。
     /// Rebuilds the "switch media source" submenu from the latest session list and unconnected-player diagnostics; clicks run through commands.
+    /// Off-UI callers always dispatch asynchronously at Background priority so synchronous <c>Dispatcher.Invoke</c> can never deadlock against the Explorer-coupled UI thread.
     /// </summary>
     public void ApplySessions(
         IReadOnlyList<MediaSessionOption> options,
@@ -1276,53 +1342,61 @@ public partial class TaskbarWindow : Window
         if (_isClosing || _isEnvironmentSuspended)
             return;
 
-        Dispatcher.Invoke(() =>
+        if (!Dispatcher.CheckAccess())
         {
-            SessionsMenuItem.Items.Clear();
-            foreach (var option in options)
-            {
-                var item = new MenuItem
-                {
-                    Header = option.DisplayName,
-                    IsCheckable = true,
-                    IsChecked = option.IsSelected,
-                    Command = _viewModel.SelectMediaSessionCommand,
-                    CommandParameter = option.Key
-                };
-                SessionsMenuItem.Items.Add(item);
-            }
+            var optionSnapshot = options.ToArray();
+            var diagnosticSnapshot = diagnostics?.ToArray();
+            Dispatcher.BeginInvoke(() => ApplySessions(optionSnapshot, diagnosticSnapshot), DispatcherPriority.Background);
+            return;
+        }
 
-            if (diagnostics is { Count: > 0 })
-            {
-                if (SessionsMenuItem.Items.Count > 0)
-                    SessionsMenuItem.Items.Add(new Separator());
+        if (_isClosing || _isEnvironmentSuspended)
+            return;
 
-                foreach (var diagnostic in diagnostics.Take(4))
-                {
-                    var key = diagnostic.IsFilteredByAllowList
-                        ? "Menu.MediaSource.FilteredItem"
-                        : "Menu.MediaSource.UnconnectedItem";
-                    SessionsMenuItem.Items.Add(new MenuItem
-                    {
-                        Header = Translations.Format(key, diagnostic.DisplayName),
-                        Command = _viewModel.OpenSettingsCommand
-                    });
-                }
-            }
-            else if (options.Count == 0)
+        SessionsMenuItem.Items.Clear();
+        foreach (var option in options)
+        {
+            var item = new MenuItem
             {
+                Header = option.DisplayName,
+                IsCheckable = true,
+                IsChecked = option.IsSelected,
+                Command = _viewModel.SelectMediaSessionCommand,
+                CommandParameter = option.Key
+            };
+            SessionsMenuItem.Items.Add(item);
+        }
+
+        if (diagnostics is { Count: > 0 })
+        {
+            if (SessionsMenuItem.Items.Count > 0)
+                SessionsMenuItem.Items.Add(new Separator());
+
+            foreach (var diagnostic in diagnostics.Take(4))
+            {
+                var key = diagnostic.IsFilteredByAllowList
+                    ? "Menu.MediaSource.FilteredItem"
+                    : "Menu.MediaSource.UnconnectedItem";
                 SessionsMenuItem.Items.Add(new MenuItem
                 {
-                    Header = Translations.Get("Menu.MediaSource.EmptyHint"),
-                    IsEnabled = false
-                });
-                SessionsMenuItem.Items.Add(new MenuItem
-                {
-                    Header = Translations.Get("Common.ReconnectSmtc"),
-                    Command = _viewModel.ReconnectMediaSessionCommand
+                    Header = Translations.Format(key, diagnostic.DisplayName),
+                    Command = _viewModel.OpenSettingsCommand
                 });
             }
-        });
+        }
+        else if (options.Count == 0)
+        {
+            SessionsMenuItem.Items.Add(new MenuItem
+            {
+                Header = Translations.Get("Menu.MediaSource.EmptyHint"),
+                IsEnabled = false
+            });
+            SessionsMenuItem.Items.Add(new MenuItem
+            {
+                Header = Translations.Get("Common.ReconnectSmtc"),
+                Command = _viewModel.ReconnectMediaSessionCommand
+            });
+        }
     }
 
     /// <summary>立即应用播放器与右键菜单外观。 / Immediately applies player and context-menu appearance.</summary>
@@ -1446,6 +1520,18 @@ public partial class TaskbarWindow : Window
         }
 
         var wasHidden = Visibility != Visibility.Visible;
+        var hwnd = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            var parent = GetParent(hwnd);
+            if (parent != IntPtr.Zero && !IsParentWindowResponsive(parent))
+            {
+                // Explorer 任务栏卡顿期间跳过同步 ShowWindow，避免跨进程父子窗口消息互等阻塞 UI 线程，待下一次时钟重试。
+                // Skip synchronous Window.Visibility (ShowWindow) while the docked Explorer taskbar parent is unresponsive
+                // so cross-process child-parent messaging cannot deadlock the UI thread; the next tick retries cleanly.
+                return;
+            }
+        }
         Visibility = target;
         // 运动期间不请求背景采样：那一刻窗口正在被父窗口带着走，采样矩形没有意义，恢复后由位置计时器补一次。
         // No background sampling is requested while the taskbar moves: the window is being carried by its parent at that moment, the sample
@@ -1484,6 +1570,7 @@ public partial class TaskbarWindow : Window
         StopSizeAnimation();
         _spectrumTimer.Stop();
         _taskbarMotionSettleTimer.Stop();
+        _taskbarPostRevealVerifyTimer.Stop();
         _taskbarHiddenTrimTimer.Stop();
         DisposeMetricsSubscription();
         _outputDeviceApplyTimer.Stop();
@@ -1566,6 +1653,7 @@ public partial class TaskbarWindow : Window
         _foregroundSamplingSession.Invalidate(clearDecision: false);
         _timer.Stop();
         _spectrumTimer.Stop();
+        _taskbarPostRevealVerifyTimer.Stop();
         DisposeMetricsSubscription();
     }
 
@@ -1615,7 +1703,30 @@ public partial class TaskbarWindow : Window
     }
 
     private void MediaControl_OpenFullPanelRequested(object? sender, EventArgs e) =>
-        OpenFullPanelRequested?.Invoke(this, _mediaBarLeftReleaseId);
+        ScheduleOpenFullPanelRequested(_mediaBarLeftReleaseId);
+
+    private void ScheduleOpenFullPanelRequested(long releaseId)
+    {
+        if (_isClosing || _isEnvironmentSuspended)
+            return;
+
+        // 将完整面板的 Show/Activate 延后到鼠标消息返回 Explorer 之后，避免在 WS_CHILD 鼠标回调内跨进程抢占焦点引发死锁。
+        // Dispatch panel Show/Activate after the Win32 mouse message returns to Explorer so a WS_CHILD input callback never deadlocks focus activation.
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing || _isEnvironmentSuspended)
+                return;
+
+            OpenFullPanelRequested?.Invoke(this, releaseId);
+        }, DispatcherPriority.Background);
+    }
+
+    private void MediaControl_ProgressSeekPrewarmRequested(object? sender, EventArgs e)
+    {
+        if (_isClosing || _isEnvironmentSuspended)
+            return;
+        MediaSessionService.Current?.PrewarmSeekTarget();
+    }
 
     private void MediaControl_ProgressSeekRequested(object? sender, double targetSeconds) =>
         ExecuteWithParameter(_viewModel.SeekCommand, targetSeconds);
@@ -1751,8 +1862,16 @@ public partial class TaskbarWindow : Window
         return true;
     }
 
-    private async void MediaControl_OutputDeviceMenuRequested(object? sender, EventArgs e)
-        => await ShowCompactMenuAsync(TaskbarCompactFlyoutMode.OutputDevice, null);
+    private void MediaControl_OutputDeviceMenuRequested(object? sender, EventArgs e)
+    {
+        long press = InputManager.Current.MostRecentInputDevice is MouseDevice
+            ? _mouseInputMonitor.LastLeftButtonPressId : 0;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClosing && !_isEnvironmentSuspended)
+                _ = ShowCompactMenuAsync(TaskbarCompactFlyoutMode.OutputDevice, null, press);
+        }, DispatcherPriority.Background);
+    }
 
     private async void MediaControl_OutputDeviceWheelRequested(object? sender, PlayerSurfaceWheelEventArgs e)
         => await PreviewOutputDeviceAsync(e.Delta, updateFlyout: _compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) == true);
@@ -1841,8 +1960,16 @@ public partial class TaskbarWindow : Window
         }
     }
 
-    private async void MediaControl_VolumeMenuRequested(object? sender, EventArgs e)
-        => await ShowCompactMenuAsync(TaskbarCompactFlyoutMode.Volume, null);
+    private void MediaControl_VolumeMenuRequested(object? sender, EventArgs e)
+    {
+        long press = InputManager.Current.MostRecentInputDevice is MouseDevice
+            ? _mouseInputMonitor.LastLeftButtonPressId : 0;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClosing && !_isEnvironmentSuspended)
+                _ = ShowCompactMenuAsync(TaskbarCompactFlyoutMode.Volume, null, press);
+        }, DispatcherPriority.Background);
+    }
 
     /// <summary>
     /// 在指定屏幕锚点处打开紧凑菜单（输出设备或当前应用音量）。托盘图标点击走这条入口：菜单内容与按钮点开时完全一致，
@@ -2025,15 +2152,22 @@ public partial class TaskbarWindow : Window
 
     private void MediaControl_QuickLaunchMenuRequested(object? sender, EventArgs e)
     {
-        if (InputManager.Current.MostRecentInputDevice is MouseDevice &&
-            _compactFlyout?.ConsumeDismissalPress(TaskbarCompactFlyoutMode.QuickLaunch, _mouseInputMonitor.LastLeftButtonPressId) == true)
-            return;
-        if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.QuickLaunch) == true)
+        long press = InputManager.Current.MostRecentInputDevice is MouseDevice
+            ? _mouseInputMonitor.LastLeftButtonPressId : 0;
+        Dispatcher.BeginInvoke(() =>
         {
-            _compactFlyout?.Dismiss();
-            return;
-        }
-        ShowQuickLaunchMenu();
+            if (_isClosing || _isEnvironmentSuspended)
+                return;
+            if (press != 0 &&
+                _compactFlyout?.ConsumeDismissalPress(TaskbarCompactFlyoutMode.QuickLaunch, press) == true)
+                return;
+            if (_compactFlyout?.IsShowing(TaskbarCompactFlyoutMode.QuickLaunch) == true)
+            {
+                _compactFlyout?.Dismiss();
+                return;
+            }
+            ShowQuickLaunchMenu();
+        }, DispatcherPriority.Background);
     }
 
     private void ShowQuickLaunchMenu()
@@ -2376,10 +2510,40 @@ public partial class TaskbarWindow : Window
             if (Math.Abs(cursorPrimary - _dragStartCursorPrimary) < 4 * Math.Max(1, dpiScale))
                 return;
             _isDragPending = false;
+            if (!Mouse.Capture(GetActiveControl(), CaptureMode.SubTree))
+            {
+                EndTaskbarDrag(releaseCapture: false, commitPreview: false);
+                return;
+            }
             _isDragging = true;
-            Mouse.Capture(GetActiveControl(), CaptureMode.SubTree);
+            _lastDragLayoutTicks = 0;
+            _lastAppliedDragCursorPrimary = _dragStartCursorPrimary;
+            _hasPendingDragCursor = false;
+            _hasDragPreviewPlacement = false;
             MediaControl.SuppressNextSurfaceClick();
         }
+
+        _pendingDragCursorPrimary = cursorPrimary;
+        _hasPendingDragCursor = true;
+        long nowTicks = Stopwatch.GetTimestamp();
+        if (!ShouldApplyDragFrame(
+                _lastDragLayoutTicks,
+                nowTicks,
+                DragUpdateMinIntervalTicks,
+                _lastAppliedDragCursorPrimary,
+                cursorPrimary,
+                DragImmediateStepPixels))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        ApplyDragCursorPrimary(cursorPrimary, nowTicks);
+        e.Handled = true;
+    }
+
+    private void ApplyDragCursorPrimary(int cursorPrimary, long timestampTicks)
+    {
         var targetPrimary = Math.Clamp(
             _dragStartBarPrimary + cursorPrimary - _dragStartCursorPrimary,
             0,
@@ -2410,8 +2574,14 @@ public partial class TaskbarWindow : Window
             dragPrimaryLength,
             dragEdgePadding);
 
-        SettingsManager.Current.Position = dragPlacement.Position;
-        SettingsManager.Current.TaskbarBarManualPadding = dragPlacement.ManualPadding;
+        // 拖动期间仅在本地保存预览位置，松手时一次性写回 SettingsManager，避免每次 MouseMove 触发全局布局事件风暴。
+        // Keep drag placement in local preview state and commit once to SettingsManager on drag end, avoiding global layout event storms per MouseMove.
+        _dragPreviewPosition = dragPlacement.Position;
+        _dragPreviewManualPadding = dragPlacement.ManualPadding;
+        _hasDragPreviewPlacement = true;
+        _lastDragLayoutTicks = timestampTicks;
+        _lastAppliedDragCursorPrimary = cursorPrimary;
+        _hasPendingDragCursor = false;
         _expansionProbe = null;
         if (SettingsManager.Current.TaskbarBarAvoidIcons && dragPlacement.SelectedRange.Length > 0)
         {
@@ -2426,10 +2596,43 @@ public partial class TaskbarWindow : Window
             _resolvedPosition = dragPlacement.Position;
         }
 
-        var windowHandle = new WindowInteropHelper(this).Handle;
+        var windowHandle = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
         if (_lastTaskbarHandle != IntPtr.Zero && windowHandle != IntPtr.Zero)
             CalculateAndSetPosition(_lastTaskbarHandle, windowHandle);
-        e.Handled = true;
+    }
+
+    internal static bool ShouldApplyDragFrame(
+        long lastAppliedTicks,
+        long nowTicks,
+        long minIntervalTicks,
+        int lastAppliedCursorPrimary,
+        int currentCursorPrimary,
+        int immediateStepPixels)
+    {
+        if (lastAppliedTicks != 0 && currentCursorPrimary == lastAppliedCursorPrimary)
+            return false;
+
+        if (lastAppliedTicks == 0 || nowTicks - lastAppliedTicks >= minIntervalTicks)
+            return true;
+
+        return Math.Abs(currentCursorPrimary - lastAppliedCursorPrimary) >= immediateStepPixels;
+    }
+
+    internal static bool IsChildRectAlignedWithTaskbar(RECT childRect, RECT taskbarRect)
+    {
+        int childWidth = childRect.Right - childRect.Left;
+        int childHeight = childRect.Bottom - childRect.Top;
+        int taskbarWidth = taskbarRect.Right - taskbarRect.Left;
+        int taskbarHeight = taskbarRect.Bottom - taskbarRect.Top;
+        if (childWidth <= 0 || childHeight <= 0 || taskbarWidth <= 0 || taskbarHeight <= 0)
+            return false;
+
+        int offsetX = childRect.Left - taskbarRect.Left;
+        int offsetY = childRect.Top - taskbarRect.Top;
+        return offsetX is >= 0 and <= 2 &&
+               offsetY is >= 0 and <= 2 &&
+               Math.Abs(childWidth - taskbarWidth) <= 4 &&
+               Math.Abs(childHeight - taskbarHeight) <= 4;
     }
 
     private void MediaControl_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -2478,7 +2681,7 @@ public partial class TaskbarWindow : Window
     private void OpenFullPanelMenuItem_Click(object sender, RoutedEventArgs e)
     {
         PlayerMenu.IsOpen = false;
-        OpenFullPanelRequested?.Invoke(this, 0);
+        ScheduleOpenFullPanelRequested(0);
     }
 
     private IReadOnlyList<TaskbarPrimaryRange> GetAvailableSafeRangesForDrag(
@@ -2563,7 +2766,9 @@ public partial class TaskbarWindow : Window
             : taskbarRect.Bottom - taskbarRect.Top;
         var edgePadding = ResolveEdgePaddingPixels(dpiScale);
         var fallback = ResolveFullUsableRange(primaryLength, dpiScale);
-        var configuredPosition = SettingsManager.Current.Position;
+        var configuredPosition = _isDragging && _hasDragPreviewPlacement
+            ? _dragPreviewPosition
+            : SettingsManager.Current.Position;
 
         if (!SettingsManager.Current.TaskbarBarAvoidIcons)
         {
@@ -2672,13 +2877,76 @@ public partial class TaskbarWindow : Window
             EndTaskbarDrag(releaseCapture: false);
     }
 
-    private void EndTaskbarDrag(bool releaseCapture = true)
+    private void CancelTaskbarDragFromWindowMessage()
     {
+        if (!_isDragging && !_isDragPending && !_isTaskManagerClickPending)
+            return;
+
+        bool shouldCommit = _hasDragPreviewPlacement;
+        var committedPosition = _dragPreviewPosition;
+        var committedPadding = _dragPreviewManualPadding;
         _isDragging = false;
         _isDragPending = false;
         _isTaskManagerClickPending = false;
-        if (releaseCapture && MediaControl.IsMouseCaptured)
-            MediaControl.ReleaseMouseCapture();
+        _hasDragPreviewPlacement = false;
+        _hasPendingDragCursor = false;
+        _lastDragLayoutTicks = 0;
+
+        if (MediaControl.IsMouseCaptured || MediaControl.IsMouseCaptureWithin)
+            Mouse.Capture(null);
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing || _isEnvironmentSuspended)
+                return;
+
+            if (shouldCommit)
+            {
+                if (SettingsManager.Current.Position != committedPosition)
+                    SettingsManager.Current.Position = committedPosition;
+                if (SettingsManager.Current.TaskbarBarManualPadding != committedPadding)
+                    SettingsManager.Current.TaskbarBarManualPadding = committedPadding;
+            }
+
+            if (_pendingSizeRequest is { } request && _appliedOrientation is { } orientation)
+            {
+                _pendingSizeRequest = null;
+                MediaControl_DesiredSizeChanged(this, new MediaBarSizeRequestEventArgs(request));
+            }
+            UpdatePosition();
+        }, DispatcherPriority.Background);
+    }
+
+    private void EndTaskbarDrag(bool releaseCapture = true, bool commitPreview = true, bool triggerPositionUpdate = true)
+    {
+        if (_isDragging && commitPreview && _hasPendingDragCursor && _pendingDragCursorPrimary != _lastAppliedDragCursorPrimary)
+        {
+            ApplyDragCursorPrimary(_pendingDragCursorPrimary, Stopwatch.GetTimestamp());
+        }
+
+        bool shouldCommit = commitPreview && _hasDragPreviewPlacement;
+        var committedPosition = _dragPreviewPosition;
+        var committedPadding = _dragPreviewManualPadding;
+        _isDragging = false;
+        _isDragPending = false;
+        _isTaskManagerClickPending = false;
+        _hasDragPreviewPlacement = false;
+        _hasPendingDragCursor = false;
+        _lastDragLayoutTicks = 0;
+
+        if (releaseCapture && (MediaControl.IsMouseCaptured || MediaControl.IsMouseCaptureWithin))
+            Mouse.Capture(null);
+
+        if (shouldCommit)
+        {
+            if (SettingsManager.Current.Position != committedPosition)
+                SettingsManager.Current.Position = committedPosition;
+            if (SettingsManager.Current.TaskbarBarManualPadding != committedPadding)
+                SettingsManager.Current.TaskbarBarManualPadding = committedPadding;
+        }
+
+        if (!triggerPositionUpdate)
+            return;
 
         if (_pendingSizeRequest is { } request && _appliedOrientation is { } orientation)
         {
@@ -2699,7 +2967,13 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        SessionsMenuRefreshing?.Invoke(this, EventArgs.Empty);
+        // 将进程/音频会话诊断延后到 ContextMenuOpening 返回之后，避免右键菜单阻塞 Explorer 关联 UI 线程。
+        // Defer process/audio-session diagnostic refresh until after ContextMenuOpening returns so right-clicking never stalls the Explorer-coupled UI thread.
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isClosing && !_isEnvironmentSuspended)
+                SessionsMenuRefreshing?.Invoke(this, EventArgs.Empty);
+        }, DispatcherPriority.Background);
         RebuildQuickOpenMenuItems();
         CapsuleStageMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.CapsuleMotionMode == CapsuleMotionMode.KineticStage;
         CapsuleAlbumBgMenuItem.IsChecked = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
@@ -2862,6 +3136,7 @@ public partial class TaskbarWindow : Window
         HardwarePerformanceTierPolicy.TierChanged -= HardwarePerformanceTierPolicy_TierChanged;
         _spectrumTimer.Stop();
         _taskbarMotionSettleTimer.Stop();
+        _taskbarPostRevealVerifyTimer.Stop();
         _taskbarHiddenTrimTimer.Stop();
         UnregisterTaskbarLocationHook();
         _lengthConstraints.Remove(this);
@@ -2888,6 +3163,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested -= MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested -= MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekPrewarmRequested -= MediaControl_ProgressSeekPrewarmRequested;
         MediaControl.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
         if (_compactFlyout is { } compactFlyout)
         {
@@ -2915,6 +3191,37 @@ public partial class TaskbarWindow : Window
         if (wasPerformanceVisible != MediaControl.IsPerformanceComponentVisible)
             SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
     }
+
+    private const uint WmNull = 0x0000;
+    private const uint SmtoBlock = 0x0001;
+    private const uint SmtoAbortIfHung = 0x0002;
+    private const uint ExplorerResponsiveTimeoutMs = 120;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        UIntPtr wParam,
+        IntPtr lParam,
+        uint flags,
+        uint timeout,
+        out UIntPtr result);
+
+    private static bool IsParentWindowResponsive(IntPtr handle) =>
+        handle != IntPtr.Zero &&
+        IsWindow(handle) &&
+        SendMessageTimeout(
+            handle,
+            WmNull,
+            UIntPtr.Zero,
+            IntPtr.Zero,
+            SmtoAbortIfHung | SmtoBlock,
+            ExplorerResponsiveTimeoutMs,
+            out _) != IntPtr.Zero;
 
     private readonly record struct TaskbarSafeRangeSnapshot(
         IntPtr TaskbarHandle,

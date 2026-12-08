@@ -35,10 +35,10 @@ public static class SettingsRevealPolicy
     public static readonly TimeSpan StaggerStep = TimeSpan.FromMilliseconds(30);
 
     /// <summary>
-    /// 起始纵向位移（DIP）。位移只用于给出方向感，因此保持小于一个行高。
-    /// Starting vertical offset in DIP. It exists only to give direction, so it stays under one line height.
+    /// 起始纵向位移（DIP）。保持为 0，避免设置页切换时文字在亚像素位移与结束对齐瞬间出现细微挪动或发糊感。
+    /// Starting vertical offset in DIP. Kept at zero so settings text never drifts across sub-pixels or pops from soft to sharp when switching tabs.
     /// </summary>
-    public const double EntranceOffsetDip = 8d;
+    public const double EntranceOffsetDip = 0d;
 
     /// <summary>
     /// 按块序号和动效级别解析揭示参数；无效序号按 0 处理，不抛异常。
@@ -48,19 +48,8 @@ public static class SettingsRevealPolicy
     /// <param name="motion">当前环境解析出的动效参数。/ Motion parameters resolved for the current environment.</param>
     public static SettingsReveal Resolve(int blockIndex, MotionProfile motion)
     {
-        if (motion.Mode == MotionMode.Instant)
-            return default;
-
-        // 减少动效时放弃位移和错峰，只保留帮助理解状态变化的透明度过渡。
-        // Reduced motion drops the offset and the stagger, keeping only the opacity fade that aids comprehension.
-        if (motion.Mode == MotionMode.Reduced)
-            return new SettingsReveal(ShouldAnimate: true, TimeSpan.Zero, motion.StandardDuration, OffsetY: 0d);
-
-        var normalizedIndex = Math.Clamp(blockIndex, 0, MaxStaggeredBlocks - 1);
-        return new SettingsReveal(
-            ShouldAnimate: true,
-            StaggerStep * normalizedIndex,
-            motion.StandardDuration,
-            EntranceOffsetDip);
+        // 设置页切换需要文字与控件瞬间清晰落位，不做透明度渐变或位移揭示，彻底杜绝切换瞬间的模糊→清晰观感。
+        // Settings tab switches keep typography immediately crisp at full opacity with zero vertical drift.
+        return default;
     }
 }

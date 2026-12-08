@@ -234,11 +234,12 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             duration = timeline?.Duration ?? 0;
             updatedAt = timeline?.UpdatedAt ?? default;
         }
-        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, songInfo.AlbumTitle);
+        var effectiveAlbumTitle = ResolveEffectiveAlbumTitle(sourceId, songInfo.AlbumTitle, songInfo.AlbumArtist);
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, effectiveAlbumTitle);
         var enrichmentTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
         var enrichmentArtist = normalized.Artist;
         var smtcArtworkIdentity = BuildSmtcTrackIdentity(session.Id, title, artist);
-        var smtcAlbumTitle = songInfo.AlbumTitle ?? string.Empty;
+        var smtcAlbumTitle = effectiveAlbumTitle;
         var sameArtworkIdentity = string.Equals(_lastSmtcArtworkIdentity, smtcArtworkIdentity, StringComparison.Ordinal);
         var albumTitleChanged = !string.Equals(_lastSmtcAlbumTitle, smtcAlbumTitle, StringComparison.Ordinal);
         if (!sameArtworkIdentity)
@@ -274,9 +275,13 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             !string.IsNullOrWhiteSpace(enrichmentTitle))
         {
             var artworkKey = BuildArtworkKey(session.Id, enrichmentTitle, enrichmentArtist);
-            artwork = GetOnlineArtwork(artworkKey, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle) ?? artwork;
+            artwork = GetOnlineArtwork(
+                artworkKey,
+                enrichmentTitle,
+                enrichmentArtist,
+                string.IsNullOrEmpty(effectiveAlbumTitle) ? songInfo.AlbumTitle : effectiveAlbumTitle) ?? artwork;
         }
-        var lyrics = GetLyrics(session.Id, sourceId, enrichmentTitle, enrichmentArtist, songInfo.AlbumTitle ?? string.Empty,
+        var lyrics = GetLyrics(session.Id, sourceId, enrichmentTitle, enrichmentArtist, effectiveAlbumTitle,
             position, duration, isQQMusic && QQTimeline.WaitingForTrack);
 
         var snapshot = new MediaSnapshot(
@@ -304,6 +309,34 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
             updatedAt);
         return _appleMusicTimeline.Apply(snapshot, session, songInfo.AlbumTitle ?? string.Empty, songInfo.TrackNumber,
             DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// 解析用于在线封面与歌词补全的有效专辑名：当酷狗音乐未填写 <c>AlbumTitle</c>、却将专辑名以书名号
+    /// <c>《...》</c> 形式写入 <c>AlbumArtist</c> 时，剥离书名号作为专辑名回退。
+    /// Resolves the effective album title for online artwork and lyrics enrichment: when KuGou leaves
+    /// <c>AlbumTitle</c> empty and places a guillemet-wrapped album name (<c>《...》</c>) in <c>AlbumArtist</c>,
+    /// unwraps it as the fallback album title.
+    /// </summary>
+    internal static string ResolveEffectiveAlbumTitle(string sourceId, string? albumTitle, string? albumArtist)
+    {
+        if (!string.IsNullOrWhiteSpace(albumTitle))
+        {
+            return albumTitle;
+        }
+
+        if (!KugouClientControls.IsSource(sourceId) || string.IsNullOrWhiteSpace(albumArtist))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = albumArtist.Trim();
+        if (trimmed.Length > 2 && trimmed[0] == '《' && trimmed[^1] == '》')
+        {
+            return trimmed[1..^1].Trim();
+        }
+
+        return string.Empty;
     }
 
     private static string BuildArtworkKey(string sessionId, string title, string artist) =>

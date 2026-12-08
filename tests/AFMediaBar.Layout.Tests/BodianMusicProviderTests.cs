@@ -139,6 +139,12 @@ public sealed class BodianMusicProviderTests
             Assert.AreEqual(true, s3.IsPlaying);
             Assert.AreEqual(17.0, s3.PositionSeconds, 0.05);
 
+            // Duplicate mpv playing event=true at t=32.2s (rebuffer) must keep elapsed time without rewinding!
+            File.AppendAllText(logPath, $"{Ts(32.2)} [I] mpv playing event=true\n", Encoding.UTF8);
+            var s3b = reader.Read(4242, processStartUtc, hasActiveAudio: true, nowUtc: new DateTimeOffset(baseLocal.AddSeconds(34.2)).ToUniversalTime());
+            Assert.AreEqual(true, s3b.IsPlaying);
+            Assert.AreEqual(21.0, s3b.PositionSeconds, 0.05);
+
             // Simulate log rotation (truncate shorter than previous offset) and track switch to a new song.
             var rotatedLines = string.Join('\n',
                 $"{Ts(40)} [I] 歌曲的完整参数信息:{{id: 26277053, name: 在你的身边, albumId: 26983015, album: 在你的身边, albumPic: https://img4.kuwo.cn/star/albumcover/800/s3s38/21/3115970446.webp, albumPic120: https://img4.kuwo.cn/star/albumcover/240/s3s38/21/3115970446.webp, artist: 盛哲, artistId: 1476387, duration: 262, releaseDate: 2017-05-02}}",

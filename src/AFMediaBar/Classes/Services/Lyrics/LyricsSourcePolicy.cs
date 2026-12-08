@@ -89,11 +89,11 @@ public static class LyricsSourcePolicy
                 active.Insert(0, provider);
             }
         }
-        else if (LyricsSourceCatalog.IsAppleMusicSource(sourceAppId))
+        else if (LyricsSourceCatalog.IsInternationalCatalogSource(sourceAppId))
         {
-            // Apple Music（含美区与网页版）海外发行曲目比例高：将已启用的 LRCLIB 提升至主源梯队（紧邻 QQ 音乐），
+            // Apple Music 与 Spotify（含桌面端与网页版）海外发行曲目比例高：将已启用的 LRCLIB 提升至主源梯队（紧邻 QQ 音乐），
             // 不设 preferred 以保留 QQ 音乐高分逐字歌词优先权。
-            // Apple Music desktop/web frequently plays international catalog tracks: boost enabled LRCLIB alongside
+            // Apple Music and Spotify desktop/web frequently play international catalog tracks: boost enabled LRCLIB alongside
             // primary sources (right after QQMusic) without overriding verified word-synced matches.
             var lrclibIndex = active.FindIndex(p => string.Equals(p.SourceName, LyricsSourceCatalog.Lrclib, StringComparison.Ordinal));
             if (lrclibIndex > 0)
@@ -116,7 +116,8 @@ public static class LyricsSourcePolicy
     public static string? ResolvePreferredSourceName(string? sourceAppId)
     {
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.QQMusicIdFragments) ||
-            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.BodianIdFragments))
+            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.BodianIdFragments) ||
+            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.KuwoIdFragments))
             return LyricsSourceCatalog.QQMusic;
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.NetEaseIdFragments))
             return LyricsSourceCatalog.NetEase;

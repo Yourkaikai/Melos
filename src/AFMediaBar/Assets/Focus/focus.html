@@ -267,7 +267,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261208-perf-v1';
+          script.src = name + '?v=20261208-handshake-v2';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

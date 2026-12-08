@@ -59,7 +59,11 @@ public sealed class FocusLyricsWindow : Window
     private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
     // Subtle dark charcoal hairline (#1E2024 in BGR) for windowed mode so Windows never paints a bright edge.
     private const int WindowedBorderColorBgr = 0x0024201E;
+    private const uint GwHwndPrev = 3;
+    private const int MaxZOrderWalkSteps = 1024;
     internal const double PlayingPositionSyncThresholdSeconds = 0.10;
+    internal static readonly TimeSpan StateAckRetryInterval = TimeSpan.FromMilliseconds(350);
+    internal const int MaxStateAckRetries = 5;
     private static readonly TimeSpan OcclusionPollInterval = TimeSpan.FromMilliseconds(500);
     private static readonly SolidColorBrush StageBackdropBrush = CreateStageBackdropBrush();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -98,14 +102,15 @@ public sealed class FocusLyricsWindow : Window
         }
 
         existing.Activate();
-        if (existing._occluded)
+        if (existing._occluded || existing._core is { IsSuspended: true } ||
+            (existing._ready && !existing._browserDisposed && existing._browser.Visibility != Visibility.Visible))
         {
             existing._occluded = false;
             existing.SyncBrowserSuspension();
         }
         else
         {
-            existing.PublishState();
+            existing.PublishState(forceFullState: existing._delivery.ShouldForceFullState);
         }
         if (existing._ready && !existing._browserDisposed) existing._browser.Focus();
         return true;
@@ -126,6 +131,8 @@ public sealed class FocusLyricsWindow : Window
     private readonly MemoryPruneCoordinator? _pruneCoordinator;
     private readonly WebView2 _browser;
     private readonly DispatcherTimer _occlusionTimer;
+    private readonly DispatcherTimer _stateAckRetryTimer;
+    private readonly FocusStateDeliveryCoordinator _delivery = new(MaxStateAckRetries);
     private HwndSource? _hwndSource;
     private CoreWebView2? _core;
     private FocusState? _lastState;
@@ -143,10 +150,12 @@ public sealed class FocusLyricsWindow : Window
     private bool _backgroundPruned;
     private bool _occluded;
     private bool _navigationInProgress;
+    private bool _suspendInFlight;
     private bool _browserDisposed;
     private int _suspendVersion;
+    private int _seekVersion;
     private bool _ready;
-    private bool _closed;
+    private volatile bool _closed;
 
     private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned || _occluded;
 
@@ -187,6 +196,11 @@ public sealed class FocusLyricsWindow : Window
             Interval = OcclusionPollInterval
         };
         _occlusionTimer.Tick += OnOcclusionPollTick;
+        _stateAckRetryTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = StateAckRetryInterval
+        };
+        _stateAckRetryTimer.Tick += OnStateAckRetryTick;
         _media.SnapshotChanged += OnSnapshotChanged;
         if (_pruneCoordinator is not null)
         {
@@ -294,14 +308,15 @@ public sealed class FocusLyricsWindow : Window
                 existing.WindowState = WindowState.Normal;
             }
             existing.Activate();
-            if (existing._occluded)
+            if (existing._occluded || existing._core is { IsSuspended: true } ||
+                (existing._ready && !existing._browserDisposed && existing._browser.Visibility != Visibility.Visible))
             {
                 existing._occluded = false;
                 existing.SyncBrowserSuspension();
             }
             else
             {
-                existing.PublishState();
+                existing.PublishState(forceFullState: existing._delivery.ShouldForceFullState);
             }
             if (existing._ready && !existing._browserDisposed) existing._browser.Focus();
             return;
@@ -604,7 +619,8 @@ public sealed class FocusLyricsWindow : Window
     }
 
     private static bool IsFocusPage(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.GetLeftPart(UriPartial.Path) == PageUrl;
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.GetLeftPart(UriPartial.Path), PageUrl, StringComparison.OrdinalIgnoreCase);
 
     private static void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e) =>
         e.Cancel = !IsFocusPage(e.Uri);
@@ -668,7 +684,10 @@ public sealed class FocusLyricsWindow : Window
     {
         _suspendVersion++;
         _navigationInProgress = false;
+        _suspendInFlight = false;
         _occlusionTimer.Stop();
+        _stateAckRetryTimer.Stop();
+        _delivery.Reset();
         if (_core is not null)
         {
             _core.NavigationStarting -= OnNavigationStarting;
@@ -706,16 +725,39 @@ public sealed class FocusLyricsWindow : Window
                 case "ready":
                     _ready = true;
                     _lastState = null;
-                    if (ShouldSuspendBrowser)
+                    bool shouldPublishOnReady = _delivery.MarkPageReady();
+                    if (ShouldSuspendBrowser || !shouldPublishOnReady)
                     {
                         SyncBrowserSuspension();
                     }
-                    else
+                    else if (!_suspendInFlight)
                     {
-                        PublishState();
+                        PublishState(forceFullState: true);
                         if (IsActive && !_browserDisposed) _browser.Focus();
                     }
                     StageReady?.Invoke();
+                    break;
+                case "requestState":
+                    _ready = true;
+                    _lastState = null;
+                    bool shouldPublishOnRequest = _delivery.MarkStateRequested();
+                    if (ShouldSuspendBrowser || !shouldPublishOnRequest)
+                    {
+                        SyncBrowserSuspension();
+                    }
+                    else if (!_suspendInFlight)
+                    {
+                        PublishState(forceFullState: true);
+                    }
+                    break;
+                case "stateAck":
+                    if (message.TryGetProperty("stateSeq", out var ackSeqProp) &&
+                        ackSeqProp.ValueKind == JsonValueKind.Number &&
+                        ackSeqProp.TryGetInt64(out var ackSeq) &&
+                        _delivery.RecordStateAck(ackSeq))
+                    {
+                        _stateAckRetryTimer.Stop();
+                    }
                     break;
                 case "close":
                 case "window-close":
@@ -765,7 +807,10 @@ public sealed class FocusLyricsWindow : Window
                 case "seek" when snapshot is { IsConnected: true, CanSeek: true } && MatchesDisplayedTrack(message, snapshot):
                     if (message.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number &&
                         position.TryGetDouble(out var target) && double.IsFinite(target))
-                        await _media.SeekAsync(target);
+                    {
+                        var version = Interlocked.Increment(ref _seekVersion);
+                        await _media.SeekWithReadbackAsync(target, () => !_closed && version == Volatile.Read(ref _seekVersion));
+                    }
                     break;
             }
         }
@@ -814,15 +859,40 @@ public sealed class FocusLyricsWindow : Window
     {
         if (_closed) return;
         _occlusionTimer.Stop();
-        if (!_occluded) return;
-        _occluded = false;
-        SyncBrowserSuspension();
+        bool needsResume = _occluded ||
+                           _core is { IsSuspended: true } ||
+                           (_ready && !_browserDisposed && _browser.Visibility != Visibility.Visible);
+        if (needsResume)
+        {
+            _occluded = false;
+            SyncBrowserSuspension();
+            return;
+        }
+        if (_ready && _delivery.ShouldForceFullState && !ShouldSuspendBrowser && !_suspendInFlight)
+            PublishState(forceFullState: true);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
         if (_closed) return;
         UpdateOcclusionMonitoring();
+    }
+
+    private void OnStateAckRetryTick(object? sender, EventArgs e)
+    {
+        if (_closed || _browserDisposed || _core is null || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight)
+        {
+            _stateAckRetryTimer.Stop();
+            return;
+        }
+
+        if (_delivery.OnRetryTimerTick() == FocusRetryDecision.StopTimer)
+        {
+            _stateAckRetryTimer.Stop();
+            return;
+        }
+
+        PublishState(forceFullState: true);
     }
 
     private void OnOcclusionPollTick(object? sender, EventArgs e)
@@ -855,7 +925,11 @@ public sealed class FocusLyricsWindow : Window
         {
             _occlusionTimer.Stop();
             if (_occluded && (IsActive || WindowState == WindowState.Minimized))
+            {
                 _occluded = false;
+                if (IsActive && WindowState != WindowState.Minimized)
+                    SyncBrowserSuspension();
+            }
             return;
         }
 
@@ -900,6 +974,31 @@ public sealed class FocusLyricsWindow : Window
                    foregroundRect.Bottom >= workAreaRect.Bottom - tolerance;
         }
 
+        return false;
+    }
+
+    internal static bool IsOccludedByForeground(
+        bool isForegroundAboveTarget,
+        NativeMethods.RECT foregroundRect,
+        NativeMethods.RECT targetRect,
+        NativeMethods.RECT workAreaRect,
+        bool isTargetFullScreen,
+        bool isForegroundMaximized) =>
+        isForegroundAboveTarget &&
+        IsRectOccludingTarget(foregroundRect, targetRect, workAreaRect, isTargetFullScreen, isForegroundMaximized);
+
+    private static bool IsWindowAboveInZOrder(IntPtr candidateAbove, IntPtr target)
+    {
+        if (candidateAbove == IntPtr.Zero || target == IntPtr.Zero || candidateAbove == target)
+            return false;
+
+        IntPtr current = GetWindow(target, GwHwndPrev);
+        for (int step = 0; step < MaxZOrderWalkSteps && current != IntPtr.Zero; step++)
+        {
+            if (current == candidateAbove)
+                return true;
+            current = GetWindow(current, GwHwndPrev);
+        }
         return false;
     }
 
@@ -959,7 +1058,13 @@ public sealed class FocusLyricsWindow : Window
             Bottom = (int)Math.Round(monitorInfo.workArea.Bottom)
         };
 
-        return IsRectOccludingTarget(fgRect, focusRect, workRect, _fullScreen, IsZoomed(fgRoot));
+        return IsOccludedByForeground(
+            IsWindowAboveInZOrder(fgRoot, hwnd),
+            fgRect,
+            focusRect,
+            workRect,
+            _fullScreen,
+            IsZoomed(fgRoot));
     }
 
     private static bool TryGetEffectiveWindowBounds(IntPtr hwnd, out NativeMethods.RECT rect)
@@ -977,8 +1082,10 @@ public sealed class FocusLyricsWindow : Window
         var version = ++_suspendVersion;
         if (ShouldSuspendBrowser)
         {
+            _delivery.OnSuspensionChanged(shouldSuspend: true);
+            _stateAckRetryTimer.Stop();
             _browser.Visibility = Visibility.Hidden;
-            if (_core is { IsSuspended: false } core)
+            if (_core is { IsSuspended: false } core && !_suspendInFlight)
                 _ = SuspendBrowserAsync(core, version);
             return;
         }
@@ -996,8 +1103,10 @@ public sealed class FocusLyricsWindow : Window
             }
         }
 
+        var transition = _delivery.OnSuspensionChanged(shouldSuspend: false);
         _lastState = null;
-        PublishState();
+        if (transition.PublishFullStateNow && !_suspendInFlight)
+            PublishState(forceFullState: true);
     }
 
     private async Task SuspendBrowserAsync(CoreWebView2 core, int version)
@@ -1020,14 +1129,24 @@ public sealed class FocusLyricsWindow : Window
                 if (_navigationInProgress)
                     continue;
 
-                bool suspended = await core.TrySuspendAsync();
+                bool suspended;
+                _suspendInFlight = true;
+                try
+                {
+                    suspended = await core.TrySuspendAsync();
+                }
+                finally
+                {
+                    _suspendInFlight = false;
+                }
                 if (_closed || _browserDisposed || !ReferenceEquals(_core, core))
                     return;
 
                 if (!ShouldSuspendBrowser)
                 {
-                    if (core.IsSuspended)
-                        SyncBrowserSuspension();
+                    // Always re-sync after an in-flight suspend settles (even if cancelled mid-flight)
+                    // so Resume + full state delivery with ACK retry executes deterministically.
+                    SyncBrowserSuspension();
                     return;
                 }
 
@@ -1041,9 +1160,11 @@ public sealed class FocusLyricsWindow : Window
         }
     }
 
-    private void PublishState()
+    private void PublishState() => PublishState(forceFullState: false);
+
+    private void PublishState(bool forceFullState)
     {
-        if (!_ready || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended) return;
+        if (!_ready || _core is null || _closed || _browserDisposed || ShouldSuspendBrowser || _core.IsSuspended || _suspendInFlight) return;
         var snapshot = _media.CurrentSnapshot ?? MediaSnapshot.Disconnected;
         var now = Stopwatch.GetTimestamp();
         var rate = snapshot.Duration <= 0 || snapshot.TimelineUpdatedAt == DateTimeOffset.MinValue
@@ -1069,9 +1190,11 @@ public sealed class FocusLyricsWindow : Window
             BilingualTooltip = presentation.BilingualTooltip
         };
         var lyrics = snapshot.Lyrics?.Document;
-        bool sendLyrics = _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
+        bool mustForceFull = forceFullState || _delivery.ShouldForceFullState;
+        bool sendLyrics = mustForceFull || _lastState is null || !ReferenceEquals(_lastDocument, lyrics) ||
             _lastState.TrackId != state.TrackId;
-        if (!sendLyrics && _lastState is { } last && (state with { Position = last.Position }) == last)
+        if (!mustForceFull && !sendLyrics && _lastState is { } last &&
+            (state with { Position = last.Position, StateSeq = last.StateSeq }) == last)
         {
             // The page extrapolates its own clock smoothly; only resync on real seeks, rate jumps,
             // or drift > 100 ms so 350 ms provider polling jitter does not flood IPC or snap animations.
@@ -1081,7 +1204,9 @@ public sealed class FocusLyricsWindow : Window
             if (Math.Abs(state.Position - projected) <= (last.IsPlaying ? PlayingPositionSyncThresholdSeconds : 0)) return;
         }
 
-        var message = sendLyrics ? state with
+        long stateSeq = _delivery.NextStateSeq;
+        var sequencedState = state with { StateSeq = stateSeq };
+        var message = sendLyrics ? sequencedState with
         {
             Lyrics = (lyrics?.Lines ?? []).Select(line => new
             {
@@ -1091,11 +1216,14 @@ public sealed class FocusLyricsWindow : Window
                 Words = line.Words.Count > 0 ? line.Words : null,
                 Translation = ResolveFocusLineTranslation(line)
             })
-        } : state;
+        } : sequencedState;
         try
         {
             _core.PostWebMessageAsJson(JsonSerializer.Serialize(message, JsonOptions));
-            _lastState = state;
+            var sendDecision = _delivery.RecordStateSent(requiresAck: sendLyrics || mustForceFull);
+            if (sendDecision.ArmRetryTimer && !_stateAckRetryTimer.IsEnabled)
+                _stateAckRetryTimer.Start();
+            _lastState = sequencedState;
             _lastSentAt = now;
             _lastDocument = lyrics;
         }
@@ -1134,6 +1262,10 @@ public sealed class FocusLyricsWindow : Window
         Deactivated -= OnWindowDeactivated;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
+        _occlusionTimer.Stop();
+        _occlusionTimer.Tick -= OnOcclusionPollTick;
+        _stateAckRetryTimer.Stop();
+        _stateAckRetryTimer.Tick -= OnStateAckRetryTick;
         DisposeBrowserHost();
         (_pruneCoordinator ?? MemoryPruneCoordinator.Current)?.RequestTrim(MemoryTrimTrigger.FocusWindowClosed);
         base.OnClosed(e);
@@ -1163,6 +1295,9 @@ public sealed class FocusLyricsWindow : Window
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -1218,11 +1353,125 @@ public sealed class FocusLyricsWindow : Window
         string LatinFontCss = "",
         string CjkFontCss = "");
 
+    internal enum FocusRetryDecision
+    {
+        StopTimer,
+        RepublishFullState
+    }
+
+    internal readonly record struct FocusSuspensionTransition(bool StopRetryTimer, bool PublishFullStateNow);
+
+    internal readonly record struct FocusSendDecision(long StateSeq, bool ArmRetryTimer);
+
+    /// <summary>
+    /// 专注模式前后端首帧与恢复态同步状态机：追踪 JS ready/requestState 握手、stateSeq 确认与有界重试，
+    /// 确保首开或挂起恢复后丢失的歌词状态必定补发，并在确认或挂起后立即停止定时器保持零后台开销。
+    /// Deterministic Focus JS-to-host state delivery state machine: tracks ready/requestState handshakes,
+    /// stateSeq ACKs, and bounded retries so dropped initial or post-resume lyrics are always replayed while
+    /// halting timers immediately upon ACK or suspension to preserve zero-CPU idle guarantees.
+    /// </summary>
+    internal sealed class FocusStateDeliveryCoordinator
+    {
+        private readonly int _maxRetries;
+
+        public FocusStateDeliveryCoordinator(int maxRetries = MaxStateAckRetries) =>
+            _maxRetries = Math.Max(0, maxRetries);
+
+        public bool IsPageReady { get; private set; }
+        public bool IsSuspended { get; private set; }
+        public long LastSentStateSeq { get; private set; }
+        public long PendingAckStateSeq { get; private set; }
+        public long AckedStateSeq { get; private set; }
+        public int RetryCount { get; private set; }
+        public bool NeedsFullStateReplay { get; private set; } = true;
+
+        public long NextStateSeq => LastSentStateSeq + 1;
+        public bool HasPendingAck => PendingAckStateSeq > 0 && AckedStateSeq < PendingAckStateSeq;
+        public bool ShouldForceFullState => NeedsFullStateReplay || HasPendingAck;
+
+        public bool MarkPageReady()
+        {
+            IsPageReady = true;
+            NeedsFullStateReplay = true;
+            RetryCount = 0;
+            return !IsSuspended;
+        }
+
+        public bool MarkStateRequested()
+        {
+            IsPageReady = true;
+            NeedsFullStateReplay = true;
+            RetryCount = 0;
+            return !IsSuspended;
+        }
+
+        public FocusSuspensionTransition OnSuspensionChanged(bool shouldSuspend)
+        {
+            IsSuspended = shouldSuspend;
+            RetryCount = 0;
+            NeedsFullStateReplay = true;
+            if (shouldSuspend)
+                return new FocusSuspensionTransition(StopRetryTimer: true, PublishFullStateNow: false);
+
+            return new FocusSuspensionTransition(StopRetryTimer: false, PublishFullStateNow: IsPageReady);
+        }
+
+        public FocusSendDecision RecordStateSent(bool requiresAck)
+        {
+            bool needsAck = requiresAck || ShouldForceFullState;
+            LastSentStateSeq++;
+            if (needsAck)
+            {
+                PendingAckStateSeq = LastSentStateSeq;
+                NeedsFullStateReplay = false;
+                return new FocusSendDecision(LastSentStateSeq, ArmRetryTimer: true);
+            }
+
+            return new FocusSendDecision(LastSentStateSeq, ArmRetryTimer: false);
+        }
+
+        public bool RecordStateAck(long stateSeq)
+        {
+            if (stateSeq > AckedStateSeq)
+                AckedStateSeq = stateSeq;
+
+            if (PendingAckStateSeq == 0 || AckedStateSeq >= PendingAckStateSeq)
+            {
+                PendingAckStateSeq = 0;
+                RetryCount = 0;
+                NeedsFullStateReplay = false;
+                return true;
+            }
+
+            return false;
+        }
+
+        public FocusRetryDecision OnRetryTimerTick()
+        {
+            if (!IsPageReady || IsSuspended || !HasPendingAck || RetryCount >= _maxRetries)
+                return FocusRetryDecision.StopTimer;
+
+            RetryCount++;
+            NeedsFullStateReplay = true;
+            return FocusRetryDecision.RepublishFullState;
+        }
+
+        public void Reset()
+        {
+            IsPageReady = false;
+            IsSuspended = false;
+            PendingAckStateSeq = 0;
+            RetryCount = 0;
+            NeedsFullStateReplay = true;
+        }
+    }
+
     private sealed record FocusState(long TrackId, string Title, string Artist, bool IsConnected, bool IsPlaying,
         bool CanPlayPause, bool CanSeek, double Position, double Duration, double PlaybackRate,
         bool IsFullScreen, bool IsMaximized, bool HasMultipleMonitors)
     {
         public string Type => "state";
+        public long StateSeq { get; init; }
         public double? PositionLimit { get; init; }
         public string PerformanceTier { get; init; } = "high";
         public bool BilingualEnabled { get; init; }

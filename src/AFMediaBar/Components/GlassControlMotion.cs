@@ -91,20 +91,21 @@ public static class GlassControlMotion
             return;
         }
         // Keep the visible base at the interrupted value until the new clock ticks.
-        // Setting the destination first briefly exposes it before WPF starts the clock.
+        // Use HoldEnd so MIL never blinks back to `current` at t >= duration on 120/240 Hz displays
+        // before UI-thread Completed writes `value` and atomically clears the animation clock.
         target.SetValue(property, current);
         var animation = new DoubleAnimation(current, value, duration)
         {
             BeginTime = delay ?? TimeSpan.Zero,
             EasingFunction = easing ?? DefaultEaseOut,
-            FillBehavior = FillBehavior.Stop
+            FillBehavior = FillBehavior.HoldEnd
         };
         Timeline.SetDesiredFrameRate(animation, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
         animation.Completed += (_, _) =>
         {
             if (versions[property] != version) return;
-            ClearAnimation(target, property);
             target.SetValue(property, value);
+            ClearAnimation(target, property);
             completed?.Invoke();
         };
         if (target is Animatable freezable)
@@ -118,8 +119,8 @@ public static class GlassControlMotion
         double current = (double)target.GetValue(property);
         var versions = AnimationVersions.GetOrCreateValue(target);
         versions[property] = versions.TryGetValue(property, out var previous) ? previous + 1 : 1;
-        ClearAnimation(target, property);
         target.SetValue(property, current);
+        ClearAnimation(target, property);
     }
 
     private static void ClearAnimation(DependencyObject target, DependencyProperty property)

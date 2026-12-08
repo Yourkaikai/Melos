@@ -41,6 +41,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private readonly UpdateService? _updateService;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _playbackModeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DispatcherTimer? _closeFallbackTimer;
     private bool _qqModeChangePending;
     private readonly LyricLinePresenter _lyricPresenter = new();
     private string _lastPanelLyric = string.Empty;
@@ -49,8 +50,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _isLoadingDevices;
     private bool _isSeeking;
     private bool _audioControlsVisible;
+    private bool _sectionMediaInfoVisible = true;
+    private bool _hasAppliedInitialSnapshot;
     private bool _isClosing;
     private long _panelExitVersion;
+    private long _deferredOpenRefreshVersion;
     private int _deviceApplyVersion;
     private int _volumeApplyVersion;
     private Rect? _anchor;
@@ -70,6 +74,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private string? _onboardingFeedbackMessage;
     private string? _connectionStatusMessage;
     private ConnectionPanelResolution? _activeConnectionResolution;
+    private (bool Light, Color FieldEnd, Color FieldMid, Color DockInkStrong, Color DockInk,
+        bool WideTwoColumn, bool GuideVisible, bool StripVisible, bool BannerVisible,
+        PanelOnboardingBannerMode BannerMode, bool? FirstRunWebFollow, int ChildrenVersion)? _lastConnectionOverlayThemeKey;
+    private int _connectionOverlayChildrenVersion;
+    private Color? _lastUpdateBadgeStrokeColor;
 
     internal string? TargetMonitorDeviceId => _targetMonitorDeviceId;
     internal event EventHandler? DeactivatingForClose;
@@ -147,10 +156,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             {
                 _anchor = anchor;
                 _targetMonitorDeviceId = targetMonitorDeviceId;
-                RefreshConnectionPanelUi(refreshDiagnostics: true);
                 UpdateLayout();
                 PositionNear(anchor, targetMonitorDeviceId);
                 Activate();
+                ScheduleDeferredOpenRefresh();
             }
             else RequestClose();
             return;
@@ -162,8 +171,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SyncPanelGlowColor();
         PreparePanelEntrance();
         Show();
-        RefreshConnectionPanelUi(refreshDiagnostics: true);
-        _qqMusicFavorite.RefreshClientFavorite();
         UpdateLayout();
         PositionNear(anchor, targetMonitorDeviceId);
         // The start state was set before Show; start now so the first rendered
@@ -171,6 +178,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         BeginOpenAnimation();
         _ = RefreshAudioAsync();
         Activate();
+        ScheduleDeferredOpenRefresh();
+    }
+
+    /// <summary>
+    /// 将可能枚举进程、音频会话或外部播放器的面板诊断与客户端红心刷新延后到后台优先级，
+    /// 保证首帧展开流畅且不会在打开面板时阻塞与 Explorer 关联的 UI 线程。
+    /// Defers diagnostic process/audio enumeration and client favorite refresh to Background priority
+    /// so opening the panel keeps first-frame visuals crisp without stalling the Explorer-coupled UI thread.
+    /// </summary>
+    private void ScheduleDeferredOpenRefresh()
+    {
+        long version = ++_deferredOpenRefreshVersion;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing || !IsVisible || _surfaceDisposed || version != _deferredOpenRefreshVersion)
+                return;
+
+            RefreshConnectionPanelUi(refreshDiagnostics: true);
+            _qqMusicFavorite.RefreshClientFavorite();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -239,7 +266,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyOnboardingBannerState();
         }
         _isClosing = true;
+        _deferredOpenRefreshVersion++;
         long exitVersion = ++_panelExitVersion;
+        CleanupPanelResizeForClose();
         if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
         CloseOwnedPanelPreferences();
         if (MelodyHoverHintButton?.ContextMenu?.IsOpen == true) MelodyHoverHintButton.ContextMenu.IsOpen = false;
@@ -274,19 +303,29 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         // 安全兜底：防止个别显卡/合成器丢掉动画 Completed 回调导致窗口滞留在半关闭不可点击状态。
         // Safety fallback so a dropped compositor animation callback can never leave the card stuck half-closed.
+        StopCloseFallbackTimer();
         var fallbackDelay = motion.ExitDuration + TimeSpan.FromMilliseconds(280);
         var closeFallback = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = fallbackDelay };
+        _closeFallbackTimer = closeFallback;
         closeFallback.Tick += (_, _) =>
         {
-            closeFallback.Stop();
+            StopCloseFallbackTimer();
             if (_isClosing && !_surfaceDisposed && exitVersion == _panelExitVersion)
                 Close();
         };
         closeFallback.Start();
     }
 
+    private void StopCloseFallbackTimer()
+    {
+        if (_closeFallbackTimer is null) return;
+        _closeFallbackTimer.Stop();
+        _closeFallbackTimer = null;
+    }
+
     private void ReversePanelClose()
     {
+        StopCloseFallbackTimer();
         _isClosing = false;
         _panelExitVersion++;
         PanelRoot.IsHitTestVisible = true;
@@ -360,6 +399,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void PositionNear(Rect anchor, string targetMonitorDeviceId)
     {
+        if (_gpuResizeActive)
+            return;
         var monitor = _displayMonitorService.ResolveFixedMonitor(targetMonitorDeviceId);
         var scaleX = Math.Max(1d / 96d, (monitor?.DpiX ?? 96) / 96d);
         var scaleY = Math.Max(1d / 96d, (monitor?.DpiY ?? 96) / 96d);
@@ -373,10 +414,29 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyPanelDensity();
             UpdateLayout();
         }
-        double stripExtraHeight = SourceFollowStrip is { Visibility: Visibility.Visible }
-            ? (SourceFollowStrip.ActualHeight > 0 ? SourceFollowStrip.ActualHeight : SourceFollowStrip.DesiredSize.Height) + 8
-            : 0;
+        if (TrySyncFixedPanelEnvelope(anchor, work, scaleX, scaleY))
+            return;
+        double stripExtraHeight = GetSourceFollowStripExtraHeight();
         var height = (HeroDeck.Height + stripExtraHeight) * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
+        if (height > available.Height + 0.5 || Width > available.Width + 0.5)
+        {
+            var clampedLayout = FullPanelResizePolicy.ResolveLayout(
+                HeroDeck.Width,
+                HeroDeck.Height,
+                stripExtraHeight,
+                _activePanelScale,
+                available);
+            _effectivePanelScale = clampedLayout.EffectiveScale;
+            PanelRoot.Margin = new Thickness(
+                clampedLayout.MarginHorizontal,
+                clampedLayout.MarginTop,
+                clampedLayout.MarginHorizontal,
+                clampedLayout.MarginBottom);
+            WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = clampedLayout.EffectiveScale;
+            Width = clampedLayout.WindowWidth;
+            UpdateLayout();
+            height = clampedLayout.WindowHeight;
+        }
         var gap = _anchorEdge is TaskbarEdge.Left or TaskbarEdge.Right ? 8 * scaleX : 8 * scaleY;
         var origin = TaskbarPopupPlacement.CalculateOrigin(work, anchor,
             new Size(Math.Ceiling(Width * scaleX), Math.Ceiling(height * scaleY)), gap, alignRight: false, _anchorEdge);
@@ -391,27 +451,65 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void PanelMonitorsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        if (IsVisible && !_isClosing && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        if (IsVisible && !_isClosing && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
             PositionNear(anchor, monitor);
     });
 
     private void OnSnapshotChanged(object? sender, MediaSnapshot snapshot) =>
         Dispatcher.BeginInvoke(() => ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? snapshot));
 
+    private static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
+        previous.IsConnected == next.IsConnected &&
+        previous.IsPlaying == next.IsPlaying &&
+        string.Equals(previous.SourceId, next.SourceId, StringComparison.Ordinal) &&
+        string.Equals(previous.SourceName, next.SourceName, StringComparison.Ordinal) &&
+        string.Equals(previous.Title, next.Title, StringComparison.Ordinal) &&
+        string.Equals(previous.Artist, next.Artist, StringComparison.Ordinal) &&
+        previous.Duration.Equals(next.Duration) &&
+        previous.PlaybackRate.Equals(next.PlaybackRate) &&
+        previous.CanPlayPause == next.CanPlayPause &&
+        previous.CanSkipPrevious == next.CanSkipPrevious &&
+        previous.CanSkipNext == next.CanSkipNext &&
+        previous.CanSeek == next.CanSeek &&
+        previous.CanChangeRepeat == next.CanChangeRepeat &&
+        previous.RepeatMode == next.RepeatMode &&
+        previous.LyricTimingOffsetTenths == next.LyricTimingOffsetTenths &&
+        ReferenceEquals(previous.Artwork, next.Artwork) &&
+        ReferenceEquals(previous.Lyrics, next.Lyrics) &&
+        string.Equals(previous.LyricTimingKey, next.LyricTimingKey, StringComparison.Ordinal);
+
     private void ApplySnapshot(MediaSnapshot snapshot)
     {
         if (_isClosing)
             return;
-        if (snapshot.SourceId != _snapshot.SourceId || snapshot.Title != _snapshot.Title || snapshot.Artist != _snapshot.Artist)
+        var previous = _snapshot;
+        if (snapshot.SourceId != previous.SourceId || snapshot.Title != previous.Title || snapshot.Artist != previous.Artist)
             _pendingApplePlayback = null;
-        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != _snapshot.SourceId ||
-                               snapshot.Title != _snapshot.Title || snapshot.Artist != _snapshot.Artist ||
+        var toggleLatchCleared = false;
+        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != previous.SourceId ||
+                               snapshot.Title != previous.Title || snapshot.Artist != previous.Artist ||
                                snapshot.IsPlaying == _latchedPlaying ||
                                DateTimeOffset.UtcNow - _lastToggleSentUtc > PanelToggleLatchTimeout))
+        {
             _toggleLatched = false;
+            toggleLatchCleared = true;
+        }
+        if (_hasAppliedInitialSnapshot &&
+            !toggleLatchCleared &&
+            !_forceGuideOpen &&
+            !_awaitingReconnectCollapse &&
+            !_fadeIncomingArtwork &&
+            IsTimelineOnlyUpdate(previous, snapshot))
+        {
+            _snapshot = snapshot;
+            UpdateProgress();
+            UpdateLyrics();
+            return;
+        }
+        _hasAppliedInitialSnapshot = true;
         HandleInteractionSnapshotChange(snapshot);
         BeginTrackPresentationTransition(snapshot);
-        var previous = _snapshot;
         var hadTitle = ConnectionPanelStatePolicy.HasTitledTrack(previous);
         var sourceChanged = snapshot.SourceId != previous.SourceId;
         var trackChanged = sourceChanged || !string.Equals(snapshot.Title, previous.Title, StringComparison.Ordinal);
@@ -465,6 +563,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         UpdateProgress();
         UpdateLyrics();
         SyncStandbyVisualState();
+        SyncQQMusicLegacyNotice();
         SyncPanelGlowColor();
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
         if (_currentVolume is null && IsVisible)
@@ -710,11 +809,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var settings = SettingsManager.Current.TaskbarExperience.FullPanel.Normalize();
         bool refreshAudio = settings.AudioControlsVisible && !_audioControlsVisible && IsVisible;
         _audioControlsVisible = settings.AudioControlsVisible;
+        _sectionMediaInfoVisible = settings.MediaInfoVisible;
         var motion = ResolvePanelMotion();
         bool transition = animate && IsVisible && motion.UseTransitions;
         if (!settings.AudioControlsVisible) AudioFlyoutPopup.IsOpen = false;
 
-        SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible);
+        SetSectionVisibility(MediaInfoSection, settings.MediaInfoVisible && !PanelPreferences.HideArtwork);
         SetSectionVisibility(MediaControlsSection, settings.MediaControlsVisible);
         SetSectionVisibility(TransportButtons, settings.MediaControlsVisible);
         SetSectionVisibility(AudioControlsSection, settings.AudioControlsVisible);
@@ -1098,12 +1198,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (HeroDeck is null || MediaInfoSection is null || MediaControlsSection is null || MediaTextPanel is null)
             return;
 
+        ApplyPanelDensity();
         var infoVisible = MediaInfoSection.Visibility == Visibility.Visible;
         var controlsVisible = MediaControlsSection.Visibility == Visibility.Visible;
         var dockVisible = TransportButtons.Visibility == Visibility.Visible || AudioControlsSection.Visibility == Visibility.Visible;
+        var captionVisible = PanoramicCaption?.Visibility == Visibility.Visible;
         var guideVisible = ConnectionGuideOverlay?.Visibility == Visibility.Visible;
-        HeroDeck.Visibility = infoVisible || controlsVisible || dockVisible || guideVisible ? Visibility.Visible : Visibility.Collapsed;
-        ApplyPanelDensity();
+        HeroDeck.Visibility = infoVisible || controlsVisible || dockVisible || captionVisible || guideVisible ? Visibility.Visible : Visibility.Collapsed;
         LayoutConnectionOverlays();
     }
 
@@ -1129,7 +1230,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (_isClosing || KeepsPanelOpen || _quickLaunchMenuOpen)
+        if (_isClosing || _isResizing || _isSpringResetting || KeepsPanelOpen || _quickLaunchMenuOpen)
             return;
 
         DeactivatingForClose?.Invoke(this, EventArgs.Empty);
@@ -1138,6 +1239,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_isResizing && e.Key == Key.Escape)
+        {
+            CancelActivePanelResize(restoreStartScale: true);
+            e.Handled = true;
+            return;
+        }
         try { await HandlePanelShortcutAsync(e); }
         catch (Exception exception)
         {
@@ -1156,6 +1263,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        StopCloseFallbackTimer();
         DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
         if (DeviceCombo is not null)
@@ -1171,6 +1279,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         DisposePanelLyrics();
         DisposePanelInteractions();
+        DisposePanelResize();
         DisposePanelPreferences();
         StopTrackPresentationTransitions();
         _deviceApplyVersion++;
@@ -1417,6 +1526,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ? Translations.Get("Panel.Connect.ChooseSourceHeadline")
             : Translations.Get("Panel.Connect.ManualFollowActive");
         SourceFollowButtonsPanel.Children.Clear();
+        _connectionOverlayChildrenVersion++;
 
         if (showSwitcher)
         {
@@ -1456,6 +1566,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         bool hasManualSelection)
     {
         ConnectionChipsPanel.Children.Clear();
+        _connectionOverlayChildrenVersion++;
         ConnectionChipsPanel.Visibility = Visibility.Collapsed;
         ConnectionPrimaryActionButton.Visibility = Visibility.Collapsed;
         ConnectionCopyFlagsButton.Visibility = Visibility.Collapsed;
@@ -1627,35 +1738,116 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ConnectionGuideScroll.Padding = new Thickness(24, 16, 48, 14);
     }
 
+    private static readonly SolidColorBrush LightOverlayRimBrush = CreateFrozenBrush(Color.FromArgb(0x28, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOverlayRimBrush = CreateFrozenBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightDismissSelectedBgBrush = CreateFrozenBrush(Color.FromArgb(0x16, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkDismissSelectedBgBrush = CreateFrozenBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+
+    private static readonly SolidColorBrush LightOnboardingActiveBg = CreateFrozenBrush(Color.FromArgb(0x28, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingActiveBg = CreateFrozenBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightOnboardingActiveBorder = CreateFrozenBrush(Color.FromArgb(0x56, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingActiveBorder = CreateFrozenBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightOnboardingRecBg = CreateFrozenBrush(Color.FromArgb(0x18, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingRecBg = CreateFrozenBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightOnboardingRecBorder = CreateFrozenBrush(Color.FromArgb(0x34, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingRecBorder = CreateFrozenBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightOnboardingIdleBg = CreateFrozenBrush(Color.FromArgb(0x0E, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingIdleBg = CreateFrozenBrush(Color.FromArgb(0x13, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightOnboardingIdleBorder = CreateFrozenBrush(Color.FromArgb(0x22, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkOnboardingIdleBorder = CreateFrozenBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+
+    private static readonly SolidColorBrush LightConnectPrimaryBg = CreateFrozenBrush(Color.FromArgb(0x26, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectPrimaryBg = CreateFrozenBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightConnectPrimaryBorder = CreateFrozenBrush(Color.FromArgb(0x4E, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectPrimaryBorder = CreateFrozenBrush(Color.FromArgb(0x74, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightConnectActiveBg = CreateFrozenBrush(Color.FromArgb(0x20, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectActiveBg = CreateFrozenBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightConnectActiveBorder = CreateFrozenBrush(Color.FromArgb(0x48, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectActiveBorder = CreateFrozenBrush(Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightConnectIdleBg = CreateFrozenBrush(Color.FromArgb(0x0F, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectIdleBg = CreateFrozenBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightConnectIdleBorder = CreateFrozenBrush(Color.FromArgb(0x22, 0x14, 0x18, 0x20));
+    private static readonly SolidColorBrush DarkConnectIdleBorder = CreateFrozenBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+
     private void SyncConnectionOverlayTheme()
     {
         if (ConnectionGuideOverlay is null || SourceFollowStrip is null)
             return;
 
+        var fieldMid = _activeColorField.FieldMid;
+        if (UpdateBadgeDot is not null && _lastUpdateBadgeStrokeColor != fieldMid)
+        {
+            _lastUpdateBadgeStrokeColor = fieldMid;
+            UpdateBadgeDot.Stroke = CreateFrozenBrush(fieldMid);
+        }
+        SyncPanelResizeBadgeSurface();
+
+        bool guideVisible = ConnectionGuideOverlay.Visibility == Visibility.Visible;
+        bool stripVisible = SourceFollowStrip.Visibility == Visibility.Visible;
+        bool bannerVisible = FirstRunGuideBanner is { Visibility: Visibility.Visible };
+        if (!guideVisible && !stripVisible && !bannerVisible)
+        {
+            _lastConnectionOverlayThemeKey = null;
+            return;
+        }
+
         bool light = _activeColorField.IsLightSurface;
         var fieldBase = _activeColorField.FieldEnd;
-        var fieldMid = _activeColorField.FieldMid;
-        var backdropBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0xEA : (byte)0xDF, fieldBase.R, fieldBase.G, fieldBase.B));
-        var stripBrush = new SolidColorBrush(Color.FromArgb(light ? (byte)0xF4 : (byte)0xEC, fieldMid.R, fieldMid.G, fieldMid.B));
-        var rimBrush = new SolidColorBrush(light
-            ? Color.FromArgb(0x28, 0x14, 0x18, 0x20)
-            : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-        var stageStrongInk = new SolidColorBrush(_activeColorField.DockInkStrong);
-        var stageSoftInk = new SolidColorBrush(_activeColorField.DockInk);
+        bool wideTwoColumn = IsWideColorFieldLayout();
+        var themeKey = (
+            light,
+            fieldBase,
+            fieldMid,
+            _activeColorField.DockInkStrong,
+            _activeColorField.DockInk,
+            wideTwoColumn,
+            guideVisible,
+            stripVisible,
+            bannerVisible,
+            _onboardingBannerMode,
+            _firstRunSelectedWebFollow,
+            _connectionOverlayChildrenVersion);
+        if (_lastConnectionOverlayThemeKey == themeKey)
+            return;
+        _lastConnectionOverlayThemeKey = themeKey;
 
-        ConnectionGuideOverlay.Background = backdropBrush;
-        SourceFollowStrip.Background = stripBrush;
-        SourceFollowStrip.BorderBrush = rimBrush;
-        SourceFollowPromptText.Foreground = stageStrongInk;
-        ConnectionHeadlineText.Foreground = stageStrongInk;
-        ConnectionBodyText.Foreground = stageSoftInk;
-        ConnectionStatusText.Foreground = stageSoftInk;
-        if (UpdateBadgeDot is not null)
-            UpdateBadgeDot.Stroke = new SolidColorBrush(fieldMid);
+        var rimBrush = light ? LightOverlayRimBrush : DarkOverlayRimBrush;
+        var stageStrongInk = CreateFrozenBrush(_activeColorField.DockInkStrong);
+        var stageSoftInk = CreateFrozenBrush(_activeColorField.DockInk);
 
-        if (FirstRunGuideBanner is not null)
+        if (guideVisible)
         {
-            bool wideTwoColumn = IsWideColorFieldLayout();
+            ConnectionGuideOverlay.Background = CreateFrozenBrush(Color.FromArgb(light ? (byte)0xEA : (byte)0xDF, fieldBase.R, fieldBase.G, fieldBase.B));
+            ConnectionHeadlineText.Foreground = stageStrongInk;
+            ConnectionBodyText.Foreground = stageSoftInk;
+            ConnectionStatusText.Foreground = stageSoftInk;
+
+            ApplyConnectionButtonContrast(ConnectionPrimaryActionButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionCopyFlagsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionShowStepsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionOpenMusicAppButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
+            ApplyConnectionButtonContrast(ConnectionBackToPlayerButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
+
+            foreach (var child in ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>())
+                ApplyConnectionButtonContrast(child, isPrimary: false, isActive: string.Equals(child.Tag as string, "Active", StringComparison.Ordinal), light, stageStrongInk, stageSoftInk);
+        }
+
+        if (stripVisible)
+        {
+            SourceFollowStrip.Background = CreateFrozenBrush(Color.FromArgb(light ? (byte)0xF4 : (byte)0xEC, fieldMid.R, fieldMid.G, fieldMid.B));
+            SourceFollowStrip.BorderBrush = rimBrush;
+            SourceFollowPromptText.Foreground = stageStrongInk;
+            SourceFollowDismissButton.Foreground = stageSoftInk;
+
+            foreach (var child in SourceFollowButtonsPanel.Children.OfType<System.Windows.Controls.Button>())
+            {
+                bool isPrimary = ReferenceEquals(child.Style, TryFindResource("HiFiConnectPrimaryPillButton"));
+                ApplyConnectionButtonContrast(child, isPrimary, isActive: string.Equals(child.Tag as string, "Active", StringComparison.Ordinal), light, stageStrongInk, stageSoftInk);
+            }
+        }
+
+        if (bannerVisible && FirstRunGuideBanner is not null)
+        {
             if (wideTwoColumn)
             {
                 FirstRunGuideBanner.Background = Brushes.Transparent;
@@ -1663,7 +1855,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             }
             else
             {
-                FirstRunGuideBanner.Background = new SolidColorBrush(Color.FromArgb(light ? (byte)0xE6 : (byte)0xD8, fieldBase.R, fieldBase.G, fieldBase.B));
+                FirstRunGuideBanner.Background = CreateFrozenBrush(Color.FromArgb(light ? (byte)0xE6 : (byte)0xD8, fieldBase.R, fieldBase.G, fieldBase.B));
                 FirstRunGuideBanner.BorderBrush = rimBrush;
             }
 
@@ -1677,7 +1869,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             bool dismissEmphasized = _onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate || _firstRunSelectedWebFollow.HasValue;
             FirstRunGuideDismissButton.Foreground = dismissEmphasized ? stageStrongInk : stageSoftInk;
             FirstRunGuideDismissButton.Background = _firstRunSelectedWebFollow.HasValue
-                ? new SolidColorBrush(light ? Color.FromArgb(0x16, 0x14, 0x18, 0x20) : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF))
+                ? (light ? LightDismissSelectedBgBrush : DarkDismissSelectedBgBrush)
                 : Brushes.Transparent;
             FirstRunGuideDismissButton.BorderBrush = Brushes.Transparent;
 
@@ -1696,21 +1888,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
                 }
             }
         }
-
-        ApplyConnectionButtonContrast(ConnectionPrimaryActionButton, isPrimary: true, isActive: false, light, stageStrongInk, stageSoftInk);
-        ApplyConnectionButtonContrast(ConnectionCopyFlagsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
-        ApplyConnectionButtonContrast(ConnectionShowStepsButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
-        ApplyConnectionButtonContrast(ConnectionOpenMusicAppButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
-        ApplyConnectionButtonContrast(ConnectionBackToPlayerButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
-        SourceFollowDismissButton.Foreground = stageSoftInk;
-
-        foreach (var child in ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>())
-            ApplyConnectionButtonContrast(child, isPrimary: false, isActive: string.Equals(child.Tag as string, "Active", StringComparison.Ordinal), light, stageStrongInk, stageSoftInk);
-        foreach (var child in SourceFollowButtonsPanel.Children.OfType<System.Windows.Controls.Button>())
-        {
-            bool isPrimary = ReferenceEquals(child.Style, TryFindResource("HiFiConnectPrimaryPillButton"));
-            ApplyConnectionButtonContrast(child, isPrimary, isActive: string.Equals(child.Tag as string, "Active", StringComparison.Ordinal), light, stageStrongInk, stageSoftInk);
-        }
     }
 
     private static void ApplyOnboardingChoiceVisual(
@@ -1723,8 +1900,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         if (isActive)
         {
-            button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x28, 0x14, 0x18, 0x20) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-            button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x56, 0x14, 0x18, 0x20) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+            button.Background = lightSurface ? LightOnboardingActiveBg : DarkOnboardingActiveBg;
+            button.BorderBrush = lightSurface ? LightOnboardingActiveBorder : DarkOnboardingActiveBorder;
             button.Foreground = strongInk;
             button.FontWeight = FontWeights.SemiBold;
             return;
@@ -1732,15 +1909,15 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         if (isRecommended)
         {
-            button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x18, 0x14, 0x18, 0x20) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-            button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x34, 0x14, 0x18, 0x20) : Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
+            button.Background = lightSurface ? LightOnboardingRecBg : DarkOnboardingRecBg;
+            button.BorderBrush = lightSurface ? LightOnboardingRecBorder : DarkOnboardingRecBorder;
             button.Foreground = strongInk;
             button.FontWeight = FontWeights.Medium;
             return;
         }
 
-        button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x0E, 0x14, 0x18, 0x20) : Color.FromArgb(0x13, 0xFF, 0xFF, 0xFF));
-        button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x22, 0x14, 0x18, 0x20) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+        button.Background = lightSurface ? LightOnboardingIdleBg : DarkOnboardingIdleBg;
+        button.BorderBrush = lightSurface ? LightOnboardingIdleBorder : DarkOnboardingIdleBorder;
         button.Foreground = softInk;
         button.FontWeight = FontWeights.Medium;
     }
@@ -1755,25 +1932,25 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         if (isPrimary)
         {
-            button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x26, 0x14, 0x18, 0x20) : Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+            button.Background = lightSurface ? LightConnectPrimaryBg : DarkConnectPrimaryBg;
             button.Foreground = strongInk;
-            button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x4E, 0x14, 0x18, 0x20) : Color.FromArgb(0x74, 0xFF, 0xFF, 0xFF));
+            button.BorderBrush = lightSurface ? LightConnectPrimaryBorder : DarkConnectPrimaryBorder;
             button.FontWeight = FontWeights.SemiBold;
             return;
         }
 
         if (isActive)
         {
-            button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x20, 0x14, 0x18, 0x20) : Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+            button.Background = lightSurface ? LightConnectActiveBg : DarkConnectActiveBg;
             button.Foreground = strongInk;
-            button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x48, 0x14, 0x18, 0x20) : Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+            button.BorderBrush = lightSurface ? LightConnectActiveBorder : DarkConnectActiveBorder;
             button.FontWeight = FontWeights.SemiBold;
             return;
         }
 
-        button.Background = new SolidColorBrush(lightSurface ? Color.FromArgb(0x0F, 0x14, 0x18, 0x20) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        button.Background = lightSurface ? LightConnectIdleBg : DarkConnectIdleBg;
         button.Foreground = softInk;
-        button.BorderBrush = new SolidColorBrush(lightSurface ? Color.FromArgb(0x22, 0x14, 0x18, 0x20) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        button.BorderBrush = lightSurface ? LightConnectIdleBorder : DarkConnectIdleBorder;
         button.FontWeight = FontWeights.Medium;
     }
 
@@ -1918,7 +2095,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void SourceFollowStrip_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (e.HeightChanged && IsVisible && SourceFollowStrip.Visibility == Visibility.Visible &&
+        if (e.HeightChanged && IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            SourceFollowStrip.Visibility == Visibility.Visible &&
             _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
             PositionNear(anchor, monitor);
     }
@@ -1996,6 +2174,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         FirstRunGuideBanner.Visibility = Visibility.Visible;
         FirstRunGuideActionsPanel?.Children.Clear();
+        _connectionOverlayChildrenVersion++;
         FirstRunGuideDismissButton.Style = TryFindResource("HiFiOnboardingDismissButton") as Style;
 
         if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun)

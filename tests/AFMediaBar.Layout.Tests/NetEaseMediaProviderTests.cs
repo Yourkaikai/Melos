@@ -95,6 +95,27 @@ public sealed class NetEaseMediaProviderTests
         Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
             initialPosition: 100, targetPosition: 1800, duration: 3600, observedPosition: 1811,
             isPaused: true, elapsed: TimeSpan.FromMilliseconds(100), barWidth: 300));
+        // Dropped ±5s keyboard seek on a 15-min mix must NOT be falsely confirmed by scaled tolerance.
+        Assert.IsFalse(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 100, targetPosition: 105, duration: 900, observedPosition: 100.1,
+            isPaused: true, elapsed: TimeSpan.FromMilliseconds(80), barWidth: 400));
+    }
+
+    [TestMethod]
+    public void CachedBarMissRetryDetectsViewGeometryChangeOrUnmovedClock()
+    {
+        Assert.IsTrue(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 20.1,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: true));
+        Assert.IsTrue(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 20.15,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
+        Assert.IsFalse(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 118.0,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
+        Assert.IsFalse(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 20.5, duration: 240, observedPosition: 20.1,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
     }
 
     [STATestMethod]

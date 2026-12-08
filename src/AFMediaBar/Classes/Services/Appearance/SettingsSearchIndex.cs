@@ -157,6 +157,7 @@ public static class SettingsSearchIndex
             {
                 SettingsSearchMode.Taskbar => 5,
                 SettingsSearchMode.DynamicIsland => 1,
+                SettingsSearchMode.DesktopCard => 1,
                 _ => 0,
             },
             "Settings.Capsule.OtherModes",
@@ -201,7 +202,7 @@ public static class SettingsSearchIndex
             "Settings.Capsule.Content",
             "Search.DisplayModes.RestLayer.Description",
             language,
-            ["律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
+            ["隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "去掉封面", "hide cover", "hide artwork", "lyrics only", "律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
         Create(
             SettingsPageKey.DisplayModes,
             3,
@@ -219,6 +220,7 @@ public static class SettingsSearchIndex
         Create(
             SettingsPageKey.PanelPreferences, 0, "Panel.Utility.Settings", "Search.PanelPreferences.Description", language,
             ["panel settings", "布局", "佈局", "分区", "預設", "预设", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片",
+             "隐藏封面", "隱藏封面", "封面", "hide artwork",
              "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics", "固定卡片", "柔和配色", "歌词校准", "歌詞校準", "媒体信息", "播放控制", "音频控制",
              "滚轮", "滾輪", "3d", "drum", "双语", "雙語", "翻译", "翻譯", "中文", "下句预告", "下句預告"]),
 
@@ -243,7 +245,8 @@ public static class SettingsSearchIndex
             language,
             ["桌面卡片", "独立桌面卡片", "桌宠", "desktop card", "floating card", "widget", "样式", "形态", "尺寸", "size", "style",
              "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片", "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip",
-             "方形黑胶", "方形黑膠", "square", "sleeve", "置顶", "topmost", "副屏", "副螢幕", "全屏", "全螢幕", "fullscreen", "secondary"]) with
+             "方形黑胶", "方形黑膠", "square", "sleeve", "置顶", "topmost", "隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "hide cover", "hide artwork",
+             "副屏", "副螢幕", "副屏角落", "副螢幕角落", "左下角", "右下角", "左上角", "右上角", "corner", "全屏", "全螢幕", "fullscreen", "secondary"]) with
         {
             Mode = SettingsSearchMode.DesktopCard,
         },
@@ -418,7 +421,7 @@ public static class SettingsSearchIndex
             ["更新", "升级", "升級", "检查更新", "檢查更新", "update", "upgrade", "installer", "便携版", "可攜版", "portable"]),
         Create(
             SettingsPageKey.About,
-            2,
+            3,
             "Common.Group.Licenses",
             "Search.About.Licenses.Description",
             language,

@@ -1226,7 +1226,9 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "隐藏译文副行，保持紧凑单语排布");
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "有译文时直接以中文翻译为主歌词（胶囊与卡片同步生效），无译文自动回退原文");
         table.Add("Panel.Preferences.LyricDrum", "3D 歌词滚轮");
-        table.Add("Panel.Preferences.LyricDrumHint", "开启展开卡片的 3D 光学柱面滚轮与景深转场；关闭后改为平面顺滑滚动");
+        table.Add("Panel.Preferences.LyricDrumHint", "开启 3D 光学柱面滚轮与弧面景深转场；关闭后切回最初经典平面三行歌词");
+        table.Add("Panel.Preferences.HideArtwork", "隐藏专辑封面");
+        table.Add("Panel.Preferences.HideArtworkHint", "隐藏展开卡片上的专辑封面，以更简洁的纯歌词卡片展示当前曲目");
         table.Add("Panel.Preferences.CapsuleNextLine", "下句预告");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "在任务栏胶囊当前句后方以小字预告下一句；关闭后只显示当前句");
         table.Add("Lyrics.Row.LanguageMode.Title", "歌词语言显示");
@@ -1282,8 +1284,12 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "主屏全屏时在副屏自动弹出");
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "播放音乐且主屏进入全屏应用或游戏时，在副屏自动弹出桌面音乐卡片，退出全屏后自动收起");
         table.Add("Panel.Preferences.ThemeSolidColor", "纯色");
-        table.Add("Panel.Preferences.ThemeHint.SolidColor", "自定义纯净单色背景，自动适配深浅文字对比度，关闭流体着色器更省电。");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "默认根据当前专辑封面提取纯净单色，也支持自由调色；自动适配深浅对比度，零着色器更省电。");
         table.Add("Panel.Preferences.SolidColor.Title", "纯色背景");
+        table.Add("Panel.Preferences.SolidColor.FollowArtwork", "跟随封面取色");
+        table.Add("Panel.Preferences.SolidColor.FollowArtworkHint", "默认从当前专辑封面提取纯净单色并随切歌切换；关闭或手动选色后可自由调色。");
+        table.Add("Panel.Preferences.SolidColor.PickerTooltip", "打开 RGB 调色板微调纯色");
+        table.Add("Panel.Preferences.SolidColor.AlbumBadge", "封面取色 · {0}");
         table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "输入 #RRGGBB");
         table.Add("Panel.Preferences.SolidColor.Apply", "应用");
         table.Add("Panel.Preferences.SolidColor.InvalidHex", "请输入 6 位十六进制色值，例如 #171B24");
@@ -1297,6 +1303,19 @@ internal static class StringsZhHans
         table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "象牙白 (#F2F4F8)");
         table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "醇酒红 (#2B1820)");
         table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "暖沙棕 (#2A241E)");
+
+        // ---- Capsule & Desktop Card Hide Artwork, Secondary Corner Picker & QQ Legacy Notice ----
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Title", "隐藏专辑封面");
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Description", "隐藏横向任务栏胶囊里的封面圆盘，仅保留歌词或标题与其余组件（竖向窄任务栏自动保留封面）");
+        table.Add("DesktopCard.Settings.HideArtwork.Title", "隐藏专辑封面");
+        table.Add("DesktopCard.Settings.HideArtwork.Description", "隐藏桌面卡片上的专辑封面，仅保留歌词与播控（方形黑胶样式保留封面以维持卡片主体）");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "副屏弹出位置");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Description", "选择主屏全屏时桌面卡片在副屏工作区自动停靠的角落");
+        table.Add("DisplayModes.SecondaryCorner.BottomRight", "右下角");
+        table.Add("DisplayModes.SecondaryCorner.BottomLeft", "左下角");
+        table.Add("DisplayModes.SecondaryCorner.TopRight", "右上角");
+        table.Add("DisplayModes.SecondaryCorner.TopLeft", "左上角");
+        table.Add("Panel.FullPanel.QQMusicLegacyNotice", "QQ 音乐 v{0} 版本较低，可能无法读取进度或拖动跳转，建议升级至新版客户端。");
     }
 }
 

@@ -75,7 +75,10 @@ public partial class FullPanelPreferencesWindow : Window
             ArtworkSourceProperty?.AddValueChanged(_artworkImage, OnArtworkChanged);
 
         if (Player is { } player)
+        {
             player.PanelSessionOptionsChanged += Player_SessionsChanged;
+            player.PanelVisualBoundsChanged += RepositionToOwner;
+        }
         if (_updateService is not null)
         {
             _updateService.UpdateStateChanged += UpdateService_StateChanged;
@@ -104,12 +107,15 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void Placement_Changed(object? sender, EventArgs e) => PositionBesideCard();
 
+    /// <summary>在宿主展开卡片可视边界变化后重新贴靠侧栏。/ Repositions the preferences sheet beside the owner panel when its visual bounds change.</summary>
+    internal void RepositionToOwner() => PositionBesideCard();
+
     private void PositionBesideCard()
     {
         if (!TryResolvePlacementContext(out var work, out var card, out var physLeft, out var physTop, out var sx, out var sy))
             return;
 
-        double heightLimit = Math.Min(568, work.Height);
+        double heightLimit = Math.Min(616, work.Height);
         if (_userPositioned || !work.IntersectsWith(card))
         {
             MaxHeight = heightLimit;
@@ -246,14 +252,17 @@ public partial class FullPanelPreferencesWindow : Window
         try
         {
             bool themeChanged = previous?.VisualTheme != preferences.VisualTheme;
-            bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase);
+            bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
+                previous?.SolidFollowArtwork != preferences.SolidFollowArtwork ||
+                previous?.UseFocusPalette != preferences.UseFocusPalette;
             if (_displayedSections != sections || reconcileControls)
                 SectionPicker.ShowSections(sections);
             if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
-                previous?.SquareSleeve != preferences.SquareSleeve || reconcileControls)
+                previous?.SquareSleeve != preferences.SquareSleeve ||
+                previous?.HideArtwork != preferences.HideArtwork || reconcileControls)
             {
                 bool lyrics = preferences.LyricsVisible && sections.MediaControlsVisible;
-                bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible;
+                bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible && !preferences.HideArtwork;
                 LayoutIndicator.Visibility = lyrics || sleeve ? Visibility.Visible : Visibility.Hidden;
                 LyricsLayoutButton.IsChecked = lyrics;
                 WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
@@ -287,6 +296,7 @@ public partial class FullPanelPreferencesWindow : Window
             if (LyricDrumCheckBox.IsChecked != preferences.LyricDrumEnabled) LyricDrumCheckBox.IsChecked = preferences.LyricDrumEnabled;
             if (CapsuleNextLineCheckBox.IsChecked != capsuleNextLine) CapsuleNextLineCheckBox.IsChecked = capsuleNextLine;
             if (FocusPaletteCheckBox.IsChecked != preferences.UseFocusPalette) FocusPaletteCheckBox.IsChecked = preferences.UseFocusPalette;
+            if (HideArtworkCheckBox.IsChecked != preferences.HideArtwork) HideArtworkCheckBox.IsChecked = preferences.HideArtwork;
             if (CompactCheckBox.IsChecked != preferences.Compact) CompactCheckBox.IsChecked = preferences.Compact;
             if (StayOpenCheckBox.IsChecked != preferences.StayOpen) StayOpenCheckBox.IsChecked = preferences.StayOpen;
             if (rebuildPresetOptions) RefreshMaterialPresetOptions();
@@ -309,6 +319,7 @@ public partial class FullPanelPreferencesWindow : Window
         var oldMaterial = previous?.GetMaterial();
         var material = preferences.GetMaterial();
         if (previous?.VisualTheme != preferences.VisualTheme || previous?.UseFocusPalette != preferences.UseFocusPalette ||
+            previous?.SolidFollowArtwork != preferences.SolidFollowArtwork ||
             !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
             oldMaterial?.FollowArtwork != material.FollowArtwork || oldMaterial?.Color1 != material.Color1 ||
             oldMaterial?.Color2 != material.Color2 || oldMaterial?.Color3 != material.Color3 || oldMaterial?.Scale != material.Scale)
@@ -319,8 +330,12 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void RefreshSolidColorPicker(FullPanelPresentationSettings preferences, bool syncTextBox)
     {
-        string normalizedHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
-        var solidColor = SolidCardThemePalette.ParseSolidColor(normalizedHex);
+        bool followArtwork = preferences.SolidFollowArtwork;
+        var artwork = _artworkImage?.Source;
+        bool focusPalette = preferences.UseFocusPalette && !SystemParameters.HighContrast;
+        var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(artwork, preferences, focusPalette);
+        string activeHex = ColorHex.Format(solidColor);
+        string customHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
         var swatchInk = SolidCardThemePalette.ResolvePrimaryInk(solidColor);
 
         var previewBrush = new SolidColorBrush(solidColor);
@@ -332,34 +347,82 @@ public partial class FullPanelPreferencesWindow : Window
 
         bool showPicker = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
         SolidColorPickerSection.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
-        SolidColorActiveHexText.Text = normalizedHex;
+        if (!showPicker)
+            SolidCustomColorPicker.DismissPopup();
 
+        bool usingAlbumSample = followArtwork && artwork is not null;
+        SolidColorActiveHexText.Text = usingAlbumSample
+            ? Translations.Format("Panel.Preferences.SolidColor.AlbumBadge", activeHex)
+            : activeHex;
+
+        if (SolidFollowArtworkCheckBox.IsChecked != followArtwork)
+            SolidFollowArtworkCheckBox.IsChecked = followArtwork;
+
+        SolidColorSwatchGrid.Opacity = followArtwork ? 0.86 : 1.0;
         foreach (var child in SolidColorSwatchGrid.Children)
         {
             if (child is Button { CommandParameter: string swatchHex } btn)
             {
-                btn.Tag = string.Equals(swatchHex, normalizedHex, StringComparison.OrdinalIgnoreCase)
+                btn.Tag = !followArtwork && string.Equals(swatchHex, customHex, StringComparison.OrdinalIgnoreCase)
                     ? "Selected"
                     : null;
             }
         }
+
+        if (!string.Equals(SolidCustomColorPicker.Hex, activeHex, StringComparison.OrdinalIgnoreCase))
+            SolidCustomColorPicker.Hex = activeHex;
 
         if (syncTextBox || !SolidColorHexTextBox.IsKeyboardFocused)
         {
             _updatingSolidHexInput = true;
             try
             {
-                SolidColorHexTextBox.Text = normalizedHex;
+                SolidColorHexTextBox.Text = activeHex;
             }
             finally
             {
                 _updatingSolidHexInput = false;
             }
-            SolidColorInputPreview.Background = previewBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;
         }
+    }
+
+    private void SolidFollowArtwork_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not CheckBox checkBox) return;
+        bool follow = checkBox.IsChecked == true;
+        var current = SettingsManager.Current.FullPanelPresentation;
+        if (current.SolidFollowArtwork == follow) return;
+
+        if (!follow)
+        {
+            // Turning off album follow captures the current album-sampled solid color as the starting point for fine-tuning.
+            var seedColor = SolidCardThemePalette.ResolveEffectiveSolidColor(
+                _artworkImage?.Source,
+                current,
+                current.UseFocusPalette && !SystemParameters.HighContrast);
+            SettingsManager.SetFullPanelPresentationSettings(current with
+            {
+                VisualTheme = PlayerVisualTheme.SolidColor,
+                SolidFollowArtwork = false,
+                SolidBackgroundColor = ColorHex.Format(seedColor)
+            });
+            return;
+        }
+
+        SettingsManager.SetFullPanelPresentationSettings(current with
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = true
+        });
+    }
+
+    private void SolidCustomColorPicker_ColorChanged(object? sender, EventArgs e)
+    {
+        if (_loading || _closed) return;
+        CommitSolidBackgroundColor(SolidCustomColorPicker.Hex);
     }
 
     private void SolidSwatch_Click(object sender, RoutedEventArgs e)
@@ -373,11 +436,8 @@ public partial class FullPanelPreferencesWindow : Window
         if (_loading || _updatingSolidHexInput) return;
 
         string raw = SolidColorHexTextBox.Text.Trim();
-        if (ColorHex.TryParse(raw, out var parsed))
+        if (ColorHex.TryParse(raw, out _))
         {
-            var parsedBrush = new SolidColorBrush(Color.FromRgb(parsed.R, parsed.G, parsed.B));
-            parsedBrush.Freeze();
-            SolidColorInputPreview.Background = parsedBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;
@@ -426,6 +486,7 @@ public partial class FullPanelPreferencesWindow : Window
         string normalized = SolidCardThemePalette.NormalizeHex(rawHex);
         var current = SettingsManager.Current.FullPanelPresentation;
         if (current.VisualTheme == PlayerVisualTheme.SolidColor &&
+            !current.SolidFollowArtwork &&
             string.Equals(current.SolidBackgroundColor, normalized, StringComparison.OrdinalIgnoreCase))
         {
             RefreshSolidColorPicker(current, syncTextBox: true);
@@ -435,6 +496,7 @@ public partial class FullPanelPreferencesWindow : Window
         SettingsManager.SetFullPanelPresentationSettings(current with
         {
             VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = false,
             SolidBackgroundColor = normalized
         });
     }
@@ -469,6 +531,7 @@ public partial class FullPanelPreferencesWindow : Window
         bool value = checkBox.IsChecked == true;
         if (sender == LyricDrumCheckBox) current = current with { LyricDrumEnabled = value };
         else if (sender == FocusPaletteCheckBox) current = current with { UseFocusPalette = value };
+        else if (sender == HideArtworkCheckBox) current = current with { HideArtwork = value };
         else if (sender == CompactCheckBox) current = current with { Compact = value };
         else if (sender == StayOpenCheckBox) current = current with { StayOpen = value };
         SettingsManager.SetFullPanelPresentationSettings(current);
@@ -513,15 +576,21 @@ public partial class FullPanelPreferencesWindow : Window
         else
         {
             var current = SettingsManager.Current.FullPanelPresentation;
-            SettingsManager.SetFullPanelPresentationSettings(current with { LyricsVisible = lyrics, SquareSleeve = lyrics ? current.SquareSleeve : square });
+            SettingsManager.SetFullPanelPresentationSettings(current with
+            {
+                LyricsVisible = lyrics,
+                SquareSleeve = lyrics ? current.SquareSleeve : square,
+                HideArtwork = lyrics ? current.HideArtwork : false
+            });
         }
     }
 
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
-        // Clicking an already selected choice can restore sections hidden in More settings.
+        // Clicking an already selected choice can restore sections hidden in More settings or unhide artwork.
         var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
-        if (!sections.MediaControlsVisible || (sender != LyricsLayoutButton && !sections.MediaInfoVisible))
+        if (!sections.MediaControlsVisible ||
+            (sender != LyricsLayoutButton && (!sections.MediaInfoVisible || SettingsManager.Current.FullPanelPresentation.HideArtwork)))
             Layout_Checked(sender, e);
     }
 
@@ -711,7 +780,8 @@ public partial class FullPanelPreferencesWindow : Window
         if (e.Key != Key.Escape) return;
 
         e.Handled = true;
-        if (MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
+        if (SolidCustomColorPicker.ClosePopupOnEscape() ||
+            MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
             return;
 
         if (SessionSourceCombo.IsDropDownOpen)
@@ -746,6 +816,8 @@ public partial class FullPanelPreferencesWindow : Window
         var presentation = SettingsManager.Current.FullPanelPresentation;
         if (presentation.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora)
             RefreshMaterialColors(presentation.GetMaterial());
+        if (presentation.SolidFollowArtwork)
+            RefreshSolidColorPicker(presentation, syncTextBox: !SolidColorHexTextBox.IsKeyboardFocused);
     });
 
     private void Theme_Changed(ApplicationTheme theme, Color accent) => Dispatcher.InvokeAsync(RefreshGlassPalette);
@@ -784,7 +856,10 @@ public partial class FullPanelPreferencesWindow : Window
         _panelOwner.LocationChanged -= Placement_Changed;
         _panelOwner.SizeChanged -= Placement_Changed;
         if (Player is { } player)
+        {
             player.PanelSessionOptionsChanged -= Player_SessionsChanged;
+            player.PanelVisualBoundsChanged -= RepositionToOwner;
+        }
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= UpdateService_StateChanged;
         if (_artworkImage is not null)

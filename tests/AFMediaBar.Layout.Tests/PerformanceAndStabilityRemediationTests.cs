@@ -363,9 +363,10 @@ public sealed class PerformanceAndStabilityRemediationTests
     }
 
     [TestMethod]
-    public void MainWindow_AuxiliarySurfaceIdleReclaim_Enforces60SecondTimeoutAndBlocksWhenAnySurfaceOpen()
+    public void MainWindow_AuxiliarySurfaceIdleReclaim_Enforces15SecondTimeoutAndBlocksWhenAnySurfaceOpen()
     {
-        Assert.AreEqual(TimeSpan.FromSeconds(60), MainWindow.AuxiliarySurfaceIdleTimeout);
+        // Tightened from 60s to 15s so closed auxiliary panels/flyouts tear down hidden HWNDs and reclaim Working Set promptly.
+        Assert.AreEqual(TimeSpan.FromSeconds(15), MainWindow.AuxiliarySurfaceIdleTimeout);
 
         Assert.IsTrue(MainWindow.CanReclaimIdleAuxiliarySurfaces(
             isHostClosing: false,

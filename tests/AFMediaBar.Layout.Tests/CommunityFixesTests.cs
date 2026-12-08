@@ -312,12 +312,19 @@ public sealed class CommunityFixesTests
             "music.apple.com").Select(p => p.SourceName).ToArray();
         CollectionAssert.AreEqual(new[] { LyricsSourceCatalog.QQMusic, LyricsSourceCatalog.Kugou }, lrclibDisabled);
 
-        // 非 Apple Music 来源保持默认顺序（LRCLIB 仍在末尾）
+        // Spotify 与 Apple Music 同属海外曲库来源：同样提权 LRCLIB 至紧邻 QQ 音乐
         var spotifyOrder = LyricsSourcePolicy.ResolveActive(
             runtimeAppleProviders,
             LyricsSourceSettings.Default,
             "Spotify.exe").Select(p => p.SourceName).ToArray();
-        Assert.AreEqual(LyricsSourceCatalog.Lrclib, spotifyOrder[^1]);
+        Assert.AreEqual(LyricsSourceCatalog.Lrclib, spotifyOrder[1]);
+
+        // 非海外曲库来源（如 foobar2000）保持默认顺序（LRCLIB 仍在末尾）
+        var localOrder = LyricsSourcePolicy.ResolveActive(
+            runtimeAppleProviders,
+            LyricsSourceSettings.Default,
+            "foobar2000.exe").Select(p => p.SourceName).ToArray();
+        Assert.AreEqual(LyricsSourceCatalog.Lrclib, localOrder[^1]);
     }
 
     [TestMethod]

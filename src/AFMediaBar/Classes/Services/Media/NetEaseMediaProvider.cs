@@ -85,6 +85,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private sealed record SystemControls(bool Play, bool Pause, bool Previous, bool Next);
     private volatile SystemControls? _systemControls;
     private PlayerInfo? _currentInfo;
+    private string? _lastResolvedTitle;
     private MediaSnapshot? _currentSnapshot;
     private bool _hasReportedAvailability;
     private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
@@ -324,6 +325,13 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         return await NetEaseTransport.TrySendAsync(verb, _memoryPlayerId).ConfigureAwait(false) == true;
     }
 
+    internal void PrewarmSeekTarget()
+    {
+        var playerId = _memoryPlayerId;
+        if (playerId > 0)
+            NetEaseProgress.PrewarmBarCache(playerId);
+    }
+
     async Task<bool> IControllableMediaSourceProvider.TrySeekAsync(
         MediaSnapshot snapshot,
         double positionSeconds,
@@ -337,9 +345,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         Func<bool>? stillSelected = null,
         Action<MediaSnapshot>? onConfirmed = null)
     {
-        if (!double.IsFinite(positionSeconds) || !NetEaseTransport.IsSource(snapshot.SourceId) ||
-            _currentInfo is not { } expected || _currentSnapshot is not { CanSeek: true } current ||
-            !PanelSeekConfirmation.SameTrack(current, snapshot with { SourceId = MemoryPlayerSourceId }))
+        if (!double.IsFinite(positionSeconds) || !snapshot.IsConnected || !NetEaseTransport.IsSource(snapshot.SourceId) ||
+            _currentInfo is not { } expected || _currentSnapshot is not { IsConnected: true, CanSeek: true, Duration: > 0 } current ||
+            !double.IsFinite(current.Duration) ||
+            (string.IsNullOrWhiteSpace(snapshot.Title) && !string.IsNullOrWhiteSpace(current.Title)) ||
+            !MatchesSystemRecording(snapshot, current) ||
+            (snapshot.Duration > 0 && Math.Abs(current.Duration - snapshot.Duration) >= 2))
             return null;
 
         var playerId = _memoryPlayerId;
@@ -632,6 +643,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
 
                 if (playerInfo is { } info)
                 {
+                    _lastResolvedTitle = info.Title;
                     PublishPlayerInfo(info, DateTimeOffset.UtcNow, token);
                     var delay = !info.Pause
                         ? ScalePollDelay(_pollIntervalMilliseconds)
@@ -640,12 +652,16 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 }
                 else
                 {
+                    var awaitingMetadataFallback = _memoryPlayer?.IsAwaitingMetadataFallback == true;
                     _currentInfo = null;
                     ClearArtworkCache();
                     _lyricsCache.Clear();
                     CancelLyricsLookup();
                     PublishSnapshot(null);
-                    await WaitNextPollAsync(Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds), token).ConfigureAwait(false);
+                    var missDelay = awaitingMetadataFallback
+                        ? ScalePollDelay(_pollIntervalMilliseconds)
+                        : Math.Max(_pollIntervalMilliseconds, IdlePollIntervalMilliseconds);
+                    await WaitNextPollAsync(missDelay, token).ConfigureAwait(false);
                 }
             }
         }
@@ -724,14 +740,48 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
                 }
             }
 
-            // SMTC 报出的曲名随基线快照一起传进去：私人FM 的 fmPlay 队列在按 id 查不到当前曲目时只按 currentIndex
-            // 兜底，而队列可能是上一次私人FM 会话留下的，因此那一条 MUST 与 SMTC 的曲名对得上才会被采纳。
-            // The title SMTC reports travels with the baseline snapshot: the private-FM fmPlay queue falls back to currentIndex when the
-            // current track cannot be found by id, and that queue may be left over from a previous FM session, so such an entry is
-            // accepted only when its title matches the one SMTC reports.
-            var session = _sessionSnapshot;
-            return _memoryPlayer.GetPlayerInfo(session.IsConnected && CanHandle(session.SourceId) ? session.Title : null);
+            // SMTC 报出的曲名与歌手随基线快照一起传进去：既用于校验私人FM fmPlay 队列按 currentIndex 取出的曲目，
+            // 也用于在 3.1.44 相似歌曲推荐或心动模式（playingList 与 fmPlay 均未收录当前 song id）时兜底构造元数据；
+            // 当 SMTC 关闭或事件滞留在上一首而主窗口标题已切换为新曲时，优先采纳主窗口标题以消除数秒延迟。
+            // The title and artist SMTC reports travel with the baseline snapshot: used both to verify private-FM currentIndex
+            // entries and as fallback metadata for 3.1.44 similar-track/Heartbeat queues absent from playingList and fmPlay.
+            // When SMTC is disabled or lagging behind on the previous track while the live main-window caption has already switched,
+            // prefer the live caption to eliminate multi-second stalls.
+            var hasCaption = TryParseWindowCaption(ReadWindowCaption(hwnd), out var captionTitle, out var captionArtist);
+            var (expectedTitle, expectedArtist) = ResolveExpectedTrackMetadata(
+                _sessionSnapshot,
+                hasCaption,
+                captionTitle,
+                captionArtist,
+                _lastResolvedTitle);
+            return _memoryPlayer.GetPlayerInfo(expectedTitle, expectedArtist);
         }
+    }
+
+    internal static (string? Title, string? Artist) ResolveExpectedTrackMetadata(
+        MediaSnapshot session,
+        bool hasCaption,
+        string captionTitle,
+        string captionArtist,
+        string? lastResolvedTitle)
+    {
+        if (session.IsConnected && NetEaseTransport.IsSource(session.SourceId))
+        {
+            if (hasCaption &&
+                !string.IsNullOrWhiteSpace(lastResolvedTitle) &&
+                !string.IsNullOrWhiteSpace(session.Title) &&
+                TitlesMatch(session.Title, lastResolvedTitle) &&
+                !TitlesMatch(captionTitle, lastResolvedTitle))
+            {
+                return (captionTitle, captionArtist);
+            }
+
+            return (session.Title, session.Artist);
+        }
+
+        return hasCaption
+            ? (captionTitle, captionArtist)
+            : (null, null);
     }
 
     private PlayerInfo? TryReadWindowCaptionFallback(nint hwnd, int processId)
@@ -822,6 +872,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             _memoryPlayerId = 0;
             _canSendTransport = false;
             _currentInfo = null;
+            _lastResolvedTitle = null;
             if (clearFailureBackoff)
             {
                 _failedMemoryPlayerId = 0;

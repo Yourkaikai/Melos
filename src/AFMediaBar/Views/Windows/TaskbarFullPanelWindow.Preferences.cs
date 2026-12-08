@@ -3,7 +3,9 @@ using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
+using AFMediaBar.Resources;
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -20,10 +22,11 @@ public partial class TaskbarFullPanelWindow
     private bool _preferencesDisposed;
     private bool _restoreSettingsButtonFocus;
     private bool _showSquareSleeve;
+    private bool _qqLegacyNoticeDismissed;
 
     internal FullPanelPresentationSettings PanelPreferences => SettingsManager.Current.FullPanelPresentation;
     internal bool IsPanelPinned => PanelPreferences.StayOpen;
-    private bool KeepsPanelOpen => IsPanelPinned || ReferenceEquals(_panelPreferencesWindow?.Owner, this) ||
+    private bool KeepsPanelOpen => IsPanelPinned || _isResizing || _isSpringResetting || ReferenceEquals(_panelPreferencesWindow?.Owner, this) ||
         PanelMenuIsOpen || AudioFlyoutPopup?.IsOpen == true || DeviceCombo?.IsDropDownOpen == true;
     private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
@@ -53,7 +56,8 @@ public partial class TaskbarFullPanelWindow
             item.Click += MelodyStyleItem_Click;
             melodyMenu.Items.Add(item);
         }
-        _lastPanelPreferences = PanelPreferences;
+        _lastPanelPreferences = PanelPreferences.Normalize();
+        _activePanelScale = _lastPanelPreferences.PanelScale;
         SettingsManager.SettingsChanged += PanelPreferences_Changed;
         ApplicationThemeManager.Changed += PanelTheme_Changed;
         SystemParameters.StaticPropertyChanged += PanelSystemParameters_Changed;
@@ -92,7 +96,10 @@ public partial class TaskbarFullPanelWindow
             bool melodyChanged = next.MelodyStyle != _lastPanelPreferences.MelodyStyle;
             bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||
-                next.LyricsVisible != _lastPanelPreferences.LyricsVisible || next.SquareSleeve != _lastPanelPreferences.SquareSleeve;
+                next.LyricsVisible != _lastPanelPreferences.LyricsVisible ||
+                next.SquareSleeve != _lastPanelPreferences.SquareSleeve ||
+                next.HideArtwork != _lastPanelPreferences.HideArtwork;
+            bool scaleChanged = Math.Abs(next.PanelScale - _lastPanelPreferences.PanelScale) > 0.0005;
             bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
             bool drumChanged = next.LyricDrumEnabled != _lastPanelPreferences.LyricDrumEnabled;
             bool themeChanged = next.VisualTheme != _lastPanelPreferences.VisualTheme;
@@ -103,6 +110,8 @@ public partial class TaskbarFullPanelWindow
             bool paletteChanged = themeChanged || focusPaletteChanged || material.FollowArtwork != oldMaterial.FollowArtwork ||
                 material.Color1 != oldMaterial.Color1 || material.Color2 != oldMaterial.Color2 || material.Color3 != oldMaterial.Color3;
             _lastPanelPreferences = next;
+            if (!_isResizing && !_isSpringResetting && (scaleChanged || e.PropertyName is null))
+                _activePanelScale = next.Normalize().PanelScale;
             if (themeChanged || materialChanged || focusPaletteChanged)
             {
                 if (themeChanged) StopPlaybackMotion();
@@ -112,6 +121,7 @@ public partial class TaskbarFullPanelWindow
                     ApplyCapsuleGlassAppearance();
                 }
                 ApplyPlayerVisualTheme();
+                ApplyQQMusicLegacyStripTheme();
                 SyncStandbyVisualState();
                 UpdatePlaybackMotion();
             }
@@ -127,7 +137,7 @@ public partial class TaskbarFullPanelWindow
                 SettlePanelLyricTransition();
                 ApplyRestingDrumGeometry();
             }
-            if (densityChanged || themeChanged)
+            if (densityChanged || themeChanged || drumChanged || (scaleChanged && !_isResizing && !_isSpringResetting))
             {
                 ApplyPanelDensity();
                 UpdateLayout();
@@ -149,39 +159,60 @@ public partial class TaskbarFullPanelWindow
         if (HeroDeck is null || MediaInfoSection is null || MediaControlsSection is null || LiveLyricsCard is null || CantileverDockHost is null)
             return;
 
-        var margin = PanelRoot.Margin;
         double preferredWidth = PanelPreferences.Compact ? 592 : 636;
-        double availableWidth = Math.Max(1, _panelWorkArea.Width - margin.Left - margin.Right);
+        double availableWidth = Math.Max(1, _panelWorkArea.Width - FullPanelResizePolicy.BaseShadowMarginHorizontal * 2.0);
         // Keep a readable two-column layout. Only exceptionally narrow displays scale its controls.
         double wideCardWidth = Math.Clamp(availableWidth, 568, preferredWidth);
         bool compact = PanelPreferences.Compact || wideCardWidth <= 592;
         bool lyricsOn = PanelPreferences.LyricsVisible;
-        bool infoVisible = MediaInfoSection.Visibility == Visibility.Visible;
+        bool hideArtwork = PanelPreferences.HideArtwork;
+        bool infoVisible = _sectionMediaInfoVisible && !hideArtwork;
+        MediaInfoSection.Visibility = infoVisible ? Visibility.Visible : Visibility.Collapsed;
+        MediaInfoSection.IsHitTestVisible = infoVisible;
+        if (infoVisible && MediaInfoSection.Opacity < 0.05)
+            MediaInfoSection.Opacity = 1.0;
+
         bool controlsVisible = MediaControlsSection.Visibility == Visibility.Visible;
         bool audioVisible = AudioControlsSection.Visibility == Visibility.Visible;
         bool transportVisible = TransportButtons.Visibility == Visibility.Visible;
         bool dockVisible = transportVisible || audioVisible;
 
         bool showSleeve = !lyricsOn && infoVisible && controlsVisible;
+        bool textOnlyNoLyricsCard = !infoVisible && (!lyricsOn || !controlsVisible);
         _showSquareSleeve = showSleeve && PanelPreferences.SquareSleeve;
         bool panoramic = showSleeve && !PanelPreferences.SquareSleeve;
-        double cardWidth = _showSquareSleeve ? (compact ? 276 : 292) : wideCardWidth;
+        double pureLyricsWidth = Math.Clamp(availableWidth, 432, compact ? 444 : 476);
+        double cardWidth = _showSquareSleeve
+            ? (compact ? 276 : 292)
+            : (infoVisible ? wideCardWidth : pureLyricsWidth);
         double cardHeight = infoVisible
             ? (compact ? 214 : 224)
-            : (lyricsOn ? (compact ? 200 : 210) : 86);
+            : (textOnlyNoLyricsCard
+                ? (controlsVisible ? (compact ? 152 : 164) : (compact ? 104 : 114))
+                : (compact ? 228 : 240));
 
         if (_showSquareSleeve) cardHeight = cardWidth + 82;
-        if (!infoVisible && !controlsVisible)
-            cardHeight = 76;
 
-        double availableHeight = Math.Max(1, _panelWorkArea.Height - margin.Top - margin.Bottom);
-        double fit = Math.Min(1, Math.Min(availableWidth / cardWidth, availableHeight / cardHeight));
-        WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = fit;
-        Width = cardWidth * fit + margin.Left + margin.Right;
+        var layout = FullPanelResizePolicy.ResolveLayout(
+            cardWidth,
+            cardHeight,
+            GetSourceFollowStripExtraHeight(),
+            _activePanelScale,
+            _panelWorkArea);
+        _activePanelScale = layout.RequestedScale;
+        _effectivePanelScale = layout.EffectiveScale;
+        WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = layout.EffectiveScale;
+        if (!_panelFixedEnvelopeActive)
+        {
+            PanelRoot.Margin = new Thickness(layout.MarginHorizontal, layout.MarginTop, layout.MarginHorizontal, layout.MarginBottom);
+            Width = layout.WindowWidth;
+        }
         HeroDeck.Width = cardWidth;
         HeroDeck.Height = cardHeight;
         if (SourceFollowStrip is not null)
             SourceFollowStrip.Width = cardWidth;
+        if (QQMusicLegacyStrip is not null)
+            QQMusicLegacyStrip.Width = cardWidth;
         CardClipGeometry.Rect = new Rect(0, 0, cardWidth, cardHeight);
 
         double coverSide = _showSquareSleeve ? cardWidth : infoVisible ? cardHeight : 0;
@@ -189,8 +220,11 @@ public partial class TaskbarFullPanelWindow
         PanoramicPortrait.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
         ArtworkImage.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
         MediaInfoSection.OpacityMask = panoramic ? (Brush)FindResource("PanoramicCoverFade") : null;
-        MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic ? Visibility.Collapsed : Visibility.Visible;
-        PanoramicBackdrop.Visibility = PanoramicCaption.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic || !infoVisible ? Visibility.Collapsed : Visibility.Visible;
+        PanoramicBackdrop.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
+        PanoramicCaption.Visibility = panoramic || textOnlyNoLyricsCard ? Visibility.Visible : Visibility.Collapsed;
+        if (CompactTrackHeader is not null)
+            CompactTrackHeader.Visibility = !infoVisible && lyricsOn && controlsVisible ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = _showSquareSleeve ? 18 : 15;
         TitleViewport.Height = TitleText.MaxHeight = _showSquareSleeve ? 26 : 22;
         PanelMoreButton.Tag = _showSquareSleeve ? "SquareSleeve" : null;
@@ -218,7 +252,8 @@ public partial class TaskbarFullPanelWindow
         NextLyricHost.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(0, 8, 0, 0);
         if (Next2LyricHost is not null)
         {
-            Next2LyricHost.Visibility = lyricsOn ? Visibility.Visible : Visibility.Collapsed;
+            bool showNext2 = lyricsOn && PanelPreferences.LyricDrumEnabled;
+            Next2LyricHost.Visibility = showNext2 ? Visibility.Visible : Visibility.Collapsed;
             Next2LyricHost.Margin = compact ? new Thickness(0, 4, 0, 0) : new Thickness(0, 5, 0, 0);
         }
 
@@ -228,13 +263,17 @@ public partial class TaskbarFullPanelWindow
         AudioTriggerHost.Visibility = audioVisible ? Visibility.Visible : Visibility.Collapsed;
         DockDivider.Visibility = Visibility.Collapsed;
 
-        // Keep the transport on the bottom rail in both cover layouts; in 86px strip mode give clearance to PanelMoreButton.
-        bool compactStrip = !infoVisible && !lyricsOn;
-        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        // Keep the transport on the bottom rail in both cover and text-only caption layouts.
+        bool compactStrip = !infoVisible && !lyricsOn && !textOnlyNoLyricsCard;
+        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve || textOnlyNoLyricsCard ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         if (panoramic)
             PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 48, 70);
+        else if (textOnlyNoLyricsCard)
+            PanoramicCaption.Margin = controlsVisible
+                ? new Thickness(24, 14, 48, 52)
+                : new Thickness(24, 14, 48, 14);
         CantileverDockHost.Margin = panoramic ? new Thickness(22, 0, 22, 11)
-            : lyricsOn || showSleeve ? new Thickness(20, 0, 16, 16)
+            : lyricsOn || showSleeve || textOnlyNoLyricsCard ? new Thickness(20, 0, 16, 16)
             : compactStrip ? new Thickness(20, 0, 48, 4)
             : new Thickness(20, 0, 16, 4);
         if (PanelMoreButton is not null)
@@ -288,7 +327,8 @@ public partial class TaskbarFullPanelWindow
         SettingsManager.SetFullPanelPresentationSettings(preferences with
         {
             LyricsVisible = lyricsVisible,
-            SquareSleeve = lyricsVisible ? preferences.SquareSleeve : squareSleeve
+            SquareSleeve = lyricsVisible ? preferences.SquareSleeve : squareSleeve,
+            HideArtwork = lyricsVisible ? preferences.HideArtwork : false
         });
     }
 
@@ -474,5 +514,95 @@ public partial class TaskbarFullPanelWindow
         SystemParameters.StaticPropertyChanged -= PanelSystemParameters_Changed;
         HoverTitleMarquee.SetEnabled(TitleText, false);
         CloseOwnedPanelPreferences();
+    }
+
+    private void SyncQQMusicLegacyNotice()
+    {
+        if (QQMusicLegacyStrip is null || QQMusicLegacyNoticeText is null)
+            return;
+
+        bool shouldShow = !_qqLegacyNoticeDismissed &&
+            _snapshot.IsConnected &&
+            string.Equals(_snapshot.SourceId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase) &&
+            QQMusicProgress.IsLegacyClientDetected;
+
+        if (!shouldShow)
+        {
+            if (QQMusicLegacyStrip.Visibility != Visibility.Collapsed)
+            {
+                QQMusicLegacyStrip.Visibility = Visibility.Collapsed;
+                RepositionAfterLegacyStripChange();
+            }
+            return;
+        }
+
+        string version = !string.IsNullOrWhiteSpace(QQMusicProgress.LegacyClientVersion)
+            ? QQMusicProgress.LegacyClientVersion.Trim()
+            : $"<{QQMusicProgress.MinimumSupportedMajorVersion}";
+        QQMusicLegacyNoticeText.Text = string.Format(
+            CultureInfo.CurrentCulture,
+            Translations.Get("Panel.FullPanel.QQMusicLegacyNotice"),
+            version);
+        if (HeroDeck is { Width: > 0 })
+            QQMusicLegacyStrip.Width = HeroDeck.Width;
+
+        bool becameVisible = QQMusicLegacyStrip.Visibility != Visibility.Visible;
+        if (becameVisible)
+            QQMusicLegacyStrip.Visibility = Visibility.Visible;
+
+        ApplyQQMusicLegacyStripTheme();
+
+        if (becameVisible)
+            RepositionAfterLegacyStripChange();
+    }
+
+    private void ApplyQQMusicLegacyStripTheme()
+    {
+        if (QQMusicLegacyStrip is null || QQMusicLegacyStrip.Visibility != Visibility.Visible)
+            return;
+
+        bool light = _activeColorField.IsLightSurface;
+        var fieldMid = _activeColorField.FieldMid;
+        var bg = new SolidColorBrush(Color.FromArgb(light ? (byte)0xF4 : (byte)0xEC, fieldMid.R, fieldMid.G, fieldMid.B));
+        bg.Freeze();
+        var rim = new SolidColorBrush(light ? Color.FromArgb(0x28, 0x18, 0x16, 0x14) : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        rim.Freeze();
+        var strongInk = new SolidColorBrush(_activeColorField.DockInkStrong);
+        strongInk.Freeze();
+        var softInk = new SolidColorBrush(_activeColorField.DockInk);
+        softInk.Freeze();
+
+        QQMusicLegacyStrip.Background = bg;
+        QQMusicLegacyStrip.BorderBrush = rim;
+        if (QQMusicLegacyNoticeIcon is not null)
+            QQMusicLegacyNoticeIcon.Foreground = strongInk;
+        if (QQMusicLegacyNoticeText is not null)
+            QQMusicLegacyNoticeText.Foreground = strongInk;
+        if (QQMusicLegacyDismissButton is not null)
+            QQMusicLegacyDismissButton.Foreground = softInk;
+    }
+
+    private void QQMusicLegacyDismissButton_Click(object sender, RoutedEventArgs e)
+    {
+        _qqLegacyNoticeDismissed = true;
+        if (QQMusicLegacyStrip is not null)
+            QQMusicLegacyStrip.Visibility = Visibility.Collapsed;
+        RepositionAfterLegacyStripChange();
+    }
+
+    private void QQMusicLegacyStrip_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged && QQMusicLegacyStrip is { Visibility: Visibility.Visible })
+            RepositionAfterLegacyStripChange();
+    }
+
+    private void RepositionAfterLegacyStripChange()
+    {
+        if (IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        {
+            UpdateLayout();
+            PositionNear(anchor, monitor);
+        }
     }
 }

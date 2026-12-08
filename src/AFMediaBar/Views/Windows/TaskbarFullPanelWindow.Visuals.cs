@@ -51,6 +51,7 @@ public partial class TaskbarFullPanelWindow
 
     private void Panel_VisualsLoaded(object sender, RoutedEventArgs e)
     {
+        EnsurePanelResizeCursors();
         UpdatePlaybackMotion();
     }
 
@@ -62,11 +63,14 @@ public partial class TaskbarFullPanelWindow
 
     private void Panel_SurfaceSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (IsVisible && _anchor is not null)
+        if (IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting && _anchor is not null)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (!_isClosing && IsVisible && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+                if (!_isClosing && IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+                    _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+                {
                     PositionNear(anchor, monitor);
+                }
             }));
     }
 

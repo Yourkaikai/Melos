@@ -255,7 +255,14 @@ public sealed class UpdateService : IDisposable
         // 排队会让"刚写的值"和"马上读到的值"不一致。
         // A synchronous Invoke rather than BeginInvoke: the caller reads the settings immediately afterwards (ApplyManifest,
         // skipping a version), and queueing would make "the value just written" differ from "the value read next".
-        _dispatcher.Invoke(Apply, DispatcherPriority.Normal);
+        try
+        {
+            _dispatcher.Invoke(Apply, DispatcherPriority.Normal);
+        }
+        catch (TaskCanceledException)
+        {
+            // Dispatcher shutdown raced between the HasShutdownStarted check and Invoke.
+        }
     }
 
     /// <summary>

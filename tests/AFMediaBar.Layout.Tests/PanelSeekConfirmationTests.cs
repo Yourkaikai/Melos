@@ -123,4 +123,53 @@ public sealed class PanelSeekConfirmationTests
             Assert.AreEqual(expected, state.Read(Track(), Now).Position);
         }
     }
+
+    [TestMethod]
+    public void BufferedAsyncSeekStartingAtTargetConfirmsWhileUnseekedTrajectoryDoesNot()
+    {
+        // Player buffers 1.4s during an online seek to 100s and begins playback at 100.0s at T0+1.4s.
+        var state = new PanelSeekConfirmation();
+        var track = Track(playing: true);
+        state.Begin(track, 100, Now);
+        var buffered = state.Read(
+            track with { Position = 100.0, TimelineUpdatedAt = Now + TimeSpan.FromMilliseconds(1400) },
+            Now + TimeSpan.FromMilliseconds(1400));
+        Assert.IsFalse(buffered.IsHolding);
+        Assert.AreEqual(PanelSeekOutcome.Confirmed, buffered.Outcome);
+        Assert.AreEqual(100.0, buffered.Position, 1e-6);
+
+        // 2x playback rate with 0.8s buffering must also confirm.
+        var fastState = new PanelSeekConfirmation();
+        var fastTrack = Track(playing: true) with { PlaybackRate = 2.0 };
+        fastState.Begin(fastTrack, 120, Now);
+        var fastConfirmed = fastState.Read(
+            fastTrack with { Position = 120.0, TimelineUpdatedAt = Now + TimeSpan.FromMilliseconds(800) },
+            Now + TimeSpan.FromMilliseconds(800));
+        Assert.AreEqual(PanelSeekOutcome.Confirmed, fastConfirmed.Outcome);
+
+        // Unseeked natural playback continuing near 20s + 1.4s must NOT falsely confirm a jump to 100s.
+        var unseekedState = new PanelSeekConfirmation();
+        unseekedState.Begin(track, 100, Now);
+        var unseeked = unseekedState.Read(
+            track with { Position = 22.4, TimelineUpdatedAt = Now + TimeSpan.FromMilliseconds(1400) },
+            Now + TimeSpan.FromMilliseconds(1400));
+        Assert.IsTrue(unseeked.IsHolding);
+        Assert.AreEqual(PanelSeekOutcome.Waiting, unseeked.Outcome);
+    }
+
+    [TestMethod]
+    public void PeekReportsTimeoutWithoutConsumingPendingState()
+    {
+        var state = new PanelSeekConfirmation();
+        var track = Track();
+        state.Begin(track, 160, Now);
+
+        var peeked = state.Peek(track, Now + PanelSeekConfirmation.ConfirmationTimeout);
+        Assert.AreEqual(PanelSeekOutcome.TimedOut, peeked.Outcome);
+        Assert.IsTrue(state.IsPending, "Peek must never clear _pending before UpdateProgress consumes TimedOut.");
+
+        var consumed = state.Read(track, Now + PanelSeekConfirmation.ConfirmationTimeout);
+        Assert.AreEqual(PanelSeekOutcome.TimedOut, consumed.Outcome);
+        Assert.IsFalse(state.IsPending);
+    }
 }

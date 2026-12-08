@@ -124,10 +124,10 @@ public sealed class Stage5CarbonNeonFixesTests
         Assert.AreEqual(60, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(60));
         Assert.AreEqual(30, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(30));
         Assert.AreEqual(20, TaskBarMediaControl.ResolveCapsuleMusicLightCapHz(15));
-        Assert.AreEqual(40, TaskBarMediaControl.ResolveArtworkSpinCapHz(240));
-        Assert.AreEqual(40, TaskBarMediaControl.ResolveArtworkSpinCapHz(120));
-        Assert.AreEqual(30, TaskBarMediaControl.ResolveArtworkSpinCapHz(60));
-        Assert.AreEqual(20, TaskBarMediaControl.ResolveArtworkSpinCapHz(30));
+        Assert.AreEqual(24, TaskBarMediaControl.ResolveArtworkSpinCapHz(240));
+        Assert.AreEqual(24, TaskBarMediaControl.ResolveArtworkSpinCapHz(120));
+        Assert.AreEqual(20, TaskBarMediaControl.ResolveArtworkSpinCapHz(60));
+        Assert.AreEqual(15, TaskBarMediaControl.ResolveArtworkSpinCapHz(30));
 
         // Adaptive widget chips use dark tint on light taskbars and white tint on dark taskbars.
         var darkChip = TaskBarMediaControl.ResolveTaskbarWidgetChipColors(isDarkAppearance: true);

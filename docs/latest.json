@@ -1,22 +1,21 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.4.0",
+  "version": "1.4.2",
   "mandatory": false,
-  "title": "Melos V1.4",
+  "title": "Melos V1.4.2",
   "changelog": [
-    "长稳性能与内存深度瘦身：根治长跑线程/句柄增长与 240 Hz 任务栏耗电，新增关窗 60 秒深度内存回收、桌面卡片去阴影 0 Hz 休眠与零分配配色歌词热路径。",
-    "新增「极简（30 Hz 省电）」性能档位：5 档性能模式明示帧率上限，核显轻薄本与低配电脑也能零负担常驻。",
-    "纯平哑光磨砂胶囊 & 顶卡材质直出：彻底去除反光油腻白带，在「显示模式」顶部主卡直接切换全透明 / 哑光磨砂 / 封面取色 / 纯色与独立透明度。",
-    "网易云音乐 3.1.44 完整根治：修复多歌手曲目无进度无歌词、本地歌曲报错及拖进度弹主窗口问题，灵动岛点击不再误弹播放器。",
-    "修复 Win11 居中任务栏图标较多时胶囊误右贴「开始」按钮的位置偏移并加固副屏探测与专注模式稳定性。"
+    "展开面板与桌面卡片纯色模式恢复默认「跟随封面取色」，并新增 8 组预设色块与 RGB 自由调色微调。",
+    "四大播放器真机全链路根治：消除 QQ 音乐拖进度卡顿与白条残留；修好网易云 3.1.44 跨屏拖动、后台/最小化播控与「相似歌曲」切歌 8 秒延迟。",
+    "酷狗音乐 20.1+ 破案修复「限时免费听」导致下一首没进度/歌词不动、最小化与托盘静默拖动、歌词写真卡顿及跑马灯失配。",
+    "酷我音乐 9.6 全面升级：接入只读共享内存实现实时毫秒进度、在线逐字歌词与高清封面，并修复 175% DPI 识别、最小化播控、红心与 KwService 音频绑定。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4/Melos-Setup-V1.4.exe",
-      "size": 125011463,
-      "sha256": "eafde722792a07e37522f96f4124de43c52e572a3b0d5f2780a4050e4b964868"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe",
+      "size": 125048417,
+      "sha256": "5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1"
     }
   ]
 }

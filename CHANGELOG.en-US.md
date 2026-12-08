@@ -2,6 +2,26 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.4.2
+
+A major reliability and live-verified player compatibility release across QQ Music, NetEase Cloud Music 3.1.44, KuGou Music 20.1, and KuWo Music 9.6, paired with the return of album-sampled Pure Solid cards and custom RGB tuning.
+
+- **Album-sampled Pure Solid card theme + custom RGB tuning**: Pure Solid mode on both Expanded Panel and Desktop Music Card now defaults to **Follow album artwork** with OKLCH-calibrated flat surfaces (zero shaders/glare), plus a live hex readout, 8 curated swatches, and an inline RGB tuner.
+- **KuGou Music 20.1+ live-verified overhaul**: Fixed the #1 *"no progress / frozen lyrics on next track"* bug when KuGou overwrites footer timestamps with `'限时免费听'` (duration LRU cache + smooth slider-percentage fallback + `IsBusy` semaphore isolation); enabled zero-flash minimized & tray-hidden seeking, skipped invisible lyric subtrees (3–10× faster reads), guarded modal `'安全验证'` popups, fixed marquee `shift=9` rotation, and extracted `《Album》` from `AlbumArtist`.
+- **KuWo Music 9.6 first-class upgrade**: Fixed 175% DPI detection (`1.50x` quantized scale auto-detection), added read-only `Local\kwplayobject.section` shared memory for millisecond timeline, seeking, online syllable lyrics (with 29s preview guard), and HD artwork; restored minimized & modal-disabled silent transport, region-based heart detection, and `KwService` audio binding.
+- **NetEase Cloud Music 3.1.44 live-verified fixes**: Fixed mixed-DPI secondary-monitor CEF seek offset (4s timeout/focus-steal → 50ms, zero focus-steal), added `Role=57` support for silent background & minimized play/pause, and cut Similar Songs switch latency from ~8s down to 0.74s via live caption rescue and rate-limited SMTC refresh.
+- **QQ Music smooth seek, zero residue & 77-bug regression ledger**: Eliminated QQ Music seek stutter and `TXGuiFoundation` white-bar residue on tray wakeups, added legacy-client banner, resolved red-team P0/P1 findings, and codified all 77 historical bugs in `docs/BUG_HISTORY.md` with 1,485 automated tests.
+
+## V1.4.1
+
+A craft and reliability release focused on zero-flicker 240 Hz free-drag resizing, instant QQ/NetEase seeking, hide-artwork mode, taskbar deadlock & drift fixes, Focus Mode handshake hardening, and crisp zero-blur settings switches.
+
+- **Zero-flicker 240 Hz free-drag resize (Expanded Panel & Desktop Card)**: Added persisted 8-way free scaling with 100% magnetic detent, double-click spring reset, HiDPI precision cursors, and bevel-locked album-harmonized optical rim lighting; eliminated 240 Hz flicker, corner teleporting, taskbar drop-overlap, and per-frame brush leaks via a fixed panel envelope and double-buffered card stage.
+- **Hide Album Artwork & distinct 3D vs Flat lyrics**: Added the **Hide album artwork** toggle in Panel Settings for a clean lyrics-first card and widened the sheet height limit so *More settings* never clips; sharpened the contrast between the curved 3D lyric drum and crisp flat lyrics.
+- **Reliable instant QQ Music & NetEase seeking**: Restored on-demand fresh SMTC session readback with live native footer-clock recovery and safe tray-wakeup layout timing in QQ Music (eliminating false *"Player hasn't confirmed seek"* errors), added slider prewarm caching, and fixed the `HideAudioFeedback` ToolTip parent exception and audio refresh cross-thread guard.
+- **Taskbar deadlock, auto-hide drift & fixed-width lyric fixes**: Eliminated Win11 Explorer cross-process deadlocks and auto-hide upward capsule drift; unified fixed-width taskbar lyric geometry and marquee replay.
+- **Focus Mode handshake, Win10 frameless card, Settings sharpness & iGPU budgets**: Added deterministic JS state ACK replay for Focus Mode first-open blank stages, removed the Windows 10 grey border on the Desktop Music Card, trimmed frame-1/iGPU memory & CPU budgets, and removed text shift/blur during Settings tab switches.
+
 ## V1.4
 
 A deep polish focused on long-session zero-leak stability, 30 Hz Minimal mode, flat matte capsule materials, NetEase 3.1.44 fixes, and rock-solid taskbar docking.

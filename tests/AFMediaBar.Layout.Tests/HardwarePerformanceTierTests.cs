@@ -79,16 +79,29 @@ public sealed class HardwarePerformanceTierTests
     }
 
     [TestMethod]
-    public void AutoTier_ModernIgpuLaptop_ResolvesBalanced()
+    public void AutoTier_ModernIgpuLaptop_ResolvesEfficiency_AndModestDgpuResolvesBalanced()
     {
+        // Thin-and-light iGPU laptops (DedicatedVramMiB < 1024, e.g. Intel Iris Xe 128 MiB) resolve to Efficiency (60 Hz,
+        // no continuous ambient orb drift or ambient-only loopback) to avoid fan spin on both AC and battery.
         var tier = HardwarePerformanceTierPolicy.ResolveTier(ModernIgpuLaptop, AcLocal, PerformanceTierPreference.Auto);
-        Assert.AreEqual(HardwarePerformanceTier.Balanced, tier);
+        Assert.AreEqual(HardwarePerformanceTier.Efficiency, tier);
 
-        // Even on battery (without Battery Saver), a 16 GB / 12-core modern iGPU stays Balanced.
         var onBattery = new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: false, IsRemoteSession: false);
         Assert.AreEqual(
-            HardwarePerformanceTier.Balanced,
+            HardwarePerformanceTier.Efficiency,
             HardwarePerformanceTierPolicy.ResolveTier(ModernIgpuLaptop, onBattery, PerformanceTierPreference.Auto));
+
+        // Modest discrete GPUs (>= 1024 MiB dedicated VRAM, e.g. 2–4 GB dGPU with < 15 GiB RAM or < 8 cores) still auto-resolve to Balanced.
+        var entryDgpuLowRam = HighSpecDgpu with
+        {
+            AdapterName = "NVIDIA GeForce MX450",
+            DedicatedVramMiB = 2_048,
+            TotalRamGiB = 8.0,
+            LogicalCoreCount = 8
+        };
+        Assert.AreEqual(
+            HardwarePerformanceTier.Balanced,
+            HardwarePerformanceTierPolicy.ResolveTier(entryDgpuLowRam, AcLocal, PerformanceTierPreference.Auto));
     }
 
     [TestMethod]

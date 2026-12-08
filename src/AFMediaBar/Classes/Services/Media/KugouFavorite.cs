@@ -35,7 +35,8 @@ internal static partial class KugouClientControls
                         return before.Liked;
 
                     token.ThrowIfCancellationRequested();
-                    if (!MatchesCaption(ReadCaption(before.Player), track.Title, track.Artist))
+                    if (!IsWindowEnabled(before.Player) || HasBlockingModalPopup(before.Player) ||
+                        !MatchesCaption(ReadCaption(before.Player), track.Title, track.Artist))
                         return null;
                     bool opensLevels = !target.Value && Name(before.Button) == "设置喜欢程度";
                     if (!opensLevels || !InvokeRemoveFromLevels(before.Player, track, token))
@@ -46,6 +47,8 @@ internal static partial class KugouClientControls
                             for (int attempt = 0; attempt < 5; attempt++)
                             {
                                 await Task.Delay(120, token).ConfigureAwait(false);
+                                if (!IsWindowEnabled(before.Player) || HasBlockingModalPopup(before.Player))
+                                    return null;
                                 if (InvokeRemoveFromLevels(before.Player, track, token)) break;
                             }
                         }
@@ -63,6 +66,12 @@ internal static partial class KugouClientControls
                 for (var attempt = 0; attempt < 8; attempt++)
                 {
                     await Task.Delay(200, token).ConfigureAwait(false);
+                    // 取消喜欢时酷狗可能弹出模态"安全验证"弹窗并禁用主窗；一旦检测到主窗禁用或阻塞模态框，
+                    // 立即退出并释放 Access 锁，避免连续空转 3.4 秒饿死时间轴轮询。
+                    // Unliking can trigger a modal "安全验证" dialog that disables the main window; bail out immediately
+                    // to release Access instead of burning ~3.4s starving timeline polling.
+                    if (!IsWindowEnabled(before.Player) || HasBlockingModalPopup(before.Player))
+                        return null;
                     if (ReadHeart(track, token) is not { } after)
                         continue;
                     ReleaseOne(after.Button);
@@ -86,20 +95,19 @@ internal static partial class KugouClientControls
         {
             var (player, _) = FindWindow(track);
             if (player == 0 || OpenAccessibility(player, acquired) is not { } root ||
-                FindFooter(root, 3, token, acquired) is not { } footer)
+                FindFooter(root, FooterSearchDepth, token, acquired) is not { } footer)
                 return null;
 
             foreach (var group in Children(footer, acquired))
             {
                 token.ThrowIfCancellationRequested();
-                var items = Children(group, acquired).SelectMany(child => Children(child, acquired)).ToArray();
-                if (!HasTrack(items, track, acquired))
+                var groupNodes = Descendants(group, 4, 120, token, acquired).ToArray();
+                if (!HasTrack(groupNodes, track))
                     continue;
 
                 // This group contains the current track and clock. It excludes the lyric window,
                 // recommendation list and MV controls, each of which also exposes favorite buttons.
-                var buttons = items.SelectMany(item => Children(item, acquired))
-                    .SelectMany(item => Children(item, acquired))
+                var buttons = groupNodes
                     .Where(item => Role(item) == ButtonRole && FavoriteState(item).HasValue)
                     .Take(2).ToArray();
                 if (buttons.Length != 1 || FavoriteState(buttons[0]) is not { } liked ||
@@ -131,6 +139,40 @@ internal static partial class KugouClientControls
             "取消喜欢" or "已喜欢" or "设置喜欢程度" => true,
             _ => null
         };
+    }
+
+    /// <summary>
+    /// 检测酷狗主窗是否被模态弹窗（例如取消喜欢时触发的"安全验证"对话框）禁用或阻塞；
+    /// 非模态提示（如"歌曲收藏成功"吐司）不会禁用主窗，不会被误判为阻塞。
+    /// Detects whether KuGou's main window is disabled or blocked by a modal popup (such as the "安全验证" verification
+    /// dialog on unlike); non-modal toasts such as "歌曲收藏成功" leave the owner enabled and are not treated as blocking.
+    /// </summary>
+    internal static bool HasBlockingModalPopup(nint player)
+    {
+        if (player == 0)
+            return false;
+        if (!IsWindowEnabled(player))
+            return true;
+
+        var popup = GetLastActivePopup(player);
+        if (popup == 0 || popup == player || !NativeMethods.IsWindowVisible(popup))
+            return false;
+
+        return IsBlockingModalCaption(ReadCaption(popup));
+    }
+
+    /// <summary>
+    /// 判断归属弹窗标题是否属于安全验证类阻塞对话框。
+    /// Determines whether an owned popup caption identifies a verification modal dialog.
+    /// </summary>
+    internal static bool IsBlockingModalCaption(string? caption)
+    {
+        if (string.IsNullOrWhiteSpace(caption))
+            return false;
+        var trimmed = caption.Trim();
+        return trimmed.Contains("安全验证", StringComparison.Ordinal) ||
+               trimmed.Contains("滑块验证", StringComparison.Ordinal) ||
+               trimmed.Contains("人机验证", StringComparison.Ordinal);
     }
 
     private static bool InvokeRemoveFromLevels(nint player, MediaSnapshot track, CancellationToken token)

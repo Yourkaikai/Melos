@@ -196,6 +196,7 @@ namespace AFMediaBar.Components
                 {
                     ApplyResizeExpression(0);
                     StopArtworkSwap();
+                    StopArtworkSpinForUnload();
                 }
             };
             IsKeyboardFocusWithinChanged += (_, _) =>
@@ -365,10 +366,13 @@ namespace AFMediaBar.Components
         private double _lastTextLeft;
         private double _lastTextWidth;
 
-        /// <summary>最近一次内容实测宽度（DIP）：由尺寸请求路径随内容更新，居中锚定按它收拢留白；0 表示尚未测过。
-        /// Latest measured content width, in DIP: updated with the content by the size-request path; centring anchoring reclaims
-        /// slack by it. Zero means nothing has been measured yet.</summary>
+        /// <summary>最近一次内容实测宽度（DIP）：由几何与尺寸请求路径共享，居中锚定与元数据排布按它计算；0 表示尚未测过。
+        /// Latest measured content width, in DIP: shared by the geometry and size-request paths; centring anchoring and
+        /// metadata layout read it. Zero means nothing has been measured yet.</summary>
         private double _measuredMediaTextWidth;
+        private (string Primary, string Secondary, string Artist, bool LyricsVisible,
+            FontFamily? PrimaryFontFamily, double PrimaryFontSize, double SecondaryFontSize, double ArtistFontSize,
+            FontWeight PrimaryFontWeight, double PixelsPerDip, string Culture)? _measuredMediaTextKey;
 
         /// <summary>最近一次生效的居中锚定宽度（DIP）：跑马灯与文本元素的重放路径必须与主几何路径写入同一个宽度，
         /// 否则文本会在两次重排之间来回跳。0 表示尚未计算，退回面板当前宽度。
@@ -438,6 +442,9 @@ namespace AFMediaBar.Components
 
         /// <summary>指针进入音量按钮，宿主应刷新该按钮提示。 / Pointer entered the volume button; the host should refresh its tooltip.</summary>
         public event EventHandler? VolumeInfoRequested;
+
+        /// <summary>用户开始按住任务栏胶囊底部进度条准备拖拽跳转，宿主可预热底层进度条目标坐标。 / Raised when the user presses down on the bottom progress rail to begin scrubbing so the host can prewarm native seek geometry.</summary>
+        public event EventHandler? ProgressSeekPrewarmRequested;
 
         /// <summary>用户在任务栏胶囊底部进度条点击或拖拽跳转播放位置（单位：秒）。 / Raised when the user clicks or drags on the bottom progress rail to seek playback (in seconds).</summary>
         public event EventHandler<double>? ProgressSeekRequested;
@@ -1189,7 +1196,7 @@ namespace AFMediaBar.Components
             if (RefreshCapsuleAlbumField()) ApplyAppearanceSettings();
             ApplyTaskbarExperienceSettings();
             if (enteringVertical) ApplyLyricPresentation();
-            ApplyTaskbarSectionGeometry(_isVertical ? MainBorder.Height : MainBorder.Width);
+            ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
             RaiseDesiredSizeChanged();
         }
 
@@ -1381,7 +1388,7 @@ namespace AFMediaBar.Components
             // Settle the single-line presentation before computing positions, even when
             // unchanged text never triggers another resize.
             SongTitle.Margin = isHorizontalTaskbar ? SongLyrics.Margin : new Thickness(0);
-            ApplyTaskbarSectionGeometry(_isVertical ? MainBorder.Height : MainBorder.Width);
+            ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
             if (!IsSpectrumComponentVisible)
                 ApplySpectrum(ReadOnlySpan<float>.Empty);
             RaiseDesiredSizeChanged();
@@ -1393,7 +1400,10 @@ namespace AFMediaBar.Components
             if (_currentMode == WindowMode.Taskbar && _isConnected)
             {
                 UpdateCapsuleAppearance(isHovered: InteractionSurface.IsMouseOver, immediate: false);
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateArtworkAuroraPulse();
             }
             else
@@ -1451,6 +1461,99 @@ namespace AFMediaBar.Components
         }
 
         /// <summary>
+        /// 解析当前未轮转的标题基础文本：已连接时以权威曲目元数据为准，避免跑马灯切换瞬间读到旧的 state.Base。
+        /// Resolves the unrotated base title text from authoritative track metadata so measurement never lags behind a track switch.
+        /// </summary>
+        private string ResolveCurrentTitleBaseText()
+        {
+            var resolved = ResolveCurrentTitleText();
+            if (!string.IsNullOrEmpty(resolved))
+                return resolved;
+
+            if (GetMarqueeState(SongTitle) is { } state)
+            {
+                return string.Equals(SongTitle.Text, state.Window, StringComparison.Ordinal)
+                    ? state.Base
+                    : SongTitle.Text ?? string.Empty;
+            }
+
+            return SongTitle.Text ?? string.Empty;
+        }
+
+        /// <summary>
+        /// 解析当前生效的胶囊主轴长度（DIP），作为所有重排路径的单一权威来源。
+        /// Resolves the active capsule primary length in DIP as the single source of truth for relayout passes.
+        /// </summary>
+        private double ResolveCurrentPrimaryLength()
+        {
+            double borderPrimary = _isVertical ? MainBorder.Height : MainBorder.Width;
+            if (double.IsFinite(borderPrimary) && borderPrimary > 0)
+                return borderPrimary;
+
+            double actualPrimary = _isVertical ? MainBorder.ActualHeight : MainBorder.ActualWidth;
+            if (double.IsFinite(actualPrimary) && actualPrimary > 0)
+                return actualPrimary;
+
+            if (!_isVertical && double.IsFinite(_lastPrimaryLength) && _lastPrimaryLength > 0)
+                return _lastPrimaryLength;
+
+            if (_layoutEngine?.CurrentLayout?.Canvas is { } canvas)
+            {
+                double canvasPrimary = _isVertical ? canvas.Height : canvas.Width;
+                if (double.IsFinite(canvasPrimary) && canvasPrimary > 0)
+                    return canvasPrimary;
+            }
+
+            return double.NaN;
+        }
+
+        /// <summary>
+        /// 按当前可见文本与字体状态刷新并缓存媒体文字实测宽度：内容或字号未变时零分配命中缓存，
+        /// 切歌、切换歌词或修改字号时立即更新，不依赖 DesiredSizeChanged 是否订阅或去重。
+        /// Refreshes and caches the measured media-text width from the live text and font state: zero-allocation
+        /// cache hit across spring resize frames, yet always fresh on track/lyric/font changes without depending
+        /// on DesiredSizeChanged subscriptions or fingerprint deduplication.
+        /// </summary>
+        private double EnsureMeasuredMediaTextWidth()
+        {
+            var lyricsVisible = SongLyricsPanel.Visibility == Visibility.Visible;
+            bool verticalTaskbar = _currentMode == WindowMode.Taskbar && _isVertical;
+            var visibleText = lyricsVisible
+                ? _activeLyric
+                : verticalTaskbar
+                    ? _actualTitle
+                    : ResolveCurrentTitleBaseText();
+            var secondaryText = lyricsVisible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible
+                ? _secondaryLyric
+                : string.Empty;
+            var artist = !lyricsVisible && SongArtistContainer.Visibility == Visibility.Visible
+                ? _actualArtist
+                : string.Empty;
+            var primaryElement = lyricsVisible ? SongLyrics : SongTitle;
+            var key = (
+                visibleText,
+                secondaryText,
+                artist,
+                lyricsVisible,
+                primaryElement.FontFamily,
+                primaryElement.FontSize,
+                SongLyricsSecondary.FontSize,
+                SongArtist.FontSize,
+                primaryElement.FontWeight,
+                VisualTreeHelper.GetDpi(primaryElement).PixelsPerDip,
+                System.Globalization.CultureInfo.CurrentUICulture.Name);
+            if (_measuredMediaTextKey == key)
+                return _measuredMediaTextWidth;
+
+            _measuredMediaTextKey = key;
+            _measuredMediaTextWidth = Math.Max(
+                Math.Max(MeasureTextWidth(visibleText, primaryElement),
+                    MeasureTextWidth(secondaryText, SongLyricsSecondary)),
+                MeasureTextWidth(artist, SongArtist));
+            return _measuredMediaTextWidth;
+        }
+
+        /// <summary>
         /// 按用户在静置层顺序里排的位置，把封面、媒体文字与四个小组件从左到右摆好，并把媒体文字宽度写进文本元素。
         /// Arranges the artwork, the media text, and the four widgets from left to right at the positions the user gave them in the
         /// rest-layer order, and writes the media text width into the text elements.
@@ -1482,6 +1585,7 @@ namespace AFMediaBar.Components
                 return;
             }
 
+            EnsureMeasuredMediaTextWidth();
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var layout = ResolveRestLayout(experience, primaryLength);
             _isRestLayerEmpty = layout.IsEmpty;
@@ -1553,12 +1657,21 @@ namespace AFMediaBar.Components
 
             UpdateCapsuleRimSource();
             var shellBorder = MainBorder.BorderThickness;
-            double stageDiscRadius = Math.Max(4, SongImageBorder.Width / 2.0);
-            double stageDiscLeft = Canvas.GetLeft(SongImageBorder);
-            double stageDiscTop = Canvas.GetTop(SongImageBorder);
-            if (!double.IsFinite(stageDiscLeft)) stageDiscLeft = 8;
-            if (!double.IsFinite(stageDiscTop)) stageDiscTop = Math.Max(0, (contentHeight - SongImageBorder.Height) / 2.0);
-            var stageDiscCenter = new Point(stageDiscLeft + stageDiscRadius + shellBorder.Left, stageDiscTop + stageDiscRadius + shellBorder.Top);
+            bool hasArtworkPlacement = layout.Find(TaskbarRestComponent.Artwork) is not null;
+            double stageDiscRadius = hasArtworkPlacement ? Math.Max(4, SongImageBorder.Width / 2.0) : 4;
+            Point stageDiscCenter;
+            if (hasArtworkPlacement)
+            {
+                double stageDiscLeft = Canvas.GetLeft(SongImageBorder);
+                double stageDiscTop = Canvas.GetTop(SongImageBorder);
+                if (!double.IsFinite(stageDiscLeft)) stageDiscLeft = 8;
+                if (!double.IsFinite(stageDiscTop)) stageDiscTop = Math.Max(0, (contentHeight - SongImageBorder.Height) / 2.0);
+                stageDiscCenter = new Point(stageDiscLeft + stageDiscRadius + shellBorder.Left, stageDiscTop + stageDiscRadius + shellBorder.Top);
+            }
+            else
+            {
+                stageDiscCenter = new Point(textLeft + shellBorder.Left, contentHeight / 2.0 + shellBorder.Top);
+            }
             var stageReadingRect = textWidth > 0
                 ? new Rect(textLeft + shellBorder.Left, shellBorder.Top, textWidth, contentHeight)
                 : Rect.Empty;
@@ -1597,6 +1710,9 @@ namespace AFMediaBar.Components
             SongArtist.Width = textWidth;
             SongLyrics.Width = textWidth;
             SongLyricsSecondary.Width = textWidth;
+            SongLyricsHighlight.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
+            if (SongLyricsActiveGlow is not null)
+                SongLyricsActiveGlow.SetCurrentValue(FrameworkElement.WidthProperty, textWidth);
 
             Canvas.SetLeft(SongInfoHoverOverlay, textLeft);
             Canvas.SetTop(SongInfoHoverOverlay, 0);
@@ -1666,14 +1782,16 @@ namespace AFMediaBar.Components
             UpdateVerticalPauseBadge();
             if (HoverRevealHost.Visibility == Visibility.Visible && !CanFitTaskbarHoverLayer(experience))
                 HideTaskbarHoverLayer(immediate: true);
-            else if (HoverRevealHost.Visibility == Visibility.Visible)
+            else if (HoverRevealHost.Visibility == Visibility.Visible &&
+                     (Math.Abs(HoverRevealHost.Width - textWidth) > 0.01 ||
+                      Math.Abs(HoverRevealClip.Rect.Width - textWidth) > 0.01))
             {
                 HoverRevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
                 HoverRevealHost.Width = textWidth;
                 HoverRevealClip.Rect = new Rect(0, 0, textWidth, HoverRevealHost.Height);
             }
 
-            UpdateTaskbarProgress();
+            UpdateTaskbarProgress(advanceLyrics: false);
             _lastAnchorWidth = UpdateMediaTextCentering(primaryLength, textLeft, textWidth);
             ApplyMarqueeLayout(_lastAnchorWidth);
         }
@@ -1696,6 +1814,7 @@ namespace AFMediaBar.Components
         {
             var experience = SettingsManager.Current.TaskbarExperience.Normalize();
             var restVisibility = ResolveRestVisibility(experience);
+            // Vertical taskbars have no horizontal text span; keep the disc visible while connected even if HideCapsuleArtwork is enabled so the vertical capsule never becomes blank.
             var artworkVisible = _isConnected || TaskbarRestLayoutPolicy.IsVisible(TaskbarRestComponent.Artwork, restVisibility);
             _isRestLayerEmpty = !artworkVisible;
 
@@ -1752,6 +1871,8 @@ namespace AFMediaBar.Components
                 ? discInset
                 : Math.Max(0, (innerHeight - discSize) / 2.0);
             SetRestComponentVisible(SongImageBorder, artworkVisible);
+            if (ArtworkAuroraGlow is not null)
+                ArtworkAuroraGlow.Visibility = artworkVisible ? Visibility.Visible : Visibility.Collapsed;
             Canvas.SetLeft(SongImageBorder, discLeft);
             Canvas.SetTop(SongImageBorder, discTop);
             SongImageBorder.Margin = new Thickness(0);
@@ -1842,7 +1963,7 @@ namespace AFMediaBar.Components
                 ? new Rect(textSideInset + border.Left, textTop + border.Top, textWidth, textHeight)
                 : Rect.Empty;
             CapsuleKineticStageLayer.SetStageGeometry(stageDiscCenter, discRadius, stageReadingRect);
-            UpdateTaskbarProgress();
+            UpdateTaskbarProgress(advanceLyrics: false);
         }
 
         /// <summary>
@@ -1881,7 +2002,9 @@ namespace AFMediaBar.Components
         /// panel's current width before the anchor has ever been computed. Replay paths writing widths of their own would make
         /// the text jump between relayouts.</summary>
         private double ResolveMarqueeReplayWidth() =>
-            _lastAnchorWidth > 0 ? _lastAnchorWidth : Math.Max(0, SongInfoStackPanel.Width);
+            _lastAnchorWidth > 0
+                ? _lastAnchorWidth
+                : (double.IsFinite(SongInfoStackPanel.Width) && SongInfoStackPanel.Width > 0 ? SongInfoStackPanel.Width : 0);
 
         /// <summary>
         /// 歌词与标题文本的对齐与锚定：
@@ -1949,12 +2072,12 @@ namespace AFMediaBar.Components
                 SongLyricsContainer.Margin = new Thickness(0);
                 SongLyricsContainer.Width = anchorWidth;
                 SongLyrics.Width = anchorWidth;
-                SongLyrics.TextAlignment = lyricsAlignment;
-                SongLyricsHighlight.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, lyricsAlignment);
+                ApplyConfiguredTextAlignment(SongLyrics, lyricsAlignment);
+                SongLyricsHighlight.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, SongLyrics.TextAlignment);
                 SongLyricsHighlight.SetCurrentValue(FrameworkElement.WidthProperty, anchorWidth);
                 if (SongLyricsActiveGlow is not null)
                 {
-                    SongLyricsActiveGlow.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, lyricsAlignment);
+                    SongLyricsActiveGlow.SetCurrentValue(System.Windows.Controls.TextBlock.TextAlignmentProperty, SongLyrics.TextAlignment);
                     SongLyricsActiveGlow.SetCurrentValue(FrameworkElement.WidthProperty, anchorWidth);
                 }
 
@@ -1962,7 +2085,7 @@ namespace AFMediaBar.Components
                 SongLyricsSecondaryContainer.Margin = new Thickness(0);
                 SongLyricsSecondaryContainer.Width = anchorWidth;
                 SongLyricsSecondary.Width = anchorWidth;
-                SongLyricsSecondary.TextAlignment = lyricsAlignment;
+                ApplyConfiguredTextAlignment(SongLyricsSecondary, lyricsAlignment);
             }
             else
             {
@@ -1970,13 +2093,13 @@ namespace AFMediaBar.Components
                 SongTitleContainer.Margin = new Thickness(0);
                 SongTitleContainer.Width = anchorWidth;
                 SongTitle.Width = anchorWidth;
-                SongTitle.TextAlignment = metadataAlignment;
+                ApplyConfiguredTextAlignment(SongTitle, metadataAlignment);
 
                 SongArtistContainer.HorizontalAlignment = containerAlignment;
                 SongArtistContainer.Margin = new Thickness(0);
                 SongArtistContainer.Width = anchorWidth;
                 SongArtist.Width = anchorWidth;
-                SongArtist.TextAlignment = metadataAlignment;
+                ApplyConfiguredTextAlignment(SongArtist, metadataAlignment);
             }
 
             return anchorWidth;
@@ -2048,6 +2171,8 @@ namespace AFMediaBar.Components
             // box is collapsed rather than left blank.
             var artworkVisible = Visible(TaskbarRestComponent.Artwork);
             SetRestComponentVisible(SongImageBorder, artworkVisible);
+            if (ArtworkAuroraGlow is not null)
+                ArtworkAuroraGlow.Visibility = artworkVisible ? Visibility.Visible : Visibility.Collapsed;
             SetRestComponentVisible(SongInfoStackPanel, Visible(TaskbarRestComponent.MediaText));
             if (!artworkVisible)
                 AnimateComponentHover(SongImageHoverOverlay, false);
@@ -2084,7 +2209,7 @@ namespace AFMediaBar.Components
             var visible = TaskbarRestLayoutPolicy.ResolveOrder(experience.RestComponentOrder)
                 .Where(component => TaskbarRestLayoutPolicy.IsVisible(component, visibility)).ToList();
             var availableWidth = Math.Max(0, primaryLength);
-            var leadingInset = GetTaskbarLeadingInset();
+            var leadingInset = GetTaskbarLeadingInset(visible.Contains(TaskbarRestComponent.Artwork));
             var sectionGap = TaskbarExperiencePolicy.ResolveSectionGap(experience.Density, experience.ComponentSpacingDip);
             var hoverMinimum = ResolveHoverLayerMinimumWidth(experience);
             var protectedTextWidth = Math.Max(TaskbarCompactTextWidth, hoverMinimum);
@@ -2130,7 +2255,7 @@ namespace AFMediaBar.Components
                     }
                 }
             }
-            if (required > availableWidth || visible.Count == 1)
+            if (required > availableWidth || (visible.Count == 1 && visible[0] != TaskbarRestComponent.MediaText))
             {
                 double innerWidth = primaryLength - MainBorder.BorderThickness.Left - MainBorder.BorderThickness.Right;
                 return TaskbarRestLayoutPolicy.ArrangeIcons(visible, WidthOf, innerWidth, sectionGap);
@@ -2245,7 +2370,8 @@ namespace AFMediaBar.Components
                 experience.PerformanceVisible,
                 experience.OutputDeviceVisible,
                 experience.VolumeVisible,
-                experience.MediaControlsVisible);
+                experience.MediaControlsVisible,
+                experience.HideCapsuleArtwork);
 
         /// <summary>
         /// 一个静置层组件占用的固定宽度；媒体文字不吃固定宽度，它取剩余长度。
@@ -2289,10 +2415,14 @@ namespace AFMediaBar.Components
         /// "read the current position, then lay out from it" shifts the whole bar further right on every pass — which is exactly what broke the
         /// layout once the artwork was ordered after the text. The preset is the stable authority.
         /// </summary>
-        private double GetTaskbarLeadingInset()
+        private double GetTaskbarLeadingInset(bool artworkVisible = true)
         {
             if (_currentMode == WindowMode.Taskbar && !_isVertical)
             {
+                // When artwork is hidden on a horizontal capsule, match the right end-cap margin so leading lyrics clear the semicircular cap cleanly without a dangling artwork gap.
+                if (!artworkVisible)
+                    return TaskbarTrailingMargin;
+
                 var barHeight = ResolveHorizontalTaskbarHeight();
                 var discSize = ResolveTaskbarDiscSize(barHeight);
                 return Math.Max(0, Math.Round((barHeight - discSize) / 2.0) + TaskbarLeadingExtraInset);
@@ -2491,7 +2621,10 @@ namespace AFMediaBar.Components
             {
                 StopLyricHighlight();
                 ReapplyLyricMarquee();
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -2779,7 +2912,10 @@ namespace AFMediaBar.Components
                         ArtworkAuroraGlow.Opacity = 0;
                     }
                 }
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -3341,7 +3477,7 @@ namespace AFMediaBar.Components
 
                     ApplySongTitleText(ResolveCurrentTitleText());
                     SongArtist.Text = _actualArtist;
-                    UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                    _lastAnchorWidth = UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
                     ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
                 }
 
@@ -3407,7 +3543,10 @@ namespace AFMediaBar.Components
                 UpdateTaskbarProgress();
                 UpdateProgressTimerState();
                 ApplyTaskbarExperienceSettings();
-                UpdateArtworkSpin();
+                if (SongImageBorder.Visibility == Visibility.Visible)
+                    UpdateArtworkSpin();
+                else
+                    StopArtworkSpinForUnload();
                 UpdateAmbientGlowFlow();
                 UpdateArtworkAuroraPulse();
 
@@ -3546,6 +3685,10 @@ namespace AFMediaBar.Components
             var lyricChanged = _activeLyric != _lastDisplayedLyric;
             _lastDisplayedLyric = _activeLyric;
 
+            SongLyricsSecondaryContainer.Visibility = showSecondary ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetRowSpan(SongLyricsContainer, showSecondary ? 1 : 2);
+            ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, showSecondary);
+
             // 有动效、歌词可见、文本确实换了行 → 播放淡出→淡入+微上移过渡。
             // 换行淡出期间停止并收起旧行的擦亮层，避免在旧行文本上提前推进新行时间轴导致度量错位。
             // Motion enabled, lyrics visible, text actually changed → play fade-out → fade-in with a micro upward translate.
@@ -3565,8 +3708,20 @@ namespace AFMediaBar.Components
                 // Horizontal lyrics are populated by ApplyMarqueeLayout, including styled previews.
                 if (!singleLineTaskbar || !showLyrics) SongLyrics.Text = newPrimary;
                 SongLyricsSecondary.Text = newSecondary;
-                UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
-                ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                if (singleLineTaskbar)
+                {
+                    // 横向任务栏在元数据与歌词之间切换（或固定宽度/限宽模式下宿主长度未变）时，
+                    // 必须走同一套节区几何重算，才能把歌词容器、跑马灯视口与渐隐遮罩同步展开至完整文字区。
+                    // Recompute horizontal taskbar section geometry here so metadata <-> lyric switches under
+                    // Fixed width (or clamped FollowContent where host length does not change) always expand
+                    // the lyric container, marquee viewport, and edge-fade mask to the full text zone.
+                    ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+                }
+                else
+                {
+                    _lastAnchorWidth = UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                    ApplyMarqueeLayout(ResolveMarqueeReplayWidth());
+                }
                 RefreshLyricHighlightPresentation();
                 if (singleLineTaskbar && showLyrics && (lyricChanged || !BelievedPlaying))
                     SetCapsuleLyricArrival(lyricChanged && BelievedPlaying && IsVisible && !IsAdvancePruned &&
@@ -3574,9 +3729,6 @@ namespace AFMediaBar.Components
                         TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow) - line.Start <= 0.22, CurrentMotion);
             }
 
-            SongLyricsSecondaryContainer.Visibility = showSecondary ? Visibility.Visible : Visibility.Collapsed;
-            Grid.SetRowSpan(SongLyricsContainer, showSecondary ? 1 : 2);
-            ConfigureTaskbarLyricRowGeometry(SongInfoStackPanel.Height, showSecondary);
             if (IsCompactVerticalPureCover)
                 RefreshCompactVerticalTooltip();
             if (!_lyricTransitionPending) RaiseDesiredSizeChanged();
@@ -3611,7 +3763,7 @@ namespace AFMediaBar.Components
 
                 // Measure and request space for the new line before laying it out and fading it in.
                 RaiseDesiredSizeChanged();
-                UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
+                _lastAnchorWidth = UpdateMediaTextCentering(_lastPrimaryLength, _lastTextLeft, _lastTextWidth);
                 if (SongLyricsPanel.RenderTransform is not TranslateTransform translate)
                 {
                     translate = new TranslateTransform();
@@ -3840,7 +3992,7 @@ namespace AFMediaBar.Components
 
             var lyricsVisible = SongLyricsPanel.Visibility == Visibility.Visible;
             bool verticalTaskbar = _currentMode == WindowMode.Taskbar && _isVertical;
-            var visibleText = lyricsVisible ? _activeLyric : verticalTaskbar ? _actualTitle : (GetMarqueeState(SongTitle)?.Base ?? SongTitle.Text);
+            var visibleText = lyricsVisible ? _activeLyric : verticalTaskbar ? _actualTitle : ResolveCurrentTitleBaseText();
             var secondaryText = lyricsVisible && SongLyricsSecondaryContainer.Visibility == Visibility.Visible
                 ? _secondaryLyric
                 : string.Empty;
@@ -3874,14 +4026,7 @@ namespace AFMediaBar.Components
                 return;
 
             _lastSizeFingerprint = fingerprint;
-            var textWidth = Math.Max(
-                Math.Max(MeasureTextWidth(visibleText, lyricsVisible ? SongLyrics : SongTitle),
-                    MeasureTextWidth(secondaryText, SongLyricsSecondary)),
-                MeasureTextWidth(artist, SongArtist));
-            // 居中锚定要用同一份实测宽度：它与这里同源同频（内容变化必经此路径），几何每帧重算锚定宽时不必再测。
-            // The centring anchor reads the same measurement: it shares this path and cadence (any content change passes
-            // through here), so the per-frame geometry never has to measure again.
-            _measuredMediaTextWidth = textWidth;
+            var textWidth = EnsureMeasuredMediaTextWidth();
             double measuredPrimary = textWidth;
             var preset = LayoutPresets.GetLayout(_currentMode, orientation);
             var request = LayoutSizeCalculator.Calculate(
@@ -3942,9 +4087,10 @@ namespace AFMediaBar.Components
                 var textClearance = lyricsVisible && experience.LengthMode == TaskbarLengthMode.FollowContent ? 16 : 10;
                 var targetTextWidth = Math.Max(textWidth + textClearance, TaskbarCompactTextWidth);
 
+                bool artworkVisible = visibleComponents.Contains(TaskbarRestComponent.Artwork);
                 double ContentWidth(double availableTextWidth) => TaskbarExperiencePolicy.CalculateRestWidth(
                     visibleComponents,
-                    GetTaskbarLeadingInset(),
+                    GetTaskbarLeadingInset(artworkVisible),
                     Math.Max(availableTextWidth, hoverMinimum),
                     TaskbarTrailingMargin,
                     sectionGap,
@@ -4272,7 +4418,7 @@ namespace AFMediaBar.Components
         /// 按当前快照刷新静置层与悬停层进度条：静置层流光液态进度条平滑填充，端点光斑随进度推进。
         /// Refreshes the rest and hover progress bars from the current snapshot.
         /// </summary>
-        private void UpdateTaskbarProgress()
+        private void UpdateTaskbarProgress(bool advanceLyrics = true)
         {
             var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
             var hasDuration = _snapshot.Duration > 0;
@@ -4306,7 +4452,7 @@ namespace AFMediaBar.Components
                 UpdateProgressSeekSurfaceState();
             }
 
-            if (_isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
+            if (advanceLyrics && _isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
             {
                 UpdateLyricProgress(position);
             }
@@ -4490,6 +4636,7 @@ namespace AFMediaBar.Components
             _hoverOpenTimer.Stop();
             CloseWheelTooltips();
             TaskbarRestProgressHitRail.CaptureMouse();
+            ProgressSeekPrewarmRequested?.Invoke(this, EventArgs.Empty);
 
             var pointer = e.GetPosition(TaskbarRestProgressHitRail);
             _progressScrubPreviewSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);

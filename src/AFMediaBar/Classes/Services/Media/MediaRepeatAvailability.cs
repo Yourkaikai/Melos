@@ -21,7 +21,9 @@ public static class MediaRepeatAvailability
     /// </summary>
     public static bool ShouldHideWhenUnavailable(string? sourceId) =>
         !string.IsNullOrWhiteSpace(sourceId) &&
-        (MediaSourceKindPolicy.IsBrowser(sourceId) || IsFoobar(sourceId));
+        (MediaSourceKindPolicy.IsBrowser(sourceId) ||
+         IsFoobar(sourceId) ||
+         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.KuwoIdFragments));
 
     public static bool IsClickable(MediaRepeatMode mode, string? sourceId) =>
         mode != MediaRepeatMode.Unavailable && !string.IsNullOrEmpty(sourceId);

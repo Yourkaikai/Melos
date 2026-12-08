@@ -17,6 +17,26 @@ public static class TaskbarMotionPolicy
     /// <summary>任务栏只在屏幕边缘留下不超过这些物理像素时视为已自动隐藏。/ Maximum visible physical pixels that count as auto-hidden.</summary>
     public const int HiddenEdgePixels = 4;
 
+    /// <summary>
+    /// 判断本次观察是否允许推进运动稳定计数：任务栏正在移动且矩形未变化时，
+    /// 只有定时的稳定探测计时器可以递增稳定样本，防止高频 WinEvent 突发在自动隐藏滑入途中提前结算。
+    /// Determines whether an observation may advance the stability counter: while the taskbar is moving and its rectangle has not changed,
+    /// only the timed settle timer may increment stable samples, preventing bursty WinEvent callbacks from settling mid-slide.
+    /// </summary>
+    public static bool ShouldAdvanceObservation(
+        TaskbarMotionState current,
+        NativeMethods.RECT observedRect,
+        bool fromSettleTimer)
+    {
+        if (!IsValid(observedRect))
+            return false;
+
+        if (!current.HasObservation || !current.IsMoving)
+            return true;
+
+        return !observedRect.Equals(current.LastRect) || fromSettleTimer;
+    }
+
     /// <summary>推进一次任务栏矩形观察。/ Advances one taskbar-rectangle observation.</summary>
     public static TaskbarMotionState Observe(
         TaskbarMotionState previous,

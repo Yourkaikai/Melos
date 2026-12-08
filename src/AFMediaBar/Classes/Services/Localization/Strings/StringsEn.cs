@@ -1226,13 +1226,15 @@ internal static class StringsEn
         table.Add("Panel.Preferences.LyricLanguage.OriginalOnlyHint", "Hide translation sub-lines for a clean single-language layout");
         table.Add("Panel.Preferences.LyricLanguage.TranslationFirstHint", "Prefer translated Chinese lyrics on the primary line across capsule and card, falling back to original");
         table.Add("Panel.Preferences.LyricDrum", "3D lyric drum");
-        table.Add("Panel.Preferences.LyricDrumHint", "Enable the expanded card's 3D curved optical lyric wheel; turn off for flat vertical scroll");
+        table.Add("Panel.Preferences.LyricDrumHint", "Enable the sculpted 3D curved optical lyric wheel; turn off for the crisp classic flat 3-line view");
+        table.Add("Panel.Preferences.HideArtwork", "Hide album cover");
+        table.Add("Panel.Preferences.HideArtworkHint", "Hide the album artwork on the expanded card for a cleaner, lyrics-first layout");
         table.Add("Panel.Preferences.CapsuleNextLine", "Next-line preview");
         table.Add("Panel.Preferences.CapsuleNextLineHint", "Preview the next lyric line in dimmed text inside the taskbar capsule; turn off to show only the current line");
         table.Add("Lyrics.Row.LanguageMode.Title", "Lyric language");
         table.Add("Lyrics.Row.LanguageMode.Description", "Choose bilingual display, original only, or translation-first across the taskbar capsule and expanded card.");
         table.Add("Lyrics.Row.LyricDrum.Title", "Expanded card 3D lyric drum");
-        table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyric transitions along a curved 3D optical cylinder with depth-of-field blur; turn off for crisp flat scrolling.");
+        table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyric transitions along a curved 3D optical cylinder; turn off for crisp flat scrolling.");
         table.Add("Lyrics.Row.CapsuleNextLine.Title", "Taskbar next-line preview");
         table.Add("Lyrics.Row.CapsuleNextLine.Description", "Append a dimmed inline preview of the upcoming line when taskbar space allows; turn off to show only the active line.");
 
@@ -1282,8 +1284,12 @@ internal static class StringsEn
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "Auto-show on secondary display during fullscreen");
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "Automatically show the desktop card on a secondary monitor when the primary monitor enters fullscreen during playback, and retract it on exit");
         table.Add("Panel.Preferences.ThemeSolidColor", "Solid");
-        table.Add("Panel.Preferences.ThemeHint.SolidColor", "Clean custom solid background with adaptive text contrast and zero shader load.");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "Samples a clean solid tone from the active album cover by default, with full custom color tuning and zero shader load.");
         table.Add("Panel.Preferences.SolidColor.Title", "Solid background");
+        table.Add("Panel.Preferences.SolidColor.FollowArtwork", "Follow artwork color");
+        table.Add("Panel.Preferences.SolidColor.FollowArtworkHint", "Automatically extracts a clean solid tone from the active album cover; turn off or pick a color to customize.");
+        table.Add("Panel.Preferences.SolidColor.PickerTooltip", "Open RGB color tuner");
+        table.Add("Panel.Preferences.SolidColor.AlbumBadge", "Artwork · {0}");
         table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "Enter #RRGGBB");
         table.Add("Panel.Preferences.SolidColor.Apply", "Apply");
         table.Add("Panel.Preferences.SolidColor.InvalidHex", "Enter a 6-digit hex color, e.g. #171B24");
@@ -1297,6 +1303,19 @@ internal static class StringsEn
         table.Add("Panel.Preferences.SolidColor.Swatch.Ivory", "Ivory (#F2F4F8)");
         table.Add("Panel.Preferences.SolidColor.Swatch.Wine", "Wine (#2B1820)");
         table.Add("Panel.Preferences.SolidColor.Swatch.WarmSand", "Warm Sand (#2A241E)");
+
+        // ---- Capsule & Desktop Card Hide Artwork, Secondary Corner Picker & QQ Legacy Notice ----
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Title", "Hide album cover");
+        table.Add("DisplayModes.Rest.Row.HideArtwork.Description", "Hide the cover disc on horizontal taskbar capsules to show lyrics/title and widgets only (vertical taskbars keep the disc)");
+        table.Add("DesktopCard.Settings.HideArtwork.Title", "Hide album cover");
+        table.Add("DesktopCard.Settings.HideArtwork.Description", "Hide album artwork on the desktop card for a lyrics-and-controls layout (Square Sleeve always keeps its cover)");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Title", "Secondary display corner");
+        table.Add("DisplayModes.Row.DesktopCardSecondaryCorner.Description", "Choose which corner of the secondary monitor work area the desktop card appears in during fullscreen");
+        table.Add("DisplayModes.SecondaryCorner.BottomRight", "Bottom right");
+        table.Add("DisplayModes.SecondaryCorner.BottomLeft", "Bottom left");
+        table.Add("DisplayModes.SecondaryCorner.TopRight", "Top right");
+        table.Add("DisplayModes.SecondaryCorner.TopLeft", "Top left");
+        table.Add("Panel.FullPanel.QQMusicLegacyNotice", "QQ Music v{0} is an older version and may not support progress reading or seeking. Updating to a newer client is recommended.");
     }
 }
 

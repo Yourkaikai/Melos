@@ -15,7 +15,7 @@ public sealed class MediaSourceProcessResolver
         (["cloudmusic", "netease", "163music", "music.163"], ["cloudmusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["qqmusic", "y.qq.com", "music.qq.com"], ["QQMusic", "chrome_proxy", "msedge_proxy", "chrome", "msedge"]),
         (["kugou", "kgmusic"], ["KuGou", "KuGouMusic", "kgmusic"]),
-        (["kwmusic", "kuwo"], ["KwMusic"]),
+        (["kwmusic", "kuwo"], ["KwMusic", "KwService"]),
         (["bodian_pc", "bodian"], ["bodian_pc"]),
         (["sodamusic", "qishui"], ["SodaMusic"]),
         (["lx-music", "cn.toside.music"], ["lx-music-desktop"]),

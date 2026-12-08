@@ -11,15 +11,18 @@ public sealed partial class MediaSessionService
     private SpotifyTrackState? _spotifyTrack;
     private SpotifyTrackState? _spotifySeekClock;
     private DateTimeOffset _spotifyReadAt;
+    private const int MaxConsecutiveFallbackNullReads = 3;
     private readonly DispatcherTimer _kugouTimelineTimer;
     private CancellationTokenSource? _kugouContext;
     private KugouClientState? _kugouState;
     private DateTimeOffset _kugouReadAt;
+    private int _kugouNullReads;
     private readonly SemaphoreSlim _foobarTimelineAccess = new(1, 1);
     private readonly DispatcherTimer _foobarTimelineTimer;
     private CancellationTokenSource? _foobarTimelineContext;
     private FoobarTimelineState? _foobarTimelineState;
     private DateTimeOffset _foobarTimelineReadAt;
+    private int _foobarNullReads;
     private string? _foobarTimelineTrackKey;
     private void OnKugouTimelineTick(object? sender, EventArgs args) => _ = RefreshPlaybackModeAsync();
     private void OnFoobarTimelineTick(object? sender, EventArgs args) => _ = RefreshFoobarTimelineAsync(force: false);
@@ -104,7 +107,8 @@ public sealed partial class MediaSessionService
             }
             else if (KugouClientControls.IsSource(snapshot.SourceId))
             {
-                if (DateTimeOffset.UtcNow - _kugouReadAt >= TimeSpan.FromSeconds(1))
+                var minInterval = _kugouState is null ? TimeSpan.FromMilliseconds(450) : TimeSpan.FromSeconds(1);
+                if (DateTimeOffset.UtcNow - _kugouReadAt >= minInterval)
                     await ReadKugouStateAsync(snapshot);
             }
             else await ReadNativeModeAsync(snapshot.SourceId);
@@ -150,7 +154,7 @@ public sealed partial class MediaSessionService
             if (KugouClientControls.IsSource(displayedSource))
             {
                 if (displayed is null || !IsDisplayedRecording(displayed) ||
-                    !_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                    (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) && string.IsNullOrWhiteSpace(displayed.Title)) ||
                     !TryAcquireKugouToken(out _, out var token)) return;
                 try
                 {
@@ -184,17 +188,60 @@ public sealed partial class MediaSessionService
         if (!TryAcquireKugouToken(out var kugouContext, out var token)) return;
         try
         {
-            var state = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource)
-                ? await KugouClientControls.ReadAsync(snapshot, token) : null;
+            var canReadKugou = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                               !string.IsNullOrWhiteSpace(snapshot.Title);
+            double knownDuration = 0;
+            lock (_publishGate)
+            {
+                if (snapshot.Duration > 0 && double.IsFinite(snapshot.Duration))
+                    knownDuration = snapshot.Duration;
+                else if (CurrentSnapshot is { Duration: > 0 } current &&
+                         IsDisplayedRecording(snapshot) &&
+                         double.IsFinite(current.Duration))
+                    knownDuration = current.Duration;
+                else if (_kugouState is { Duration: > 0 } existingKugou &&
+                         double.IsFinite(existingKugou.Duration))
+                    knownDuration = existingKugou.Duration;
+            }
+
+            var outcome = canReadKugou
+                ? await KugouClientControls.TryReadAsync(snapshot, token, knownDuration)
+                : new KugouReadOutcome(null, IsBusy: false);
+            // 锁被收藏/跳转/切模式占用属于短暂忙态，不是窗口不可读：不得累加 _kugouNullReads，
+            // 不得清空已有 _kugouState，也不写入 _kugouReadAt，以便下一次节拍立即重试。
+            // Lock contention from Favorite/Seek/Mode is transient busy state, not unreadable: leave _kugouNullReads,
+            // _kugouState, and _kugouReadAt untouched so the next tick retries promptly.
+            if (outcome.IsBusy)
+                return;
+
             PublishDisplayResult result;
             lock (_publishGate)
             {
                 if (_isDisposed || token.IsCancellationRequested ||
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
                     return;
-                _kugouState = state;
-                _kugouReadAt = DateTimeOffset.UtcNow;
-                _nativeMode = state?.RepeatMode ?? MediaRepeatMode.Unavailable;
+                // 首帧仍未读到状态时回退 300ms 写 _kugouReadAt，避免下一次 500ms 速采被 450ms minInterval 跳过。
+                // When initial state is still missing, backdate _kugouReadAt by 300ms so the next 500ms fast poll
+                // is not skipped by the 450ms minInterval guard.
+                _kugouReadAt = outcome.State is null && _kugouState is null
+                    ? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(300)
+                    : DateTimeOffset.UtcNow;
+                // Preserve the last verified Kugou clock across up to 2 transient null reads (e.g. tray hide or UI rebuild);
+                // clear stale state after 3 consecutive null reads so a hidden/unreadable client does not linger indefinitely.
+                if (outcome.State is { } state)
+                {
+                    _kugouNullReads = 0;
+                    _kugouState = state;
+                    _nativeMode = state.RepeatMode;
+                }
+                else if (_kugouState is not null)
+                {
+                    if (++_kugouNullReads < MaxConsecutiveFallbackNullReads)
+                        return;
+                    _kugouNullReads = 0;
+                    _kugouState = null;
+                    _nativeMode = MediaRepeatMode.Unavailable;
+                }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
 
@@ -219,11 +266,14 @@ public sealed partial class MediaSessionService
             lock (_publishGate)
             {
                 baseline = _lastResolvedSnapshot;
+                var minInterval = _foobarTimelineState is null
+                    ? TimeSpan.FromMilliseconds(450)
+                    : TimeSpan.FromMilliseconds(900);
                 if (_isDisposed ||
                     !baseline.IsConnected ||
                     !FoobarClientTimeline.IsSource(baseline.SourceId) ||
                     baseline.Duration > 0 ||
-                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < TimeSpan.FromMilliseconds(900)) ||
+                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < minInterval) ||
                     !TryAcquireTokenLocked(_foobarTimelineContext, out foobarContext, out token))
                 {
                     return;
@@ -242,8 +292,19 @@ public sealed partial class MediaSessionService
                     return;
                 }
 
-                _foobarTimelineState = state;
                 _foobarTimelineReadAt = DateTimeOffset.UtcNow;
+                if (state is not null)
+                {
+                    _foobarNullReads = 0;
+                    _foobarTimelineState = state;
+                }
+                else if (_foobarTimelineState is not null)
+                {
+                    if (++_foobarNullReads < MaxConsecutiveFallbackNullReads)
+                        return;
+                    _foobarNullReads = 0;
+                    _foobarTimelineState = null;
+                }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
 

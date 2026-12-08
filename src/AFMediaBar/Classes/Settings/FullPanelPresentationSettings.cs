@@ -34,17 +34,34 @@ public readonly record struct FullPanelPresentationSettings
     public bool StayOpen { get; init; }
     public bool SquareSleeve { get; init; }
     public bool LyricsVisible { get; init; } = true;
+    /// <summary>是否在展开卡片中隐藏专辑封面，呈现更简洁的纯歌词播放卡片（默认关闭以保持现有展示）。 / Hides album artwork on the expanded card for a cleaner lyrics-focused presentation (off by default).</summary>
+    public bool HideArtwork { get; init; }
     /// <summary>卡片自定义纯色主题的默认颜色（#RRGGBB）。 / Default custom solid background hex color (#RRGGBB) for cards.</summary>
     public const string DefaultSolidBackgroundColorHex = "#171B24";
 
     /// <summary>当视觉主题为 <see cref="PlayerVisualTheme.SolidColor"/> 时，展开卡片与桌面卡片使用的自定义纯色底色（#RRGGBB）。 / Custom solid background hex color (#RRGGBB) used by expanded and desktop cards when <see cref="PlayerVisualTheme.SolidColor"/> is selected.</summary>
     public string SolidBackgroundColor { get; init; } = DefaultSolidBackgroundColorHex;
 
+    /// <summary>纯色主题是否默认根据当前专辑封面自动提取单色（开启时切歌平滑换色，关闭或手动调色后使用 <see cref="SolidBackgroundColor"/>）。 / Whether <see cref="PlayerVisualTheme.SolidColor"/> automatically samples a clean solid pigment from the active album cover by default (falls back to <see cref="SolidBackgroundColor"/> when disabled or without artwork).</summary>
+    public bool SolidFollowArtwork { get; init; } = true;
+
     /// <summary>专注模式是否显示双语译文副行（默认关闭以保持纯净影院排版）。 / Whether Focus Mode displays bilingual translation sub-lines (off by default to preserve cinema minimalism).</summary>
     public bool FocusBilingualEnabled { get; init; }
 
     /// <summary>是否在展开卡片中启用 3D 光学柱面歌词滚轮特效（关闭时退回平面顺滑滚动）。 / Enables the 3D optical cylinder lyric drum effect on the expanded card (falls back to flat vertical glide when off).</summary>
     public bool LyricDrumEnabled { get; init; } = true;
+
+    /// <summary>任务栏展开卡片允许的最小自由缩放倍率。 / Minimum continuous drag-to-resize scale factor for the expanded taskbar panel.</summary>
+    public const double MinimumPanelScale = 0.80;
+
+    /// <summary>任务栏展开卡片允许的最大自由缩放倍率。 / Maximum continuous drag-to-resize scale factor for the expanded taskbar panel.</summary>
+    public const double MaximumPanelScale = 1.35;
+
+    /// <summary>任务栏展开卡片的默认原生缩放倍率（100%）。 / Default native scale factor (100%) for the expanded taskbar panel.</summary>
+    public const double DefaultPanelScale = 1.0;
+
+    /// <summary>任务栏展开卡片的自由拖拽缩放倍率（0.80–1.35，默认 1.00）。 / Continuous drag-to-resize scale factor for the expanded taskbar panel, clamped to [0.80, 1.35] (default 1.00).</summary>
+    public double PanelScale { get; init; } = DefaultPanelScale;
 
     public static FullPanelPresentationSettings Default { get; } = new();
 
@@ -62,7 +79,10 @@ public readonly record struct FullPanelPresentationSettings
         MelodyStyle = Enum.IsDefined(MelodyStyle) ? MelodyStyle : PanelMelodyStyle.Auto,
         CoverRevolutionSeconds = double.IsFinite(CoverRevolutionSeconds)
             ? Math.Clamp(Math.Round(CoverRevolutionSeconds), 12, 60) : Default.CoverRevolutionSeconds,
-        MotionIntensityPercent = NormalizeIntensity(MotionIntensityPercent)
+        MotionIntensityPercent = NormalizeIntensity(MotionIntensityPercent),
+        PanelScale = !double.IsFinite(PanelScale) || PanelScale <= 0
+            ? DefaultPanelScale
+            : Math.Round(Math.Clamp(PanelScale, MinimumPanelScale, MaximumPanelScale), 3)
     };
 }
 

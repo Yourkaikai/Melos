@@ -34,7 +34,7 @@ public partial class TaskbarFullPanelWindow
     // along its cross axis or jumps far away (e.g., monitor switch or taskbar unlock drag).
     private void RefreshTaskbarAnchor()
     {
-        if (!IsVisible || _isClosing || _anchorTaskbar is null || _targetMonitorDeviceId is null || _anchor is not { } current)
+        if (!IsVisible || _isClosing || _isResizing || _isSpringResetting || _anchorTaskbar is null || _targetMonitorDeviceId is null || _anchor is not { } current)
             return;
 
         // Throttle taskbar geometry polling to 4Hz instead of 20Hz during active playback.

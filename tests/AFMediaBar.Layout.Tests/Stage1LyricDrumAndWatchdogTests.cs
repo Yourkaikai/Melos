@@ -74,13 +74,17 @@ public sealed class Stage1LyricDrumAndWatchdogTests
         Assert.IsTrue(defaults.CapsuleNextLinePreviewEnabled);
         Assert.AreEqual(LyricsLanguageMode.Bilingual, defaults.LyricsLanguageMode);
         Assert.IsTrue(defaults.FullPanelPresentation.LyricDrumEnabled);
+        Assert.IsFalse(defaults.FullPanelPresentation.HideArtwork);
 
         var legacyPanel = JsonSerializer.Deserialize<FullPanelPresentationSettings>("{\"Compact\":true}");
         Assert.IsTrue(legacyPanel.Compact);
         Assert.IsTrue(legacyPanel.LyricDrumEnabled);
+        Assert.IsFalse(legacyPanel.HideArtwork);
 
-        var disabledPanel = new FullPanelPresentationSettings { LyricDrumEnabled = false };
-        Assert.IsFalse(disabledPanel.Normalize().LyricDrumEnabled);
+        var disabledPanel = new FullPanelPresentationSettings { LyricDrumEnabled = false, HideArtwork = true };
+        var normalizedPanel = disabledPanel.Normalize();
+        Assert.IsFalse(normalizedPanel.LyricDrumEnabled);
+        Assert.IsTrue(normalizedPanel.HideArtwork);
 
         var invalidLang = new AppSettings { LyricsLanguageMode = (LyricsLanguageMode)99, CapsuleNextLinePreviewEnabled = false };
         var normalized = invalidLang.Normalize();

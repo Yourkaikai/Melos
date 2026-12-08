@@ -302,15 +302,30 @@ public partial class TaskbarFullPanelWindow
             return;
 
         bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width <= 592);
+        bool drumEnabled = PanelPreferences.LyricDrumEnabled;
         bool bilingual = (PanelTranslationLyric?.Visibility == Visibility.Visible) ||
             (PanelPrevSubLyric?.Visibility == Visibility.Visible) ||
             (PanelNextSubLyric?.Visibility == Visibility.Visible);
 
         PanelLyricViewport.Height = bilingual ? 30 : 32;
-        PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8));
-        NextLyricHost.Margin = new Thickness(0, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8), 0, 0);
-        if (Next2LyricHost is not null)
-            Next2LyricHost.Margin = new Thickness(0, bilingual ? 2.5 : (compact ? 4 : 5), 0, 0);
+        if (!drumEnabled)
+        {
+            // Classic original flat 3-row editorial layout: crisp breathing room, zero 4th horizon line.
+            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? 6 : 10);
+            NextLyricHost.Margin = new Thickness(0, bilingual ? 6 : 10, 0, 0);
+            if (Next2LyricHost is not null)
+                Next2LyricHost.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PrevLyricHost.Margin = new Thickness(0, 0, 32, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8));
+            NextLyricHost.Margin = new Thickness(0, bilingual ? (compact ? 3 : 4) : (compact ? 6 : 8), 0, 0);
+            if (Next2LyricHost is not null)
+            {
+                Next2LyricHost.Visibility = PanelPreferences.LyricsVisible ? Visibility.Visible : Visibility.Collapsed;
+                Next2LyricHost.Margin = new Thickness(0, bilingual ? 2.5 : (compact ? 4 : 5), 0, 0);
+            }
+        }
         if (PanelTranslationLyric is not null)
             PanelTranslationLyric.Margin = new Thickness(0, bilingual ? 2 : 2.5, 0, 0);
     }
@@ -420,7 +435,7 @@ public partial class TaskbarFullPanelWindow
         if (!_toggleLatched) _panelLyricLatchedPosition = null;
         if (_isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending)
         {
-            double seekPosition = _isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : _seekConfirmation.Read(_snapshot, now).Position;
+            double seekPosition = _isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : _seekConfirmation.Peek(_snapshot, now).Position;
             if (_panelLyricLatchedPosition is not null)
             {
                 _panelLyricLatchedPosition = seekPosition;
@@ -431,7 +446,7 @@ public partial class TaskbarFullPanelWindow
         return _panelLyricLatchedPosition is { } position
             ? Math.Clamp(position + (_panelLyricLatchedPlaying ? (now - _panelLyricLatchedAt).TotalSeconds * _snapshot.PlaybackRate : 0),
                 0, Math.Max(0, _snapshot.Duration))
-            : _seekConfirmation.Read(_snapshot, now).Position;
+            : _seekConfirmation.Peek(_snapshot, now).Position;
     }
 
     private void LatchPanelLyricPlayback(bool playing)

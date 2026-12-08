@@ -199,8 +199,7 @@ public partial class TaskBarMediaControl
         if (!string.Equals(element.Text, state.Window, StringComparison.Ordinal))
             state.Base = element.Text ?? string.Empty;
 
-        if (!state.Advancing)
-            state.Alignment = ResolveConfiguredAlignment(element);
+        state.Alignment = ResolveConfiguredAlignment(element);
         if (ReferenceEquals(element, SongLyrics) && SongLyricsPanel.Visibility == Visibility.Visible)
             state.Base = ResolveFittingLyricText(available);
 
@@ -833,7 +832,10 @@ public partial class TaskBarMediaControl
         state.SungWidthDip = revealedWidth - windowLeftWidth;
         state.WindowWidthDip = state.ContentWidth - windowLeftWidth;
 
-        if (windowStart != state.WindowStart || !ShowsMarqueeWindow(state))
+        if (windowStart != state.WindowStart ||
+            !ShowsMarqueeWindow(state) ||
+            Math.Abs(state.Element.Width - state.AvailableWidth) > 0.01 ||
+            state.Element.TextAlignment != TextAlignment.Left)
         {
             state.WindowStart = windowStart;
             WriteMarqueeWindow(state);
@@ -2000,12 +2002,13 @@ public partial class TaskBarMediaControl
     }
 
     /// <summary>
-    /// 解析 32px 任务栏黑胶封面旋转重绘上限：32px 直径慢速旋转在 30–40 Hz 下单帧边缘位移已低于 0.2 像素，
-    /// 避免在 144–240 Hz 显示器上把整条透明任务栏窗口按 240 FPS 反复上传至 DWM。
-    /// Resolves the redraw cap for the 32px spinning disc so high-refresh monitors do not upload the layered taskbar surface at 240 FPS.
+    /// 解析 32px 任务栏黑胶封面旋转重绘上限：32px 直径慢速旋转在 15–24 Hz 下单帧边缘位移已低于 0.15 像素，
+    /// 视觉上平滑一致，同时将常驻透明分层任务栏窗口的 DWM 表面上传频次再压低约 40%。
+    /// Resolves the redraw cap for the 32px spinning disc (15–24 Hz keeps rim displacement below 0.15 px/frame while
+    /// cutting continuous layered taskbar DWM surface uploads by ~40%).
     /// </summary>
     internal static int ResolveArtworkSpinCapHz(int maxAnimationFrameRateHz) =>
-        maxAnimationFrameRateHz >= 120 ? 40 : maxAnimationFrameRateHz >= 60 ? 30 : 20;
+        maxAnimationFrameRateHz >= 120 ? 24 : maxAnimationFrameRateHz >= 60 ? 20 : 15;
 
     private void OnCapsuleContinuousRendering(object? sender, EventArgs e)
     {

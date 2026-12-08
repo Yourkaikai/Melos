@@ -31,11 +31,13 @@ public partial class TaskbarFullPanelWindow
     private int _audioEnvironmentVersion;
     private IReadOnlyList<AudioDeviceOption>? _deferredDevices;
     private DateTimeOffset _lastAudioRefreshAt = DateTimeOffset.MinValue;
-    private object? _progressTooltipBeforeFeedback;
-    private bool _seekFeedbackOwnsTooltip;
+    private bool _seekFeedbackActive;
     private long _lastPositionDisplaySeconds = long.MinValue;
     private long _lastHoverTimeSeconds = long.MinValue;
+    private double _lastProgressTooltipOffset = double.NaN;
+    private long _lastScrubLyricPreviewTicks;
     private Track? _cachedProgressTrack;
+    private MouseButtonEventHandler? _progressPointerDownHandler;
 
     private void InitializePanelInteractions()
     {
@@ -43,9 +45,14 @@ public partial class TaskbarFullPanelWindow
         IsVisibleChanged += PanelInteractions_IsVisibleChanged;
         MediaDevice.DefaultAudioRenderDeviceChanged += OnAudioEnvironmentChanged;
         // Use one captured gesture for presses on both the rail and the thumb.
+        ProgressSlider.MouseEnter += ProgressSlider_MouseEnter;
+        _progressPointerDownHandler = ProgressSlider_MouseLeftButtonDown;
         ProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
+            _progressPointerDownHandler, handledEventsToo: true);
     }
+
+    private void ProgressSlider_MouseEnter(object sender, MouseEventArgs e) =>
+        _mediaSessionService.PrewarmSeekTarget();
 
     private void HandleInteractionSnapshotChange(MediaSnapshot next)
     {
@@ -91,6 +98,14 @@ public partial class TaskbarFullPanelWindow
         MediaDevice.DefaultAudioRenderDeviceChanged -= OnAudioEnvironmentChanged;
         DeviceCombo.DropDownClosed -= DeviceCombo_DropDownClosed;
         IsVisibleChanged -= PanelInteractions_IsVisibleChanged;
+        if (ProgressSlider is not null)
+        {
+            ProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
+            if (_progressPointerDownHandler is not null)
+                ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _progressPointerDownHandler);
+        }
+        _progressPointerDownHandler = null;
+        _cachedProgressTrack = null;
         // An already-entered COM call cannot be cancelled. It retains the semaphore until it really returns;
         // disposing that semaphore on close would make its eventual finally block throw.
         _interactionLifetime.Dispose();
@@ -123,7 +138,8 @@ public partial class TaskbarFullPanelWindow
         _isKeyboardSeeking = false;
         _seekGrabOffset = offset;
         _isSeeking = true;
-        if (_seekFeedbackOwnsTooltip) HideAudioFeedback();
+        _mediaSessionService.PrewarmSeekTarget();
+        if (_seekFeedbackActive) HideAudioFeedback();
         UpdatePointerTime(e.GetPosition(ProgressSlider));
     }
 
@@ -145,7 +161,17 @@ public partial class TaskbarFullPanelWindow
             PointerTime(track, ProgressSlider.TranslatePoint(pointer, track).X) is not double position) return;
 
         var target = Math.Clamp(position - _seekGrabOffset, ProgressSlider.Minimum, ProgressSlider.Maximum);
-        if (_isSeeking) ProgressSlider.Value = target;
+        if (_isSeeking)
+        {
+            ProgressSlider.Value = target;
+            long nowTicks = Stopwatch.GetTimestamp();
+            if (_lastScrubLyricPreviewTicks == 0 ||
+                Stopwatch.GetElapsedTime(_lastScrubLyricPreviewTicks, nowTicks).TotalMilliseconds >= 55.0)
+            {
+                _lastScrubLyricPreviewTicks = nowTicks;
+                UpdateLyrics();
+            }
+        }
         long hoverSeconds = (long)Math.Max(0, Math.Floor(target));
         if (hoverSeconds != _lastHoverTimeSeconds)
         {
@@ -154,10 +180,16 @@ public partial class TaskbarFullPanelWindow
         }
         if (ProgressSlider.ToolTip is ToolTip tooltip)
         {
-            tooltip.PlacementTarget = ProgressSlider;
+            if (!ReferenceEquals(tooltip.PlacementTarget, ProgressSlider))
+                tooltip.PlacementTarget = ProgressSlider;
             double width = tooltip.ActualWidth > 0 ? tooltip.ActualWidth : 48;
-            tooltip.HorizontalOffset = Math.Clamp(pointer.X - width / 2,
+            double nextOffset = Math.Clamp(pointer.X - width / 2,
                 0, Math.Max(0, ProgressSlider.ActualWidth - width));
+            if (double.IsNaN(_lastProgressTooltipOffset) || Math.Abs(nextOffset - _lastProgressTooltipOffset) >= 1.5)
+            {
+                _lastProgressTooltipOffset = nextOffset;
+                tooltip.HorizontalOffset = nextOffset;
+            }
         }
     }
 
@@ -165,6 +197,7 @@ public partial class TaskbarFullPanelWindow
     {
         _isSeeking = false;
         _seekGrabOffset = 0;
+        _lastScrubLyricPreviewTicks = 0;
         if (ProgressSlider.IsMouseCaptured) ProgressSlider.ReleaseMouseCapture();
     }
 
@@ -275,17 +308,38 @@ public partial class TaskbarFullPanelWindow
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
             bool CurrentRequest() => !token.IsCancellationRequested && !_isClosing && dispatch == _seekDispatchVersion;
-            var verified = await _seekCommandQueue.RunAsync(
-                () => _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest),
+            var result = SeekDispatchResult.PendingAsync;
+            var executed = await _seekCommandQueue.RunAsync(
+                async () =>
+                {
+                    result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest);
+                    return true;
+                },
                 () => CurrentRequest() &&
                 _mediaSessionService.CurrentSnapshot is { } selected && PanelSeekConfirmation.SameTrack(track, selected),
                 token).WaitAsync(token);
-            if (verified && !_isClosing && dispatch == _seekDispatchVersion &&
+            if (!executed || _isClosing || dispatch != _seekDispatchVersion)
+                return;
+            if (result == SeekDispatchResult.Verified &&
                 _mediaSessionService.CurrentSnapshot is { } confirmed && PanelSeekConfirmation.SameTrack(track, confirmed))
             {
                 _seekConfirmation.Cancel();
-                if (_seekFeedbackOwnsTooltip) HideAudioFeedback();
-                ApplySnapshot(confirmed);
+                if (_seekFeedbackActive) HideAudioFeedback();
+                if (ReferenceEquals(_snapshot, confirmed) || Equals(_snapshot, confirmed))
+                {
+                    UpdateProgress();
+                    UpdateLyrics();
+                }
+                else
+                {
+                    ApplySnapshot(confirmed);
+                }
+            }
+            else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
+            {
+                ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
+                UpdateProgress();
+                UpdateLyrics();
             }
         }
         catch (OperationCanceledException)
@@ -294,6 +348,7 @@ public partial class TaskbarFullPanelWindow
             {
                 ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
                 UpdateProgress();
+                UpdateLyrics();
             }
         }
         catch (Exception exception)
@@ -302,6 +357,7 @@ public partial class TaskbarFullPanelWindow
             {
                 ShowAudioFeedback("Panel.Feedback.SeekFailed", error: true);
                 UpdateProgress();
+                UpdateLyrics();
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Seek request failed: {exception}");
         }
@@ -309,6 +365,12 @@ public partial class TaskbarFullPanelWindow
 
     private async Task RefreshAudioCoreAsync(bool force = false)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            if (!Dispatcher.HasShutdownStarted && !_isClosing)
+                await Dispatcher.InvokeAsync(() => RefreshAudioCoreAsync(force)).Task.Unwrap();
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         if (_isClosing || _isRefreshingAudio || (!force && (_deviceChangePending || now - _lastAudioRefreshAt < TimeSpan.FromSeconds(2))))
             return;
@@ -326,35 +388,62 @@ public partial class TaskbarFullPanelWindow
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
             var volume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume)
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
-            if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId)
+            if (_isClosing || Dispatcher.HasShutdownStarted || version != _audioRefreshVersion || source != _snapshot.SourceId)
                 return;
-            ApplyDeviceOptions(devices);
-            _currentVolume = volume;
-            ApplyVolumeToUi();
-            if (hadVolume && volume is null)
-                ShowAudioFeedback("Panel.Feedback.SessionUnavailable", error: true);
-            else if (previousDefault is not null && !_deviceChangePending &&
-                !PanelAudioConfirmationPolicy.DeviceConfirmed(previousDefault, devices))
-                ShowAudioFeedback("Panel.Feedback.DeviceSwitched");
+            if (!Dispatcher.CheckAccess())
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId)
+                        return;
+                    ApplyAudioRefreshResult(devices, volume, hadVolume, previousDefault);
+                });
+                return;
+            }
+            ApplyAudioRefreshResult(devices, volume, hadVolume, previousDefault);
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch (Exception exception)
         {
-            if (!_isClosing && version == _audioRefreshVersion)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && version == _audioRefreshVersion)
             {
-                _currentVolume = null;
-                ApplyVolumeToUi();
-                VolumeUnavailableText.ToolTip = Translations.Format("Audio.Status.ReadFailed", exception.Message);
-                ShowAudioFeedback("Panel.Feedback.ReadFailed", error: true);
+                void ApplyFailure()
+                {
+                    if (_isClosing || version != _audioRefreshVersion) return;
+                    _currentVolume = null;
+                    ApplyVolumeToUi();
+                    VolumeUnavailableText.ToolTip = Translations.Format("Audio.Status.ReadFailed", exception.Message);
+                    ShowAudioFeedback("Panel.Feedback.ReadFailed", error: true);
+                }
+                if (Dispatcher.CheckAccess()) ApplyFailure();
+                else _ = Dispatcher.BeginInvoke((Action)ApplyFailure);
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Audio refresh failed: {exception}");
         }
         finally
         {
             _isRefreshingAudio = false;
-            if (!_isClosing && source != _snapshot.SourceId && IsVisible)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && source != _snapshot.SourceId &&
+                (Dispatcher.CheckAccess() ? IsVisible : false))
                 _ = RefreshAudioCoreAsync(force: true);
         }
+    }
+
+    private void ApplyAudioRefreshResult(
+        IReadOnlyList<AudioDeviceOption> devices,
+        ApplicationVolumeSnapshot? volume,
+        bool hadVolume,
+        string? previousDefault)
+    {
+        ApplyDeviceOptions(devices);
+        _currentVolume = volume;
+        ApplyVolumeToUi();
+        if (hadVolume && volume is null)
+            ShowAudioFeedback("Panel.Feedback.SessionUnavailable", error: true);
+        else if (previousDefault is not null && !_deviceChangePending &&
+            !PanelAudioConfirmationPolicy.DeviceConfirmed(previousDefault, devices))
+            ShowAudioFeedback("Panel.Feedback.DeviceSwitched");
     }
 
     private void ApplyDeviceOptions(IReadOnlyList<AudioDeviceOption> devices)
@@ -565,8 +654,13 @@ public partial class TaskbarFullPanelWindow
 
     private void ShowAudioFeedback(string key, bool error = false, params object[] values)
     {
-        if (_isClosing)
+        if (_isClosing || Dispatcher.HasShutdownStarted)
             return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => ShowAudioFeedback(key, error, values));
+            return;
+        }
         var text = Translations.Format(key, values);
         var feedback = FindName("AudioFeedbackText") as TextBlock;
         var version = ++_feedbackVersion;
@@ -578,15 +672,10 @@ public partial class TaskbarFullPanelWindow
             feedback.Opacity = 1;
             feedback.Visibility = Visibility.Visible;
         }
-        // Seek confirmation still has a discoverable status when the optional audio section is hidden.
-        if (key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal))
-        {
-            if (!_seekFeedbackOwnsTooltip)
-                _progressTooltipBeforeFeedback = ProgressSlider.ReadLocalValue(ToolTipProperty);
-            _seekFeedbackOwnsTooltip = true;
-            ProgressSlider.ToolTip = text;
-            // The template tooltip is restored when feedback expires, without allocating per timer tick.
-        }
+        // Keep ProgressSlider.ToolTip intact as its XAML <ToolTip> instance: replacing a ToolTip control
+        // with a string and later restoring it throws WPF's "ToolTip cannot have a logical or visual parent"
+        // and duplicates the inline AudioFeedbackText banner over the track title.
+        _seekFeedbackActive = key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal);
         _ = ExpireAudioFeedbackAsync(version, error ? 4200 : 2300);
     }
 
@@ -595,21 +684,29 @@ public partial class TaskbarFullPanelWindow
         try
         {
             await Task.Delay(delay, _interactionLifetime.Token);
-            if (_isClosing || version != _feedbackVersion)
+            if (_isClosing || Dispatcher.HasShutdownStarted || version != _feedbackVersion)
                 return;
             if (FindName("AudioFeedbackText") is TextBlock feedback && ResolvePanelMotion().UseTransitions)
             {
                 feedback.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
                 await Task.Delay(180, _interactionLifetime.Token);
             }
-            if (version == _feedbackVersion)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && version == _feedbackVersion)
                 HideAudioFeedback();
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
     }
 
     private void HideAudioFeedback()
     {
+        if (Dispatcher.HasShutdownStarted)
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(HideAudioFeedback);
+            return;
+        }
         _feedbackVersion++;
         if (FindName("AudioFeedbackText") is TextBlock feedback)
         {
@@ -617,15 +714,7 @@ public partial class TaskbarFullPanelWindow
             feedback.Opacity = 0;
             feedback.Visibility = Visibility.Collapsed;
         }
-        if (_seekFeedbackOwnsTooltip)
-        {
-            if (_progressTooltipBeforeFeedback == DependencyProperty.UnsetValue)
-                ProgressSlider.ClearValue(ToolTipProperty);
-            else
-                ProgressSlider.SetValue(ToolTipProperty, _progressTooltipBeforeFeedback);
-            _seekFeedbackOwnsTooltip = false;
-            _progressTooltipBeforeFeedback = null;
-        }
+        _seekFeedbackActive = false;
     }
 
     private void AudioFlyout_PreviewKeyDown(object sender, KeyEventArgs e)

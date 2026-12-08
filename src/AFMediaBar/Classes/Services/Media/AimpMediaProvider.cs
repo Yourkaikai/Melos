@@ -237,12 +237,15 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             ? Math.Clamp(positionSeconds, 0, snapshot.Duration)
             : positionSeconds;
         var positionMs = (nint)Math.Round(clampedSeconds * 1000d);
-        return Task.FromResult(TrySendAimpMessage(
+        var sent = TrySendAimpMessage(
             hwnd,
             WmAimpProperty,
             (nint)(AimpPropPlayerPosition | AimpPropValueSet),
             positionMs,
-            out _));
+            out _);
+        if (sent)
+            SignalWake();
+        return Task.FromResult(sent);
     }
 
     /// <inheritdoc />

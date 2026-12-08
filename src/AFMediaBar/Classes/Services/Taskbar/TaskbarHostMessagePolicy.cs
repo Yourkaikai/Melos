@@ -17,6 +17,24 @@ public static class TaskbarHostMessagePolicy
     /// <summary>工作区变更参数标识（任务栏停靠边缘或尺寸变更时触发）。/ Work-area parameter flag broadcast when taskbar edge or size changes.</summary>
     internal const int SpiSetWorkArea = 0x002F;
 
+    /// <summary>系统取消模态/拖动捕获消息。/ System message requesting cancellation of active modal state or mouse capture.</summary>
+    internal const int WmCancelMode = 0x001F;
+
+    /// <summary>鼠标点击激活查询消息。/ Mouse-click activation query message.</summary>
+    internal const int WmMouseActivate = 0x0021;
+
+    /// <summary>不激活窗口且保留鼠标消息的返回值。/ Return value that prevents activation while preserving the mouse message.</summary>
+    internal const int MaNoActivate = 3;
+
+    /// <summary>判断消息是否要求立刻取消正在进行的任务栏拖动并释放鼠标捕获。/ Determines whether a message requires immediate cancellation of an active taskbar drag and mouse capture release.</summary>
+    public static bool ShouldCancelDrag(int message) => message == WmCancelMode;
+
+    /// <summary>
+    /// 判断消息是否应直接返回 <c>MA_NOACTIVATE</c>，防止 <c>WS_CHILD</c> 将 <c>WM_MOUSEACTIVATE</c> 同步转发给 <c>Shell_TrayWnd</c> 引发跨进程焦点争抢与死锁。
+    /// Determines whether a message should return <c>MA_NOACTIVATE</c> directly so a <c>WS_CHILD</c> never forwards <c>WM_MOUSEACTIVATE</c> synchronously to <c>Shell_TrayWnd</c>.
+    /// </summary>
+    public static bool ShouldPreventMouseActivation(int message) => message == WmMouseActivate;
+
     /// <summary>判断消息是否表示 DPI 或显示环境正在变化。/ Determines whether a message represents a DPI or display-environment change.</summary>
     public static bool IsEnvironmentChange(int message) =>
         message is NativeMethods.WM_DPICHANGED or NativeMethods.WM_DPICHANGED_AFTERPARENT or NativeMethods.WM_DISPLAYCHANGE;

@@ -183,12 +183,20 @@ internal static partial class FoobarClientTimeline
             var buffer = new object[childCount];
             if (AccessibleChildren(statusBar, 0, childCount, buffer, out var received) >= 0)
             {
-                for (var i = 0; i < received; i++)
+                var limit = Math.Min(received, buffer.Length);
+                for (var i = 0; i < limit; i++)
+                {
+                    if (buffer[i] is IAccessible childObj)
+                    {
+                        acquired.Add(childObj);
+                    }
+                }
+
+                for (var i = 0; i < limit; i++)
                 {
                     token.ThrowIfCancellationRequested();
                     if (buffer[i] is IAccessible childObj)
                     {
-                        acquired.Add(childObj);
                         var name = SafeGetName(childObj, 0);
                         if (!string.IsNullOrWhiteSpace(name))
                         {
