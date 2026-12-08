@@ -42,7 +42,7 @@
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
 | **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.4.2.exe`** | 无需代理，打开文件夹认准 `V1.4.2` 最新版 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe)（119.2 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe)（119.3 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
 | **绿色免安装版** | [下载 `Melos-V1.4.2-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip)（143.0 MiB） | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
@@ -100,7 +100,7 @@ Melos 为个人开源免费软件，代码公开可审计，正在推进开源�
 
 ```powershell
 Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
-# GitHub Releases V1.4.2 预期值：710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a
+# GitHub Releases V1.4.2 预期值：5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1
 ```
 
 </details>

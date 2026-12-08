@@ -40,7 +40,7 @@
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe) (119.2 MiB) | Per-user installer, no UAC required, in-app one-click updates |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe) (119.3 MiB) | Per-user installer, no UAC required, in-app one-click updates |
 | **Portable ZIP** | [Download `Melos-V1.4.2-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip) (143.0 MiB) | Extract and run `AFMediaBar.exe` (keep the adjacent `Assets` folder) |
 | **China High-Speed Mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) → pick **`Melos-Setup-V1.4.2.exe`** | Fast domestic download in Mainland China |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
@@ -99,7 +99,7 @@ Verify against `SHA256SUMS.txt` on the [V1.4.2 Release page](https://github.com/
 
 ```powershell
 Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
-# Expected (GitHub Releases V1.4.2): 710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a
+# Expected (GitHub Releases V1.4.2): 5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1
 ```
 
 </details>
