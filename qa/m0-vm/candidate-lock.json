@@ -22,5 +22,6 @@
         "tests/AFMediaBar.Layout.Tests/BodianMusicProviderTests.cs"
       ]
     }
-  ]
+  ],
+  "harnessRevision": 2
 }

@@ -23,6 +23,18 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check the acceptance scripts parse before any build
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath qa/m0-vm -Filter '*.ps1' -File)
+          foreach ($f in $files) {
+            $tokens=$null; $errors=$null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Host "$($f.Name):$($_.Extent.StartLineNumber): $($_.Message)" }
+              throw 'Acceptance syntax check failed.'
+            }
+          }
       - name: Assemble the locked source in a disposable checkout
         id: source
         shell: pwsh
