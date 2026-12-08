@@ -1,0 +1,31 @@
+name: Melos packaged Windows QA
+on:
+  push:
+    branches: ['qa/melos-windows-smoke-20261209']
+permissions:
+  contents: read
+jobs:
+  packaged:
+    name: Windows package / ${{ matrix.scenario }}
+    runs-on: windows-2025
+    timeout-minutes: 57
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade, idle-45min]
+    steps:
+      - name: Check out isolated QA branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise published Windows binaries (no release)
+        shell: pwsh
+        run: ./qa/windows-package-smoke.ps1 -Scenario ${{ matrix.scenario }}
+      - name: Keep test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-qa-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/melos-qa-evidence
+          if-no-files-found: warn
+          retention-days: 7
