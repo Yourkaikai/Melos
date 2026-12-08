@@ -1,0 +1,23 @@
+name: Firefox fullscreen Windows media diagnostic
+on:
+  push:
+    branches: [fix/firefox-apple-issue-6-20261209]
+    paths: ['tests/FirefoxMediaTimelineProbe/fullscreen.py', '.github/workflows/qa-firefox-fullscreen-timeline.yml']
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build the SMTC watcher
+        run: dotnet build .\tests\FirefoxMediaTimelineProbe\FirefoxMediaTimelineProbe.csproj -c Release
+      - name: Use Firefox's documented fullscreen media path without requiring an audio output
+        shell: pwsh
+        run: python .\tests\FirefoxMediaTimelineProbe\fullscreen.py

@@ -48,6 +48,8 @@ setInterval(() => log('heartbeat'), 1000);
 </script>
 """
 
+VIDEO = "<!doctype html><title>Melos Issue 6 fullscreen fixture</title>\n<button id=\"start\" type=\"button\">Play generated video fullscreen</button>\n<video id=\"video\" autoplay playsinline width=\"320\" height=\"180\"></video>\n<script>\nconst video = document.querySelector('video');\nconst c = Object.assign(document.createElement('canvas'), {width:320,height:180});\nconst context = c.getContext('2d');\nlet frame = 0;\nsetInterval(() => {\n  context.fillStyle = frame++ % 2 ? '#223355' : '#315966';\n  context.fillRect(0, 0, c.width, c.height);\n}, 200);\nvideo.srcObject = c.captureStream(5);\nfunction log(message) {\n  fetch('/sample?' + new URLSearchParams({\n    phase: 'fullscreen-video', message, full: !!document.fullscreenElement,\n    displayTime: video.currentTime.toFixed(3), wall: new Date().toISOString()\n  }), {cache:'no-store'}).catch(() => {});\n}\ndocument.querySelector('button').onclick = async () => {\n  try {\n    navigator.mediaSession.metadata = new MediaMetadata({\n      title:'Melos Issue 6 synthetic media', artist:'Synthetic artist'\n    });\n    navigator.mediaSession.setActionHandler('seekto', (e) => publish(e.seekTime));\n    const fullscreen = video.requestFullscreen();\n    await video.play();\n    await fullscreen;\n    navigator.mediaSession.playbackState = 'playing';\n    log('Fullscreen and playback started');\n    publish(0);\n    setTimeout(() => { publish(5); log('page publishes 5'); }, 5000);\n    setTimeout(() => { navigator.mediaSession.setPositionState(); log('page clears position'); }, 10000);\n    setTimeout(() => { publish(19); log('page publishes 19'); }, 17000);\n  } catch (error) { log(String(error)); }\n};\nfunction publish(position) {\n  navigator.mediaSession.setPositionState({duration:75,position,playbackRate:1});\n}\nsetInterval(() => log('heartbeat'), 2000);\n</script>".encode("utf-8")
+
 with tempfile.TemporaryDirectory(prefix="melos-fixture-", dir=sys.argv[1]) as temp:
     tone = pathlib.Path(temp) / "tone.wav"
     rate = 16000
@@ -63,12 +65,13 @@ with tempfile.TemporaryDirectory(prefix="melos-fixture-", dir=sys.argv[1]) as te
             super().__init__(*args, directory=temp, **kwargs)
 
         def do_GET(self):
-            if self.path == "/":
+            if self.path in ("/", "/video"):
+                document = VIDEO if self.path == "/video" else HTML
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=UTF-8")
-                self.send_header("Content-Length", str(len(HTML)))
+                self.send_header("Content-Length", str(len(document)))
                 self.end_headers()
-                self.wfile.write(HTML)
+                self.wfile.write(document)
             elif self.path.startswith("/sample?"):
                 print(datetime.datetime.now(datetime.timezone.utc).isoformat(), self.path)
                 self.send_response_only(204)
