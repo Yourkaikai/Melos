@@ -109,7 +109,7 @@ public partial class FullPanelPreferencesWindow : Window
         if (!TryResolvePlacementContext(out var work, out var card, out var physLeft, out var physTop, out var sx, out var sy))
             return;
 
-        double heightLimit = Math.Min(568, work.Height);
+        double heightLimit = Math.Min(616, work.Height);
         if (_userPositioned || !work.IntersectsWith(card))
         {
             MaxHeight = heightLimit;

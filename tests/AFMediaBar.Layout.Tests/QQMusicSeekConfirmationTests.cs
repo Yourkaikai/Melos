@@ -56,4 +56,37 @@ public sealed class QQMusicSeekConfirmationTests
         Assert.IsFalse(QQMusicSeekConfirmation.IsConfirmed(1440, 1443, 3600, true,
             Dispatch, previous, 1441, readback, sliderSteps: 500));
     }
+
+    [TestMethod]
+    public void NativeClockFallbackConfirmsRealJumpAndRejectsUnmovedPlayback()
+    {
+        var observed = Dispatch.AddMilliseconds(450);
+        // Real jump from 16s to 91.6s -> native footer clock reads 01:31 (91s) or 01:32 (92s)
+        Assert.IsTrue(QQMusicSeekConfirmation.IsNativeClockConfirmed(16.0, 91.61, 187.3, true,
+            Dispatch, displayedSeconds: 92, observed, sliderSteps: 400));
+        // Unmoved playback still at 00:16 (16s) must NOT confirm
+        Assert.IsFalse(QQMusicSeekConfirmation.IsNativeClockConfirmed(16.0, 91.61, 187.3, true,
+            Dispatch, displayedSeconds: 16, observed, sliderSteps: 400));
+        // Unmoved playback IS eligible for a single recovery retry click
+        Assert.IsTrue(QQMusicSeekConfirmation.ShouldRetryNativeClick(16.0, 91.61, 187.3, true,
+            Dispatch, displayedSeconds: 16, observed));
+        // Already-jumped playback must NOT trigger a duplicate retry click
+        Assert.IsFalse(QQMusicSeekConfirmation.ShouldRetryNativeClick(16.0, 91.61, 187.3, true,
+            Dispatch, displayedSeconds: 92, observed));
+    }
+
+    [TestMethod]
+    public void QQMusicProgressFreshSessionNeverReusesStaleSharedManagerAndPanelDoesNotSwapSliderToolTip()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string qqProgress = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicProgress.cs"));
+        string interactions = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Views", "Windows", "TaskbarFullPanelWindow.Interactions.cs"));
+
+        Assert.IsFalse(qqProgress.Contains("_sharedManager", StringComparison.Ordinal),
+            "TryGetFreshQQSessionAsync must request a genuinely fresh SMTC session on demand instead of reusing a 5-10s stale singleton manager.");
+        Assert.IsTrue(qqProgress.Contains("GlobalSystemMediaTransportControlsSessionManager.RequestAsync()", StringComparison.Ordinal),
+            "TryGetFreshQQSessionAsync must call RequestAsync() fresh on seek.");
+        Assert.IsFalse(interactions.Contains("ProgressSlider.ToolTip =", StringComparison.Ordinal),
+            "ShowAudioFeedback must never overwrite ProgressSlider's XAML <ToolTip> element with a string (prevents WPF ToolTip parent exception).");
+    }
 }

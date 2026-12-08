@@ -1315,7 +1315,7 @@
                                           AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.FocusPaletteHint}"
                                           Checked="Preference_Toggled" Unchecked="Preference_Toggled" />
                                 <Border Grid.Row="3" Grid.ColumnSpan="3" Height="1" Margin="8,2" Background="{DynamicResource AfSettingsPopupDividerBrush}" />
-                                <CheckBox x:Name="HideArtworkCheckBox" Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
+                                <CheckBox x:Name="HideArtworkCheckBox" Grid.Row="4" Grid.Column="0" Style="{StaticResource PanelToggle}" MinHeight="33" Padding="8,5"
                                           Content="{DynamicResource Loc.Panel.Preferences.HideArtwork}" ContentTemplate="{StaticResource WrapLabel}"
                                           AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.HideArtwork}"
                                           ToolTip="{DynamicResource Loc.Panel.Preferences.HideArtworkHint}"

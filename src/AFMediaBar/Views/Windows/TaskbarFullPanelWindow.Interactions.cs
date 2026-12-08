@@ -31,8 +31,7 @@ public partial class TaskbarFullPanelWindow
     private int _audioEnvironmentVersion;
     private IReadOnlyList<AudioDeviceOption>? _deferredDevices;
     private DateTimeOffset _lastAudioRefreshAt = DateTimeOffset.MinValue;
-    private object? _progressTooltipBeforeFeedback;
-    private bool _seekFeedbackOwnsTooltip;
+    private bool _seekFeedbackActive;
     private long _lastPositionDisplaySeconds = long.MinValue;
     private long _lastHoverTimeSeconds = long.MinValue;
     private double _lastProgressTooltipOffset = double.NaN;
@@ -140,7 +139,7 @@ public partial class TaskbarFullPanelWindow
         _seekGrabOffset = offset;
         _isSeeking = true;
         _mediaSessionService.PrewarmSeekTarget();
-        if (_seekFeedbackOwnsTooltip) HideAudioFeedback();
+        if (_seekFeedbackActive) HideAudioFeedback();
         UpdatePointerTime(e.GetPosition(ProgressSlider));
     }
 
@@ -318,7 +317,7 @@ public partial class TaskbarFullPanelWindow
                 _mediaSessionService.CurrentSnapshot is { } confirmed && PanelSeekConfirmation.SameTrack(track, confirmed))
             {
                 _seekConfirmation.Cancel();
-                if (_seekFeedbackOwnsTooltip) HideAudioFeedback();
+                if (_seekFeedbackActive) HideAudioFeedback();
                 ApplySnapshot(confirmed);
             }
         }
@@ -343,6 +342,12 @@ public partial class TaskbarFullPanelWindow
 
     private async Task RefreshAudioCoreAsync(bool force = false)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            if (!Dispatcher.HasShutdownStarted && !_isClosing)
+                await Dispatcher.InvokeAsync(() => RefreshAudioCoreAsync(force)).Task.Unwrap();
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         if (_isClosing || _isRefreshingAudio || (!force && (_deviceChangePending || now - _lastAudioRefreshAt < TimeSpan.FromSeconds(2))))
             return;
@@ -360,35 +365,62 @@ public partial class TaskbarFullPanelWindow
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
             var volume = await Task.Run(_audioInteractionService.GetCurrentMediaVolume)
                 .WaitAsync(TimeSpan.FromSeconds(3), _interactionLifetime.Token);
-            if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId)
+            if (_isClosing || Dispatcher.HasShutdownStarted || version != _audioRefreshVersion || source != _snapshot.SourceId)
                 return;
-            ApplyDeviceOptions(devices);
-            _currentVolume = volume;
-            ApplyVolumeToUi();
-            if (hadVolume && volume is null)
-                ShowAudioFeedback("Panel.Feedback.SessionUnavailable", error: true);
-            else if (previousDefault is not null && !_deviceChangePending &&
-                !PanelAudioConfirmationPolicy.DeviceConfirmed(previousDefault, devices))
-                ShowAudioFeedback("Panel.Feedback.DeviceSwitched");
+            if (!Dispatcher.CheckAccess())
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_isClosing || version != _audioRefreshVersion || source != _snapshot.SourceId)
+                        return;
+                    ApplyAudioRefreshResult(devices, volume, hadVolume, previousDefault);
+                });
+                return;
+            }
+            ApplyAudioRefreshResult(devices, volume, hadVolume, previousDefault);
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch (Exception exception)
         {
-            if (!_isClosing && version == _audioRefreshVersion)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && version == _audioRefreshVersion)
             {
-                _currentVolume = null;
-                ApplyVolumeToUi();
-                VolumeUnavailableText.ToolTip = Translations.Format("Audio.Status.ReadFailed", exception.Message);
-                ShowAudioFeedback("Panel.Feedback.ReadFailed", error: true);
+                void ApplyFailure()
+                {
+                    if (_isClosing || version != _audioRefreshVersion) return;
+                    _currentVolume = null;
+                    ApplyVolumeToUi();
+                    VolumeUnavailableText.ToolTip = Translations.Format("Audio.Status.ReadFailed", exception.Message);
+                    ShowAudioFeedback("Panel.Feedback.ReadFailed", error: true);
+                }
+                if (Dispatcher.CheckAccess()) ApplyFailure();
+                else _ = Dispatcher.BeginInvoke((Action)ApplyFailure);
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Audio refresh failed: {exception}");
         }
         finally
         {
             _isRefreshingAudio = false;
-            if (!_isClosing && source != _snapshot.SourceId && IsVisible)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && source != _snapshot.SourceId &&
+                (Dispatcher.CheckAccess() ? IsVisible : false))
                 _ = RefreshAudioCoreAsync(force: true);
         }
+    }
+
+    private void ApplyAudioRefreshResult(
+        IReadOnlyList<AudioDeviceOption> devices,
+        ApplicationVolumeSnapshot? volume,
+        bool hadVolume,
+        string? previousDefault)
+    {
+        ApplyDeviceOptions(devices);
+        _currentVolume = volume;
+        ApplyVolumeToUi();
+        if (hadVolume && volume is null)
+            ShowAudioFeedback("Panel.Feedback.SessionUnavailable", error: true);
+        else if (previousDefault is not null && !_deviceChangePending &&
+            !PanelAudioConfirmationPolicy.DeviceConfirmed(previousDefault, devices))
+            ShowAudioFeedback("Panel.Feedback.DeviceSwitched");
     }
 
     private void ApplyDeviceOptions(IReadOnlyList<AudioDeviceOption> devices)
@@ -599,8 +631,13 @@ public partial class TaskbarFullPanelWindow
 
     private void ShowAudioFeedback(string key, bool error = false, params object[] values)
     {
-        if (_isClosing)
+        if (_isClosing || Dispatcher.HasShutdownStarted)
             return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => ShowAudioFeedback(key, error, values));
+            return;
+        }
         var text = Translations.Format(key, values);
         var feedback = FindName("AudioFeedbackText") as TextBlock;
         var version = ++_feedbackVersion;
@@ -612,15 +649,10 @@ public partial class TaskbarFullPanelWindow
             feedback.Opacity = 1;
             feedback.Visibility = Visibility.Visible;
         }
-        // Seek confirmation still has a discoverable status when the optional audio section is hidden.
-        if (key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal))
-        {
-            if (!_seekFeedbackOwnsTooltip)
-                _progressTooltipBeforeFeedback = ProgressSlider.ReadLocalValue(ToolTipProperty);
-            _seekFeedbackOwnsTooltip = true;
-            ProgressSlider.ToolTip = text;
-            // The template tooltip is restored when feedback expires, without allocating per timer tick.
-        }
+        // Keep ProgressSlider.ToolTip intact as its XAML <ToolTip> instance: replacing a ToolTip control
+        // with a string and later restoring it throws WPF's "ToolTip cannot have a logical or visual parent"
+        // and duplicates the inline AudioFeedbackText banner over the track title.
+        _seekFeedbackActive = key.StartsWith("Panel.Feedback.Seek", StringComparison.Ordinal);
         _ = ExpireAudioFeedbackAsync(version, error ? 4200 : 2300);
     }
 
@@ -629,21 +661,29 @@ public partial class TaskbarFullPanelWindow
         try
         {
             await Task.Delay(delay, _interactionLifetime.Token);
-            if (_isClosing || version != _feedbackVersion)
+            if (_isClosing || Dispatcher.HasShutdownStarted || version != _feedbackVersion)
                 return;
             if (FindName("AudioFeedbackText") is TextBlock feedback && ResolvePanelMotion().UseTransitions)
             {
                 feedback.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)));
                 await Task.Delay(180, _interactionLifetime.Token);
             }
-            if (version == _feedbackVersion)
+            if (!_isClosing && !Dispatcher.HasShutdownStarted && version == _feedbackVersion)
                 HideAudioFeedback();
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
     }
 
     private void HideAudioFeedback()
     {
+        if (Dispatcher.HasShutdownStarted)
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(HideAudioFeedback);
+            return;
+        }
         _feedbackVersion++;
         if (FindName("AudioFeedbackText") is TextBlock feedback)
         {
@@ -651,15 +691,7 @@ public partial class TaskbarFullPanelWindow
             feedback.Opacity = 0;
             feedback.Visibility = Visibility.Collapsed;
         }
-        if (_seekFeedbackOwnsTooltip)
-        {
-            if (_progressTooltipBeforeFeedback == DependencyProperty.UnsetValue)
-                ProgressSlider.ClearValue(ToolTipProperty);
-            else
-                ProgressSlider.SetValue(ToolTipProperty, _progressTooltipBeforeFeedback);
-            _seekFeedbackOwnsTooltip = false;
-            _progressTooltipBeforeFeedback = null;
-        }
+        _seekFeedbackActive = false;
     }
 
     private void AudioFlyout_PreviewKeyDown(object sender, KeyEventArgs e)

@@ -187,6 +187,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             accepted.UpdatedAt < reading.UpdatedAt) return false;
 
         // Share the clock read at the seek destination with the panel and later QQ polls.
+        WaitingForCommandSample = false;
         _sample = _lastTimeline = sample with
         {
             Position = accepted.Position, Duration = accepted.Duration, UpdatedAt = accepted.UpdatedAt

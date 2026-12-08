@@ -167,7 +167,7 @@ internal static class QQMusicProgress
                 if (background is null)
                     return;
                 if (background.NeedsLayout)
-                    await Task.Delay(35).ConfigureAwait(false);
+                    await Task.Delay(95).ConfigureAwait(false);
                 if (!IsOwner(process, owner) || TryGetCachedBar(window, owner.Pid).HasValue)
                     return;
                 if (FindBar(window, snapshot.Duration) is { } found)
@@ -238,8 +238,10 @@ internal static class QQMusicProgress
         // Reuse recent bar geometry for the same window and client size to avoid a full cross-process UIA tree scan on every drag.
         var usedCachedBar = false;
         var resolved = TryGetCachedBar(window, owner.Pid);
+        // 托盘/最小化唤醒后需留足 TXGui 布局与命中区重建时间（95ms），避免首击落空；窗口可见时零等待。
+        // After waking from tray/minimized state, give TXGui 95ms to rebuild its layout & slider hit-test; 0ms when already visible.
         if (background.NeedsLayout)
-            await Task.Delay(resolved.HasValue ? 16 : 90).ConfigureAwait(false);
+            await Task.Delay(95).ConfigureAwait(false);
         bool CanSend() => stillSelected() && HasTrack() && IsOwner(process, owner);
         if (!CanSend()) return Skip("selection changed during layout");
 
@@ -286,35 +288,30 @@ internal static class QQMusicProgress
         // Click the requested point directly. A drag whose initial point comes
         // from an old SMTC clock can first jump to that unrelated position.
         var point = bar.PositionAt(target / duration);
-        var previousDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
-        bool pressed, released;
-        try
-        {
-            if (!CanSend()) return Skip("selection changed before click");
-            // 先发送 WM_MOUSEMOVE 对齐 TXGui 滑块悬停命中区，再按下/抬起，减少往回拖时首次点击落空或滞后。
-            // Send WM_MOUSEMOVE first so TXGui's slider hover hit-test aligns with the target before click.
-            _ = SendPointer(window, 0x200, 0, point, bar.Y);
-            pressed = SendPointer(window, 0x201, 1, point, bar.Y);
-            released = SendPointer(window, 0x202, 0, point, bar.Y);
-        }
-        finally { if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
+        if (!CanSend()) return Skip("selection changed before click");
+        var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
 
         try
         {
             var pauseRestored = false;
+            var retried = false;
+            int? nativeClockConfirmed = null;
+            int? lastNativeElapsed = null;
+            double lastActual = double.NaN;
+            DateTimeOffset lastUpdated = default;
             GlobalSystemMediaTransportControlsSession activeSession = session;
-            var refreshedSession = false;
-            for (var attempt = 0; attempt < 48; attempt++)
+            for (var attempt = 0; attempt < 46; attempt++)
             {
-                await Task.Delay(attempt < 16 ? 15 : 30).ConfigureAwait(false);
+                await Task.Delay(attempt < 14 ? 20 : 30).ConfigureAwait(false);
                 if (!stillSelected() || !HasTrack() || !IsOwner(process, owner))
                     return Unconfirmed("selection or recording changed after click");
 
-                // 若长生命周期 SMTC 句柄在前 ~45ms 内未回吐新时间轴，尽早拉一次新会话读出无滞后进度。
-                // If the long-lived SMTC handle has not updated after ~45 ms, request a fresh session early for snappier readback.
-                if (attempt == 2 && !refreshedSession)
+                // 按需向 Windows 拉取全新的 SMTC 会话（绝不复用会滞后 5~10 秒的长生命周期管理器），
+                // 在关键落点多次采样以兼顾本地秒切与在线缓冲场景。
+                // Request a genuinely fresh SMTC session on demand (never reusing a stale long-lived manager that lags 5-10s)
+                // across fast/medium/buffered checkpoints.
+                if (attempt is 2 or 7 or 15 or 26 or 38)
                 {
-                    refreshedSession = true;
                     if (await TryGetFreshQQSessionAsync().ConfigureAwait(false) is { } fresh)
                         activeSession = fresh;
                 }
@@ -333,21 +330,113 @@ internal static class QQMusicProgress
                 var readback = activeSession.GetTimelineProperties();
                 var actual = (readback.Position - readback.StartTime).TotalSeconds;
                 var actualDuration = (readback.EndTime - readback.StartTime).TotalSeconds;
-                if (currentStatus != playback || Math.Abs(actualDuration - duration) > 1 || !HasTrack() ||
-                    !QQMusicSeekConfirmation.IsConfirmed(nativePosition, target, duration, !paused, dispatchedAt,
-                        timeline.LastUpdatedTime, actual, readback.LastUpdatedTime, bar.Width - 1)) continue;
+                lastActual = actual;
+                lastUpdated = readback.LastUpdatedTime;
+                if (currentStatus == playback && Math.Abs(actualDuration - duration) <= 1 && HasTrack() &&
+                    QQMusicSeekConfirmation.IsConfirmed(nativePosition, target, duration, !paused, dispatchedAt,
+                        timeline.LastUpdatedTime, actual, readback.LastUpdatedTime, bar.Width - 1))
+                {
+                    onConfirmed?.Invoke(new(actual, actualDuration, readback.LastUpdatedTime));
+                    return true;
+                }
 
-                onConfirmed?.Invoke(new(actual, actualDuration, readback.LastUpdatedTime));
+                // 若约 220ms 后 SMTC 仍未回吐新位置：核查原生底部时钟与滑块几何，
+                // 自动兜底「切过 QQ 视图导致缓存坐标偏移」或「托盘唤醒首击落空」，并在 SMTC 持续滞后时直接以原生时钟确认。
+                // If SMTC hasn't confirmed by ~220ms, inspect QQ's live native footer bar/clock to recover from
+                // view-changed stale coordinates or a dropped tray-wakeup click, or verify via native clock if SMTC lags.
+                if (attempt == 10 && !retried)
+                {
+                    if (FindBar(window, snapshot.Duration) is { } freshBar)
+                    {
+                        lastNativeElapsed = freshBar.Elapsed;
+                        var nowUtc = DateTimeOffset.UtcNow;
+                        bool geometryMoved = usedCachedBar &&
+                            (freshBar.X != bar.X || freshBar.Y != bar.Y || freshBar.Width != bar.Width);
+                        if (geometryMoved)
+                        {
+                            bar = freshBar;
+                            CacheBar(window, owner.Pid, freshBar);
+                            if (CanSend())
+                            {
+                                dispatchedAt = DateTimeOffset.UtcNow;
+                                (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
+                                retried = true;
+                            }
+                        }
+                        else if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
+                            dispatchedAt, freshBar.Elapsed, nowUtc, bar.Width - 1))
+                        {
+                            nativeClockConfirmed = freshBar.Elapsed;
+                        }
+                        else if (QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
+                            dispatchedAt, freshBar.Elapsed, nowUtc) && CanSend())
+                        {
+                            dispatchedAt = DateTimeOffset.UtcNow;
+                            (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
+                            retried = true;
+                        }
+                    }
+                    else if (usedCachedBar)
+                    {
+                        ClearBarCache();
+                    }
+                }
+                else if (attempt == 20 && currentStatus == playback && HasTrack())
+                {
+                    if (nativeClockConfirmed is null && FindBar(window, snapshot.Duration) is { } verifyBar)
+                    {
+                        lastNativeElapsed = verifyBar.Elapsed;
+                        if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
+                            dispatchedAt, verifyBar.Elapsed, DateTimeOffset.UtcNow, bar.Width - 1))
+                        {
+                            nativeClockConfirmed = verifyBar.Elapsed;
+                        }
+                    }
+
+                    if (nativeClockConfirmed is { } confirmedSeconds)
+                    {
+                        var nowUtc = DateTimeOffset.UtcNow;
+                        var projectedNative = Math.Clamp(confirmedSeconds + 0.5, 0, duration);
+                        onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
+                        return true;
+                    }
+                }
+            }
+
+            if (nativeClockConfirmed is { } finalNativeSeconds && HasTrack() &&
+                activeSession.GetPlaybackInfo()?.PlaybackStatus == playback)
+            {
+                var nowUtc = DateTimeOffset.UtcNow;
+                onConfirmed?.Invoke(new(Math.Clamp(finalNativeSeconds + 0.5, 0, duration), duration, nowUtc));
                 return true;
             }
+
             if (usedCachedBar)
                 ClearBarCache();
-            return Unconfirmed($"no matching readback for {target:F2}s (down={pressed}, up={released})");
+            return Unconfirmed($"no matching readback for {target:F2}s (down={pressed}, up={released}, actual={lastActual:F2}, native={lastNativeElapsed?.ToString(CultureInfo.InvariantCulture) ?? "none"}, cached={usedCachedBar}, layout={background.NeedsLayout}, retried={retried}, updated={lastUpdated:HH:mm:ss.fff})");
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or Win32Exception)
         {
             // The click was already attempted, so repeating it through SMTC is unsafe.
             return Unconfirmed($"readback failed ({ex.GetType().Name})");
+        }
+    }
+
+    private static (bool Pressed, bool Released) DispatchSliderClick(nint window, int point, int y)
+    {
+        var previousDpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+        try
+        {
+            // 先发送 WM_MOUSEMOVE 对齐 TXGui 滑块悬停命中区，再按下/抬起，减少往回拖时首次点击落空或滞后。
+            // Send WM_MOUSEMOVE first so TXGui's slider hover hit-test aligns with the target before click.
+            _ = SendPointer(window, 0x200, 0, point, y);
+            bool pressed = SendPointer(window, 0x201, 1, point, y);
+            bool released = SendPointer(window, 0x202, 0, point, y);
+            return (pressed, released);
+        }
+        finally
+        {
+            if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
         }
     }
 
@@ -539,59 +628,20 @@ internal static class QQMusicProgress
         }
     }
 
-    private static readonly object SharedManagerGate = new();
-    private static readonly SemaphoreSlim SharedManagerInitGate = new(1, 1);
-    private static GlobalSystemMediaTransportControlsSessionManager? _sharedManager;
-
+    /// <summary>
+    /// 仅在用户主动拖拽/点击跳转时按需向 Windows 请求全新 SMTC 管理器，绕过长生命周期会话对 QQ 音乐高达 5~10 秒的进度缓存滞后。
+    /// Requests a fresh Windows SMTC manager strictly on-demand during an active user seek, bypassing the 5-10s timeline lag
+    /// of long-lived SMTC session wrappers without ever running on a background polling timer.
+    /// </summary>
     private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync()
     {
         try
         {
-            GlobalSystemMediaTransportControlsSessionManager? manager;
-            lock (SharedManagerGate)
-            {
-                manager = _sharedManager;
-            }
-
-            if (manager is null)
-            {
-                await SharedManagerInitGate.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    lock (SharedManagerGate)
-                    {
-                        manager = _sharedManager;
-                    }
-
-                    if (manager is null)
-                    {
-                        manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
-                        lock (SharedManagerGate)
-                        {
-                            _sharedManager ??= manager;
-                            manager = _sharedManager;
-                        }
-                    }
-                }
-                finally
-                {
-                    SharedManagerInitGate.Release();
-                }
-            }
-
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             return matches is { Length: 1 } ? matches[0] : null;
-        }
-        catch (COMException)
-        {
-            lock (SharedManagerGate)
-            {
-                _sharedManager = null;
-            }
-
-            return null;
         }
         catch
         {
