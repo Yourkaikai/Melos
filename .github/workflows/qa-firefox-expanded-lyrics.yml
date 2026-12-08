@@ -1,0 +1,43 @@
+name: Expanded panel lyric trace (Firefox issue investigation)
+on:
+  push:
+    branches: [fix/firefox-apple-issue-6-20261209]
+    paths:
+      - 'tests/FirefoxExpandedLyricsProbe/**'
+      - '.github/workflows/qa-firefox-expanded-lyrics.yml'
+permissions:
+  contents: read
+jobs:
+  expanded-panel:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [baseline, v12]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/checkout@v4
+        if: matrix.version == 'v12'
+        with:
+          ref: V1.2
+          path: v12
+          persist-credentials: false
+      - name: Use identical generated lyrics and fixture in both versions
+        if: matrix.version == 'v12'
+        shell: pwsh
+        run: Copy-Item -Recurse '.\tests\FirefoxExpandedLyricsProbe' '.\v12\tests'
+      - name: Read the actual expanded WPF panel texts
+        shell: pwsh
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          $p = '.\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj'
+          if ($env:VERSION -eq 'v12') { $p = '.\v12\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj' }
+          dotnet run --project $p -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Expanded panel probe failed ($LASTEXITCODE)" }
