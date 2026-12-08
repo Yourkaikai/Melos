@@ -2118,6 +2118,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             provider,
             provider is not null && _uniqueSystemProviders.Contains(provider),
             provider is not null ? _sourceSnapshots.GetValueOrDefault(provider) : null);
+        snapshot = ResolveMergeableSystemSnapshot(snapshot, provider, providerSnapshot);
         var useProviderClock = providerSnapshot is { Duration: > 0 } &&
             (provider is not NetEaseMediaProvider || snapshot.Duration <= 0 || providerSnapshot.TimelineUpdatedAt >= snapshot.TimelineUpdatedAt);
         var playing = providerSnapshot is null || provider is NetEaseMediaProvider && !useProviderClock
@@ -2158,6 +2159,31 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             CanChangeRepeat = useProviderRepeat ? providerSnapshot.CanChangeRepeat : snapshot.CanChangeRepeat,
             RepeatMode = useProviderRepeat ? providerSnapshot.RepeatMode : snapshot.RepeatMode,
             PlaybackRate = useSystemClock || provider is NetEaseMediaProvider ? snapshot.PlaybackRate : providerSnapshot.PlaybackRate
+        };
+    }
+
+    internal static MediaSnapshot ResolveMergeableSystemSnapshot(
+        MediaSnapshot system,
+        IMediaSourceProvider? provider,
+        MediaSnapshot? candidate)
+    {
+        if (provider is not NetEaseMediaProvider || candidate is not { Duration: <= 0 } ||
+            !string.IsNullOrWhiteSpace(system.Title))
+        {
+            return system;
+        }
+
+        // The unique native session still supplies transport controls, but its timeline/artwork
+        // have no title to associate with this caption. Do not attach stale progress to a new song.
+        return system with
+        {
+            IsPlaying = candidate.IsPlaying,
+            Position = 0,
+            Duration = 0,
+            CanSeek = false,
+            Artwork = null,
+            PlaybackRate = candidate.PlaybackRate,
+            TimelineUpdatedAt = default
         };
     }
 

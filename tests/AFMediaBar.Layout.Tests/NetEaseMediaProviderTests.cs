@@ -196,6 +196,23 @@ public sealed class NetEaseMediaProviderTests
         Assert.IsFalse(captionOnly.CanSeek);
         Assert.AreSame(captionOnly, MediaSessionService.ResolveMatchedProviderSnapshot(blankSession, provider, true, captionOnly));
         Assert.IsNull(MediaSessionService.ResolveMatchedProviderSnapshot(blankSession, provider, false, captionOnly));
+        var untitledNativeClock = blankSession with
+        {
+            Duration = 250,
+            Position = 150,
+            CanSeek = true,
+            IsPlaying = true,
+            PlaybackRate = 2
+        };
+        var mergeable = MediaSessionService.ResolveMergeableSystemSnapshot(untitledNativeClock, provider, captionOnly);
+        Assert.AreEqual(0d, mergeable.Duration, "An unidentified native clock must not be stuck onto the fallback song.");
+        Assert.AreEqual(0d, mergeable.Position);
+        Assert.IsFalse(mergeable.CanSeek);
+        Assert.AreEqual(captionOnly.IsPlaying, mergeable.IsPlaying);
+        var titledNativeClock = untitledNativeClock with { Title = captionOnly.Title, Artist = captionOnly.Artist };
+        Assert.AreSame(titledNativeClock, MediaSessionService.ResolveMergeableSystemSnapshot(titledNativeClock, provider, captionOnly));
+        var timedCandidate = captionOnly with { Duration = 250, Position = 151 };
+        Assert.AreSame(untitledNativeClock, MediaSessionService.ResolveMergeableSystemSnapshot(untitledNativeClock, provider, timedCandidate));
 
         provider.UpdateSessionSnapshot(blankSession with { Title = "Actual Windows title" });
         provider.ForceRefreshNow();

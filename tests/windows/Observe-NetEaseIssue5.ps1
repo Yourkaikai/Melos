@@ -222,7 +222,9 @@ foreach ($session in $live) {
         if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows SMTC catalog diagnostic did not run to completion.' }
         [Issue5]::Click($r.Left+890,$r.Top+46) # Gear → Settings, from the screenshot.
         Start-Sleep -Seconds 2
-        Save-ClientScreenshot 'SETTINGS'
+        [Issue5]::Click($r.Left+372,$r.Top+159) # 系统 / System, anchored to the observed settings navigation.
+        Start-Sleep -Seconds 2
+        Save-ClientScreenshot 'SYSTEMSETTING'
     }
 }
 $windows = Windows
