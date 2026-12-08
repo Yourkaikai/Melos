@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -5,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
@@ -19,8 +21,10 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class DesktopMusicCardWindow
 {
-    private static readonly SolidColorBrush SquareSleeveResizeArcStroke = CreateFrozenBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush SquareSleeveResizeInkBrush = CreateFrozenBrush(Color.FromArgb(0xEA, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush SquareSleeveResizeRimBrush = CreateFrozenBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush SquareUnlikedFavoriteInkBrush = CreateFrozenBrush(Color.FromRgb(0xF7, 0xF9, 0xFD));
+    private static readonly string[] AllResizeEdges = ["Top", "Bottom", "Left", "Right", "TopLeft", "TopRight", "BottomLeft", "BottomRight"];
 
     private DesktopCardStyle _activeStyle = DesktopCardStyle.PortraitVinyl;
     private double _activeScale = DesktopCardSettings.DefaultScale;
@@ -29,14 +33,27 @@ public partial class DesktopMusicCardWindow
 
     private FrameworkElement? _activeHairlineProgressHost;
     private bool _isResizing;
+    private bool _resizeScaleChanged;
+    private bool _wasAtDetent100;
     private FrameworkElement? _activeResizeGrip;
     private string _resizeEdge = string.Empty;
+    private string _hoveredResizeEdge = string.Empty;
     private Point _resizeStartScreenDip;
     private double _resizeStartScale;
     private double _resizeAnchorLeft;
     private double _resizeAnchorRight;
     private double _resizeAnchorTop;
     private double _resizeAnchorBottom;
+
+    private bool _resizeBadgeVisible;
+    private int _resizeBadgeVersion;
+    private int _resizeDetentPulseVersion;
+
+    private bool _scaleResetSubscribed;
+    private long _scaleResetStartTicks;
+    private double _scaleResetStartScale;
+    private double _scaleResetCenterX;
+    private double _scaleResetCenterY;
 
     private void ApplyStyleAndScaleGeometry(DesktopCardStyle style, double scale, bool lyricsVisible, bool reposition)
     {
@@ -67,12 +84,9 @@ public partial class DesktopMusicCardWindow
             SquareHoverOverlay.Visibility = Visibility.Collapsed;
         }
 
-        // 方封样式底角固定叠加深色渐晕，白色半透明弧线在浅色纯色/亮白封面下同样清晰可见。
-        // SquareSleeve always renders a dark bottom vignette, so keep its resize corner arc crisp light ink.
-        if (style == DesktopCardStyle.SquareSleeve)
-            ResizeCornerArc.Stroke = SquareSleeveResizeArcStroke;
-        else
-            ResizeCornerArc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "HiFiDockInkStrongBrush");
+        // 方封样式底角与顶缘固定叠加深色渐晕，浅色墨水在亮白封面下同样清晰可读；其余样式自适应主题前景色。
+        // SquareSleeve renders dark edge vignettes, so keep its 8 whisper resize indicators and active rim crisp light ink.
+        SyncResizeIndicatorBrushes(style);
 
         // Lyrics container visibility inside styles that collapse/swap when lyrics are off
         LyricsStageHost.Visibility = lyricsVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -91,6 +105,7 @@ public partial class DesktopMusicCardWindow
         double r = spec.CornerRadius;
         CardSurface.CornerRadius = new CornerRadius(r);
         CardInnerRim.CornerRadius = new CornerRadius(r);
+        ResizeActiveRimGlow.CornerRadius = new CornerRadius(r);
         CardClipGeometry.Rect = new Rect(0, 0, spec.BaseWidth, spec.BaseHeight);
         CardClipGeometry.RadiusX = r;
         CardClipGeometry.RadiusY = r;
@@ -110,6 +125,8 @@ public partial class DesktopMusicCardWindow
         // Anchor the 3 breathing color-field orbs proportionally to the active vessel aspect ratio
         ArrangeStyleOrbs(spec.BaseWidth, spec.BaseHeight);
         AnchorVolumeFeedbackPill(style);
+        AnchorResizeScaleBadge(style);
+        SyncResizeGaugeHomeTick();
 
         // Resize window cleanly to exact resolved bounds (keep current center/edge on-screen when morphing)
         double oldRight = double.IsFinite(Left) && ActualWidth > 0 ? Left + ActualWidth : double.NaN;
@@ -591,6 +608,7 @@ public partial class DesktopMusicCardWindow
         StyleSwitcherPopup.IsOpen = false;
         if (chosen == _activeStyle) return;
 
+        CancelScaleResetAnimation();
         ApplyStyleAndScaleGeometry(chosen, _activeScale, _lyricsVisible, reposition: false);
         if (_isAutoSecondarySession)
             PlaceForAutoSecondarySession();
@@ -644,6 +662,135 @@ public partial class DesktopMusicCardWindow
         }
     }
 
+    private static bool CanUseResizeTransitions() =>
+        SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+
+    private void SyncResizeIndicatorBrushes(DesktopCardStyle style)
+    {
+        if (style == DesktopCardStyle.SquareSleeve)
+        {
+            ResizeArcTopLeft.Stroke = SquareSleeveResizeInkBrush;
+            ResizeArcTopRight.Stroke = SquareSleeveResizeInkBrush;
+            ResizeArcBottomLeft.Stroke = SquareSleeveResizeInkBrush;
+            ResizeArcBottomRight.Stroke = SquareSleeveResizeInkBrush;
+            ResizeBarTop.Background = SquareSleeveResizeInkBrush;
+            ResizeBarBottom.Background = SquareSleeveResizeInkBrush;
+            ResizeBarLeft.Background = SquareSleeveResizeInkBrush;
+            ResizeBarRight.Background = SquareSleeveResizeInkBrush;
+            ResizeActiveRimGlow.BorderBrush = SquareSleeveResizeRimBrush;
+            return;
+        }
+
+        ResizeArcTopLeft.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
+        ResizeArcTopRight.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
+        ResizeArcBottomLeft.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
+        ResizeArcBottomRight.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
+        ResizeBarTop.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+        ResizeBarBottom.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+        ResizeBarLeft.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+        ResizeBarRight.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+        ResizeActiveRimGlow.SetResourceReference(Border.BorderBrushProperty, "CardResizeRimBrush");
+    }
+
+    private void AnchorResizeScaleBadge(DesktopCardStyle style)
+    {
+        switch (style)
+        {
+            case DesktopCardStyle.MinimalLyricBar:
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Center;
+                ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 0);
+                break;
+            case DesktopCardStyle.SquareSleeve:
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Bottom;
+                ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 22);
+                break;
+            default:
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Bottom;
+                ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 14);
+                break;
+        }
+    }
+
+    private void SyncResizeGaugeHomeTick()
+    {
+        double homeRatio = DesktopCardResizePolicy.ComputeNativeTickRatio();
+        double tickWidth = ResizeScaleHomeTick.Width > 0 ? ResizeScaleHomeTick.Width : 1.5;
+        double tickLeft = Math.Round(DesktopCardResizePolicy.GaugeTrackWidth * homeRatio - tickWidth * 0.5, 2);
+        ResizeScaleHomeTick.Margin = new Thickness(tickLeft, 0, 0, 0);
+    }
+
+    private (UIElement? Visual, ScaleTransform? Scale) ResolveResizeIndicator(string edge) => edge switch
+    {
+        "Top" => (ResizeBarTop, ResizeBarTopScale),
+        "Bottom" => (ResizeBarBottom, ResizeBarBottomScale),
+        "Left" => (ResizeBarLeft, ResizeBarLeftScale),
+        "Right" => (ResizeBarRight, ResizeBarRightScale),
+        "TopLeft" => (ResizeArcTopLeft, ResizeArcTopLeftScale),
+        "TopRight" => (ResizeArcTopRight, ResizeArcTopRightScale),
+        "BottomLeft" => (ResizeArcBottomLeft, ResizeArcBottomLeftScale),
+        "BottomRight" => (ResizeArcBottomRight, ResizeArcBottomRightScale),
+        _ => (null, null)
+    };
+
+    private void AnimateResizeIndicator(string edge, double targetOpacity, double targetScale, int durationMs, bool immediate = false)
+    {
+        var (visual, scale) = ResolveResizeIndicator(edge);
+        if (visual is null || scale is null)
+            return;
+
+        bool animate = !immediate && !_isClosing && CanUseResizeTransitions();
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+        GlassControlMotion.Animate(visual, OpacityProperty, targetOpacity, duration, animate, easing: EaseOutCubic);
+        GlassControlMotion.Animate(scale, ScaleTransform.ScaleXProperty, targetScale, duration, animate, easing: EaseOutCubic);
+        GlassControlMotion.Animate(scale, ScaleTransform.ScaleYProperty, targetScale, duration, animate, easing: EaseOutCubic);
+    }
+
+    private void ClearHoveredResizeIndicators(bool immediate = false)
+    {
+        _hoveredResizeEdge = string.Empty;
+        foreach (string edge in AllResizeEdges)
+        {
+            if (_isResizing && string.Equals(edge, _resizeEdge, StringComparison.Ordinal))
+                continue;
+            AnimateResizeIndicator(edge, 0.0, 0.88, 180, immediate);
+        }
+    }
+
+    private void ResizeGrip_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string edge })
+            return;
+
+        if (_isResizing)
+        {
+            _hoveredResizeEdge = edge;
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
+            AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.88, 180);
+
+        _hoveredResizeEdge = edge;
+        AnimateResizeIndicator(edge, 0.62, 1.0, 140);
+    }
+
+    private void ResizeGrip_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string edge })
+            return;
+
+        if (string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
+            _hoveredResizeEdge = string.Empty;
+
+        if (_isResizing && string.Equals(_resizeEdge, edge, StringComparison.Ordinal))
+            return;
+
+        AnimateResizeIndicator(edge, 0.0, 0.88, 180);
+    }
+
     private Point GetScreenCursorDip()
     {
         if (!NativeMethods.GetCursorPos(out var raw))
@@ -662,6 +809,8 @@ public partial class DesktopMusicCardWindow
 
         e.Handled = true;
         StyleSwitcherPopup.IsOpen = false;
+        CancelScaleResetAnimation();
+        CancelResizeBadgeHideTimer();
 
         if (e.ClickCount >= 2)
         {
@@ -669,11 +818,17 @@ public partial class DesktopMusicCardWindow
             return;
         }
 
+        if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
+            AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.88, 140);
+
         _isResizing = true;
+        _resizeScaleChanged = false;
         _activeResizeGrip = grip;
         _resizeEdge = edge;
+        _hoveredResizeEdge = edge;
         _resizeStartScreenDip = GetScreenCursorDip();
         _resizeStartScale = _activeScale;
+        _wasAtDetent100 = DesktopCardResizePolicy.IsAtNativeDetent(_activeScale);
 
         double w = ActualWidth > 1 ? ActualWidth : _activeSpec.WindowWidth;
         double h = ActualHeight > 1 ? ActualHeight : _activeSpec.WindowHeight;
@@ -683,8 +838,9 @@ public partial class DesktopMusicCardWindow
         _resizeAnchorBottom = Top + h - _activeSpec.ShadowMarginBottom;
 
         grip.CaptureMouse();
-        ResizeCornerArc.Opacity = 0.85;
-        ShowResizeScaleBadge(_activeScale);
+        AnimateResizeIndicator(edge, 0.96, 1.06, 110);
+        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.45, TimeSpan.FromMilliseconds(150), CanUseResizeTransitions(), easing: EaseOutCubic);
+        ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
     }
 
     private void ResizeGrip_MouseMove(object sender, MouseEventArgs e)
@@ -702,33 +858,20 @@ public partial class DesktopMusicCardWindow
         double dx = cursor.X - _resizeStartScreenDip.X;
         double dy = cursor.Y - _resizeStartScreenDip.Y;
 
-        double baseW = Math.Max(60.0, _activeSpec.BaseWidth);
-        double baseH = Math.Max(40.0, _activeSpec.BaseHeight);
-
-        double signedScaleDelta = _resizeEdge switch
-        {
-            "Right" => dx / baseW,
-            "Left" => -dx / baseW,
-            "Bottom" => dy / baseH,
-            "Top" => -dy / baseH,
-            "BottomRight" => Math.Abs(dx / baseW) >= Math.Abs(dy / baseH) ? dx / baseW : dy / baseH,
-            "TopLeft" => Math.Abs(dx / baseW) >= Math.Abs(dy / baseH) ? -dx / baseW : -dy / baseH,
-            "TopRight" => Math.Abs(dx / baseW) >= Math.Abs(dy / baseH) ? dx / baseW : -dy / baseH,
-            "BottomLeft" => Math.Abs(dx / baseW) >= Math.Abs(dy / baseH) ? -dx / baseW : dy / baseH,
-            _ => 0.0
-        };
-
-        double targetScale = Math.Clamp(
-            _resizeStartScale + signedScaleDelta,
-            DesktopCardSettings.MinimumScale,
-            DesktopCardSettings.MaximumScale);
-
-        // Subtle magnetic detent at native 100% so users can effortlessly return to crisp 1:1 scale.
-        if (Math.Abs(targetScale - DesktopCardSettings.DefaultScale) < 0.015)
-            targetScale = DesktopCardSettings.DefaultScale;
+        var (targetScale, snappedToNative) = DesktopCardResizePolicy.ComputeDraggedScale(
+            _resizeEdge,
+            _resizeStartScale,
+            dx,
+            dy,
+            _activeSpec.BaseWidth,
+            _activeSpec.BaseHeight);
 
         if (Math.Abs(targetScale - _activeScale) < 0.002)
             return;
+
+        _resizeScaleChanged = true;
+        bool crossedIntoNativeDetent = snappedToNative && !_wasAtDetent100;
+        _wasAtDetent100 = snappedToNative;
 
         ApplyStyleAndScaleGeometry(_activeStyle, targetScale, _lyricsVisible, reposition: false);
 
@@ -744,7 +887,7 @@ public partial class DesktopMusicCardWindow
             ? _resizeAnchorBottom + _activeSpec.ShadowMarginBottom - _activeSpec.WindowHeight
             : _resizeAnchorTop - _activeSpec.ShadowMarginTop;
 
-        ShowResizeScaleBadge(_activeScale);
+        ShowResizeScaleBadge(_activeScale, triggerDetentPulse: crossedIntoNativeDetent);
     }
 
     private void ResizeGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -765,27 +908,68 @@ public partial class DesktopMusicCardWindow
     private void FinishActiveResize(bool persist)
     {
         bool wasResizing = _isResizing;
+        bool scaleChanged = _resizeScaleChanged;
+        string finishedEdge = _resizeEdge;
+        var grip = _activeResizeGrip;
+
         _isResizing = false;
-
-        if (_activeResizeGrip is { IsMouseCaptured: true } grip)
-            grip.ReleaseMouseCapture();
+        _resizeScaleChanged = false;
         _activeResizeGrip = null;
+        _resizeEdge = string.Empty;
 
-        HideResizeScaleBadge();
-        if (!IsMouseOver)
-            GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(200), SystemParameters.ClientAreaAnimation);
-        else
-            GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, 0.42, TimeSpan.FromMilliseconds(160), SystemParameters.ClientAreaAnimation);
+        if (grip is { IsMouseCaptured: true })
+            grip.ReleaseMouseCapture();
 
-        if (!wasResizing || !persist || _isClosing)
+        bool allowTransition = persist && !_isClosing && CanUseResizeTransitions();
+        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(180), allowTransition, easing: EaseOutCubic);
+
+        if (!persist || _isClosing)
+        {
+            CancelScaleResetAnimation();
+            CancelResizeBadgeHideTimer();
+            HideResizeScaleBadge(immediate: true);
+            ClearHoveredResizeIndicators(immediate: true);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(finishedEdge))
+        {
+            if (grip?.IsMouseOver == true)
+            {
+                _hoveredResizeEdge = finishedEdge;
+                AnimateResizeIndicator(finishedEdge, 0.62, 1.0, 160);
+            }
+            else
+            {
+                if (string.Equals(_hoveredResizeEdge, finishedEdge, StringComparison.Ordinal))
+                    _hoveredResizeEdge = string.Empty;
+                AnimateResizeIndicator(finishedEdge, 0.0, 0.88, 180);
+            }
+        }
+
+        if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, finishedEdge, StringComparison.Ordinal))
+            AnimateResizeIndicator(_hoveredResizeEdge, 0.62, 1.0, 140);
+
+        if (wasResizing)
+            ScheduleResizeBadgeHide();
+
+        if (!wasResizing || !scaleChanged)
             return;
 
         if (!_isAutoSecondarySession)
             EnsurePlacementOnVisibleWorkArea();
+        PersistCurrentScale(_activeScale);
+    }
+
+    private void PersistCurrentScale(double scale)
+    {
+        if (_isClosing)
+            return;
+
         _settingsUpdateInFlight = true;
         try
         {
-            double roundedScale = Math.Round(_activeScale, 3);
+            double roundedScale = Math.Round(scale, 3);
             var current = SettingsManager.Current.DesktopCard;
             SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession
                 ? current with { Scale = roundedScale }
@@ -804,54 +988,278 @@ public partial class DesktopMusicCardWindow
 
     private void ResetCardScaleToDefault()
     {
-        if (Math.Abs(_activeScale - DesktopCardSettings.DefaultScale) < 0.002)
+        if (_isClosing)
             return;
+
+        CancelScaleResetAnimation();
+        CancelResizeBadgeHideTimer();
+
+        if (Math.Abs(_activeScale - DesktopCardSettings.DefaultScale) < 0.002)
+        {
+            ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
+            ScheduleResizeBadgeHide();
+            return;
+        }
 
         double centerX = Left + (ActualWidth > 1 ? ActualWidth : _activeSpec.WindowWidth) * 0.5;
         double centerY = Top + (ActualHeight > 1 ? ActualHeight : _activeSpec.WindowHeight) * 0.5;
 
-        ApplyStyleAndScaleGeometry(_activeStyle, DesktopCardSettings.DefaultScale, _lyricsVisible, reposition: false);
+        bool animateReset = IsVisible && DesktopCardResizePolicy.ShouldAnimateScaleReset(
+            SystemParameters.ClientAreaAnimation,
+            SystemParameters.HighContrast,
+            HardwarePerformanceTierPolicy.CurrentTier);
+
+        if (!animateReset)
+        {
+            ApplyResetScaleFrame(DesktopCardSettings.DefaultScale, centerX, centerY, clampToWorkArea: true);
+            PersistCurrentScale(DesktopCardSettings.DefaultScale);
+            ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: false);
+            ScheduleResizeBadgeHide();
+            return;
+        }
+
+        _scaleResetStartScale = _activeScale;
+        _scaleResetCenterX = centerX;
+        _scaleResetCenterY = centerY;
+        _scaleResetStartTicks = Stopwatch.GetTimestamp();
+
+        ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+        CompositionTarget.Rendering += OnScaleResetRendering;
+        _scaleResetSubscribed = true;
+    }
+
+    private void OnScaleResetRendering(object? sender, EventArgs e)
+    {
+        if (!_scaleResetSubscribed || _isClosing || !IsVisible)
+        {
+            CancelScaleResetAnimation();
+            return;
+        }
+
+        double elapsedMs = Stopwatch.GetElapsedTime(_scaleResetStartTicks, Stopwatch.GetTimestamp()).TotalMilliseconds;
+        double progress = elapsedMs / DesktopCardResizePolicy.ResetAnimationDurationMs;
+        double nextScale = DesktopCardResizePolicy.EvaluateSpringResetScale(
+            _scaleResetStartScale,
+            DesktopCardSettings.DefaultScale,
+            progress);
+
+        bool finished = progress >= 1.0 || Math.Abs(nextScale - DesktopCardSettings.DefaultScale) < 0.0005;
+        double appliedScale = finished ? DesktopCardSettings.DefaultScale : nextScale;
+
+        ApplyResetScaleFrame(appliedScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea: finished);
+
+        if (finished)
+        {
+            CancelScaleResetAnimation();
+            PersistCurrentScale(DesktopCardSettings.DefaultScale);
+            ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
+            ScheduleResizeBadgeHide();
+        }
+        else
+        {
+            UpdateResizeScaleBadgeVisual(appliedScale);
+        }
+    }
+
+    private void ApplyResetScaleFrame(double scale, double centerX, double centerY, bool clampToWorkArea)
+    {
+        ApplyStyleAndScaleGeometry(_activeStyle, scale, _lyricsVisible, reposition: false);
         if (_isAutoSecondarySession)
         {
             PlaceForAutoSecondarySession();
         }
-        else
+        else if (double.IsFinite(centerX) && double.IsFinite(centerY))
         {
             Left = centerX - _activeSpec.WindowWidth * 0.5;
             Top = centerY - _activeSpec.WindowHeight * 0.5;
-            EnsurePlacementOnVisibleWorkArea();
+            if (clampToWorkArea)
+                EnsurePlacementOnVisibleWorkArea();
         }
+    }
 
-        _settingsUpdateInFlight = true;
-        try
+    private void CancelScaleResetAnimation()
+    {
+        if (!_scaleResetSubscribed)
+            return;
+
+        CompositionTarget.Rendering -= OnScaleResetRendering;
+        _scaleResetSubscribed = false;
+    }
+
+    private void ShowResizeScaleBadge(double scale, bool triggerDetentPulse)
+    {
+        if (_isClosing)
+            return;
+
+        CancelResizeBadgeHideTimer();
+        UpdateResizeScaleBadgeVisual(scale);
+
+        if (!_resizeBadgeVisible)
         {
-            var current = SettingsManager.Current.DesktopCard;
-            SettingsManager.SetDesktopCardSettings(_isAutoSecondarySession
-                ? current with { Scale = DesktopCardSettings.DefaultScale }
-                : current with
+            _resizeBadgeVisible = true;
+            _resizeBadgeVersion++;
+            _resizeDetentPulseVersion++;
+            ResizeScaleBadge.Visibility = Visibility.Visible;
+
+            if (!CanUseResizeTransitions())
+            {
+                GlassControlMotion.Cancel(ResizeScaleBadge, OpacityProperty);
+                GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleXProperty);
+                GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleYProperty);
+                GlassControlMotion.Cancel(ResizeScaleBadgeShift, TranslateTransform.YProperty);
+                ResizeScaleBadge.Opacity = 1.0;
+                ResizeScaleBadgeScale.ScaleX = 1.0;
+                ResizeScaleBadgeScale.ScaleY = 1.0;
+                ResizeScaleBadgeShift.Y = 0.0;
+            }
+            else
+            {
+                if (ResizeScaleBadge.Opacity < 0.05)
                 {
-                    Scale = DesktopCardSettings.DefaultScale,
-                    Left = double.IsFinite(Left) ? Math.Round(Left, 1) : null,
-                    Top = double.IsFinite(Top) ? Math.Round(Top, 1) : null
-                });
+                    ResizeScaleBadge.Opacity = 0.0;
+                    ResizeScaleBadgeScale.ScaleX = 0.92;
+                    ResizeScaleBadgeScale.ScaleY = 0.92;
+                    ResizeScaleBadgeShift.Y = 4.0;
+                }
+
+                var enterDur = TimeSpan.FromMilliseconds(160);
+                GlassControlMotion.Animate(ResizeScaleBadge, OpacityProperty, 1.0, enterDur, true, easing: EaseOutCubic);
+                if (!triggerDetentPulse)
+                {
+                    GlassControlMotion.Animate(ResizeScaleBadgeScale, ScaleTransform.ScaleXProperty, 1.0, enterDur, true, easing: EaseOutCubic);
+                    GlassControlMotion.Animate(ResizeScaleBadgeScale, ScaleTransform.ScaleYProperty, 1.0, enterDur, true, easing: EaseOutCubic);
+                }
+                GlassControlMotion.Animate(ResizeScaleBadgeShift, TranslateTransform.YProperty, 0.0, enterDur, true, easing: EaseOutCubic);
+            }
         }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
+
+        if (triggerDetentPulse)
+            TriggerResizeDetentPulse();
     }
 
-    private void ShowResizeScaleBadge(double scale)
+    private void UpdateResizeScaleBadgeVisual(double scale)
     {
+        bool atNative = DesktopCardResizePolicy.IsAtNativeDetent(scale);
         ResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", Math.Round(scale * 100.0));
-        ResizeScaleBadge.Visibility = Visibility.Visible;
-        ResizeScaleBadge.Opacity = 1.0;
+        ResizeScaleBadgeText.FontWeight = atNative ? FontWeights.Bold : FontWeights.SemiBold;
+
+        double fillRatio = DesktopCardResizePolicy.ComputeGaugeRatio(scale);
+        ResizeScaleGaugeFill.Width = Math.Clamp(DesktopCardResizePolicy.GaugeTrackWidth * fillRatio, 3.0, DesktopCardResizePolicy.GaugeTrackWidth);
+
+        if (atNative)
+        {
+            ResizeScaleHomeTick.SetResourceReference(Border.BackgroundProperty, "CardResizeDetentAccentBrush");
+            ResizeScaleHomeTick.Opacity = 1.0;
+        }
+        else
+        {
+            ResizeScaleHomeTick.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+            ResizeScaleHomeTick.Opacity = 0.45;
+        }
     }
 
-    private void HideResizeScaleBadge()
+    private void TriggerResizeDetentPulse()
     {
-        ResizeScaleBadge.Opacity = 0.0;
-        ResizeScaleBadge.Visibility = Visibility.Collapsed;
+        if (_isClosing || !CanUseResizeTransitions() || !_resizeBadgeVisible)
+            return;
+
+        int pulseVersion = ++_resizeDetentPulseVersion;
+        GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleXProperty);
+        GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleYProperty);
+
+        ResizeScaleBadgeScale.ScaleX = 1.0;
+        ResizeScaleBadgeScale.ScaleY = 1.0;
+
+        var pulseX = CreateDetentPulseAnimation();
+        var pulseY = CreateDetentPulseAnimation();
+        pulseX.Completed += (_, _) =>
+        {
+            if (_isClosing || pulseVersion != _resizeDetentPulseVersion)
+                return;
+
+            ResizeScaleBadgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            ResizeScaleBadgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            if (_resizeBadgeVisible)
+            {
+                ResizeScaleBadgeScale.ScaleX = 1.0;
+                ResizeScaleBadgeScale.ScaleY = 1.0;
+            }
+        };
+
+        ResizeScaleBadgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulseX);
+        ResizeScaleBadgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulseY);
+    }
+
+    private static DoubleAnimationUsingKeyFrames CreateDetentPulseAnimation()
+    {
+        var anim = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.07, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(65)), EaseOutCubic));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(180)), EaseOutCubic));
+        Timeline.SetDesiredFrameRate(anim, DisplayRefreshRatePolicy.CurrentDesiredFrameRate);
+        return anim;
+    }
+
+    private void ScheduleResizeBadgeHide()
+    {
+        if (_isClosing)
+            return;
+
+        _resizeBadgeHideTimer.Stop();
+        _resizeBadgeHideTimer.Start();
+    }
+
+    private void CancelResizeBadgeHideTimer()
+    {
+        if (_resizeBadgeHideTimer.IsEnabled)
+            _resizeBadgeHideTimer.Stop();
+    }
+
+    private void OnResizeBadgeHideTimerTick(object? sender, EventArgs e)
+    {
+        _resizeBadgeHideTimer.Stop();
+        if (_isClosing || _isResizing || _scaleResetSubscribed)
+            return;
+
+        HideResizeScaleBadge(immediate: false);
+    }
+
+    private void HideResizeScaleBadge(bool immediate)
+    {
+        _resizeBadgeVisible = false;
+        int hideVersion = ++_resizeBadgeVersion;
+        _resizeDetentPulseVersion++;
+
+        if (immediate || _isClosing || !CanUseResizeTransitions())
+        {
+            GlassControlMotion.Cancel(ResizeScaleBadge, OpacityProperty);
+            GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleXProperty);
+            GlassControlMotion.Cancel(ResizeScaleBadgeScale, ScaleTransform.ScaleYProperty);
+            GlassControlMotion.Cancel(ResizeScaleBadgeShift, TranslateTransform.YProperty);
+            ResizeScaleBadge.Opacity = 0.0;
+            ResizeScaleBadgeScale.ScaleX = 0.92;
+            ResizeScaleBadgeScale.ScaleY = 0.92;
+            ResizeScaleBadgeShift.Y = 4.0;
+            ResizeScaleBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var exitDur = TimeSpan.FromMilliseconds(180);
+        GlassControlMotion.Animate(
+            ResizeScaleBadge,
+            OpacityProperty,
+            0.0,
+            exitDur,
+            true,
+            completed: () =>
+            {
+                if (!_isClosing && hideVersion == _resizeBadgeVersion && !_resizeBadgeVisible)
+                    ResizeScaleBadge.Visibility = Visibility.Collapsed;
+            },
+            easing: EaseOutCubic);
+        GlassControlMotion.Animate(ResizeScaleBadgeScale, ScaleTransform.ScaleXProperty, 0.95, exitDur, true, easing: EaseOutCubic);
+        GlassControlMotion.Animate(ResizeScaleBadgeScale, ScaleTransform.ScaleYProperty, 0.95, exitDur, true, easing: EaseOutCubic);
+        GlassControlMotion.Animate(ResizeScaleBadgeShift, TranslateTransform.YProperty, 3.0, exitDur, true, easing: EaseOutCubic);
     }
 
     private void WideArtworkHoverChanged(object sender, MouseEventArgs e)
@@ -959,4 +1367,135 @@ public partial class DesktopMusicCardWindow
 
         return ratio;
     }
+}
+
+/// <summary>
+/// 桌面音乐卡片自由缩放交互的纯函数数学与手感策略（磁吸 100% 停顿、比例微槽、四次方回弹与动效降级门控）。
+/// Pure interaction policy for desktop music card resizing: 100% magnetic detent, proportional micro-gauge math,
+/// QuarticEase spring-reset curve, and reduced-motion/Minimal-tier gating.
+/// </summary>
+internal static class DesktopCardResizePolicy
+{
+    /// <summary>100% 原生缩放的磁吸容差（±1.5%）。 / Magnetic detent half-width around native 100% scale (±1.5%).</summary>
+    internal const double NativeDetentTolerance = 0.015;
+
+    /// <summary>双击平滑还原至 100% 的动画时长（毫秒）。 / Duration in milliseconds for the double-click spring reset to 100%.</summary>
+    internal const double ResetAnimationDurationMs = 240.0;
+
+    /// <summary>松手后缩放胶囊静置停留时长（毫秒）。 / Calm linger delay in milliseconds before the scale telemetry pill glides out.</summary>
+    internal const int BadgeLingerMs = 380;
+
+    /// <summary>微槽标尺轨道宽度（DIP）。 / Width in DIP of the proportional micro-bar gauge inside the telemetry pill.</summary>
+    internal const double GaugeTrackWidth = 38.0;
+
+    /// <summary>判断给定倍率是否已吸附于原生 100% 档位。 / Returns whether the scale is snapped to the native 100% detent.</summary>
+    internal static bool IsAtNativeDetent(double scale) =>
+        double.IsFinite(scale) && Math.Abs(scale - DesktopCardSettings.DefaultScale) < 0.0005;
+
+    /// <summary>
+    /// 根据原始缩放倍率应用合法区间夹紧与 100% 磁吸停顿。
+    /// Clamps a candidate scale into the valid range and applies the magnetic 100% native detent.
+    /// </summary>
+    internal static (double Scale, bool SnappedToNative) ResolveDraggedScale(
+        double rawScale,
+        double minScale = DesktopCardSettings.MinimumScale,
+        double maxScale = DesktopCardSettings.MaximumScale)
+    {
+        double clamped = double.IsFinite(rawScale)
+            ? Math.Clamp(rawScale, minScale, maxScale)
+            : DesktopCardSettings.DefaultScale;
+
+        if (Math.Abs(clamped - DesktopCardSettings.DefaultScale) < NativeDetentTolerance)
+            return (DesktopCardSettings.DefaultScale, true);
+
+        return (clamped, false);
+    }
+
+    /// <summary>
+    /// 按拖拽边缘/四角方向与鼠标位移计算目标缩放倍率及磁吸状态。
+    /// Computes the dragged scale factor and native-detent status from an edge/corner tag and pointer delta.
+    /// </summary>
+    internal static (double Scale, bool SnappedToNative) ComputeDraggedScale(
+        string edge,
+        double startScale,
+        double dx,
+        double dy,
+        double baseWidth,
+        double baseHeight)
+    {
+        double safeW = Math.Max(60.0, baseWidth);
+        double safeH = Math.Max(40.0, baseHeight);
+        double rx = dx / safeW;
+        double ry = dy / safeH;
+
+        double signedDelta = edge switch
+        {
+            "Right" => rx,
+            "Left" => -rx,
+            "Bottom" => ry,
+            "Top" => -ry,
+            "BottomRight" => Math.Abs(rx) >= Math.Abs(ry) ? rx : ry,
+            "TopLeft" => Math.Abs(rx) >= Math.Abs(ry) ? -rx : -ry,
+            "TopRight" => Math.Abs(rx) >= Math.Abs(ry) ? rx : -ry,
+            "BottomLeft" => Math.Abs(rx) >= Math.Abs(ry) ? -rx : ry,
+            _ => 0.0
+        };
+
+        return ResolveDraggedScale(startScale + signedDelta);
+    }
+
+    /// <summary>
+    /// 计算当前倍率在 [minScale, maxScale] 区间内的归一化比例（0..1），用于驱动胶囊内微槽填充条。
+    /// Computes the normalized [0, 1] fill ratio for the telemetry pill's proportional micro-bar gauge.
+    /// </summary>
+    internal static double ComputeGaugeRatio(
+        double scale,
+        double minScale = DesktopCardSettings.MinimumScale,
+        double maxScale = DesktopCardSettings.MaximumScale)
+    {
+        double span = maxScale - minScale;
+        if (!double.IsFinite(scale) || !double.IsFinite(span) || span <= 0.0001)
+            return 0.0;
+
+        return Math.Clamp((scale - minScale) / span, 0.0, 1.0);
+    }
+
+    /// <summary>
+    /// 计算原生 100% 基准刻度在微槽轨道上的归一化位置（0..1）。
+    /// Computes the exact normalized [0, 1] tick position for native 100% scale on the micro-bar gauge.
+    /// </summary>
+    internal static double ComputeNativeTickRatio(
+        double minScale = DesktopCardSettings.MinimumScale,
+        double maxScale = DesktopCardSettings.MaximumScale) =>
+        ComputeGaugeRatio(DesktopCardSettings.DefaultScale, minScale, maxScale);
+
+    /// <summary>
+    /// 使用四次方 EaseOut 曲线评估双击还原至目标倍率的中间值，t=1 时精确收敛到 targetScale。
+    /// Evaluates the QuarticEase EaseOut spring-reset curve, converging cleanly to exact targetScale at t=1.
+    /// </summary>
+    internal static double EvaluateSpringResetScale(
+        double startScale,
+        double targetScale,
+        double normalizedProgress)
+    {
+        if (!double.IsFinite(normalizedProgress) || normalizedProgress >= 1.0)
+            return targetScale;
+        if (normalizedProgress <= 0.0)
+            return startScale;
+
+        double inv = 1.0 - normalizedProgress;
+        double eased = 1.0 - (inv * inv * inv * inv);
+        return startScale + (targetScale - startScale) * eased;
+    }
+
+    /// <summary>
+    /// 判断当前环境是否允许播放双击缩放还原的帧级回弹动画（在减弱动效、高对比度或极简性能档位下直接瞬时还原）。
+    /// Determines whether the frame-driven spring reset animation should run (snaps immediately under reduced motion,
+    /// high contrast, or the Minimal performance tier).
+    /// </summary>
+    internal static bool ShouldAnimateScaleReset(
+        bool clientAreaAnimation,
+        bool highContrast,
+        HardwarePerformanceTier tier) =>
+        clientAreaAnimation && !highContrast && tier != HardwarePerformanceTier.Minimal;
 }
