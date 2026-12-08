@@ -1,0 +1,58 @@
+name: Melos M0 installed-candidate acceptance
+on:
+  push:
+    branches: ['qa/melos-m0-vm-acceptance-20261209']
+    paths: ['qa/m0-vm/candidate-lock.json']
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Installed M0 / ${{ matrix.lane }}
+    runs-on: windows-2025
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: fast-gates
+            timeout: 26
+          - lane: idle-40min
+            timeout: 72
+    steps:
+      - name: Check out only the QA harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble the locked source in a disposable checkout
+        id: source
+        shell: pwsh
+        run: ./qa/m0-vm/assemble.ps1 -Lane ${{ matrix.lane }}
+      - name: Set up candidate .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: ${{ steps.source.outputs.global_json }}
+      - name: Full automated test suite (fast lane)
+        if: matrix.lane == 'fast-gates'
+        shell: pwsh
+        run: ./qa/m0-vm/build.ps1 -Stage test
+      - name: Build and fingerprint the private candidate package
+        shell: pwsh
+        run: ./qa/m0-vm/build.ps1 -Stage package
+      - name: Install and exercise the exact package, with official V1.4.2 as comparison
+        shell: pwsh
+        run: ./qa/m0-vm/install-and-check.ps1 -Lane ${{ matrix.lane }}
+      - name: Upload selected test evidence only (no executables or raw app logs)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: melos-m0-evidence-${{ matrix.lane }}
+          path: |
+            ${{ runner.temp }}/melos-m0-evidence/candidate-source.json
+            ${{ runner.temp }}/melos-m0-evidence/package-provenance.json
+            ${{ runner.temp }}/melos-m0-evidence/mstest-counts.json
+            ${{ runner.temp }}/melos-m0-evidence/report.txt
+            ${{ runner.temp }}/melos-m0-evidence/idle-*.csv
+            ${{ runner.temp }}/melos-m0-evidence/diagnostics-*.json
+            ${{ runner.temp }}/melos-m0-evidence/ui-evidence.txt
+          if-no-files-found: warn
+          retention-days: 7
