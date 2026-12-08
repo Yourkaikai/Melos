@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Utils;
 using System.Windows.Media;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Audio;
@@ -21,10 +24,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 1 || args[0] is not ("flight" or "direct"))
+        if (args.Length != 1 || args[0] is not ("off" or "flight" or "direct"))
             return 64;
         string arm = args[0];
-        Environment.SetEnvironmentVariable("MELOS_FOCUS_ENTRY_COMPARE", arm);
+        Environment.SetEnvironmentVariable("MELOS_FOCUS_ENTRY_COMPARE", arm == "off" ? null : arm);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
@@ -58,6 +61,7 @@ internal static class Program
 
     private static async Task<bool> OpenCheckAndClose(string arm, MediaSessionService media, bool dismiss)
     {
+        Require(!FocusLyricsWindow.IsOpen && !FocusFlightTransitionWindow.IsFlightActive, "Leaked stage or flight from previous entry");
         var card = new Border { CornerRadius = new CornerRadius(16), Background = Brushes.SteelBlue,
             Child = new TextBlock { Text = "Melos focus comparison", Foreground = Brushes.White, Margin = new Thickness(24) } };
         var source = new Window { Width = 320, Height = 140, Content = card, ShowInTaskbar = false };
@@ -84,6 +88,15 @@ internal static class Program
                 Application.Current.Windows.OfType<FocusFlightTransitionWindow>().Any(w => w.IsVisible);
             Console.WriteLine($"FOCUS_ROUTE arm={arm}; transient={dismiss}; highContrast={SystemParameters.HighContrast}; clientAnimation={SystemParameters.ClientAreaAnimation}; overlay={overlay}");
             if (arm == "direct") Require(!overlay && starts == 0, "Bypass created a flight window");
+            if (overlay)
+            {
+                var flying = Application.Current.Windows.OfType<FocusFlightTransitionWindow>().Single();
+                int duplicate = 0;
+                FocusFlightTransitionWindow.FlyFromElement(source, card, media, Colors.Black, Colors.Black,
+                    Colors.Black, Colors.Black, onFlightStarted: () => duplicate++, onFlightCompleted: () => duplicate++);
+                Require(duplicate == 0 && ReferenceEquals(flying, Application.Current.Windows
+                    .OfType<FocusFlightTransitionWindow>().Single()), "A second click replaced the live flight");
+            }
 
             await Until(() => Task.FromResult(!FocusFlightTransitionWindow.IsFlightActive && FocusLyricsWindow.IsOpen),
                 "Focus did not open or the flight did not finish");
@@ -103,6 +116,29 @@ internal static class Program
             process.Refresh();
             long readyBytes = process.PrivateMemorySize64;
             long readyCpuMs = (long)(process.TotalProcessorTime - startCpu).TotalMilliseconds;
+
+            var hwnd = new WindowInteropHelper(focus).Handle;
+            var monitor = MonitorUtil.GetMonitor(hwnd);
+            var bounds = monitor.monitorArea;
+            Require(monitor.isPrimary, "Target is not the primary monitor");
+            Require(NativeMethods.GetWindowRect(hwnd, out var rect) &&
+                    Math.Abs(rect.Left - bounds.Left) <= 2 && Math.Abs(rect.Top - bounds.Top) <= 2 &&
+                    Math.Abs(rect.Right - bounds.Right) <= 2 && Math.Abs(rect.Bottom - bounds.Bottom) <= 2,
+                    "Focus HWND no longer covers its requested monitor");
+            var dpi = VisualTreeHelper.GetDpi(focus);
+            const string dimensions = """
+                (() => { const c=document.querySelector('#lyric-canvas'), box=c.getBoundingClientRect();
+                    return [innerWidth, innerHeight, devicePixelRatio, c.width, c.height, box.width, box.height]; })()
+                """;
+            double[] wh = JsonSerializer.Deserialize<double[]>(await web!.ExecuteScriptAsync(dimensions).WaitAsync(Timeout))!;
+            Require(wh.Length == 7 && wh.All(n => double.IsFinite(n) && n > 0) &&
+                    Math.Abs(wh[0]*wh[2] - (rect.Right - rect.Left)) <= 4 &&
+                    Math.Abs(wh[1]*wh[2] - (rect.Bottom - rect.Top)) <= 4 &&
+                    Math.Abs(wh[0] - wh[5]) <= 4 && Math.Abs(wh[1] - wh[6]) <= 4,
+                    "Browser viewport or displayed lyric canvas does not fill the native window");
+            var geometry = new { left=rect.Left, top=rect.Top, right=rect.Right, bottom=rect.Bottom,
+                wpfDpiX=dpi.PixelsPerInchX, wpfDpiY=dpi.PixelsPerInchY, cssWidth=wh[0], cssHeight=wh[1],
+                dpr=wh[2], canvasWidth=wh[3], canvasHeight=wh[4], canvasCssWidth=wh[5], canvasCssHeight=wh[6] };
 
             // Same built-in preview input, helper-free page renderer and native close bridge in both arms.
             const string play = """
@@ -125,7 +161,7 @@ internal static class Program
 
             bool actualFlight = overlay && starts == 1 && completions == 1;
             bool actualDirect = !overlay && starts == 0 && completions == 1;
-            bool comparable = policyEligible && (arm == "flight" ? actualFlight : actualDirect);
+            bool comparable = policyEligible && (arm == "direct" ? actualDirect : actualFlight);
             if (comparable)
                 Require(sourceClosed == dismiss && (dismiss || source.IsVisible), "Source-window lifecycle changed");
             if (arm == "direct" && policyEligible && !actualDirect)
@@ -143,7 +179,7 @@ internal static class Program
 
             Console.WriteLine("FOCUS_SAMPLE " + JsonSerializer.Serialize(new {
                 arm, ordinal = dismiss ? 2 : 1, transientSource = dismiss, policyEligible, actualFlight, actualDirect,
-                comparable, starts, completions, sourceClosed, visibleMs, lyricMs, readyCpuMs,
+                comparable, starts, completions, sourceClosed, geometry, visibleMs, lyricMs, readyCpuMs,
                 hostPrivateStartBytes = startBytes, hostPrivateAtReadyBytes = readyBytes, reuse = true, close = true,
                 screenWidthDip = SystemParameters.PrimaryScreenWidth, screenHeightDip = SystemParameters.PrimaryScreenHeight
             }));
