@@ -20,6 +20,7 @@ static class PlayerProbe
         "foobar" => id.Contains("foobar",StringComparison.OrdinalIgnoreCase),
         "vlc" => id.Contains("vlc",StringComparison.OrdinalIgnoreCase) || id.Contains("VideoLAN",StringComparison.OrdinalIgnoreCase),
         "edge" => id.Contains("edge",StringComparison.OrdinalIgnoreCase),
+        "chrome" => id.Contains("chrome",StringComparison.OrdinalIgnoreCase),
         _ => false
     });
     static bool Matches(string? title,string expected=TrackA) => title?.Contains(expected,StringComparison.OrdinalIgnoreCase)==true;
@@ -77,6 +78,7 @@ static class PlayerProbe
         catch(Exception e) { Log(new { stage="native-unavailable", type=e.GetType().Name, hresult=e.HResult }); }
         var assembly=typeof(MediaSessionService).Assembly;
         Log(new { stage="probe-start", player=Key, adapterVersion=assembly.GetName().Version, session=Process.GetCurrentProcess().SessionId,
+            architecture=System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
             nativeManager=native is not null, scope="production source at pinned V1.4.2, no WPF application UI" });
         var begun=Stopwatch.StartNew();
         Native? firstNative=null,lastNative=null;
@@ -95,8 +97,9 @@ static class PlayerProbe
         bool elapsedNative=firstNative is not null && lastNative!.Position-firstNative.Position>=0.5;
         bool elapsedEngine=firstEngine is not null && lastEngine!.Position-firstEngine.Position>=0.5;
         Log(new { stage="initial-observation", player=Key, firstNative,lastNative,firstEngine,lastEngine,otherEngine,elapsedNative,elapsedEngine });
-        bool pauseAck=false,resumeAck=false,pauseObserved=false,resumeObserved=false,nextObserved=false,seekObserved=false;
-        Engine? paused=null,resumed=null,sought=null,next=null;
+        bool pauseAck=false,resumeAck=false,pauseObserved=false,resumeObserved=false,seekObserved=false;
+        bool resumeKeptPosition=false,seekKeptPlaying=false;
+        Engine? paused=null,resumed=null,sought=null,next=null,previous=null;
         if(lastEngine is { CanPlayPause:true,Playing:true })
         {
             try
@@ -107,17 +110,25 @@ static class PlayerProbe
                 resumeAck=await service.SetPlaybackAsync(true).WaitAsync(TimeSpan.FromSeconds(6));
                 resumed=await WaitEngine(service,e=>Matches(e.Title)&&e.Playing,5);
                 resumeObserved=resumed is not null;
-                if(resumed is {CanSeek:true,Duration:>50} && resumed.Position<41)
-                {
-                    await service.SeekAsync(47).WaitAsync(TimeSpan.FromSeconds(6));
-                    sought=await WaitEngine(service,e=>Matches(e.Title)&&e.Position>44&&e.Position<59,6);
-                    seekObserved=sought is not null;
-                }
+                resumeKeptPosition=resumed is not null && paused is not null && Math.Abs(resumed.Position-paused.Position)<2.5;
+                // Test navigation before seeking so a seek defect cannot make skip look broken.
                 if(resumed is {CanNext:true})
                 {
                     await service.SkipNextAsync().WaitAsync(TimeSpan.FromSeconds(6));
-                    next=await WaitEngine(service,e=>Matches(e.Title,TrackB)&&e.Playing,6);
-                    nextObserved=next is not null;
+                    next=await WaitEngine(service,e=>Matches(e.Title,TrackB),6);
+                    if(next is {Playing:true}) {
+                        await service.SkipPreviousAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                        previous=await WaitEngine(service,e=>Matches(e.Title)&&e.Playing,6);
+                    }
+                }
+                var beforeSeek=Read(service);
+                if(beforeSeek is {Playing:true,CanSeek:true,Duration:>50,Position:<41})
+                {
+                    var expected=beforeSeek.Title;
+                    await service.SeekAsync(47).WaitAsync(TimeSpan.FromSeconds(6));
+                    sought=await WaitEngine(service,e=>Matches(e.Title,expected)&&e.Position>44&&e.Position<59,6);
+                    seekObserved=sought is not null;
+                    seekKeptPlaying=sought?.Playing==true;
                 }
             }
             catch(Exception e) { Log(new { stage="command-error",type=e.GetType().Name,hresult=e.HResult }); }
@@ -125,15 +136,16 @@ static class PlayerProbe
         Log(new { stage="result",player=Key,
             nativeManager=native is not null,nativeFixture=lastNative is not null,nativePlaying=lastNative?.Playback=="Playing",elapsedNative,
             melosFixture=lastEngine is not null,melosPlaying=lastEngine?.Playing==true,elapsedEngine,
-            pauseAck,pauseObserved,resumeAck,resumeObserved,seekObserved,nextObserved,
-            paused,resumed,sought,next,
+            pauseAck,pauseObserved,resumeAck,resumeObserved,resumeKeptPosition,seekObserved,seekKeptPlaying,
+            nextObserved=next is not null,nextPlaying=next?.Playing==true,previousObserved=previous is not null,
+            paused,resumed,sought,next,previous,
             lastNative,lastEngine
         });
     }
 
     [STAThread] static int Main(string[] args)
     {
-        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge")) return 2;
+        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome")) return 2;
         Key=args[0];
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Dispatcher.BeginInvoke(new Action(async () =>

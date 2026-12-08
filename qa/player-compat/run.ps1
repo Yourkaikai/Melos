@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('aimp','foobar','vlc','edge')][string]$Player,
+    [Parameter(Mandatory)][ValidateSet('aimp','foobar','vlc','edge','chrome')][string]$Player,
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Evidence
 )
@@ -17,9 +17,10 @@ New-Item -ItemType Directory -Path $work|Out-Null
 $os=Get-CimInstance Win32_OperatingSystem
 $summary=[ordered]@{
     product='Melos V1.4.2'; revision='87de4b108e848b898929a6796325bde43242093b'; target=$Player
-    os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=$env:PROCESSOR_ARCHITECTURE
+    os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    shellArchitecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     userInteractive=[Environment]::UserInteractive; session=(Get-Process -Id $PID).SessionId
-    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; error=$null
+    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; error=$null
 }
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
 $script:firewalls=[Collections.Generic.List[string]]::new()
@@ -83,7 +84,16 @@ function ResolveProgram([string[]]$paths) {
     foreach($file in $paths) { if (Test-Path -LiteralPath $file -PathType Leaf) { return $file } }
     throw ('Installer run did not produce expected program: '+($paths -join ', '))
 }
+function PeMachine([string]$file) {
+    $r=[IO.BinaryReader]::new([IO.File]::OpenRead($file))
+    try {
+        $r.BaseStream.Position=60; $pe=$r.ReadInt32()
+        $r.BaseStream.Position=$pe+4
+        switch ($r.ReadUInt16()) { 0x8664 {'x64'}; 0x14c {'x86'}; 0xaa64 {'ARM64'}; 0xa641 {'ARM64EC'}; 0xa64e {'ARM64X'}; default {'unknown'} }
+    } finally { $r.Dispose() }
+}
 function InstallPlayer {
+    $ChromeProgramX86=[Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
     $pkg=Join-Path $work "$Player-setup.exe"
     $dest=Join-Path $work "$Player-app"
     switch ($Player) {
@@ -107,12 +117,41 @@ function InstallPlayer {
         }
         'vlc' {
             $website='https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.exe'
-            Download 'https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/vlc-3.0.23-win64.exe' $pkg @('download.videolan.org')
-            $hash=CheckHash $pkg '20ad191348684b470ddc4e05204316f3d8e39655f412b3e392a0eef97639daaf'
-            $signature=Sign $pkg
-            $ci=StartOwned $pkg "/S /D=$dest"; AwaitResult $ci 120
-            $exe=ResolveProgram @((Join-Path $dest 'vlc.exe'),"$env:ProgramFiles\VideoLAN\VLC\vlc.exe")
-            $kind='official x64 installer (standard Qt GUI, no SMTC extension added)'
+            $allowed=@('download.videolan.org','downloads.videolan.org','get.videolan.org','ftp.videolan.org')
+            $errorDetails=[Collections.Generic.List[string]]::new()
+            $hash=$null; $exe=$null; $signature=$null; $kind=$null
+            $official=@(
+                'https://ftp.videolan.org/pub/videolan/vlc/3.0.23/win64/',
+                'https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/',
+                'https://downloads.videolan.org/vlc/3.0.23/win64/'
+            )
+            foreach($extension in @('exe','zip')) {
+                foreach($origin in $official) {
+                    try {
+                        $pkg=Join-Path $work "vlc-3.0.23-win64.$extension"
+                        Download ($origin+"vlc-3.0.23-win64.$extension") $pkg $allowed
+                        if($extension -eq 'exe') {
+                            $hash=CheckHash $pkg '20ad191348684b470ddc4e05204316f3d8e39655f412b3e392a0eef97639daaf'
+                            $signature=Sign $pkg
+                            $ci=StartOwned $pkg "/S /D=$dest"; AwaitResult $ci 120
+                            $exe=ResolveProgram @((Join-Path $dest 'vlc.exe'),"$env:ProgramFiles\VideoLAN\VLC\vlc.exe")
+                            $kind='official x64 installer (standard Qt GUI, no SMTC extension added)'
+                        } else {
+                            $hash=CheckHash $pkg '992d19dbd0b8a7cde9167d2f7780b1ef6f92acc8a71acfa736101a21f35181e1'
+                            Expand-Archive -LiteralPath $pkg -DestinationPath $dest
+                            $exe=ResolveProgram @((Join-Path $dest 'vlc-3.0.23\vlc.exe'))
+                            $signature=Sign $exe
+                            $kind='official verified x64 portable ZIP (not a standard install; no SMTC extension added)'
+                        }
+                    } catch {
+                        $errorDetails.Add( ([uri]$origin).DnsSafeHost+'/'+$extension+': '+$_.Exception.Message )
+                        Say ($errorDetails[-1])
+                    }
+                    if($exe) { break }
+                }
+                if($exe) { break }
+            }
+            if (!$exe) { throw ('No verified official VideoLAN-origin package available. '+($errorDetails -join '; ')) }
         }
         'edge' {
             $website='https://www.microsoft.com/edge'
@@ -122,10 +161,18 @@ function InstallPlayer {
             $hash=(Get-FileHash -LiteralPath $exe).Hash
             $kind='preinstalled signed Windows runner Edge; fresh empty profile'
         }
+        'chrome' {
+            $website='https://www.google.com/chrome/'
+            $exe=ResolveProgram @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe","$ChromeProgramX86\Google\Chrome\Application\chrome.exe")
+            $signature=Sign $exe
+            if ($signature.status -ne 'Valid' -or $signature.publisher -notmatch 'Google LLC') { throw 'Runner Chrome publisher could not be verified' }
+            $hash=(Get-FileHash -LiteralPath $exe).Hash
+            $kind='preinstalled signed Windows runner Chrome; fresh empty profile'
+        }
     }
     $info=(Get-Item -LiteralPath $exe).VersionInfo
     $summary.install=@{ path=$exe; fileVersion=$info.FileVersion; productVersion=$info.ProductVersion
-        kind=$kind; verification=$signature; pinnedPackageSha256=$hash; officialPage=$website }
+        kind=$kind; verification=$signature; observedBinaryOrPinnedPackageSha256=$hash; officialPage=$website; peArchitecture=(PeMachine $exe) }
     Say "READY $Player $($info.ProductVersion) ($kind)"
     return $exe
 }
@@ -180,7 +227,133 @@ function ObserveVlc([int]$port) {
             path='VLC documented local RC get_time; not SMTC' }
     } catch { return @{ fixturePlayback=$false; path='VLC RC inconclusive'; error=$_.Exception.GetType().Name } }
 }
-function ReleaseSmoke {
+function OwnWindows([int]$ownId) {
+    $ae=[Windows.Automation.AutomationElement]
+    $own=[Windows.Automation.PropertyCondition]::new($ae::ProcessIdProperty,$ownId)
+    $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$own)
+}
+function FindUia($window,$property,$value) {
+    $cond=[Windows.Automation.PropertyCondition]::new($property,$value)
+    $window.FindFirst([Windows.Automation.TreeScope]::Descendants,$cond)
+}
+function InvokeUia($control) {
+    if ($null -eq $control -or !$control.Current.IsEnabled) { return $false }
+    $pattern=$null
+    if (!$control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { return $false }
+    $pattern.Invoke()
+    return $true
+}
+function ObserveFoobarWindows([int]$ownedId) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $notes=@(OwnWindows $ownedId | ForEach-Object {
+        $w=$_
+        $tail=@($w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object {$_.Current.Name} | Where-Object {$_ -and $_ -match 'Error|Output|Device|Playback|MelosQA|Unrecoverable'} |
+            Select-Object -Unique -First 18)
+        @{title=$w.Current.Name; text=$tail}
+    })
+    $notes | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Evidence 'foobar-owned-windows.json') -Encoding UTF8
+    Say ('Foobar-owned UI observation: '+($notes|ConvertTo-Json -Depth 6 -Compress))
+}
+function TryFoobarNullOutput([int]$ownedId, [string]$exe) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $ae=[Windows.Automation.AutomationElement]
+    $null=StartOwned $exe '/config'
+    Start-Sleep -Seconds 1
+    $ws=@(OwnWindows $ownedId | Where-Object {$_.Current.Name -match '^Preferences'})
+    if($ws.Count -ne 1) { Say 'Foobar fallback: there is not exactly one Preferences window; cannot select Null Output.'; return $false }
+    $w=$ws[0]
+    $item=FindUia $w ($ae::NameProperty) 'Output'; $select=$null
+    if(!$item) {
+        $play=FindUia $w ($ae::NameProperty) 'Playback'; $expand=$null
+        if($play -and $play.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand)) {$expand.Expand()}
+        $item=FindUia $w ($ae::NameProperty) 'Output'
+    }
+    if(!$item -or !$item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$select)) {
+        Say 'Foobar fallback: output settings tree is not exposed via UIA.'; return $false
+    }
+    $select.Select(); Start-Sleep -Milliseconds 550
+    $combo=FindUia $w ($ae::ControlTypeProperty) ([Windows.Automation.ControlType]::ComboBox); $open=$null
+    if(!$combo -or !$combo.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$open)) { return $false }
+    $open.Expand(); Start-Sleep -Milliseconds 400
+    $option=FindUia $combo ($ae::NameProperty) 'Null Output'
+    if(!$option) { $option=FindUia $w ($ae::NameProperty) 'Null Output' }
+    $selected=$null
+    if(!$option -or !$option.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$selected)) {
+        $open.Collapse(); Say 'Foobar fallback: Null Output choice not exposed via UIA.'; return $false
+    }
+    $selected.Select(); $open.Collapse()
+    $ok=FindUia $w ($ae::NameProperty) 'OK'
+    if(!(InvokeUia $ok)) { return $false }
+    Say 'Foobar benchmark fallback: selected its own Null Output via Preferences; no physical/audio endpoint claim.'
+    return $true
+}
+function RunSourceProbe([string]$caseName) {
+    $probeExe=(Resolve-Path -LiteralPath $Probe).Path
+    $out=Join-Path $Evidence ($caseName+'.ndjson')
+    $err=Join-Path $Evidence ($caseName+'-errors.txt')
+    $p=Start-Process -FilePath $probeExe -ArgumentList $Player -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $script:children.Add($p)
+    if(!$p.WaitForExit(90000) -or $p.ExitCode -ne 0) {
+        if(Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out | Write-Host }
+        throw "Tagged adapter $caseName did not complete successfully"
+    }
+    Get-Content -LiteralPath $out | ForEach-Object { Write-Host $_ }
+    $rows=@(Get-Content -LiteralPath $out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_|ConvertFrom-Json -AsHashtable })
+    $result=@($rows|Where-Object { $_.stage -eq 'result' })
+    if($result.Count -ne 1) { throw 'Probe did not emit one final result' }
+    return $result[0]
+}
+function GetBrowserState([string]$profile,[string]$uri) {
+    $raw= & node (Join-Path $PSScriptRoot 'edge-fixture.mjs') $profile $uri 'state'
+    if($LASTEXITCODE) { throw 'The local browser playback state could not be observed' }
+    return ($raw|ConvertFrom-Json -AsHashtable)
+}
+function ObserveReleaseUi([Diagnostics.Process]$p,[string]$profile,[string]$uri) {
+    $result=[ordered]@{ cardFound=$false; fixtureText=$null; window=$null; before=$null; paused=$null; resumed=$null; uiPauseObserved=$false; uiResumeObserved=$false; note=$null }
+    try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $ae=[Windows.Automation.AutomationElement]
+        $until=[DateTime]::UtcNow.AddSeconds(15); $win=$null
+        while([DateTime]::UtcNow -lt $until -and !$p.HasExited) {
+            foreach($candidate in @(OwnWindows $p.Id)) {
+                foreach($name in @('MelosQA-Tone-Alpha','MelosQA-Tone-Beta')) {
+                    $label=FindUia $candidate ($ae::NameProperty) $name
+                    if($label -and !$label.Current.IsOffscreen) {
+                        $win=$candidate; $result.cardFound=$true
+                        $result.fixtureText=$label.Current.Name; $result.window=$candidate.Current.Name
+                        break
+                    }
+                }
+                if($win){break}
+            }
+            if($win){break}
+            Start-Sleep -Milliseconds 300
+        }
+        if(!$win) { $result.note='No visible fixture title in the unmodified release desktop card'; return $result }
+        if(!$profile -or !$uri) { $result.note='Confirmed packaged desktop card track title; no UI transport verification'; return $result }
+        $buttonIds=@('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')
+        $active=$null
+        foreach($id in $buttonIds) {
+            $button=FindUia $win ($ae::AutomationIdProperty) $id
+            if($button -and !$button.Current.IsOffscreen -and $button.Current.IsEnabled) { $active=$button; break }
+        }
+        if(!$active){$result.note='Packaged UI visible but no enabled transport button exposed'; return $result}
+        $result.before=GetBrowserState $profile $uri
+        if($result.before.paused){$result.note='Browser no longer playing before UI control';return $result}
+        if(!(InvokeUia $active)){$result.note='Packaged button does not support UIA invoke';return $result}
+        Start-Sleep -Milliseconds 1200
+        $result.paused=GetBrowserState $profile $uri
+        $result.uiPauseObserved=$result.paused.paused -and $result.paused.title -eq $result.before.title
+        if($result.uiPauseObserved -and (InvokeUia $active)) {
+            Start-Sleep -Milliseconds 1200
+            $result.resumed=GetBrowserState $profile $uri
+            $result.uiResumeObserved=!$result.resumed.paused -and $result.resumed.title -eq $result.before.title -and $result.resumed.time -gt $result.paused.time
+        }
+    } catch { $result.note=$_.Exception.Message }
+    return $result
+}
+function ReleaseSmoke([string]$profile,[string]$uri) {
     $zip=Join-Path $work 'melos.zip'
     Download 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
     $hash=CheckHash $zip '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2'
@@ -192,11 +365,22 @@ function ReleaseSmoke {
     BlockExternal $app
     $fi=$choices[0].VersionInfo
     if ($fi.FileMajorPart -ne 1 -or $fi.FileMinorPart -ne 4 -or $fi.FileBuildPart -ne 2) { throw 'Release executable version does not match tagged target' }
-    $p=StartOwned $app
+    $qaProfile=Join-Path $work 'melos-release-profile'
+    New-Item -ItemType Directory -Path $qaProfile|Out-Null
+    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"left":40,"top":40}}}' |
+        Set-Content -LiteralPath (Join-Path $qaProfile 'settings.json') -Encoding utf8
+    $oldData=[Environment]::GetEnvironmentVariable('AFMEDIABAR_DATA_DIR')
+    try {
+        [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$qaProfile)
+        $p=StartOwned $app '--startup'
+    } finally { [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$oldData) }
     Start-Sleep -Seconds 5
     $p.Refresh()
-    return @{sha256=$hash; productVersion=$fi.ProductVersion; aliveAfter5s=(!$p.HasExited); pid=$p.Id
-        scope='unmodified release startup only; source integration checked by tagged adapter separately; no visible UI assertion'}
+    $alive=!$p.HasExited
+    $ui=if($alive){ObserveReleaseUi $p $profile $uri}else{$null}
+    return @{sha256=$hash; productVersion=$fi.ProductVersion; peArchitecture=(PeMachine $app); aliveAfter5s=$alive; pid=$p.Id
+        scope='unmodified official release (portable ZIP); optional isolated desktop card title and browser-side readback evidence'
+        desktopCard=$ui}
 }
 try {
     Say ("$($summary.os) build $($summary.osBuild); shell session $($summary.session); interactive=$($summary.userInteractive)")
@@ -210,19 +394,22 @@ try {
     & python (Join-Path $PSScriptRoot 'fixture.py') $fx
     if($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
     $mp=Join-Path $fx 'play.m3u8'
+    $fixtureA=Join-Path $fx 'MelosQA-Tone-Alpha.wav'
+    $fixtureB=Join-Path $fx 'MelosQA-Tone-Beta.wav'
+    $profile=$null; $uri=$null
     $binary=InstallPlayer
     $proc=$null
     switch ($Player) {
         'foobar' {
             BlockExternal $binary
-            $proc=StartOwned $binary ((Quote $mp)+' /play')
+            $proc=StartOwned $binary ('/immediate '+(Quote $fixtureA)+' '+(Quote $fixtureB))
             Start-Sleep -Milliseconds 1600
             try { AcceptFoobarAppearance $proc.Id } catch { Say "First-run appearance dialog unavailable to UIA: $($_.Exception.Message)" }
             $null=StartOwned $binary '/play'
         }
         'aimp' {
             BlockExternal $binary
-            $proc=StartOwned $binary ('/ADD_PLAY '+(Quote $mp))
+            $proc=StartOwned $binary ('/ADD_PLAY '+(Quote $fixtureA)+' '+(Quote $fixtureB))
         }
         'vlc' {
             # VLC RC listens only on IPv4 loopback for this disposable fixture; keep its
@@ -232,13 +419,13 @@ try {
             Start-Sleep -Seconds 2
             $summary.fixture=ObserveVlc $port
         }
-        'edge' {
+        {$_ -in @('edge','chrome')} {
             $html=Join-Path $fx 'fixture.html'; Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture.html') -Destination $html
             $uri=([Uri]$html).AbsoluteUri
-            $profile=Join-Path $work 'fixture-edge-profile'
+            $profile=Join-Path $work ("fixture-"+$Player+"-profile")
             $proc=StartOwned $binary ('--no-first-run --no-default-browser-check --disable-background-networking --remote-debugging-port=0 --user-data-dir='+(Quote $profile)+' '+(Quote $uri))
             & node (Join-Path $PSScriptRoot 'edge-fixture.mjs') $profile $uri | Tee-Object -FilePath (Join-Path $Evidence 'edge-playback.json')
-            if($LASTEXITCODE -ne 0) { throw 'Edge local fixture transport failed' }
+            if($LASTEXITCODE -ne 0) { throw 'Browser local fixture transport failed' }
             $summary.fixture=Get-Content -LiteralPath (Join-Path $Evidence 'edge-playback.json') -Raw|ConvertFrom-Json -AsHashtable
         }
     }
@@ -255,21 +442,25 @@ try {
     Say ('LAUNCHED '+($summary.launch|ConvertTo-Json -Compress -Depth 5))
     $probeExe=(Resolve-Path -LiteralPath $Probe).Path
     BlockExternal $probeExe
-    $out=Join-Path $Evidence 'tagged-adapter.ndjson'
-    $p=Start-Process -FilePath $probeExe -ArgumentList $Player -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $Evidence 'adapter-errors.txt')
-    $script:children.Add($p)
-    AwaitResult $p 90
-    Get-Content -LiteralPath $out | ForEach-Object{ Write-Host $_ }
-    $rows=@(Get-Content -LiteralPath $out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_|ConvertFrom-Json -AsHashtable })
-    $result=@($rows|Where-Object { $_.stage -eq 'result' })
-    if($result.Count -ne 1) { throw 'Probe did not emit one final result' }
-    $summary.sourceProbe=$result[0]
+    $result=RunSourceProbe 'tagged-adapter'
+    $summary.sourceProbe=$result
     if($null -eq $summary.fixture) {
-        $summary.fixture=@{fixturePlayback=([bool]$result[0].elapsedNative -or [bool]$result[0].elapsedEngine)
+        $summary.fixture=@{fixturePlayback=([bool]$result.elapsedNative -or [bool]$result.elapsedEngine)
             path='position advancement in player GSMTC or tagged Melos adapter; no direct speaker/loopback claim'}
     }
-    # Only one matrix cell fetches the separately verified 143 MiB release.
-    if($Player -eq 'aimp') { $summary.releaseStartup=ReleaseSmoke }
+    if($Player -eq 'foobar' -and !$summary.fixture.fixturePlayback) {
+        try {
+            [int]$ourFoobar=$summary.launch.matchingProcessPids[0]
+            ObserveFoobarWindows $ourFoobar
+            if(TryFoobarNullOutput $ourFoobar $binary) {
+                $null=StartOwned $binary '/play'
+                $trial=RunSourceProbe 'foobar-null-output-adapter'
+                $summary.foobarNullOutputTrial=@{selected=$true; fixturePlayback=($trial.elapsedNative -or $trial.elapsedEngine); sourceProbe=$trial}
+            } else { $summary.foobarNullOutputTrial=@{selected=$false; fixturePlayback=$false} }
+        } catch { $summary.foobarNullOutputTrial=@{selected=$false; error=$_.Exception.Message}; Say ('Foobar optional evidence error: '+$_.Exception.Message) }
+    }
+    if($Player -in @('aimp','edge')) { $summary.releaseStartup=ReleaseSmoke $profile $uri }
+
 } catch {
     $summary.error=$_.Exception.Message
     Say ("INFRA / SETUP BLOCKED: "+$summary.error)

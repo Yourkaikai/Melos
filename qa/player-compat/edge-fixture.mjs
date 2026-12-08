@@ -2,7 +2,7 @@
 // no use of personal sessions, no headless/muted playback or autoplay-policy override.
 import {existsSync, readFileSync} from "node:fs";
 import {join} from "node:path";
-const [profile, expected] = process.argv.slice(2);
+const [profile, expected, mode] = process.argv.slice(2);
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const path = join(profile, "DevToolsActivePort");
 let port, page;
@@ -47,13 +47,17 @@ async function evaluate(expression) {
   return x.result.value;
 }
 try {
+  const state='(() => { const a=document.querySelector("#tone"); return { title:navigator.mediaSession.metadata.title, time:a.currentTime, paused:a.paused, ready:a.readyState, playError:window.playError??null }; })()';
+  if (mode==="state") {
+    console.log(JSON.stringify(await evaluate(state)));
+  } else {
   const coord=await evaluate('(() => { const r=document.querySelector("#start").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()');
   await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...coord});
   await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...coord});
-  const state='(() => { const a=document.querySelector("#tone"); return { title:navigator.mediaSession.metadata.title, time:a.currentTime, paused:a.paused, ready:a.readyState, playError:window.playError??null }; })()';
   await delay(500); const first=await evaluate(state);
   await delay(1800); const last=await evaluate(state);
   console.log(JSON.stringify({first,last,advance:last.time-first.time,fixturePlayback: !last.paused && last.time-first.time>=0.7}));
+  }
 } finally {
   ws.close();
 }

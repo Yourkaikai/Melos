@@ -9,13 +9,19 @@ permissions:
   contents: read
 jobs:
   playback:
-    name: '${{ matrix.player }} / Windows hosted VM'
-    runs-on: windows-latest
+    name: '${{ matrix.player }} / ${{ matrix.image }}'
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
-        player: [aimp, foobar, vlc, edge]
+        include:
+          - { player: aimp, image: windows-latest }
+          - { player: foobar, image: windows-latest }
+          - { player: vlc, image: windows-latest }
+          - { player: edge, image: windows-latest }
+          - { player: chrome, image: windows-latest }
+          - { player: edge, image: windows-11-arm }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,7 +48,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 'V1.4.2-${{ matrix.player }}-compat-evidence'
+          name: 'V1.4.2-${{ matrix.player }}-${{ matrix.image }}-compat-evidence'
           path: ${{ runner.temp }}/melos-player-evidence/
           if-no-files-found: warn
           retention-days: 14
