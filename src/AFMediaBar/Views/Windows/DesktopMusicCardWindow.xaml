@@ -20,6 +20,8 @@
     ExtendsContentIntoTitleBar="True"
     AllowsTransparency="True"
     Background="Transparent"
+    BorderBrush="Transparent"
+    BorderThickness="0"
     FontFamily="{DynamicResource AppPlayerTextFontFamily}"
     FontWeight="Normal"
     Foreground="#F7F9FD"
@@ -244,6 +246,22 @@
             </Style>
         </ResourceDictionary>
     </ui:FluentWindow.Resources>
+
+    <!--
+        Bypass WPF-UI FluentWindow's default ClientAreaBorder ControlTemplate:
+        on Windows 10 (< 22000), ClientAreaBorder.ApplyDefaultWindowBorder() forces a 1px opaque grey
+        BorderBrush (#7A7A7A / #3A3A3A) around the entire rectangular transparent window bounds.
+    -->
+    <windows:LayeredGlassWindow.Template>
+        <ControlTemplate TargetType="{x:Type windows:DesktopMusicCardWindow}">
+            <AdornerDecorator>
+                <ContentPresenter
+                    Content="{TemplateBinding Content}"
+                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                    ContentStringFormat="{TemplateBinding ContentStringFormat}" />
+            </AdornerDecorator>
+        </ControlTemplate>
+    </windows:LayeredGlassWindow.Template>
 
     <Grid
         x:Name="CardRoot"
