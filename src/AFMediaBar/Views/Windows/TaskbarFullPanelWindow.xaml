@@ -26,14 +26,24 @@
                             <GradientStop Color="Transparent" Offset="1" />
                         </LinearGradientBrush>
                     </Grid.OpacityMask>
-                    <Grid Margin="-24" IsHitTestVisible="False">
+                    <Grid IsHitTestVisible="False" Opacity="0.48" RenderOptions.BitmapScalingMode="Linear">
                         <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
-                        <Grid.Effect><BlurEffect Radius="28" /></Grid.Effect>
+                        <Grid.OpacityMask>
+                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                <GradientStop Color="#18FFFFFF" Offset="0" />
+                                <GradientStop Color="#84FFFFFF" Offset="0.16" />
+                                <GradientStop Color="#DCFFFFFF" Offset="0.34" />
+                                <GradientStop Color="White" Offset="0.5" />
+                                <GradientStop Color="#DCFFFFFF" Offset="0.66" />
+                                <GradientStop Color="#84FFFFFF" Offset="0.84" />
+                                <GradientStop Color="#18FFFFFF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Grid.OpacityMask>
                         <Rectangle>
-                            <Rectangle.Fill><ImageBrush ImageSource="{Binding}" Viewbox="0,0,0.10,1" Stretch="Fill" /></Rectangle.Fill>
+                            <Rectangle.Fill><ImageBrush ImageSource="{Binding}" Viewbox="0,0,0.06,1" Stretch="Fill" /></Rectangle.Fill>
                         </Rectangle>
                         <Rectangle Grid.Column="1">
-                            <Rectangle.Fill><ImageBrush ImageSource="{Binding}" Viewbox="0.90,0,0.10,1" Stretch="Fill" /></Rectangle.Fill>
+                            <Rectangle.Fill><ImageBrush ImageSource="{Binding}" Viewbox="0.94,0,0.06,1" Stretch="Fill" /></Rectangle.Fill>
                         </Rectangle>
                     </Grid>
                     <Image Width="{Binding ActualHeight, ElementName=Jacket}" Source="{Binding}" Stretch="UniformToFill">
@@ -895,11 +905,10 @@
                                             Placement="Top" HorizontalOffset="-184" VerticalOffset="-10"
                                             AllowsTransparency="True" StaysOpen="False">
                                          <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto">
-                                             <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" CornerRadius="13" IsHitTestVisible="False" SnapsToDevicePixels="False">
-                                                 <Border.Effect>
-                                                     <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Direction="270" Opacity="0.34" />
-                                                 </Border.Effect>
-                                             </Border>
+                                             <!-- Zero-VRAM layered popover shadow (avoids GPU DropShadowEffect offscreen target) -->
+                                             <Border Margin="-3,6,-3,-6" CornerRadius="16" Background="#0D000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
+                                             <Border Margin="-1.5,4,-1.5,-4" CornerRadius="14.5" Background="#16000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
+                                             <Border Margin="0,2,0,-2" CornerRadius="13.5" Background="#22000000" IsHitTestVisible="False" SnapsToDevicePixels="False" />
                                              <Border Background="{DynamicResource AfSettingsPlayerMenuSurfaceBrush}" BorderBrush="{DynamicResource AfSettingsPopupRimBrush}"
                                                      BorderThickness="1" CornerRadius="13" Padding="13,10"
                                                      SnapsToDevicePixels="False" RenderOptions.ClearTypeHint="Enabled"

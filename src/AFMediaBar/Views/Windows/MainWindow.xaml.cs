@@ -33,10 +33,10 @@ namespace AFMediaBar.Views.Windows
         public MainWindowViewModel ViewModel { get; }
 
         /// <summary>
-        /// 辅助面板与浮窗全部收起后的空闲等待时长（60 秒）；到期后销毁隐藏缓存的浮窗 HWND 并触发深度内存与大对象堆回收。
-        /// Idle timeout (60 seconds) after all auxiliary panels and flyouts close or hide before tearing down cached hidden flyout HWNDs and running a deep memory reclaim.
+        /// 辅助面板与浮窗全部收起后的空闲等待时长（15 秒）；到期后销毁隐藏缓存的浮窗 HWND 并触发深度内存与大对象堆回收。
+        /// Idle timeout (15 seconds) after all auxiliary panels and flyouts close or hide before tearing down cached hidden flyout HWNDs and running a deep memory reclaim.
         /// </summary>
-        internal static readonly TimeSpan AuxiliarySurfaceIdleTimeout = TimeSpan.FromSeconds(60);
+        internal static readonly TimeSpan AuxiliarySurfaceIdleTimeout = TimeSpan.FromSeconds(15);
 
         private readonly ITaskbarDockService _taskBarService;
         private readonly MediaSessionService _mediaSessionService;
@@ -79,7 +79,6 @@ namespace AFMediaBar.Views.Windows
         private int _taskbarCreatedMessage;
         private bool _isSystemThemeWatcherActive;
         private bool _isClosing;
-        private bool _fullPanelWarmupQueued;
         private bool _firstRunOnboardingShown;
         private bool _pendingPostUpdateBanner;
         private bool _postUpdateBannerShown;
@@ -800,7 +799,6 @@ namespace AFMediaBar.Views.Windows
             if (ConnectionPanelStatePolicy.ShouldShowFirstRunOnboardingCard(isFirstRun, _firstRunOnboardingShown))
             {
                 _firstRunOnboardingShown = true;
-                _fullPanelWarmupQueued = true;
                 ScheduleFirstRunOnboardingCard();
             }
             else
@@ -813,20 +811,6 @@ namespace AFMediaBar.Views.Windows
                 {
                     _pendingPostUpdateBanner = true;
                     _pendingPostUpdateVersion = currentVersion;
-                }
-
-                if (!_fullPanelWarmupQueued)
-                {
-                    _fullPanelWarmupQueued = true;
-                    Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
-                    {
-                        if (_isClosing || _fullPanelWindows.Count > 0) return;
-                        try { _fullPanelFactory().WarmPresentation(); }
-                        catch (Exception exception)
-                        {
-                            AppLogService.Current?.Warn("FullPanel", $"卡片预热失败 / presentation warmup failed: {exception.Message}");
-                        }
-                    }));
                 }
             }
         }
@@ -1817,8 +1801,8 @@ namespace AFMediaBar.Views.Windows
             if (IsAnyTrackedAuxiliarySurfaceOpen(out bool externalFocusOrCeremonyOpen))
             {
                 _auxiliarySurfaceIdleTimer.Stop();
-                // 专注歌词窗口或更新仪式卡片仍在前台时不打断渲染，但保持 60 秒延后复查以便其关闭后仍能回收早期浮层内存。
-                // Do not reclaim while Focus Mode or the update ceremony card is open; re-probe 60s later if only those untracked windows are active.
+                // 专注歌词窗口或更新仪式卡片仍在前台时不打断渲染，但保持 15 秒延后复查以便其关闭后仍能回收早期浮层内存。
+                // Do not reclaim while Focus Mode or the update ceremony card is open; re-probe 15s later if only those untracked windows are active.
                 if (externalFocusOrCeremonyOpen &&
                     _fullPanelWindows.Count == 0 &&
                     _settingsWindow is null &&
