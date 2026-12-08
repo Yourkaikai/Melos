@@ -37,7 +37,7 @@ function GetGitValue([string[]]$arglist) {
   return ([string]$v[0]).Trim()
 }
 # Anonymous read-only clone. No auth credential, write remote operation, or submodule.
-GitDo @('clone','--quiet','--filter=blob:none','--no-checkout','--no-tags','https://github.com/Yourkaikai/Melos.git',$checkout)
+GitDo @('clone','--quiet','--no-checkout','--no-tags','https://github.com/Yourkaikai/Melos.git',$checkout)
 Push-Location $checkout
 try {
   GitDo @('config','user.name','Melos acceptance runner')
