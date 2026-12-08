@@ -20,7 +20,7 @@ $summary=[ordered]@{
     os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     shellArchitecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     userInteractive=[Environment]::UserInteractive; session=(Get-Process -Id $PID).SessionId
-    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; musicPlayer2Initial=$null; error=$null
+    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; musicPlayer2Initial=$null; musicPlayer2HostEvidence=$null; error=$null
 }
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
 $script:firewalls=[Collections.Generic.List[string]]::new()
@@ -163,7 +163,7 @@ function InstallPlayer {
             if($candidates.Count -ne 1) { throw 'Official MusicPlayer2 portable ZIP did not contain one executable' }
             $exe=$candidates[0].FullName
             $signature=Sign $exe
-            $kind='official upstream GitHub portable x64 package V2.78, pinned ZIP hash; built-in FFmpeg playback core (not the stock BASS default)'
+            $kind='official upstream GitHub portable x64 package V2.78, pinned ZIP hash; built-in FFmpeg/SDL core with scoped dummy audio sink (not the stock BASS/physical audio path)'
             $programDirectory=Split-Path -Parent $exe
             # Use the publisher-documented portable setting; the actual app creates the favourite playlist.
             @('[config]','portable_mode=1') | Set-Content -LiteralPath (Join-Path $programDirectory 'global_cfg.ini') -Encoding ascii
@@ -369,6 +369,24 @@ function ObserveReleaseUi([Diagnostics.Process]$p,[string]$profile,[string]$uri)
     } catch { $result.note=$_.Exception.Message }
     return $result
 }
+function MusicPlayer2HostEvidence([int]$ownedId) {
+    $out=[ordered]@{ playerDlls=@(); audioDevices=@(); userWindows=@(); onlySyntheticAudioSink='SDL dummy, no physical audio claim'; error=$null }
+    try {
+        $p=Get-Process -Id $ownedId
+        $out.playerDlls=@($p.Modules|Where-Object {$_.ModuleName -match 'bass|ffmpeg|sdl|audio|dsound|winmm'}|
+            ForEach-Object {$_.ModuleName} | Select-Object -Unique -First 26)
+        $out.audioDevices=@(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue|
+            Select-Object Status,FriendlyName)
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $out.userWindows=@(OwnWindows $ownedId | ForEach-Object {
+            $w=$_
+            @{caption=$w.Current.Name; controls=@($w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|
+                ForEach-Object {$_.Current.Name} | Where-Object {$_ -and $_ -match 'Error|Output|Device|Playback|MelosQA|Unsupported|Unable|Audio|cannot|失败|错误|设备|音频'} |
+                Select-Object -Unique -First 24)}
+        })
+    } catch { $out.error=$_.Exception.Message }
+    return $out
+}
 function StartReleaseInProfile([string]$exe,[string]$qaProfile) {
     $oldData=[Environment]::GetEnvironmentVariable('AFMEDIABAR_DATA_DIR')
     try {
@@ -534,8 +552,12 @@ try {
         }
         'musicplayer2' {
             BlockExternal $binary
-            $proc=StartOwned $binary (Quote $fixtureA)
-            Start-Sleep -Seconds 2
+            $oldDriver=[Environment]::GetEnvironmentVariable('SDL_AUDIODRIVER')
+            try {
+                [Environment]::SetEnvironmentVariable('SDL_AUDIODRIVER','dummy')
+                $proc=StartOwned $binary (Quote $fixtureA)
+            } finally { [Environment]::SetEnvironmentVariable('SDL_AUDIODRIVER',$oldDriver) }
+            Start-Sleep -Seconds 3
         }
         'vlc' {
             # VLC RC listens only on IPv4 loopback for this disposable fixture; keep its
@@ -592,6 +614,9 @@ try {
                 $summary.foobarNullOutputTrial=@{selected=$true; fixturePlayback=($trial.elapsedNative -or $trial.elapsedEngine); sourceProbe=$trial}
             } else { $summary.foobarNullOutputTrial=@{selected=$false; fixturePlayback=$false} }
         } catch { $summary.foobarNullOutputTrial=@{selected=$false; error=$_.Exception.Message}; Say ('Foobar optional evidence error: '+$_.Exception.Message) }
+    }
+    if($Player -eq 'musicplayer2') {
+        $summary.musicPlayer2HostEvidence=MusicPlayer2HostEvidence ($summary.launch.matchingProcessPids[0])
     }
     if($Player -in @('aimp','edge','musicplayer2')) { $summary.releaseStartup=ReleaseSmoke $profile $uri $binary $fixtureA }
 
