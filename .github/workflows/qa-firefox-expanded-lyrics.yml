@@ -28,20 +28,23 @@ jobs:
           ref: V1.2
           path: v12
           persist-credentials: false
-      - name: Use identical generated lyrics and fixture in both versions
-        if: matrix.version == 'v12'
-        shell: pwsh
-        run: Copy-Item -Recurse '.\tests\FirefoxExpandedLyricsProbe' '.\v12\tests'
-      - name: Read the actual expanded WPF panel texts
+      - name: Use the repository's Windows test harness to open the real player
         shell: pwsh
         env:
           VERSION: ${{ matrix.version }}
         run: |
-          $p = '.\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj'
-          if ($env:VERSION -eq 'v12') { $p = '.\v12\tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsProbe.csproj' }
-          dotnet restore $p -r win-x64 --disable-parallel -v normal
-          if ($LASTEXITCODE -ne 0) { throw "Expanded panel restore failed ($LASTEXITCODE)" }
-          dotnet build $p -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
-          if ($LASTEXITCODE -ne 0) { throw "Expanded panel compilation failed ($LASTEXITCODE)" }
-          dotnet run --project $p -c Release --no-build --no-restore
-          if ($LASTEXITCODE -ne 0) { throw "Expanded panel probe failed ($LASTEXITCODE)" }
+          $root = (Get-Location).Path
+          if ($env:VERSION -eq 'v12') { $root = Join-Path $root 'v12' }
+          $fixture = 'tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsFixture.cs'
+          Copy-Item $fixture (Join-Path $root 'tests\AFMediaBar.Layout.Tests\FirefoxExpandedLyricsFixture.cs')
+          Push-Location $root
+          try {
+            dotnet restore .\src\AFMediaBar.slnx -r win-x64
+            if ($LASTEXITCODE -ne 0) { throw "Restore failed ($LASTEXITCODE)" }
+            dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+            if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
+            dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~FirefoxExpandedLyricsFixture' --logger 'console;verbosity=detailed'
+            if ($LASTEXITCODE -ne 0) { throw "Expanded panel probe failed ($LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+          }

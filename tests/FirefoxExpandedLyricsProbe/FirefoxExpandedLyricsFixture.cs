@@ -8,8 +8,12 @@ using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 using AFMediaBar.Views.Windows;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-internal static class Program
+namespace AFMediaBar.Layout.Tests;
+
+[TestClass]
+public sealed class FirefoxExpandedLyricsFixture
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
     private const string Raw = """
@@ -20,8 +24,8 @@ internal static class Program
         [00:16.00]Fixture final line
         """;
 
-    [STAThread]
-    private static int Main()
+    [STATestMethod]
+    public void FrameworkPanelConsumesExpandedLyricTrace()
     {
         // Initialize the real desktop view and resources, without running startup, updates,
         // or changing an existing user profile. The snapshots below are entirely synthetic.
@@ -67,6 +71,11 @@ internal static class Program
             })
                 Observe("timed", baseSnapshot with { Position = position, TimelineUpdatedAt = DateTimeOffset.UtcNow }, expected);
 
+            Observe("playing-from-valid-clock", baseSnapshot with
+            {
+                IsPlaying = true, Position = 0, TimelineUpdatedAt = DateTimeOffset.UtcNow.AddSeconds(-9)
+            }, "Fixture middle two");
+
             // A separate controlled counterexample: lyric data is complete, but the source
             // withholds the transport clock and later reports the end. This is a diagnostic
             // shape, NOT a claim that Apple's site or the original reporter published it.
@@ -79,7 +88,6 @@ internal static class Program
         {
             panel.Close();
         }
-        return 0;
 
         void Observe(string label, MediaSnapshot snapshot, string expected)
         {
