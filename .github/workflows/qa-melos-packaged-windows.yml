@@ -2,6 +2,7 @@ name: Melos packaged Windows QA
 on:
   push:
     branches: ['qa/melos-windows-smoke-20261209']
+    paths: ['qa/windows-package-smoke.ps1']
 permissions:
   contents: read
 jobs:

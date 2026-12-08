@@ -1,0 +1,34 @@
+name: Melos profile, UI and baseline QA
+on:
+  push:
+    branches: ['qa/melos-windows-smoke-20261209']
+    paths:
+      - 'qa/windows-profile-check.ps1'
+      - 'qa/windows-settings-ui.ps1'
+      - '.github/workflows/qa-melos-profile.yml'
+permissions:
+  contents: read
+jobs:
+  packaged:
+    name: Windows product / ${{ matrix.scenario }}
+    runs-on: windows-2025
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [profile-roundtrip, activation-ui, version-baseline]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run shipped binaries with a disposable profile
+        shell: pwsh
+        run: ./qa/windows-profile-check.ps1 -Scenario ${{ matrix.scenario }}
+      - name: Keep isolated test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: product-qa-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/melos-profile-evidence
+          if-no-files-found: warn
+          retention-days: 7
