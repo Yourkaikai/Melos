@@ -665,7 +665,7 @@ internal static class StringsZhHans
         table.Add("Media.Diagnostic.Guide.Kugou", "请先开始播放歌曲并确保酷狗音乐为较新桌面版（已开启系统媒体控制），随后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建议使用洛雪音乐安装版以原生支持系统媒体控制；免安装版可在洛雪「设置 → 开放 API」开启本地服务（默认 23330 端口），Melos 将自动接入。");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 默认不向 Windows 报告媒体信息，请安装 mb_MediaControl 插件开启 SMTC 后点击“重新检测”。");
-        table.Add("Media.Diagnostic.Guide.NetEase", "请先播放一首歌曲；如仍未显示，请在网易云 3.x「设置 → 系统」勾选「开启SMTC」（若旧版 3.0.x 无此项请先更新到最新 3.x），确认未以管理员身份运行，切歌后点击「重新连接」。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "先播放/切一首歌。网易云 Windows 3.1.41 / 3.1.44：在「设置 → 系统」开启SMTC（「关闭主面板」下方），再点 Melos 的「重新连接」。如果 3.0.0 没有开关，只有主窗口能提供「歌名 - 歌手」时才有仅歌名兜底，不显示进度；仍没有歌名请从网易云官网更新客户端。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "请先在 PotPlayer 中开始播放音频或视频，并确认已启用系统媒体键/SMTC 支持。");
         table.Add("Media.Diagnostic.Guide.QQMusic", "请在 QQ 音乐「设置 → 常规设置 / 热键」中开启「系统媒体控制（SMTC）」，切歌后点击“重新检测”。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "请确认椒盐音乐为支持 Windows SMTC 的桌面版本并开始播放歌曲，随后点击“重新检测”。");

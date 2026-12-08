@@ -88,7 +88,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
     private string? _lastResolvedTitle;
     private MediaSnapshot? _currentSnapshot;
     private bool _hasReportedAvailability;
-    private MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
+    private volatile MediaSnapshot _sessionSnapshot = MediaSnapshot.Disconnected;
     private int _version;
     private volatile bool _isDisposed;
 
@@ -765,7 +765,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         string captionArtist,
         string? lastResolvedTitle)
     {
-        if (session.IsConnected && NetEaseTransport.IsSource(session.SourceId))
+        if (HasTitledNetEaseSession(session))
         {
             if (hasCaption &&
                 !string.IsNullOrWhiteSpace(lastResolvedTitle) &&
@@ -784,10 +784,14 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             : (null, null);
     }
 
+    private static bool HasTitledNetEaseSession(MediaSnapshot session) =>
+        session.IsConnected && NetEaseTransport.IsSource(session.SourceId) && !string.IsNullOrWhiteSpace(session.Title);
+
     private PlayerInfo? TryReadWindowCaptionFallback(nint hwnd, int processId)
     {
-        // When an SMTC session for NetEase is already active, let SMTC handle metadata rather than overriding with caption-only info.
-        if (_sessionSnapshot.IsConnected && CanHandle(_sessionSnapshot.SourceId))
+        // A session that has only reported controls may still have no usable track metadata.
+        // Keep the real caption available until Windows provides a title; do not override a titled session.
+        if (HasTitledNetEaseSession(_sessionSnapshot))
         {
             return null;
         }

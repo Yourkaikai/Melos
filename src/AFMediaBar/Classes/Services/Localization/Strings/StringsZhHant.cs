@@ -665,7 +665,7 @@ internal static class StringsZhHant
         table.Add("Media.Diagnostic.Guide.Kugou", "請先開始播放歌曲並確保酷狗音樂為較新桌面版（已開啟系統媒體控制），隨後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.LxMusic", "建議使用洛雪音樂安裝版以原生支援系統媒體控制；免安裝版可在洛雪「設定 → 開放 API」開啟本機服務（預設 23330 連接埠），Melos 將自動接入。");
         table.Add("Media.Diagnostic.Guide.MusicBee", "MusicBee 預設不向 Windows 回報媒體資訊，請安裝 mb_MediaControl 外掛開啟 SMTC 後點擊「重新偵測」。");
-        table.Add("Media.Diagnostic.Guide.NetEase", "請先播放一首歌曲；如仍未顯示，請在網易雲 3.x「設定 → 系統」勾選「開啟SMTC」（若舊版 3.0.x 無此項請先更新至最新 3.x），確認未以系統管理員身分執行，切歌後點擊「重新連線」。");
+        table.Add("Media.Diagnostic.Guide.NetEase", "先播放或切換一首歌。網易雲 Windows 3.1.41 / 3.1.44：在「設定 → 系統」開啟 SMTC（「關閉主面板」下方），再點 Melos 的「重新連線」。如果 3.0.0 沒有開關，只有主視窗能提供「歌名 - 歌手」時才會顯示歌名，不顯示進度；仍沒有歌名請從網易雲官網更新用戶端。");
         table.Add("Media.Diagnostic.Guide.PotPlayer", "請先在 PotPlayer 中開始播放音訊或視訊，並確認已啟用系統媒體鍵/SMTC 支援。");
         table.Add("Media.Diagnostic.Guide.QQMusic", "請在 QQ 音樂「設定 → 一般設定 / 快捷鍵」中開啟「系統媒體控制（SMTC）」，切歌後點擊「重新偵測」。");
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "請確認椒鹽音樂為支援 Windows SMTC 的桌面版本並開始播放歌曲，隨後點擊「重新偵測」。");

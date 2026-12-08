@@ -185,7 +185,7 @@ export const SITE_COPY = {
     arch: {
       players: [
         { name: 'QQ 音乐', note: '开启「系统媒体控制（SMTC）」即可同步曲目、进度与逐字歌词；扫码或 Cookie 登录后支持红心收藏。' },
-        { name: '网易云音乐', note: '新版开启 SMTC 可切歌与读进度；未开 SMTC 时自动进入安全仅识别歌名模式，并支持零配置红心收藏。' },
+        { name: '网易云音乐', note: '3.1.41 / 3.1.44：在「设置 → 系统」开启 SMTC；旧版 3.0.0 若没有开关，只有能从主窗口识别歌名时才显示歌名，无可靠进度。仍未识别请点 Melos 待机图标排查。' },
         { name: 'Spotify', note: '在设置 → 显示中开启「使用媒体键时显示桌面叠加层」即可同步；账号授权后支持专用控制与收藏。' },
         { name: 'Apple Music', note: 'Windows 商店版原生支持 SMTC，开始播放即可自动同步封面、进度与歌词。' },
         { name: '酷狗音乐', note: 'Windows 20.1+ 支持切歌、5 种播放模式与酷狗词源；进度条仅供查看。' },
@@ -226,7 +226,7 @@ export const SITE_COPY = {
     arch: {
       players: [
         { name: 'QQ Music', note: 'Enable System Media Controls (SMTC) for track, timeline, and synced lyrics; sign in to save favorites.' },
-        { name: 'NetEase Cloud Music', note: 'Enable SMTC in v3.x for full controls, or fall back to safe title-only mode; supports zero-config desktop heart sync.' },
+        { name: 'NetEase Cloud Music', note: 'Enable SMTC under Settings → System in 3.1.41 / 3.1.44. If 3.0.0 has no toggle, title-only mode requires a usable window caption and has no seekable timeline. Click the Melos idle icon for diagnostics.' },
         { name: 'Spotify', note: 'Enable "Show desktop overlay when using media keys" in Display settings; optional authorization adds Connect controls.' },
         { name: 'Apple Music', note: 'Microsoft Store edition works out of the box via Windows SMTC.' },
         { name: 'Kugou Music', note: 'Windows 20.1+ supports track skipping, 5 repeat modes, and Kugou lyrics; progress bar is view-only.' },
