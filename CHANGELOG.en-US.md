@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V1.4.1
+
+A craft and reliability release focused on zero-flicker 240 Hz free-drag resizing, instant QQ/NetEase seeking, hide-artwork mode, taskbar deadlock & drift fixes, Focus Mode handshake hardening, and crisp zero-blur settings switches.
+
+- **Zero-flicker 240 Hz free-drag resize (Expanded Panel & Desktop Card)**: Added persisted 8-way free scaling with 100% magnetic detent, double-click spring reset, HiDPI precision cursors, and bevel-locked album-harmonized optical rim lighting; eliminated 240 Hz flicker, corner teleporting, taskbar drop-overlap, and per-frame brush leaks via a fixed panel envelope and double-buffered card stage.
+- **Hide Album Artwork & distinct 3D vs Flat lyrics**: Added the **Hide album artwork** toggle in Panel Settings for a clean lyrics-first card and widened the sheet height limit so *More settings* never clips; sharpened the contrast between the curved 3D lyric drum and crisp flat lyrics.
+- **Reliable instant QQ Music & NetEase seeking**: Restored on-demand fresh SMTC session readback with live native footer-clock recovery and safe tray-wakeup layout timing in QQ Music (eliminating false *"Player hasn't confirmed seek"* errors), added slider prewarm caching, and fixed the `HideAudioFeedback` ToolTip parent exception and audio refresh cross-thread guard.
+- **Taskbar deadlock, auto-hide drift & fixed-width lyric fixes**: Eliminated Win11 Explorer cross-process deadlocks and auto-hide upward capsule drift; unified fixed-width taskbar lyric geometry and marquee replay.
+- **Focus Mode handshake, Win10 frameless card, Settings sharpness & iGPU budgets**: Added deterministic JS state ACK replay for Focus Mode first-open blank stages, removed the Windows 10 grey border on the Desktop Music Card, trimmed frame-1/iGPU memory & CPU budgets, and removed text shift/blur during Settings tab switches.
+
 ## V1.4
 
 A deep polish focused on long-session zero-leak stability, 30 Hz Minimal mode, flat matte capsule materials, NetEase 3.1.44 fixes, and rock-solid taskbar docking.

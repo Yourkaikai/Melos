@@ -1,26 +1,24 @@
-# Melos V1.4
+# Melos V1.4.1
 
-一次围绕长稳零泄漏、低配流畅运行、胶囊材质美学、网易云 3.1.44 根治与任务栏精准定位的全面进化。
+一次围绕 **240 Hz 零闪烁自由缩放、QQ / 网易云秒速精准跳转、隐藏专辑封面、任务栏防卡死与设置页零模糊切页** 打造的深度精修更新。
 
 ## 本次更新重点
 
-- **长稳性能与内存深度瘦身**：根治长时间运行下的 SMTC / UIA 线程与句柄增长及 240 Hz 高刷任务栏重绘开销；新增关闭完整面板 60 秒后深度内存回收、播放器封面按需缓存、独立桌面卡片零 GPU 阴影与静止 0 Hz 休眠，实测常驻专用工作集与显存占用大幅下降。
-- **新增「极简（30 Hz 省电）」性能档位**：应用页性能档位扩充至 5 档（自动 / 流畅 / 均衡 / 省电 / 极简），明确标注每档刷新率上限，核显轻薄本与低配电脑也能零负担常驻听歌。
-- **全新纯平哑光磨砂胶囊 & 顶卡直出材质选择**：彻底去除反光油腻顶光带，带来贴近原生任务栏质感的纯平哑光雾面；「显示模式」顶部主卡直接提供 **全透明 / 哑光磨砂 / 封面取色 / 纯色** 四档材质与独立透明度调节（磨砂浓度 15–90%，封面取色 25–100%）。
-- **网易云音乐 3.1.44 完整根治**：修复 3.1.44 开启 SMTC 后多歌手曲目无进度条、无歌词与本地歌曲读取报错；重写后台静默进度跳转（不抢焦点、不弹网易云主窗口），同步修复灵动岛点击触发源播放器弹窗的问题。
-- **任务栏精准停靠修复**：修复 Win11 居中任务栏图标较多、右侧缝隙变窄时自动停靠误切右对齐导致胶囊偏离最左边缘、紧贴「开始」按钮的问题，并加固副屏 Win11 任务栏左端探测。
-- **专注模式与稳定性加固**：修复专注模式光影舞台细节回归与 WebView2 稳定性，并全面升级各播放器与系统接口的超时与资源回收机制。
+- **展开面板 & 独立桌面卡片自由缩放（240 Hz 零闪烁）**：两张卡片均支持四边四角自由拖拽缩放、记忆缩放比例、100% 磁吸刻度与双击物理弹簧复位；配备高分屏精工指针与严丝合缝贴合圆角倒角的专辑配色折射边光；以固定展开画布与双缓冲离屏舞台彻底根除 240 Hz 高刷闪烁、拖角跳变、下坠挡住任务栏胶囊与画刷内存增长。
+- **面板设置新增「隐藏专辑封面」& 3D / 平面歌词分档更清晰**：在展开面板的「面板设置」中可一键隐藏专辑封面切为纯净歌词卡片，并优化弹窗高度不再裁切底部「更多设置」；关闭「3D 歌词滚轮」后彻底回归纯粹锐利的平面歌词，与 3D 圆柱滚筒拉开层次感。
+- **QQ 音乐 & 网易云秒速跳转根治**：修复 QQ 音乐因长生命周期 SMTC 缓存滞后导致的「播放器尚未确认跳转」误报，补齐托盘唤醒布局时序与底部原生时钟兜底自动恢复，叠加滑块预热缓存实现跟手秒跳；同步根除提示条过期触发的 `ToolTip` 异常与音频刷新跨线程异常。
+- **任务栏防卡死、自动隐藏偏移与固定宽度歌词修复**：消除 Win11 Explorer 跨进程死锁和自动隐藏任务栏弹出时的胶囊上漂；修复任务栏固定宽度模式下前奏期截断与长歌词跑马灯不重播。
+- **专注模式首帧握手、Win10 卡片去灰框、设置页零糊切页与轻薄本瘦身**：专注模式增加首帧状态握手 ACK 重放，根治偶发只显示动态流光不出歌词；彻底去除 Win10 独立桌面卡片灰框；设置窗口切换分页实现零位移零模糊；进一步收紧首帧与核显轻薄本内存/CPU 占用。
 
 ### 升级说明
-- **已安装 V1.2 / V1.3 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可一键自动升级到 V1.4（个人设置与登录态完整保留）。
-- **首次安装或更早版本用户**：下载运行 **`Melos-Setup-V1.4.exe`** 即可安装或覆盖升级。
+- **已安装 V1.2 / V1.3 / V1.4 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可一键自动升级到 **V1.4.1**（个人设置与登录态完整保留）。
+- **首次安装或更早版本用户**：下载运行 **`Melos-Setup-V1.4.1.exe`** 即可安装或覆盖升级。
 - **Edge 下载提示说明**：如遇 Edge 提示「很少有人下载」，将鼠标移到下载项右侧点 **`...` →「保留」→「显示详细信息」→「仍然保留」** 即可；首次运行若遇 Windows SmartScreen 蓝色提示，点 **「更多信息 → 仍要运行」**。
 
 ## English
 
-- **Long-session stability, memory & 240 Hz overhaul**: Resolved SMTC/UIA thread & handle accumulation and 240 Hz taskbar repaint drain; added 60-second post-panel deep memory reclaim, lazy provider artwork caches, bounded cover decoding, GPU shadow removal + 0 Hz idle sleep on Desktop Music Card, OKLCH LUT samplers, and O(log N) lyric lookups.
-- **New `Minimal (30 Hz power saver)` performance tier**: Expanded performance tiers to 5 clear options with explicit refresh-rate ceilings so thin-and-light laptops and lower-spec PCs run effortlessly.
-- **Flat Matte Frosted Capsule & top-card material selector**: Eliminated the glossy top sheen for a crisp architectural matte finish; promoted **Clear / Matte / Album / Solid** material controls plus live density/opacity sliders (`15–90%` matte, `25–100%` album) directly into the top Display Modes card.
-- **NetEase Cloud Music 3.1.44 full fix**: Fixed multi-artist SMTC merge and lyric lockouts, local-track metadata crashes, and silent background seeking without popping up the main window; fixed Dynamic Island click routing to stop unintended player popups.
-- **Accurate taskbar Auto docking**: Fixed crowded centered Win11 taskbars flipping `Auto` to `End` (gluing the capsule beside the Start button instead of anchoring cleanly at the far left) and hardened recursive XAML host detection on secondary monitors.
-- **Focus Mode & resilience polish**: Hardened Focus WebView2 stages, HTTP timeouts, and lifecycle cleanup across all player adapters.
+- **Zero-flicker 240 Hz free-drag resize (Expanded Panel & Desktop Card)**: Persisted 8-way scaling with 100% magnetic detent, double-click spring reset, HiDPI precision cursors, bevel-locked album-harmonized rim lighting, fixed panel envelope, and double-buffered card stage — zero flicker, zero taskbar overlap, and zero brush leaks.
+- **Hide Album Artwork & distinct 3D vs Flat lyrics**: Added the **Hide album artwork** toggle in Panel Settings with non-clipped sheet sizing, and sharpened the visual separation between the 3D lyric drum and crisp flat lyrics.
+- **Reliable instant QQ Music & NetEase seeking**: Restored on-demand fresh SMTC readback with native footer-clock recovery and safe tray-wakeup timing for QQ Music, added slider prewarm caching, and fixed the `HideAudioFeedback` ToolTip crash and cross-thread audio refresh guard.
+- **Taskbar deadlock, auto-hide drift & fixed-width lyrics**: Eliminated Win11 Explorer cross-process deadlocks, auto-hide capsule upward drift, and fixed-width lyric truncation/marquee stalls.
+- **Focus Mode handshake, Win10 borderless card, crisp Settings & iGPU budgets**: Added Focus Mode JS state ACK replay for blank first-open stages, removed the Windows 10 Desktop Card grey frame, eliminated Settings tab-switch text blur/shift, and trimmed frame-1/iGPU budgets.
