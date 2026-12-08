@@ -1,0 +1,33 @@
+name: M0 private-desktop shell recovery proof
+on:
+  push:
+    branches: [m0/taskbar-recovery-20261209]
+    paths:
+      - 'experiments/m0/taskbar-recovery/**'
+      - '.github/workflows/m0-taskbar-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: 'Proof on ${{ matrix.image }}'
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Identify the real test host, not a desktop-OS claim
+        shell: pwsh
+        run: |
+          Get-ComputerInfo | Select-Object WindowsProductName,OsName,OsBuildNumber | Format-List
+          Write-Output "Hosted VM. Native Win32 delivery; synthetic shell notification. No Explorer restart or physical display test."
+      - name: Configure
+        run: cmake -S experiments/m0/taskbar-recovery -B build-m0-taskbar -A x64
+      - name: Compile
+        run: cmake --build build-m0-taskbar --config Release --parallel 2
+      - name: Repeat both regression suites three times (fail closed)
+        run: ctest --test-dir build-m0-taskbar -C Release --repeat until-fail:3 --output-on-failure -V
