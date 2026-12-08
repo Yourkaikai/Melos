@@ -60,7 +60,8 @@ internal sealed class BodianLocalStateReader
     private DateTimeOffset? _supersededLogBeforeUtc;
     private (long Ord, long SongId)? _dbPlaybackAnchor;
     private bool? _logIsPlaying;
-    private bool _hasPlayedCurrentTrack;
+    private DateTimeOffset? _lastMpvEventUtc;
+    private bool _clockRunning;
     private double _anchorPositionSeconds;
     private DateTimeOffset _anchorTimestamp;
 
@@ -96,7 +97,8 @@ internal sealed class BodianLocalStateReader
         _logTrack = null;
         _supersededLogBeforeUtc = null;
         _logIsPlaying = null;
-        _hasPlayedCurrentTrack = false;
+        _lastMpvEventUtc = null;
+        _clockRunning = false;
         _anchorPositionSeconds = 0;
         _anchorTimestamp = default;
         _lastDbProbeUtc = null;
@@ -115,7 +117,7 @@ internal sealed class BodianLocalStateReader
         ReadLogIncremental(processStartUtc);
         var prefs = ReadPreferences();
         var dbSample = ReadLatestSongDbTrack(nowUtc);
-        bool fallbackOnly = false;
+        (long Ord, BodianTrackInfo Track)? selectedDb = null;
 
         BodianTrackInfo? activeTrack = _logTrack;
         if (dbSample.Entry is { } db)
@@ -125,11 +127,10 @@ internal sealed class BodianLocalStateReader
             if (activeTrack is null)
             {
                 // Active audio identifies a process, not which history row it is playing.
-                if (dbFromCurrentSession)
+                if (dbFromCurrentSession && (!dbSample.LastKnownOnly || _dbPlaybackAnchor == (db.Ord, db.Track.SongId)))
                 {
                     activeTrack = db.Track;
-                    fallbackOnly = dbSample.LastKnownOnly;
-                    if (!fallbackOnly) AdoptDbPlayback(db, hasActiveAudio);
+                    selectedDb = db;
                 }
             }
             else if (!dbSample.LastKnownOnly && db.Track.SongId == activeTrack.SongId)
@@ -150,32 +151,50 @@ internal sealed class BodianLocalStateReader
                 // deleting the DB or expiring its last-good result would leave a phantom track.
                 _logTrack = null;
                 _supersededLogBeforeUtc = db.Track.UpdatedAt;
-                AdoptDbPlayback(db, hasActiveAudio);
+                selectedDb = db;
             }
         }
 
         bool? playing = _logIsPlaying;
-        if (playing is null && activeTrack is not null)
+        if (activeTrack is not null)
         {
-            playing = hasActiveAudio;
-            if (!fallbackOnly && hasActiveAudio && _anchorTimestamp == default)
+            // A pause from the previous song is not evidence about a newly selected database row.
+            var eventUtc = _lastMpvEventUtc;
+            if (selectedDb is { } selected && (eventUtc is null || eventUtc.Value < selected.Track.UpdatedAt))
             {
-                _anchorTimestamp = nowUtc;
+                playing = null;
+                eventUtc = null;
+                if (!dbSample.LastKnownOnly) { _logIsPlaying = null; _lastMpvEventUtc = null; }
             }
+            playing ??= hasActiveAudio; // If mpv is silent, the process's audio is an estimate.
+            if (selectedDb is { } fresh && !dbSample.LastKnownOnly)
+                AdoptDbPlayback(fresh, playing.Value, eventUtc);
+            if (selectedDb is not null && dbSample.LastKnownOnly && !_clockRunning)
+                playing = false; // A stale row cannot establish a new playing anchor.
+            SetClockRunning(playing.Value, eventUtc ?? nowUtc);
         }
 
         var position = ComputePositionSeconds(activeTrack, playing == true, nowUtc);
         return new BodianLocalState(activeTrack, playing, position, nowUtc, prefs);
     }
 
-    private void AdoptDbPlayback((long Ord, BodianTrackInfo Track) db, bool hasActiveAudio)
+    private void AdoptDbPlayback((long Ord, BodianTrackInfo Track) db, bool playing, DateTimeOffset? eventUtc)
     {
         var identity = (db.Ord, db.Track.SongId);
         if (_dbPlaybackAnchor == identity) return;
         _dbPlaybackAnchor = identity;
-        _hasPlayedCurrentTrack = hasActiveAudio;
+        _clockRunning = playing;
         _anchorPositionSeconds = 0;
-        _anchorTimestamp = hasActiveAudio ? db.Track.UpdatedAt : default;
+        _anchorTimestamp = eventUtc ?? db.Track.UpdatedAt;
+    }
+
+    private void SetClockRunning(bool next, DateTimeOffset at)
+    {
+        if (_clockRunning == next || at < _anchorTimestamp) return;
+        if (_clockRunning && _anchorTimestamp != default)
+            _anchorPositionSeconds += (at - _anchorTimestamp).TotalSeconds;
+        _anchorTimestamp = at;
+        _clockRunning = next;
     }
 
     internal double ComputePositionSeconds(BodianTrackInfo? track, bool isPlaying, DateTimeOffset nowUtc)
@@ -266,53 +285,44 @@ internal sealed class BodianLocalStateReader
             var line = raw.TrimStart('\uFEFF').TrimEnd('\r');
             if (line.Length < 24) continue;
             if (!TryParseLogTimestamp(line, out var timestamp)) continue;
-            if (timestamp < processStartUtc) continue;
+            if (timestamp < processStartUtc || (_supersededLogBeforeUtc is { } cutoff && timestamp < cutoff)) continue;
 
             if (TryParseSongInfoLine(line, timestamp, out var track))
             {
-                if (_supersededLogBeforeUtc is { } floor && timestamp < floor) continue;
                 bool trackChanged = _logTrack is null ||
                                     _logTrack.SongId != track.SongId ||
                                     !string.Equals(_logTrack.Title, track.Title, StringComparison.Ordinal);
                 _logTrack = track;
                 if (trackChanged)
                 {
+                    var confirmsDb = _dbPlaybackAnchor is { } known && known.SongId == track.SongId;
                     _dbPlaybackAnchor = null;
-                    _hasPlayedCurrentTrack = false;
-                    _anchorPositionSeconds = 0;
-                    _anchorTimestamp = timestamp;
+                    if (!confirmsDb)
+                    {
+                        _logIsPlaying = null;
+                        _lastMpvEventUtc = null;
+                        _clockRunning = false;
+                        _anchorPositionSeconds = 0;
+                        _anchorTimestamp = timestamp;
+                    }
                 }
                 continue;
             }
 
             if (TryParseMpvPlayingEvent(line, out var playing))
             {
-                if (_hasPlayedCurrentTrack && _logIsPlaying == true && _anchorTimestamp != default)
-                {
-                    var elapsed = (timestamp - _anchorTimestamp).TotalSeconds;
-                    if (double.IsFinite(elapsed) && elapsed > 0)
-                    {
-                        _anchorPositionSeconds += elapsed;
-                        if (_logTrack is { DurationSeconds: > 0 } current)
-                        {
-                            _anchorPositionSeconds = Math.Min(_anchorPositionSeconds, current.DurationSeconds);
-                        }
-                    }
-                }
-
-                if (playing)
-                {
-                    _hasPlayedCurrentTrack = true;
-                }
-
+                if (_lastMpvEventUtc is { } previous && timestamp < previous) continue;
+                _lastMpvEventUtc = timestamp;
                 _logIsPlaying = playing;
-                _anchorTimestamp = timestamp;
+                SetClockRunning(playing, timestamp);
                 continue;
             }
 
             if (line.Contains("mpv completed event=true", StringComparison.Ordinal))
             {
-                _hasPlayedCurrentTrack = false;
+                if (_lastMpvEventUtc is { } previous && timestamp < previous) continue;
+                _lastMpvEventUtc = timestamp;
+                _clockRunning = false;
                 _logIsPlaying = false;
                 _anchorPositionSeconds = 0;
                 _anchorTimestamp = timestamp;

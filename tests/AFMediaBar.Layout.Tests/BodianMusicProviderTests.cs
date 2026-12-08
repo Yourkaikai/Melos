@@ -390,6 +390,40 @@ public sealed class BodianMusicProviderTests
         f.Sql("ROLLBACK;");
     }
 
+    [TestMethod]
+    public void BodianClockFreezesAndResumesOnDatabaseOnlyAudioEdges()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(0, f.State(0).PositionSeconds, .001);
+        Assert.AreEqual(50, f.State(50).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(51, audio: false).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(80, audio: false).PositionSeconds, .001);
+        Assert.AreEqual(51, f.State(81).PositionSeconds, .001);
+        Assert.AreEqual(56, f.State(86).PositionSeconds, .001, "The 30s pause must not be counted.");
+    }
+
+    [TestMethod]
+    public void BodianOldMpvPauseDoesNotSilenceANewDatabaseTrack()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0);
+        f.Playing(false, 1);
+        f.Add(2, 10);
+        var b = f.State(11);
+        Assert.AreEqual(2L, b.Track?.SongId);
+        Assert.AreEqual(true, b.IsPlaying);
+        Assert.AreEqual(1, b.PositionSeconds, .001);
+        f.Log(2, 11.5); // A genuine log for the same song may arrive after the DB fallback.
+        Assert.AreEqual(1.5, f.State(11.5).PositionSeconds, .001);
+        f.Playing(false, 12);
+        var paused = f.State(15);
+        Assert.AreEqual(false, paused.IsPlaying, "A pause timestamp belonging to B still wins over the audio estimate.");
+        Assert.AreEqual(2, paused.PositionSeconds, .001);
+        f.Playing(true, 18);
+        Assert.AreEqual(4, f.State(20).PositionSeconds, .001);
+    }
+
     private static byte[] ReadSharedBytes(string path)
     {
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -417,8 +451,8 @@ public sealed class BodianMusicProviderTests
             new(Path.Combine(DirectoryPath, "missing.log"), db, Path.Combine(DirectoryPath, "missing.json"));
         internal BodianTrackInfo? Read(double seconds, BodianLocalStateReader? reader = null, DateTimeOffset? session = null) =>
             (reader ?? _reader).Read(4242, session ?? Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds)).Track;
-        internal BodianLocalState State(double seconds) =>
-            _reader.Read(4242, Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds));
+        internal BodianLocalState State(double seconds, bool audio = true) =>
+            _reader.Read(4242, Start, hasActiveAudio: audio, nowUtc: Start.AddSeconds(seconds));
         internal (long Length, DateTime Modified) MainStamp() => (new FileInfo(DbPath).Length, File.GetLastWriteTimeUtc(DbPath));
         internal void OpenWriter() =>
             Assert.AreEqual(0, sqlite3_open_v2(Encoding.UTF8.GetBytes(DbPath + "\0"), out _writer, 2 | 4, 0));
@@ -433,6 +467,12 @@ public sealed class BodianMusicProviderTests
             var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
             File.AppendAllText(Path.Combine(DirectoryPath, "missing.log"),
                 $"{time} [I] 歌曲的完整参数信息:{{id: {id}, name: Log{id}, albumId: 1, album: Album, artist: A, artistId: 1, duration: 100, releaseDate: 2020-01-01}}\n");
+        }
+        internal void Playing(bool value, double offset)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            File.AppendAllText(Path.Combine(DirectoryPath, "missing.log"),
+                $"{time} [I] mpv playing event={(value ? "true" : "false")}\n");
         }
         internal void CloseWriter()
         {
