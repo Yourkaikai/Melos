@@ -124,7 +124,11 @@ public static class SettingsSearchPolicy
     /// </summary>
     /// <param name="query">用户输入。/ User input.</param>
     /// <param name="entries">搜索索引。/ Search index.</param>
-    public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries)
+    public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries) =>
+        Search(query, entries, preferredDisplayMode: null);
+
+    public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries,
+        SettingsSearchMode? preferredDisplayMode)
     {
         if (entries is null || entries.Count == 0)
         {
