@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -7,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
@@ -35,6 +37,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 {
     private const int WmMouseActivate = 0x0021;
     private const int MaNoActivate = 3;
+    private const int DwmNcRenderingPolicy = 2;
+    private const int DwmNcRenderingDisabled = 1;
+    private const uint SwpFrameChanged = 0x0020;
 
     private static readonly double[] OrbStopWeights = [1.0, 0.78, 0.44, 0.14, 0.0];
     private static readonly CubicEase EaseOutCubic = CreateFrozenCubicEase();
@@ -131,6 +136,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _qqMusicFavorite = qqMusicFavorite;
 
         appearanceService.AttachCustomRoundedSurface(this);
+        ApplyBorderlessPerPixelFrame(handle: IntPtr.Zero);
 
         _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _tickTimer.Tick += TickTimer_Tick;
@@ -170,9 +176,56 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        ApplyBorderlessPerPixelFrame(new WindowInteropHelper(this).Handle);
         EnsureWndProcHooked();
         ApplyAutoSecondaryNoActivateStyle(_isAutoSecondarySession);
     }
+
+    private void ApplyBorderlessPerPixelFrame(IntPtr handle)
+    {
+        bool isWin11OrNewer = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        var policy = DesktopCardWindowFramePolicy.Resolve(isWin11OrNewer);
+        if (policy.ClearWindowBorderBrushAndThickness)
+        {
+            SetCurrentValue(BorderThicknessProperty, new Thickness(0));
+            SetCurrentValue(BorderBrushProperty, Brushes.Transparent);
+        }
+        if (policy.ClearWindowChrome)
+            ClearValue(WindowChrome.WindowChromeProperty);
+        if (policy.PreservePerPixelTransparency)
+            SetCurrentValue(BackgroundProperty, Brushes.Transparent);
+
+        if (handle == IntPtr.Zero)
+            return;
+
+        if (policy.StripNativeBorderStyles)
+        {
+            int style = NativeMethods.GetWindowLong(handle, NativeMethods.GWL_STYLE);
+            int sanitized = DesktopCardWindowFramePolicy.SanitizeWindowStyle(style, isWin11OrNewer);
+            if (sanitized != style)
+            {
+                NativeMethods.SetWindowLong(handle, NativeMethods.GWL_STYLE, sanitized);
+                NativeMethods.SetWindowPos(
+                    handle,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
+                    NativeMethods.SWP_NOACTIVATE | SwpFrameChanged);
+            }
+        }
+
+        if (policy.DisableDwmNonClientRendering)
+        {
+            int ncPolicy = DwmNcRenderingDisabled;
+            _ = DwmSetWindowAttribute(handle, DwmNcRenderingPolicy, ref ncPolicy, sizeof(int));
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
 
     private void EnsureWndProcHooked()
     {
@@ -1756,4 +1809,30 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         int secs = totalSeconds % 60;
         return string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", mins, secs);
     }
+}
+
+internal readonly record struct DesktopCardWindowFrameSpec(
+    bool UseClientAreaBorderTemplate,
+    bool ClearWindowBorderBrushAndThickness,
+    bool ClearWindowChrome,
+    bool DisableDwmNonClientRendering,
+    bool StripNativeBorderStyles,
+    bool PreservePerPixelTransparency);
+
+internal static class DesktopCardWindowFramePolicy
+{
+    // WS_CAPTION (0x00C00000 = WS_BORDER | WS_DLGFRAME) | WS_THICKFRAME (0x00040000)
+    internal const int NativeFrameStyleMask = 0x00C4_0000;
+
+    internal static DesktopCardWindowFrameSpec Resolve(bool isWindows11OrNewer) =>
+        new(
+            UseClientAreaBorderTemplate: false,
+            ClearWindowBorderBrushAndThickness: true,
+            ClearWindowChrome: true,
+            DisableDwmNonClientRendering: !isWindows11OrNewer,
+            StripNativeBorderStyles: !isWindows11OrNewer,
+            PreservePerPixelTransparency: true);
+
+    internal static int SanitizeWindowStyle(int currentStyle, bool isWindows11OrNewer) =>
+        isWindows11OrNewer ? currentStyle : (currentStyle & ~NativeFrameStyleMask);
 }

@@ -81,6 +81,44 @@
     isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false,
     bilingualGlyph: '译', bilingualLabel: '双语歌词', bilingualTooltip: '切换双语译文显示 (T)' };
   let lyrics = [];
+  let hasReceivedHostState = false;
+  let readyRetryTimer = 0;
+  let readyRetryCount = 0;
+  const MAX_READY_RETRIES = 5;
+  const READY_RETRY_INTERVAL_MS = 400;
+
+  function stopReadyRetry() {
+    if (readyRetryTimer) {
+      clearTimeout(readyRetryTimer);
+      readyRetryTimer = 0;
+    }
+  }
+
+  function postHostReady() {
+    if (!host) return;
+    host.postMessage({ type: 'ready' });
+    if (hasReceivedHostState || document.hidden || readyRetryCount >= MAX_READY_RETRIES) {
+      stopReadyRetry();
+      return;
+    }
+    stopReadyRetry();
+    readyRetryTimer = setTimeout(() => {
+      readyRetryTimer = 0;
+      if (hasReceivedHostState || document.hidden || readyRetryCount >= MAX_READY_RETRIES) return;
+      readyRetryCount++;
+      postHostReady();
+    }, READY_RETRY_INTERVAL_MS);
+  }
+
+  function requestHostState() {
+    if (!host || document.hidden) return;
+    if (!hasReceivedHostState) {
+      readyRetryCount = 0;
+      postHostReady();
+      return;
+    }
+    host.postMessage({ type: 'requestState' });
+  }
   let bilingualEnabled = false;
   let activeFontFamilyCss = '';
   let activeLatinFontCss = '';
@@ -1567,6 +1605,10 @@
       return;
     }
     if (state?.type !== 'state') return;
+    const isFirstHostState = !hasReceivedHostState;
+    hasReceivedHostState = true;
+    readyRetryCount = 0;
+    stopReadyRetry();
     const { title = '', artist = '', trackId, isConnected = false, isPlaying = false } = state;
     const changedTrack = title !== media.title || artist !== media.artist || trackId !== media.trackId;
     const changedSong = changedTrack || isConnected !== media.isConnected;
@@ -1615,7 +1657,13 @@
     if (typeof state.performanceTier === 'string') applyPerformanceTier(state.performanceTier);
     if (fullscreenChanged) handleFullscreenChange();
     else if (maximizedChanged || monitorsChanged) syncWindowChrome();
-    if (!animationFrame) tick(receivedAt);
+    if (!animationFrame || isFirstHostState || changedSong || Array.isArray(state.lyrics) ||
+        media.isPlaying !== lastMedia.isPlaying) {
+      tick(receivedAt);
+    }
+    if (host && !document.hidden && Number.isFinite(state.stateSeq)) {
+      host.postMessage({ type: 'stateAck', stateSeq: state.stateSeq, trackId: media.trackId });
+    }
   }
 
   function syncMediaChrome() {
@@ -1990,12 +2038,14 @@
     if (document.hidden) {
       advanceClock(performance.now());
       stopFrames();
+      stopReadyRetry();
       clearTimeout(rotateTimer);
       clearSongWait();
       cancelGradFlowWarm();
       releaseBackground();
     } else {
       lastStamp = 0;
+      nextPaintAt = 0;
       bgNeedsRepaint = true;
       if (activeStage.engine === 'gradflow') {
         window.focusGradFlow?.setStage?.(activeStage, true);
@@ -2005,6 +2055,7 @@
       scheduleAutoRotate();
       selectSongScene();
       tick();
+      requestHostState();
     }
   });
   motionQuery.addEventListener('change', () => {
@@ -2019,7 +2070,10 @@
       if (!animationFrame) tick();
     }
   });
-  window.addEventListener('pagehide', releaseBackground);
+  window.addEventListener('pagehide', () => {
+    stopReadyRetry();
+    releaseBackground();
+  });
 
   window.addEventListener('hashchange', () => {
     selectManualStage(catalog.resolveStage(location.hash.slice(1) || defaultStage).id);
@@ -2100,11 +2154,11 @@
   syncBilingualChrome();
   syncFullscreenButton();
   syncWindowChrome();
+  host?.addEventListener('message', receiveMediaState);
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;
   chooseStage(location.hash.slice(1) || initialStage, true);
   wake(2400);
   scheduleIdleWork(warmScenePreviews, 180);
-  host?.addEventListener('message', receiveMediaState);
-  host?.postMessage({ type: 'ready' });
+  postHostReady();
   window.dispatchEvent(new Event('focusviewerready'));
 })();

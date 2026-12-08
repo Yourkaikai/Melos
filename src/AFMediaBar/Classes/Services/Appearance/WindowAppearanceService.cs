@@ -300,6 +300,16 @@ public sealed class WindowAppearanceService : IDisposable
             ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Dark);
         target.BackgroundColor = Colors.Transparent;
         window.Background = Brushes.Transparent;
+        ClearPerPixelWindowBorder(window);
+    }
+
+    /// <summary>
+    /// Clears any Win10 default window border that WPF-UI's ClientAreaBorder may inject onto layered transparent windows.
+    /// </summary>
+    internal static void ClearPerPixelWindowBorder(Window window)
+    {
+        window.SetCurrentValue(Control.BorderThicknessProperty, new Thickness(0));
+        window.SetCurrentValue(Control.BorderBrushProperty, Brushes.Transparent);
     }
 
     private void ApplyWindow(FluentWindow window)
