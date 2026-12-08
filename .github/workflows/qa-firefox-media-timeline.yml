@@ -45,12 +45,13 @@ jobs:
             if (!$ready) { throw 'Loopback fixture did not start.' }
             $profile = Join-Path $env:RUNNER_TEMP 'melos-firefox-timeline-fixture'
             New-Item -ItemType Directory -Path $profile | Out-Null
-            @'
-            user_pref("browser.shell.checkDefaultBrowser", false);
-            user_pref("media.hardwaremediakeys.enabled", true);
-            user_pref("media.autoplay.default", 0);
-            user_pref("browser.startup.homepage_override.mstone", "ignore");
-            '@ | Set-Content -Encoding ascii (Join-Path $profile 'user.js')
+            $prefs = @(
+              'user_pref("browser.shell.checkDefaultBrowser", false);',
+              'user_pref("media.hardwaremediakeys.enabled", true);',
+              'user_pref("media.autoplay.default", 0);',
+              'user_pref("browser.startup.homepage_override.mstone", "ignore");'
+            )
+            Set-Content -Encoding ascii -LiteralPath (Join-Path $profile 'user.js') -Value $prefs
             $browser = Start-Process $firefox -ArgumentList '-no-remote','-profile',('"' + $profile + '"'),$url -PassThru
             dotnet run --project "$p\FirefoxMediaTimelineProbe.csproj" -c Release --no-build
             if ($LASTEXITCODE -ne 0) { throw "Timeline reader exited: $LASTEXITCODE" }
