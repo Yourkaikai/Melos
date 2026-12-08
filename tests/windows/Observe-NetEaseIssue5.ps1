@@ -189,7 +189,40 @@ if ($r.Width -lt 977 -or $r.Width -gt 991 -or $r.Height -lt 675 -or $r.Height -g
         [Issue5]::SetForegroundWindow($main.Handle) | Out-Null
         [Issue5]::Click($r.Left+91,$r.Top+328) # 本地音乐 / Local Music.
         Start-Sleep -Seconds 4
-        Save-ClientScreenshot 'LOCAL'
+        [Issue5]::Click($r.Left+300,$r.Top+176) # 播放全部 / Play all; the fresh folder contains only generated WAVs.
+        Start-Sleep -Seconds 3
+        $samples = @()
+        for ($sample = 0; $sample -lt 3; $sample++) {
+            $titles = @((Windows) | Where-Object { $_.Class -eq 'OrpheusBrowserHost' } | ForEach-Object Title)
+            $samples += $titles
+            Write-Host ("Playback window titles sample ${sample}: " + ($titles -join ' | '))
+            Start-Sleep -Seconds 1
+        }
+        Save-ClientScreenshot 'PLAYBACK'
+        # Use the stock Windows WinRT catalog, not a hard-coded fake SMTC response.
+        $probePath = Join-Path $base 'ObserveSmtc.ps1'
+        @'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$type = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$convert = [System.WindowsRuntimeSystemExtensions].GetMethods() |
+    Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 } |
+    Where-Object { $_.GetParameters()[0].ParameterType.ToString().StartsWith('Windows.Foundation.IAsyncOperation') } |
+    Select-Object -First 1
+$task = $convert.MakeGenericMethod($type).Invoke($null, @($type::RequestAsync()))
+if (!$task.Wait(6000)) { throw 'SMTC manager timeout' }
+$live = @($task.Result.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'cloudmusic|netease' })
+Write-Host "NetEase SMTC sessions: $($live.Count)"
+foreach ($session in $live) {
+    $propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime]
+    $t = $convert.MakeGenericMethod($propsType).Invoke($null,@($session.TryGetMediaPropertiesAsync()))
+    if ($t.Wait(4000)) { Write-Host ("Native title: " + $t.Result.Title + " | artist: " + $t.Result.Artist) }
+}
+'@ | Set-Content -LiteralPath $probePath -Encoding utf8BOM
+        & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File $probePath
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows SMTC catalog diagnostic did not run to completion.' }
+        [Issue5]::Click($r.Left+890,$r.Top+46) # Gear → Settings, from the screenshot.
+        Start-Sleep -Seconds 2
+        Save-ClientScreenshot 'SETTINGS'
     }
 }
 $windows = Windows
