@@ -1,24 +1,24 @@
-# Melos V1.4.1
+# Melos V1.4.2
 
-一次围绕 **240 Hz 零闪烁自由缩放、QQ / 网易云秒速精准跳转、隐藏专辑封面、任务栏防卡死与设置页零模糊切页** 打造的深度精修更新。
+一次围绕 **四大主流音乐软件实机全链路根治（QQ / 网易云 3.1.44 / 酷狗 20.1 / 酷我 9.6）** 与 **纯色专辑取色回归 + 自定义调色** 打造的稳定性与质感大更新。
 
 ## 本次更新重点
 
-- **展开面板 & 独立桌面卡片自由缩放（240 Hz 零闪烁）**：两张卡片均支持四边四角自由拖拽缩放、记忆缩放比例、100% 磁吸刻度与双击物理弹簧复位；配备高分屏精工指针与严丝合缝贴合圆角倒角的专辑配色折射边光；以固定展开画布与双缓冲离屏舞台彻底根除 240 Hz 高刷闪烁、拖角跳变、下坠挡住任务栏胶囊与画刷内存增长。
-- **面板设置新增「隐藏专辑封面」& 3D / 平面歌词分档更清晰**：在展开面板的「面板设置」中可一键隐藏专辑封面切为纯净歌词卡片，并优化弹窗高度不再裁切底部「更多设置」；关闭「3D 歌词滚轮」后彻底回归纯粹锐利的平面歌词，与 3D 圆柱滚筒拉开层次感。
-- **QQ 音乐 & 网易云秒速跳转根治**：修复 QQ 音乐因长生命周期 SMTC 缓存滞后导致的「播放器尚未确认跳转」误报，补齐托盘唤醒布局时序与底部原生时钟兜底自动恢复，叠加滑块预热缓存实现跟手秒跳；同步根除提示条过期触发的 `ToolTip` 异常与音频刷新跨线程异常。
-- **任务栏防卡死、自动隐藏偏移与固定宽度歌词修复**：消除 Win11 Explorer 跨进程死锁和自动隐藏任务栏弹出时的胶囊上漂；修复任务栏固定宽度模式下前奏期截断与长歌词跑马灯不重播。
-- **专注模式首帧握手、Win10 卡片去灰框、设置页零糊切页与轻薄本瘦身**：专注模式增加首帧状态握手 ACK 重放，根治偶发只显示动态流光不出歌词；彻底去除 Win10 独立桌面卡片灰框；设置窗口切换分页实现零位移零模糊；进一步收紧首帧与核显轻薄本内存/CPU 占用。
+- **纯色卡片回归「默认跟随封面取色」+ 自由调色**：展开面板与独立桌面卡片的「纯色」外观默认自动提取专辑封面纯色（亮色封面柔和提亮、深色/彩色封面保留 OKLCH 精准色调，零光球零 Shader）；面板设置内新增「跟随封面取色」开关、实时色值徽标、8 组精选预设色块与 RGB 自由调色微调器。
+- **酷狗音乐 `20.1+` 高频「下一首没进度/歌词不动」与最小化拖动彻底根治**：破案修复酷狗在 VIP/限免曲把底栏时间覆写为「限时免费听」导致进度归零的根因（接入时长缓存 + 进度条百分比平滑兜底与锁争用隔离）；最小化与托盘隐藏态支持零弹窗不抢焦点精准拖动进度；跳过不可见歌词写真子树将查询速度提速 3–10 倍；修复取消喜欢触发「安全验证」占锁、跑马灯标题 `shift=9` 失配及 SMTC 糊图专辑名提取。
+- **酷我音乐 `9.6` 全面升级至一等体验**：修复 175% 高 DPI 屏下因酷我内部 `1.50x` 缩放导致完全失联的致命问题；接入零提权只读共享内存（`Local\kwplayobject.section`）实现实时毫秒级进度、拖动跳转、在线逐字歌词（兼容非 VIP 29 秒试听流）与高清封面补全；支持最小化及 VIP 弹窗态静默播控、区域红心识别与 `KwService` 音频进程绑定，并隐藏无效循环按钮。
+- **网易云音乐 `3.1.44` 跨屏拖动、后台播控与「相似歌曲」全修**：修复混合 DPI 副屏下 CEF 坐标垂直偏移 156 px 导致拖动全失效且误抢焦点（实测由 4s 超时降至 50ms、零抢焦点）；兼容 3.1.44 `Role=57` 恢复关 SMTC 后台及最小化态静默播/停；引入主窗口标题兜底与错配主动刷新，将「相似歌曲」切歌延迟从 8 秒压至 0.74 秒且零歌名串台。
+- **QQ 音乐丝滑跳转与白条残留清零**：消除 QQ 音乐拖进度时 UIA 回读带来的顿挫感与 `TXGuiFoundation` 托盘唤醒绿点白条残留，补齐旧版 QQ 音乐提示横幅；同步完成多轮红队 P0/P1 审计修复（含任务栏胶囊圆角与多项并发/UI 细节），并将全部 77 条历史缺陷沉淀至回归测试套件。
 
 ### 升级说明
-- **已安装 V1.2 / V1.3 / V1.4 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可一键自动升级到 **V1.4.1**（个人设置与登录态完整保留）。
-- **首次安装或更早版本用户**：下载运行 **`Melos-Setup-V1.4.1.exe`** 即可安装或覆盖升级。
+- **已安装 V1.2 / V1.3 / V1.4 / V1.4.1 的用户**：直接打开 **「设置 → 关于与更新 → 检查更新」** 即可一键自动升级到 **V1.4.2**（个人设置与登录态完整保留）。
+- **首次安装或更早版本用户**：下载运行 **`Melos-Setup-V1.4.2.exe`** 即可安装或覆盖升级。
 - **Edge 下载提示说明**：如遇 Edge 提示「很少有人下载」，将鼠标移到下载项右侧点 **`...` →「保留」→「显示详细信息」→「仍然保留」** 即可；首次运行若遇 Windows SmartScreen 蓝色提示，点 **「更多信息 → 仍要运行」**。
 
 ## English
 
-- **Zero-flicker 240 Hz free-drag resize (Expanded Panel & Desktop Card)**: Persisted 8-way scaling with 100% magnetic detent, double-click spring reset, HiDPI precision cursors, bevel-locked album-harmonized rim lighting, fixed panel envelope, and double-buffered card stage — zero flicker, zero taskbar overlap, and zero brush leaks.
-- **Hide Album Artwork & distinct 3D vs Flat lyrics**: Added the **Hide album artwork** toggle in Panel Settings with non-clipped sheet sizing, and sharpened the visual separation between the 3D lyric drum and crisp flat lyrics.
-- **Reliable instant QQ Music & NetEase seeking**: Restored on-demand fresh SMTC readback with native footer-clock recovery and safe tray-wakeup timing for QQ Music, added slider prewarm caching, and fixed the `HideAudioFeedback` ToolTip crash and cross-thread audio refresh guard.
-- **Taskbar deadlock, auto-hide drift & fixed-width lyrics**: Eliminated Win11 Explorer cross-process deadlocks, auto-hide capsule upward drift, and fixed-width lyric truncation/marquee stalls.
-- **Focus Mode handshake, Win10 borderless card, crisp Settings & iGPU budgets**: Added Focus Mode JS state ACK replay for blank first-open stages, removed the Windows 10 Desktop Card grey frame, eliminated Settings tab-switch text blur/shift, and trimmed frame-1/iGPU budgets.
+- **Album-sampled Pure Solid card theme + custom RGB tuning**: Pure Solid mode on both Expanded Panel and Desktop Music Card now defaults to **Follow album artwork** with OKLCH-calibrated flat tones (zero shaders/glare), plus 8 curated swatches, live hex readout, and a built-in RGB color tuner.
+- **KuGou Music `20.1+` full live-verified overhaul**: Fixed the #1 *"no progress / frozen lyrics on next track"* bug caused by KuGou replacing footer timestamps with `'限时免费听'` (via track-duration LRU caching, slider-percentage smooth fallback, and `IsBusy` semaphore isolation); enabled zero-flash minimized & tray-hidden seeking, skipped invisible lyric subtrees (3–10× faster reads), guarded modal `'安全验证'` unlike popups, fixed marquee `shift=9` rotation, and extracted `《Album》` from `AlbumArtist` for crisp online artwork.
+- **KuWo Music `9.6` first-class upgrade**: Fixed 175% DPI detection failure (`1.50x` quantized scale auto-detection), added read-only `Local\kwplayobject.section` shared memory for millisecond timeline, seeking, online syllable-synced lyrics (with 29s preview guard), and HD artwork; restored minimized & modal-disabled silent transport, region-based heart detection, and `KwService` WASAPI audio binding.
+- **NetEase Cloud Music `3.1.44` live-verified fixes**: Fixed mixed-DPI secondary-monitor CEF seek offset (4s timeout/focus-steal → 50ms, zero focus-steal), added `Role=57` support for silent background & minimized play/pause, and cut Similar Songs track-switch lag from ~8s down to 0.74s with live window-caption rescue and rate-limited SMTC refresh.
+- **QQ Music smooth seek, zero residue & 77-bug regression ledger**: Eliminated QQ Music seek stutter and `TXGuiFoundation` white-bar residue on tray wakeups, added legacy-client guidance banner, resolved red-team P0/P1 UI/concurrency findings, and archived all 77 historical bugs with automated regression tests.

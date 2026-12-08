@@ -26,8 +26,8 @@
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>互动官网下载</b></a> ·
     <a href="https://pan.quark.cn/s/2d22fe9c3d2a"><b>国内高速下载（夸克，免提取码）</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-Setup-V1.4.1.exe"><b>直下 V1.4.1 安装版</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.1">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe"><b>直下 V1.4.2 安装版</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2">Releases</a> ·
     <a href="RELEASE_NOTES.md">发行说明</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">反馈与建议</a>
@@ -41,16 +41,16 @@
 
 | 下载渠道 | 推荐文件 | 说明 |
 | --- | --- | --- |
-| **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.4.1.exe`** | 无需代理，打开文件夹认准 `V1.4.1` 最新版 |
-| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.1.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-Setup-V1.4.1.exe)（119.2 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
-| **绿色免安装版** | [下载 `Melos-V1.4.1-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-V1.4.1-win-x64.zip)（143.0 MiB） | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
+| **中国大陆高速（推荐）** | [夸克网盘直达（免提取码）](https://pan.quark.cn/s/2d22fe9c3d2a) → 选 **`Melos-Setup-V1.4.2.exe`** | 无需代理，打开文件夹认准 `V1.4.2` 最新版 |
+| **GitHub 官方直连** | [直接下载 `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe)（119.2 MiB） | 双击即装，后续可在「设置 → 关于与更新」一键升级 |
+| **绿色免安装版** | [下载 `Melos-V1.4.2-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip)（143.0 MiB） | 解压后双击 `AFMediaBar.exe`（保留同目录 `Assets`） |
 | **互动官网** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | 在线体验播放器质感并获取下载 |
 
 > [!CAUTION]
 > **请勿点击本页右上角绿色的 `Code → Download ZIP`，也不要在 Releases 里下载 `Source code`**——那是开发者源代码压缩包，里面没有可直接运行的 `.exe` 安装程序。
 
 > [!TIP]
-> **已安装 V1.2 / V1.3 / V1.4 的用户**：无需重新下载，打开 Melos **「设置 → 关于与更新 → 检查更新」** 即可一键平滑升级至 **V1.4.1**（设置与登录态自动保留）。
+> **已安装 V1.2 / V1.3 / V1.4 / V1.4.1 的用户**：无需重新下载，打开 Melos **「设置 → 关于与更新 → 检查更新」** 即可一键平滑升级至 **V1.4.2**（设置与登录态自动保留）。
 
 ---
 
@@ -83,7 +83,7 @@ Windows 11 任务栏居中后，左侧常空出一截；双屏办公或游戏时
 
 ## 3 步快速上手
 
-1. **安装运行**：双击 **`Melos-Setup-V1.4.1.exe`**（默认按当前用户安装，**无需管理员权限**，已自包含 .NET 10 运行时）。
+1. **安装运行**：双击 **`Melos-Setup-V1.4.2.exe`**（默认按当前用户安装，**无需管理员权限**，已自包含 .NET 10 运行时）。
 2. **开始听歌**：打开任意音乐软件播放歌曲，任务栏胶囊会自动亮起；未播歌时自动收起为一枚安静的黑胶待机图标。
 3. **没识别到歌名？点一下待机图标**：点击任务栏小图标或右键托盘选 **「找不到歌名？」**，内置向导会自动检测正在运行的播放器并给出精确设置步骤，改完点 **「我开好了，重新连接」** 即刻生效。
 
@@ -96,11 +96,11 @@ Melos 为个人开源免费软件，代码公开可审计，正在推进开源�
 - **Windows 蓝框「已保护你的电脑」（SmartScreen）**：点左下角 **「更多信息」→「仍要运行」**。
 - **Win11 灰黑框「智能应用控制已阻止」**：先右键安装包 → **属性** → 底部勾选 **「解除锁定」** 后再试；若系统处于强制模式仍拦截，可前往 **「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置」** 关闭后再装。
 
-可在 [V1.4.1 Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.1) 或夸克网盘获取 `SHA256SUMS.txt` 并用 PowerShell 校验：
+可在 [V1.4.2 Releases](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2) 或夸克网盘获取 `SHA256SUMS.txt` 并用 PowerShell 校验：
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.4.1.exe -Algorithm SHA256
-# GitHub Releases V1.4.1 预期值：710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a
+Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
+# GitHub Releases V1.4.2 预期值：710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a
 ```
 
 </details>

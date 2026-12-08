@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "mandatory": false,
-  "title": "Melos V1.4.1",
+  "title": "Melos V1.4.2",
   "changelog": [
-    "展开面板与桌面卡片 240 Hz 零闪烁自由缩放：支持四边四角自由拖拽、比例记忆、100% 磁吸与双击弹簧复位，消除闪烁与遮挡胶囊。",
-    "面板设置新增「隐藏专辑封面」开关并拉开 3D 滚轮与平面歌词差异，同步优化面板设置高度避免底部截断。",
-    "修复 QQ 音乐拖拽进度误报「播放器尚未确认跳转」并预热 QQ / 网易云进度条缓存，同时修复提示条与音频刷新后台异常。",
-    "消除 Win11 任务栏卡死与自动隐藏上漂，修复固定宽度歌词截断、专注模式首开空白、Win10 桌面卡片灰框及设置页切页发糊。"
+    "展开面板与桌面卡片纯色模式恢复默认「跟随封面取色」，并新增 8 组预设色块与 RGB 自由调色微调。",
+    "四大播放器真机全链路根治：消除 QQ 音乐拖进度卡顿与白条残留；修好网易云 3.1.44 跨屏拖动、后台/最小化播控与「相似歌曲」切歌 8 秒延迟。",
+    "酷狗音乐 20.1+ 破案修复「限时免费听」导致下一首没进度/歌词不动、最小化与托盘静默拖动、歌词写真卡顿及跑马灯失配。",
+    "酷我音乐 9.6 全面升级：接入只读共享内存实现实时毫秒进度、在线逐字歌词与高清封面，并修复 175% DPI 识别、最小化播控、红心与 KwService 音频绑定。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4.1",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-Setup-V1.4.1.exe",
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe",
       "size": 125017878,
       "sha256": "710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a"
     }
