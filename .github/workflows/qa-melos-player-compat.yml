@@ -1,0 +1,48 @@
+name: QA packaged player compatibility (V1.4.2)
+on:
+  push:
+    branches: [qa/melos-player-compat-20261209]
+    paths:
+      - 'qa/player-compat/**'
+      - '.github/workflows/qa-melos-player-compat.yml'
+permissions:
+  contents: read
+jobs:
+  playback:
+    name: '${{ matrix.player }} / Windows hosted VM'
+    runs-on: windows-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        player: [aimp, foobar, vlc, edge]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - name: Validate source target and install-independent toolchain
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'QA branch does not descend from the pinned V1.4.2 revision' }
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Production sources diverged from V1.4.2' }
+          dotnet --list-sdks
+          node --version
+          python --version
+      - name: Build read-only probe against pinned Melos source
+        shell: pwsh
+        run: dotnet build qa/player-compat/PlayerProbe.csproj -c Release -o player-compat-bin
+      - name: Install verified official client and observe local media
+        shell: pwsh
+        run: qa/player-compat/run.ps1 -Player ${{ matrix.player }} -Probe player-compat-bin/MelosPlayerQaProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP "melos-player-evidence")
+      - name: Attach evidence only (no downloads, installers, app profiles or media)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'V1.4.2-${{ matrix.player }}-compat-evidence'
+          path: ${{ runner.temp }}/melos-player-evidence/
+          if-no-files-found: warn
+          retention-days: 14
