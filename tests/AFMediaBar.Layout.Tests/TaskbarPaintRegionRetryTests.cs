@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static AFMediaBar.Classes.Interop.NativeMethods;
@@ -83,6 +85,72 @@ public sealed class TaskbarPaintRegionRetryTests
         Assert.IsTrue(policy.TryApply(ReplacementWindow, default, nowMilliseconds: 5));
         Assert.AreEqual(2, native.AcceptedEmptyRegions, "An accepted empty request is also deduplicated.");
     }
+
+    [TestMethod]
+    public void ReentrantInvalidationDuringNativeMessagesCannotCreditAnOlderApply()
+    {
+        var native = new RegionBackend();
+        TaskbarPaintRegionRetry? policy = null;
+        int attempts = 0;
+        policy = new TaskbarPaintRegionRetry((window, rects) =>
+        {
+            var accepted = native.Apply(window, rects);
+            if (++attempts == 1)
+            {
+                policy!.Invalidate();
+                Assert.IsFalse(policy.TryApply(window, Capsule(40), nowMilliseconds: 0),
+                    "Synchronous window messages cannot reenter the region adapter.");
+            }
+            return accepted;
+        });
+
+        Assert.IsFalse(policy.TryApply(Window, Capsule(), nowMilliseconds: 0));
+        Assert.IsFalse(policy.HasConfirmedVisibleRegion(Window));
+        Assert.IsTrue(policy.TryApply(Window, Capsule(40), nowMilliseconds: 1));
+        Assert.IsTrue(policy.HasConfirmedVisibleRegion(Window));
+        Assert.AreEqual(2, native.NonemptyAttempts);
+        Assert.AreEqual(40, native.LastAcceptedRectangle?.Left);
+    }
+
+    [STATestMethod]
+    public void OwnHiddenWindowHasAnEmptyClipThenRecoversTheIdenticalPhysicalRectangle()
+    {
+        using var host = new HwndSource(new HwndSourceParameters("Melos region recovery fixture")
+        {
+            Width = 640, Height = 48,
+            WindowStyle = WS_POPUP,
+            ExtendedWindowStyle = WS_EX_NOACTIVATE | 0x80 // WS_EX_TOOLWINDOW
+        });
+        Assert.AreNotEqual(IntPtr.Zero, host.Handle);
+        Assert.IsFalse(IsWindowVisible(host.Handle));
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        int attempts = 0;
+        var policy = new TaskbarPaintRegionRetry((window, rects) =>
+        {
+            if (++attempts == 1)
+            {
+                // Install a real zero-area clip on this HWND only, modeling the protective
+                // fallback. The deterministic fixture separately forces native rejection.
+                Assert.IsTrue(service.ApplyInputRegion(window, []));
+                return false;
+            }
+            return service.ApplyInputRegion(window, rects);
+        });
+
+        RECT desired = Capsule();
+        Assert.IsFalse(policy.TryApply(host.Handle, desired, nowMilliseconds: 0));
+        Assert.AreEqual(1, GetWindowRgnBox(host.Handle, out _), "NULLREGION is a live zero-area clip.");
+        Assert.IsTrue(policy.TryApply(host.Handle, desired, nowMilliseconds: 250));
+        Assert.AreEqual(2, GetWindowRgnBox(host.Handle, out var installed), "A single rectangle is SIMPLEREGION.");
+        Assert.AreEqual((desired.Left, desired.Top, desired.Right, desired.Bottom),
+            (installed.Left, installed.Top, installed.Right, installed.Bottom));
+        Assert.IsTrue(policy.TryApply(host.Handle, desired, nowMilliseconds: 251));
+        Assert.AreEqual(2, attempts);
+        Assert.IsFalse(IsWindowVisible(host.Handle), "This fixture must stay hidden and never touch Explorer.");
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetWindowRgnBox(IntPtr window, out RECT rect);
 
     // Models only the native GDI adapter. Both the shipping region-core and the host retry
     // policy run normally, including empty-region fallback, ownership and redraw flags.

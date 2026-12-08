@@ -204,6 +204,7 @@ public partial class TaskbarWindow : Window
         NativeMouseInputMonitor mouseInputMonitor,
         MemoryPruneCoordinator memoryPruneCoordinator)
     {
+        _taskbarPaintRegion = new TaskbarPaintRegionRetry(taskBarService.ApplyInputRegion);
         WindowHelper.SetNoActivate(this);
         InitializeComponent();
 
@@ -235,7 +236,6 @@ public partial class TaskbarWindow : Window
         MediaControl.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
 
         _taskBarService = taskBarService;
-        _taskbarPaintRegion = new TaskbarPaintRegionRetry(taskBarService.ApplyInputRegion);
         _occupiedAreaService = occupiedAreaService;
         _occupiedAreaService.SafeRangesUpdated += OccupiedAreaService_SafeRangesUpdated;
         _lengthConstraints = lengthConstraints;
@@ -644,6 +644,13 @@ public partial class TaskbarWindow : Window
         }
         if (msg is 0x031A or 0x031E) // WM_THEMECHANGED / WM_DWMCOMPOSITIONCHANGED
             Dispatcher.BeginInvoke(ApplyCapsuleAlphaSurface, DispatcherPriority.ContextIdle);
+        // No confirmed clip means the HWND may still cover the whole tray; do not claim a hit
+        // while waiting for the requested native region (even if visibility changes are deferred).
+        if (msg == 0x0084 && !_taskbarPaintRegion.HasConfirmedVisibleRegion(hwnd)) // WM_NCHITTEST
+        {
+            handled = true;
+            return new IntPtr(-1); // HTTRANSPARENT
+        }
         // The expanded paint region includes light only. Keep its margin transparent to input.
         if (msg == 0x0084 && !_isDragging) // WM_NCHITTEST
         {
@@ -800,7 +807,10 @@ public partial class TaskbarWindow : Window
 
         // 全屏游戏在前台且任务栏胶囊已稳定定位时，跳过周期性重排与桌面截色，避免与游戏争抢 DWM 合成预算。
         // Skip periodic repositioning and desktop sampling while a fullscreen game owns the foreground and placement is already settled.
-        if (_fullscreenGameFocused && _hasSafePlacement && _pendingSizeRequest is null)
+        // A failed clip is not a settled placement. Use this existing tick for recovery even
+        // while a fullscreen app is foreground; successful hosts keep the usual shortcut.
+        if (_fullscreenGameFocused && _hasSafePlacement &&
+            _taskbarPaintRegion.HasConfirmedVisibleRegion(_windowHandle) && _pendingSizeRequest is null)
             return;
 
         if (!_isDragging &&
@@ -1511,7 +1521,8 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var resolved = _hasSafePlacement
+        // Do not reveal a full-width HWND with an empty, stale or unconfirmed clip.
+        var resolved = _hasSafePlacement && _taskbarPaintRegion.HasConfirmedVisibleRegion(_windowHandle)
             ? TaskbarHostVisibilityPolicy.Resolve(_taskbarMotionState, MediaControl.ShouldHideTaskbarWindow)
             : TaskbarHostVisibility.Collapsed;
         var target = resolved == TaskbarHostVisibility.Collapsed ? Visibility.Collapsed : Visibility.Visible;

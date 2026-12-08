@@ -22,7 +22,9 @@ public partial class TaskbarWindow
 
     private static double CapsuleMotionNow => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
     private bool CanAnimateCapsule => !_isClosing && !_isEnvironmentSuspended && !_fullscreenGameFocused &&
-        !IsBackgroundPruned && !IsTaskbarPresentationSuspended && MediaControl.IsVisible && MotionPolicy.ResolveCurrent().UseContinuousMotion;
+        !IsBackgroundPruned && !IsTaskbarPresentationSuspended &&
+        _taskbarPaintRegion.HasConfirmedVisibleRegion(_windowHandle) &&
+        MediaControl.IsVisible && MotionPolicy.ResolveCurrent().UseContinuousMotion;
 
     private bool IsContentSizedHorizontalCapsule => _appliedOrientation == LayoutOrientation.Horizontal &&
         SettingsManager.Current.TaskbarExperience.LengthMode == TaskbarLengthMode.FollowContent;
