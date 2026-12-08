@@ -264,7 +264,12 @@ namespace AFMediaBar.Views.Windows
         private void RefreshSearchResults()
         {
             if (SearchResults is null) return;
-            var hits = SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries);
+            // Only the visible Display Modes page supplies context; search from any other page
+            // keeps the usual default destination instead of borrowing a cached page's selection.
+            SettingsSearchMode? currentMode = RootNavigation?.SelectedItem?.TargetPageType == typeof(DisplayModesPage)
+                ? FindDescendant<DisplayModesPage>(RootNavigation)?.SearchMode
+                : null;
+            var hits = SettingsSearchPolicy.Search(SearchInput.Text, SettingsSearchIndex.Entries, currentMode);
             SearchResults.ItemsSource = hits.Select(hit => new SettingsSearchSuggestion(hit)).ToArray();
             SearchResults.SelectedIndex = hits.Count > 0 ? 0 : -1;
             SearchPopup.IsOpen = !string.IsNullOrWhiteSpace(SearchInput.Text) && SearchInput.IsKeyboardFocusWithin;

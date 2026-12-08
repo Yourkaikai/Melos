@@ -63,8 +63,11 @@ public sealed class SettingsSearchContextTests
         Assert.AreEqual(2, rankEqual.Count);
         Assert.AreEqual(SettingsPageKey.About, rankEqual[0].Page);
         Assert.AreEqual(SettingsSearchMode.DesktopCard, rankEqual[1].Mode);
-        // "western" only matches the Taskbar variant. Context must not fabricate a DesktopCard result.
-        Assert.AreEqual(SettingsSearchMode.Taskbar, SettingsSearchPolicy.Search("western", entries, SettingsSearchMode.DesktopCard).Single().Mode);
+        // A stronger Taskbar variant still wins even when a weaker DesktopCard variant also matches.
+        var alternatives = entries.ToArray();
+        alternatives[1] = alternatives[1] with { Description = "western strong", Keywords = [] };
+        alternatives[2] = alternatives[2] with { Description = "", Keywords = ["strong"] };
+        Assert.AreEqual(SettingsSearchMode.Taskbar, SettingsSearchPolicy.Search("strong", alternatives, SettingsSearchMode.DesktopCard).Single().Mode);
     }
 
     private static void InLanguage(LocalizationLanguage language, Action action)

@@ -163,7 +163,7 @@ public static class SettingsSearchIndex
             "Settings.Capsule.OtherModes",
             "Search.DisplayModes.ChooseDisplayMode.Description",
             language,
-            ["模式", "mode", "显示模式", "承载模式", "灵动岛", "island", "桌面卡片", "悬浮球", "切换"]) with
+            ["模式", "mode", "显示模式", "其他模式", "other modes", "承载模式", "灵动岛", "island", "桌面卡片", "悬浮球", "切换"]) with
         {
             Mode = mode,
         };

@@ -127,6 +127,10 @@ public static class SettingsSearchPolicy
     public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries) =>
         Search(query, entries, preferredDisplayMode: null);
 
+    /// <summary>
+    /// 按模式搜索时，同名、同分的分组优先保留当前显示模式；无模式上下文时保持原排序。
+    /// For equally relevant variants of a display-mode group, keep the current mode without changing group order.
+    /// </summary>
     public static IReadOnlyList<SettingsSearchHit> Search(string? query, IReadOnlyList<SettingsSearchEntry> entries,
         SettingsSearchMode? preferredDisplayMode)
     {
@@ -163,14 +167,25 @@ public static class SettingsSearchPolicy
         return scored
             .OrderBy(candidate => candidate.Rank)
             .ThenBy(candidate => candidate.Order)
-            // 同名分组只留最靠前的一条。显示模式页的模式选择分组在四种模式下各有一条索引
-            // （分组序号只在各自模式内成立），但候选列表里重复四次只是噪音。
-            // Only the best-ranked entry per group title survives. The display-mode picker has one index entry per
-            // mode, because a group index only holds inside its own mode, but repeating it four times in the
-            // suggestion list is nothing but noise.
-            .DistinctBy(candidate => (candidate.Hit.Page, candidate.Hit.Title))
+            // Group by first appearance in ranked order. Within that group the contextual variant must
+            // be equally relevant; a mode preference must not promote an otherwise weaker search hit.
+            .GroupBy(candidate => (candidate.Hit.Page, candidate.Hit.Title))
             .Take(MaxResults)
-            .Select(candidate => candidate.Hit)
+            .Select(group =>
+            {
+                var first = group.First();
+                if (first.Hit.Page == SettingsPageKey.DisplayModes && preferredDisplayMode is { } preferred)
+                {
+                    foreach (var variant in group)
+                    {
+                        if (variant.Rank != first.Rank)
+                            break;
+                        if (variant.Hit.Mode == preferred)
+                            return variant.Hit;
+                    }
+                }
+                return first.Hit;
+            })
             .ToArray();
     }
 
