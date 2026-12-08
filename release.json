@@ -1,37 +1,37 @@
 {
-  "version": "V1.4.1",
-  "title": "Melos V1.4.1",
-  "installerFilename": "Melos-Setup-V1.4.1.exe",
-  "portableFilename": "Melos-V1.4.1-win-x64.zip",
-  "sourceFilename": "Melos-V1.4.1-source.zip",
+  "version": "V1.4.2",
+  "title": "Melos V1.4.2",
+  "installerFilename": "Melos-Setup-V1.4.2.exe",
+  "portableFilename": "Melos-V1.4.2-win-x64.zip",
+  "sourceFilename": "Melos-V1.4.2-source.zip",
   "changelog": [
-    "展开面板与独立桌面卡片 240 Hz 零闪烁自由缩放：支持四边四角自由拖拽、比例持久化、100% 磁吸刻度与双击物理弹簧复位。",
-    "面板设置新增「隐藏专辑封面」开关，拉开 3D 歌词滚轮与平面歌词视觉差异，并优化弹窗高度避免底部「更多设置」截断。",
-    "修复 QQ 音乐拖拽进度误报「播放器尚未确认跳转」并预热 QQ / 网易云滑块缓存，同步根除提示条与音频刷新后台异常。",
-    "消除 Win11 任务栏卡死与自动隐藏上漂，修复固定宽度歌词截断、专注模式首开空白、Win10 独立桌面卡片灰框及设置页切页发糊。"
+    "展开面板与桌面卡片纯色模式恢复默认「跟随封面取色」，并新增 8 组预设色块与 RGB 自由调色微调。",
+    "QQ / 网易云 3.1.44 实机全修：消除 QQ 拖进度顿挫与白条残留；修复网易云跨屏拖动、最小化播控与「相似歌曲」8 秒切歌延迟。",
+    "酷狗音乐 20.1+ 破案修复「限时免费听」致下一首没进度、最小化与托盘静默拖动、歌词写真卡顿及跑马灯失配。",
+    "酷我音乐 9.6 全面升级：接入只读共享内存实现实时毫秒进度、在线逐字歌词与高清封面，并修好 175% DPI 识别、最小化播控、红心与 KwService 音频绑定。"
   ],
   "englishChangelog": [
-    "Zero-flicker 240 Hz free-drag resize for Expanded Panel & Desktop Card with persisted scaling, 100% magnetic detent, double-click spring reset, and bevel-locked rim lighting.",
-    "Added Hide Album Artwork toggle in Panel Settings, sharpened 3D drum vs flat lyrics separation, and expanded sheet height to prevent clipping.",
-    "Restored fresh QQ Music SMTC readback with native clock recovery and slider prewarm caching, plus fixed the ToolTip parent and cross-thread audio refresh exceptions.",
-    "Eliminated Win11 taskbar deadlocks and auto-hide drift, fixed fixed-width lyrics, Focus Mode first-open handshake, Win10 Desktop Card grey frame, and Settings tab-switch blur."
+    "Pure Solid mode defaults to album-sampled color on Expanded Panel & Desktop Card, with 8 presets and a built-in RGB color tuner.",
+    "Live-verified QQ Music & NetEase 3.1.44 fixes: smooth QQ seek with zero white-bar residue; NetEase mixed-DPI 50ms seek, Role=57 minimized play/pause, and 0.74s Similar Songs switches.",
+    "KuGou 20.1+ fixes: promo-clock ('限时免费听') slider-percent timeline rescue, zero-flash minimized/tray seek, 3–10× faster MSAA scans, and marquee rotation fix.",
+    "KuWo 9.6 upgrade: Local\\kwplayobject.section shared-memory timeline, seeking, online syllable lyrics & HD artwork, 1.50x DPI auto-detection, minimized controls, region heart & KwService audio."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-Setup-V1.4.1.exe",
-      "size": 125017878,
-      "sha256": "710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe",
+      "size": 125048417,
+      "sha256": "5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-V1.4.1-win-x64.zip",
-      "size": 149970979,
-      "sha256": "07b4691418549ff9e6833b281534d27d92512107e9a35ec559296eb474d312d0"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip",
+      "size": 149991708,
+      "sha256": "61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/Melos-V1.4.1-source.zip",
-      "size": 77426943,
-      "sha256": "447599f78c215c33420be844e9b687c05821fcfe881cfacbd204a097a4819c70"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-source.zip",
+      "size": 77504005,
+      "sha256": "ea7a8394a5d8ed8d6fbd78225f3b2b0973de005bd74f975379fccf73e791dda6"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.1/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/SHA256SUMS.txt"
   }
 }
