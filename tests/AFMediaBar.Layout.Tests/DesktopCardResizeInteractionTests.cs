@@ -213,15 +213,36 @@ public sealed class DesktopCardResizeInteractionTests
         Assert.AreEqual(DesktopCardSettings.DefaultScale, nanFallback, 0.0001);
         Assert.IsTrue(isNanSnapped);
 
-        // Directional drag signs across opposite edges & corners
+        // Directional drag signs across opposite edges & corners (continuous vector projection -> zero sign-flip jumps)
         Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("Right", 1.0, +60, 0, 300, 300).Scale > 1.15);
         Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("Left", 1.0, -60, 0, 300, 300).Scale > 1.15);
         Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("Bottom", 1.0, 0, +60, 300, 300).Scale > 1.15);
         Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("Top", 1.0, 0, -60, 300, 300).Scale > 1.15);
-        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("TopLeft", 1.0, -60, -30, 300, 300).Scale > 1.15);
-        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("TopRight", 1.0, +60, -30, 300, 300).Scale > 1.15);
-        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("BottomLeft", 1.0, -60, +30, 300, 300).Scale > 1.15);
-        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("BottomRight", 1.0, +60, +30, 300, 300).Scale > 1.15);
+        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("TopLeft", 1.0, -60, -30, 300, 300).Scale >= 1.149);
+        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("TopRight", 1.0, +60, -30, 300, 300).Scale >= 1.149);
+        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("BottomLeft", 1.0, -60, +30, 300, 300).Scale >= 1.149);
+        Assert.IsTrue(DesktopCardResizePolicy.ComputeDraggedScale("BottomRight", 1.0, +60, +30, 300, 300).Scale >= 1.149);
+
+        // Continuity across opposing-sign corner diagonal |rx| == |ry| (previously teleported from 110% to 89% in 1px!)
+        double beforeDiag = DesktopCardResizePolicy.ComputeContinuousScaleDelta("BottomRight", +30, -29, 300, 300);
+        double afterDiag = DesktopCardResizePolicy.ComputeContinuousScaleDelta("BottomRight", +30, -31, 300, 300);
+        Assert.IsTrue(Math.Abs(afterDiag - beforeDiag) < 0.01,
+            $"Corner drag must be strictly continuous across |rx|==|ry| without sign-flip teleport (before={beforeDiag:F4}, after={afterDiag:F4}).");
+
+        // Escape-first hysteresis detent: starting at 100% moves smoothly from pixel 1 with zero deadzone
+        var initialEscape = DesktopCardResizePolicy.ComputeInteractiveDraggedScale("Right", 1.0, +3, 0, 300, 300, detentArmed: false, wasAtDetent: true);
+        Assert.IsFalse(initialEscape.SnappedToNative, "Starting a drag from 100% must escape smoothly without a sticky deadzone.");
+        Assert.AreEqual(1.01, initialEscape.Scale, 0.001);
+        Assert.IsFalse(initialEscape.DetentArmed);
+
+        // After escaping past ±3.5%, returning within ±1.2% snaps cleanly and stays snapped until ±1.8%
+        var armed = DesktopCardResizePolicy.ComputeInteractiveDraggedScale("Right", 1.0, +15, 0, 300, 300, detentArmed: false, wasAtDetent: false);
+        Assert.IsTrue(armed.DetentArmed);
+        var reEnter = DesktopCardResizePolicy.ComputeInteractiveDraggedScale("Right", 1.0, +3, 0, 300, 300, detentArmed: true, wasAtDetent: false);
+        Assert.IsTrue(reEnter.SnappedToNative);
+        Assert.AreEqual(1.0, reEnter.Scale, 1e-6);
+        var holdHysteresis = DesktopCardResizePolicy.ComputeInteractiveDraggedScale("Right", 1.0, +4.5, 0, 300, 300, detentArmed: true, wasAtDetent: true);
+        Assert.IsTrue(holdHysteresis.SnappedToNative, "1.5% excursion must stay inside 1.8% exit hysteresis without boundary chatter.");
     }
 
     [TestMethod]

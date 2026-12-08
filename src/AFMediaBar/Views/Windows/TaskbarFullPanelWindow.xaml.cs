@@ -408,6 +408,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyPanelDensity();
             UpdateLayout();
         }
+        if (TrySyncFixedPanelEnvelope(anchor, work, scaleX, scaleY))
+            return;
         double stripExtraHeight = GetSourceFollowStripExtraHeight();
         var height = (HeroDeck.Height + stripExtraHeight) * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
         if (height > available.Height + 0.5 || Width > available.Width + 0.5)

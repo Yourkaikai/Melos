@@ -1216,6 +1216,7 @@
                             Margin="0"
                             CornerRadius="20"
                             BorderThickness="3.0"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="PanelResizeActiveRimGlow"
@@ -1223,18 +1224,21 @@
                             CornerRadius="20"
                             BorderThickness="1.15"
                             BorderBrush="{DynamicResource HiFiDockInkStrongBrush}"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="PanelResizeOpticalInnerEdge"
                             Panel.ZIndex="5"
                             CornerRadius="20"
                             BorderThickness="1.25"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="PanelResizeDetentFlashRim"
                             Panel.ZIndex="5"
                             CornerRadius="20"
                             BorderThickness="1.5"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
 
@@ -1405,7 +1409,8 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="PanelResizeScaleBadgeText"
                                        Text="100%"
-                                       MinWidth="32"
+                                       Width="34"
+                                       TextAlignment="Right"
                                        FontSize="10.5"
                                        FontWeight="SemiBold"
                                        Typography.NumeralAlignment="Tabular"
@@ -1415,9 +1420,14 @@
                             <Grid x:Name="PanelResizeScaleGaugeTrack" Width="38" Height="7" Margin="6,0,0,0" VerticalAlignment="Center">
                                 <Border x:Name="PanelResizeScaleGaugeBg" Height="3" CornerRadius="1.5"
                                         VerticalAlignment="Center" Background="#28FFFFFF" />
-                                <Border x:Name="PanelResizeScaleGaugeFill" Height="3" Width="13.8"
+                                <Border x:Name="PanelResizeScaleGaugeFill" Height="3" Width="38"
                                         HorizontalAlignment="Left" VerticalAlignment="Center"
-                                        CornerRadius="1.5" Background="{DynamicResource HiFiDockInkStrongBrush}" />
+                                        CornerRadius="1.5" Background="{DynamicResource HiFiDockInkStrongBrush}"
+                                        RenderTransformOrigin="0,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform x:Name="PanelResizeScaleGaugeFillScale" ScaleX="0.363" ScaleY="1" />
+                                    </Border.RenderTransform>
+                                </Border>
                                 <Border x:Name="PanelResizeScaleGaugeHomeTick" Width="1.5" Height="6.5"
                                         HorizontalAlignment="Left" VerticalAlignment="Center"
                                         Margin="13.1,0,0,0" CornerRadius="0.75"
@@ -1461,12 +1471,12 @@
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
                         MouseLeftButtonUp="PanelResizeGrip_MouseLeftButtonUp" LostMouseCapture="PanelResizeGrip_LostMouseCapture" />
-                <Border x:Name="PanelResizeGripBottomLeft" Width="16" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                <Border x:Name="PanelResizeGripBottomLeft" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                         Background="#01000000" Cursor="SizeNESW" Tag="BottomLeft"
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"
                         MouseLeftButtonUp="PanelResizeGrip_MouseLeftButtonUp" LostMouseCapture="PanelResizeGrip_LostMouseCapture" />
-                <Border x:Name="PanelResizeGripBottomRight" Width="16" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                <Border x:Name="PanelResizeGripBottomRight" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Background="#01000000" Cursor="SizeNWSE" Tag="BottomRight"
                         MouseEnter="PanelResizeGrip_MouseEnter" MouseLeave="PanelResizeGrip_MouseLeave"
                         MouseLeftButtonDown="PanelResizeGrip_MouseLeftButtonDown" MouseMove="PanelResizeGrip_MouseMove"

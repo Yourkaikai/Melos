@@ -151,8 +151,9 @@ namespace AFMediaBar.Views.Windows
             _pageScope = pageScopeFactory.CreateScope();
             SetServiceProvider(_pageScope.ServiceProvider);
 
-            RootNavigation.TransitionDuration = (int)Math.Round(
-                MotionPolicy.ResolveCurrent().StandardDuration.TotalMilliseconds);
+            // Instant zero-blur page switching: avoid WPF-UI FadeInWithSlide sub-pixel text drift and ClearType-to-grayscale pop.
+            RootNavigation.Transition = Wpf.Ui.Animations.Transition.None;
+            RootNavigation.TransitionDuration = 0;
 
             // 落地页：窗口每次打开都直接落在「显示模式」。
             //

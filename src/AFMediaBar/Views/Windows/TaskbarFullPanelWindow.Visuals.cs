@@ -51,6 +51,7 @@ public partial class TaskbarFullPanelWindow
 
     private void Panel_VisualsLoaded(object sender, RoutedEventArgs e)
     {
+        EnsurePanelResizeCursors();
         UpdatePlaybackMotion();
     }
 

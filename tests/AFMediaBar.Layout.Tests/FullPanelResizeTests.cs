@@ -449,10 +449,34 @@ public sealed class FullPanelResizeTests
             "FocusLyricsWindow.OnClosed must stop _occlusionTimer before detaching.");
         StringAssert.Contains(focusSource, "_stateAckRetryTimer.Stop();",
             "FocusLyricsWindow.OnClosed must stop _stateAckRetryTimer before detaching.");
-        StringAssert.Contains(mainSource, "_closeFallbackTimer",
+        Assert.IsTrue(mainSource.Contains("_closeFallbackTimer", StringComparison.Ordinal),
             "TaskbarFullPanelWindow must track and stop its close fallback timer.");
-        StringAssert.Contains(qqProgressSource, "_lastPrewarmAttemptTicks",
+        Assert.IsTrue(qqProgressSource.Contains("_lastPrewarmAttemptTicks", StringComparison.Ordinal),
             "QQMusicProgress.PrewarmBarCache must throttle repeated hover prewarm attempts.");
+
+        // 240 Hz blink-free GlassControlMotion + Settings tab-switch zero-blur/zero-drift contracts
+        string glassMotionSource = File.ReadAllText(Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Components", "GlassControlMotion.cs"));
+        Assert.IsFalse(glassMotionSource.Contains("FillBehavior.Stop", StringComparison.Ordinal),
+            "GlassControlMotion must use FillBehavior.HoldEnd so 240 Hz MIL animations never blink back to base value at completion.");
+        StringAssert.Contains(glassMotionSource, "FillBehavior.HoldEnd",
+            "GlassControlMotion must use FillBehavior.HoldEnd with atomic SetValue-before-ClearAnimation handoff.");
+
+        string settingsWindowXaml = File.ReadAllText(Path.Combine(windowsDir, "SettingsWindow.xaml"));
+        StringAssert.Contains(settingsWindowXaml, "TextOptions.TextRenderingMode=\"Grayscale\"",
+            "SettingsWindow must render consistent Grayscale text so switching tabs never pops from soft grayscale to ClearType.");
+        StringAssert.Contains(settingsWindowXaml, "Transition=\"None\"",
+            "SettingsWindow RootNavigation must disable WPF-UI FadeInWithSlide so tab switches have zero sub-pixel text drift.");
+        Assert.AreEqual(0d, SettingsRevealPolicy.EntranceOffsetDip,
+            "SettingsRevealPolicy must keep zero vertical offset so settings text never nudges on load.");
+        Assert.IsFalse(SettingsRevealPolicy.Resolve(0, MotionPolicy.Resolve(true, false, false)).ShouldAnimate,
+            "SettingsRevealPolicy must keep tab switches immediately crisp without blurry fade-in.");
+
+        // 1:1 cursor-locked symmetric drag & escape-first hysteresis detent on TaskbarFullPanelWindow
+        double symDelta = FullPanelResizePolicy.ComputeInteractiveScaleDelta("Right", +63.6, 0, 636, 224, horizontalSymmetryFactor: 2.0);
+        Assert.AreEqual(0.20, symDelta, 1e-6, "Centered panel Right drag must grow total width 2x so the grabbed right edge stays 1:1 locked to the cursor.");
+        var escape100 = FullPanelResizePolicy.ComputeInteractiveDraggedScale(1.0, "Right", +3.18, 0, 636, 224, 1.35, 2.0, detentArmed: false, wasAtDetent: true);
+        Assert.IsFalse(escape100.SnappedToDefault, "Starting drag from 100% must move immediately with zero deadzone.");
+        Assert.AreEqual(1.01, escape100.Scale, 0.001);
     }
 
     [TestMethod]

@@ -199,9 +199,12 @@ public partial class TaskbarFullPanelWindow
             _panelWorkArea);
         _activePanelScale = layout.RequestedScale;
         _effectivePanelScale = layout.EffectiveScale;
-        PanelRoot.Margin = new Thickness(layout.MarginHorizontal, layout.MarginTop, layout.MarginHorizontal, layout.MarginBottom);
         WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = layout.EffectiveScale;
-        Width = layout.WindowWidth;
+        if (!_panelFixedEnvelopeActive)
+        {
+            PanelRoot.Margin = new Thickness(layout.MarginHorizontal, layout.MarginTop, layout.MarginHorizontal, layout.MarginBottom);
+            Width = layout.WindowWidth;
+        }
         HeroDeck.Width = cardWidth;
         HeroDeck.Height = cardHeight;
         if (SourceFollowStrip is not null)

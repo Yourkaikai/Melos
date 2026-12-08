@@ -1509,6 +1509,7 @@
                             Margin="0"
                             CornerRadius="22"
                             BorderThickness="3.0"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="ResizeActiveRimGlow"
@@ -1516,18 +1517,21 @@
                             CornerRadius="22"
                             BorderThickness="1.15"
                             BorderBrush="{DynamicResource CardResizeRimBrush}"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="ResizeOpticalInnerEdge"
                             Panel.ZIndex="5"
                             CornerRadius="22"
                             BorderThickness="1.25"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
                     <Border x:Name="ResizeDetentFlashRim"
                             Panel.ZIndex="5"
                             CornerRadius="22"
                             BorderThickness="1.5"
+                            SnapsToDevicePixels="False"
                             Opacity="0"
                             IsHitTestVisible="False" />
 
@@ -1711,11 +1715,16 @@
                                         Background="{DynamicResource CardResizeGaugeTrackBrush}" />
                                 <Border x:Name="ResizeScaleGaugeFill"
                                         Height="3"
-                                        Width="11.4"
+                                        Width="38"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Center"
                                         CornerRadius="1.5"
-                                        Background="{DynamicResource HiFiDockInkStrongBrush}" />
+                                        Background="{DynamicResource HiFiDockInkStrongBrush}"
+                                        RenderTransformOrigin="0,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform x:Name="ResizeScaleGaugeFillScale" ScaleX="0.30" ScaleY="1" />
+                                    </Border.RenderTransform>
+                                </Border>
                                 <Border x:Name="ResizeScaleHomeTick"
                                         Width="1.5"
                                         Height="7"

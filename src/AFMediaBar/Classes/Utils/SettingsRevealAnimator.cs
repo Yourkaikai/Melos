@@ -121,14 +121,14 @@ public static class SettingsRevealAnimator
 
         block.BeginAnimation(
             UIElement.OpacityProperty,
-            CreateAnimation(1d, reveal, spline, Settle),
+            CreateAnimation(0d, 1d, reveal, spline, Settle),
             HandoffBehavior.SnapshotAndReplace);
 
         if (offset is not null)
         {
             offset.BeginAnimation(
                 TranslateTransform.YProperty,
-                CreateAnimation(0d, reveal, spline, onCompleted: null),
+                CreateAnimation(reveal.OffsetY, 0d, reveal, spline, onCompleted: null),
                 HandoffBehavior.SnapshotAndReplace);
         }
     }
@@ -159,6 +159,7 @@ public static class SettingsRevealAnimator
     }
 
     private static DoubleAnimationUsingKeyFrames CreateAnimation(
+        double from,
         double to,
         SettingsReveal reveal,
         KeySpline spline,
@@ -181,7 +182,7 @@ public static class SettingsRevealAnimator
         // 起点关键帧必须显式存在：否则首个关键帧之前的时间段会保持本地值，动画会看起来先等一段再突变。
         // The start keyframe must be explicit, otherwise the span before the first keyframe holds the local value
         // and the animation would appear to wait and then jump.
-        animation.KeyFrames.Add(new LinearDoubleKeyFrame(0d, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new LinearDoubleKeyFrame(from, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromTimeSpan(reveal.Duration), spline));
 
         if (onCompleted is not null)
