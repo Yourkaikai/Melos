@@ -1,4 +1,4 @@
-# Disposable CI only. Pin the official package and do not sign in, update, or upload anything.
+﻿# Disposable CI only. Pin the official package and do not sign in, update, or upload anything.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use an isolated GitHub-hosted Windows VM, not a personal computer.'
