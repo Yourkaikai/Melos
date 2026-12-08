@@ -56,6 +56,12 @@ public partial class DesktopMusicCardWindow
     private OpticalResizePalette _opticalResizePalette;
     private RadialGradientBrush? _desktopOpticalOuterSpotlight;
     private RadialGradientBrush? _desktopOpticalInnerSpotlight;
+    private Brush? _desktopBadgeBorderBrush;
+    private SolidColorBrush? _desktopGaugeFillBrush;
+    private SolidColorBrush? _desktopDetentTickBrush;
+    private int _lastDesktopBadgePercent = -1;
+    private double _lastDesktopBadgeGaugeWidth = double.NaN;
+    private bool? _lastDesktopBadgeAtNative;
 
     private bool _scaleResetSubscribed;
     private long _scaleResetStartTicks;
@@ -746,6 +752,11 @@ public partial class DesktopMusicCardWindow
             palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, radiusX: 0.30, radiusY: 0.36);
         _desktopOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
             palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.24, radiusY: 0.30);
+        _desktopBadgeBorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
+            palette.IsLightSurface, palette.LuminousAccent);
+        _desktopGaugeFillBrush = CreateFrozenBrush(palette.GaugeFill);
+        _desktopDetentTickBrush = CreateFrozenBrush(palette.DetentHomeTick);
+        _lastDesktopBadgeAtNative = null;
 
         ResizeOpticalOuterHalo.BorderBrush = _desktopOpticalOuterSpotlight;
         ResizeOpticalInnerEdge.BorderBrush = _desktopOpticalInnerSpotlight;
@@ -1232,10 +1243,6 @@ public partial class DesktopMusicCardWindow
                 ApplyGpuDesktopResizeFrame(targetScale, _resizeEdge);
                 ShowResizeScaleBadge(targetScale, triggerDetentPulse: true);
             }
-            else
-            {
-                ShowResizeScaleBadge(targetScale, triggerDetentPulse: false);
-            }
             return;
         }
 
@@ -1553,27 +1560,70 @@ public partial class DesktopMusicCardWindow
     private void UpdateResizeScaleBadgeVisual(double scale)
     {
         SyncDesktopResizeOpticalBrushes(_activeStyle);
-        bool atNative = DesktopCardResizePolicy.IsAtNativeDetent(scale);
-        ResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", Math.Round(scale * 100.0));
-        ResizeScaleBadgeText.FontWeight = atNative ? FontWeights.Bold : FontWeights.SemiBold;
-        ResizeScaleBadge.BorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
-            _opticalResizePalette.IsLightSurface,
-            _opticalResizePalette.LuminousAccent);
+
+        int percent = (int)Math.Round(scale * 100.0);
+        if (percent != _lastDesktopBadgePercent)
+        {
+            _lastDesktopBadgePercent = percent;
+            ResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", percent);
+        }
+
+        if (_desktopBadgeBorderBrush is not null && !ReferenceEquals(ResizeScaleBadge.BorderBrush, _desktopBadgeBorderBrush))
+            ResizeScaleBadge.BorderBrush = _desktopBadgeBorderBrush;
 
         double fillRatio = DesktopCardResizePolicy.ComputeGaugeRatio(scale);
-        ResizeScaleGaugeFill.Width = Math.Clamp(DesktopCardResizePolicy.GaugeTrackWidth * fillRatio, 3.0, DesktopCardResizePolicy.GaugeTrackWidth);
-        ResizeScaleGaugeFill.Background = CreateFrozenBrush(_opticalResizePalette.GaugeFill);
+        double gaugeWidth = Math.Clamp(DesktopCardResizePolicy.GaugeTrackWidth * fillRatio, 3.0, DesktopCardResizePolicy.GaugeTrackWidth);
+        if (double.IsNaN(_lastDesktopBadgeGaugeWidth) || Math.Abs(gaugeWidth - _lastDesktopBadgeGaugeWidth) >= 0.05)
+        {
+            _lastDesktopBadgeGaugeWidth = gaugeWidth;
+            ResizeScaleGaugeFill.Width = gaugeWidth;
+        }
 
-        if (atNative)
+        if (_desktopGaugeFillBrush is not null && !ReferenceEquals(ResizeScaleGaugeFill.Background, _desktopGaugeFillBrush))
+            ResizeScaleGaugeFill.Background = _desktopGaugeFillBrush;
+
+        bool atNative = DesktopCardResizePolicy.IsAtNativeDetent(scale);
+        if (_lastDesktopBadgeAtNative != atNative)
         {
-            ResizeScaleHomeTick.Background = CreateFrozenBrush(_opticalResizePalette.DetentHomeTick);
-            ResizeScaleHomeTick.Opacity = 1.0;
+            _lastDesktopBadgeAtNative = atNative;
+            ResizeScaleBadgeText.FontWeight = atNative ? FontWeights.Bold : FontWeights.SemiBold;
+            if (atNative)
+            {
+                ResizeScaleHomeTick.Background = _desktopDetentTickBrush ?? Brushes.White;
+                ResizeScaleHomeTick.Opacity = 1.0;
+            }
+            else
+            {
+                ResizeScaleHomeTick.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
+                ResizeScaleHomeTick.Opacity = 0.45;
+            }
         }
-        else
-        {
-            ResizeScaleHomeTick.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
-            ResizeScaleHomeTick.Opacity = 0.45;
-        }
+    }
+
+    private void DisposeDesktopResizeResources()
+    {
+        UnsubscribeGpuDesktopDragRendering();
+        CancelScaleResetAnimation(restoreEnvelope: false);
+        CancelResizeBadgeHideTimer();
+        _gpuDesktopResizeActive = false;
+        _gpuDesktopResizeIsCenteredReset = false;
+        CardDeck.RenderTransform = null;
+        ResizeActiveRimGlow.BorderBrush = null;
+        ResizeDetentFlashRim.BorderBrush = null;
+        ResizeOpticalOuterHalo.BorderBrush = null;
+        ResizeOpticalInnerEdge.BorderBrush = null;
+        ResizeScaleBadge.BorderBrush = null;
+        ResizeScaleGaugeFill.Background = null;
+        ResizeScaleHomeTick.Background = null;
+        _lastOpticalResizeField = null;
+        _desktopOpticalOuterSpotlight = null;
+        _desktopOpticalInnerSpotlight = null;
+        _desktopBadgeBorderBrush = null;
+        _desktopGaugeFillBrush = null;
+        _desktopDetentTickBrush = null;
+        _gpuDesktopResizeScaleTransform = null;
+        _gpuDesktopResizeTranslateTransform = null;
+        _gpuDesktopResizeTransformGroup = null;
     }
 
     private void TriggerResizeDetentPulse()

@@ -38,6 +38,7 @@ public partial class TaskbarFullPanelWindow
     private double _lastProgressTooltipOffset = double.NaN;
     private long _lastScrubLyricPreviewTicks;
     private Track? _cachedProgressTrack;
+    private MouseButtonEventHandler? _progressPointerDownHandler;
 
     private void InitializePanelInteractions()
     {
@@ -45,10 +46,14 @@ public partial class TaskbarFullPanelWindow
         IsVisibleChanged += PanelInteractions_IsVisibleChanged;
         MediaDevice.DefaultAudioRenderDeviceChanged += OnAudioEnvironmentChanged;
         // Use one captured gesture for presses on both the rail and the thumb.
-        ProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
+        ProgressSlider.MouseEnter += ProgressSlider_MouseEnter;
+        _progressPointerDownHandler = ProgressSlider_MouseLeftButtonDown;
         ProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
+            _progressPointerDownHandler, handledEventsToo: true);
     }
+
+    private void ProgressSlider_MouseEnter(object sender, MouseEventArgs e) =>
+        _mediaSessionService.PrewarmSeekTarget();
 
     private void HandleInteractionSnapshotChange(MediaSnapshot next)
     {
@@ -94,6 +99,14 @@ public partial class TaskbarFullPanelWindow
         MediaDevice.DefaultAudioRenderDeviceChanged -= OnAudioEnvironmentChanged;
         DeviceCombo.DropDownClosed -= DeviceCombo_DropDownClosed;
         IsVisibleChanged -= PanelInteractions_IsVisibleChanged;
+        if (ProgressSlider is not null)
+        {
+            ProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
+            if (_progressPointerDownHandler is not null)
+                ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _progressPointerDownHandler);
+        }
+        _progressPointerDownHandler = null;
+        _cachedProgressTrack = null;
         // An already-entered COM call cannot be cancelled. It retains the semaphore until it really returns;
         // disposing that semaphore on close would make its eventual finally block throw.
         _interactionLifetime.Dispose();

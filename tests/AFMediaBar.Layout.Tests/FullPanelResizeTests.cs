@@ -383,6 +383,13 @@ public sealed class FullPanelResizeTests
         string windowsDir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Views", "Windows");
         string mainSource = File.ReadAllText(Path.Combine(windowsDir, "TaskbarFullPanelWindow.xaml.cs"));
         string anchorSource = File.ReadAllText(Path.Combine(windowsDir, "TaskbarFullPanelWindow.Anchor.cs"));
+        string visualsSource = File.ReadAllText(Path.Combine(windowsDir, "TaskbarFullPanelWindow.Visuals.cs"));
+        string resizeSource = File.ReadAllText(Path.Combine(windowsDir, "TaskbarFullPanelWindow.Resize.cs"));
+        string interactionsSource = File.ReadAllText(Path.Combine(windowsDir, "TaskbarFullPanelWindow.Interactions.cs"));
+        string desktopMainSource = File.ReadAllText(Path.Combine(windowsDir, "DesktopMusicCardWindow.xaml.cs"));
+        string desktopStylesSource = File.ReadAllText(Path.Combine(windowsDir, "DesktopMusicCardWindow.Styles.cs"));
+        string focusSource = File.ReadAllText(Path.Combine(windowsDir, "FocusLyricsWindow.cs"));
+        string qqProgressSource = File.ReadAllText(Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicProgress.cs"));
 
         StringAssert.Contains(mainSource, "_isClosing || _isResizing",
             "Window_Deactivated must not dismiss the panel while dragging a resize grip.");
@@ -392,6 +399,118 @@ public sealed class FullPanelResizeTests
             "OnClosed must dispose resize timers and unsubscribe CompositionTarget.Rendering.");
         StringAssert.Contains(anchorSource, "_isResizing",
             "RefreshTaskbarAnchor must skip anchor polling while resizing.");
+
+        // Anti-drop-onto-taskbar positioning guards during GPU resize envelope
+        StringAssert.Contains(visualsSource, "!_gpuResizeActive && !_isResizing && !_isSpringResetting",
+            "Panel_SurfaceSizeChanged must never queue PositionNear while GPU resize envelope owns PanelRoot.Margin=0.");
+        StringAssert.Contains(mainSource.Replace("\r\n", "\n"), "private void PositionNear(Rect anchor, string targetMonitorDeviceId)\n    {\n        if (_gpuResizeActive)\n            return;",
+            "PositionNear must short-circuit while _gpuResizeActive is true so the envelope HWND never shifts onto the taskbar.");
+        int firstSetPos = resizeSource.IndexOf("NativeMethods.SetWindowPos(hwnd, 0, physX, physY, physW, physH,", StringComparison.Ordinal);
+        int widthAssign = resizeSource.IndexOf("Width = physW / sx;", StringComparison.Ordinal);
+        Assert.IsTrue(firstSetPos > 0 && widthAssign > firstSetPos,
+            "TryBeginGpuPanelResizeEnvelope must call SetWindowPos atomically BEFORE assigning Width/Height so the HWND never expands downward into the taskbar.");
+
+        // Zero per-frame brush allocation in telemetry badge hot paths
+        int showBadgeStart = resizeSource.IndexOf("private void ShowPanelResizeScaleBadge(", StringComparison.Ordinal);
+        int showBadgeEnd = resizeSource.IndexOf("private void PulsePanelResizeScaleBadgeDetent(", StringComparison.Ordinal);
+        Assert.IsTrue(showBadgeStart > 0 && showBadgeEnd > showBadgeStart);
+        string showBadgeBody = resizeSource[showBadgeStart..showBadgeEnd];
+        Assert.IsFalse(showBadgeBody.Contains("CreateFrozenBrush(", StringComparison.Ordinal),
+            "ShowPanelResizeScaleBadge must reuse cached brushes instead of allocating new brushes per frame.");
+        Assert.IsFalse(showBadgeBody.Contains("CreatePillSpecularBorderBrush(", StringComparison.Ordinal),
+            "ShowPanelResizeScaleBadge must reuse cached border brush instead of allocating a gradient brush per frame.");
+
+        int updateDesktopBadgeStart = desktopStylesSource.IndexOf("private void UpdateResizeScaleBadgeVisual(", StringComparison.Ordinal);
+        int updateDesktopBadgeEnd = desktopStylesSource.IndexOf("private void DisposeDesktopResizeResources(", StringComparison.Ordinal);
+        Assert.IsTrue(updateDesktopBadgeStart > 0 && updateDesktopBadgeEnd > updateDesktopBadgeStart);
+        string updateDesktopBadgeBody = desktopStylesSource[updateDesktopBadgeStart..updateDesktopBadgeEnd];
+        Assert.IsFalse(updateDesktopBadgeBody.Contains("CreateFrozenBrush(", StringComparison.Ordinal),
+            "Desktop UpdateResizeScaleBadgeVisual must reuse cached brushes instead of allocating new brushes per frame.");
+        Assert.IsFalse(updateDesktopBadgeBody.Contains("CreatePillSpecularBorderBrush(", StringComparison.Ordinal),
+            "Desktop UpdateResizeScaleBadgeVisual must reuse cached border brush instead of allocating a gradient brush per frame.");
+
+        // Resource, timer, and event-handler leak cleanup checks across windows
+        StringAssert.Contains(resizeSource, "UnsubscribeGpuPanelDragRendering();",
+            "DisposePanelResize must unsubscribe GPU drag rendering.");
+        StringAssert.Contains(desktopMainSource, "DisposeDesktopResizeResources();",
+            "DesktopMusicCardWindow.OnClosed must dispose GPU resize resources and cached optical brushes.");
+        StringAssert.Contains(interactionsSource, "ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent,",
+            "DisposePanelInteractions must detach ProgressSlider PreviewMouseLeftButtonDownEvent.");
+        StringAssert.Contains(desktopMainSource, "ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent,",
+            "DesktopMusicCardWindow.OnClosed must detach ProgressSlider PreviewMouseLeftButtonDownEvent.");
+        StringAssert.Contains(focusSource, "_occlusionTimer.Stop();",
+            "FocusLyricsWindow.OnClosed must stop _occlusionTimer before detaching.");
+        StringAssert.Contains(focusSource, "_stateAckRetryTimer.Stop();",
+            "FocusLyricsWindow.OnClosed must stop _stateAckRetryTimer before detaching.");
+        StringAssert.Contains(mainSource, "_closeFallbackTimer",
+            "TaskbarFullPanelWindow must track and stop its close fallback timer.");
+        StringAssert.Contains(qqProgressSource, "_lastPrewarmAttemptTicks",
+            "QQMusicProgress.PrewarmBarCache must throttle repeated hover prewarm attempts.");
+    }
+
+    [TestMethod]
+    public void GpuResizeEnvelope_BottomTaskbarAllDpis_CardNeverCrossesBelowWorkAreaIntoCapsule()
+    {
+        var displays = new (string Name, double WorkW, double WorkH, double TaskbarH, double DpiScale)[]
+        {
+            ("1080p@100%", 1920, 1032, 48, 1.0),
+            ("1440p@125%", 2560, 1380, 60, 1.25),
+            ("1440p@150%", 2560, 1368, 72, 1.5),
+            ("4K@200%", 3840, 2064, 96, 2.0)
+        };
+
+        const double cardW = 636.0;
+        const double cardH = 224.0;
+        foreach (var (name, workW, workH, taskbarH, dpi) in displays)
+        {
+            var workPhys = new Rect(0, 0, workW, workH);
+            var workDip = new Size(workW / dpi, workH / dpi);
+            // Capsule sits inside bottom taskbar just below work area
+            var capsuleAnchorPhys = new Rect(workW * 0.5 - 180 * dpi, workH + 4 * dpi, 360 * dpi, taskbarH - 8 * dpi);
+            double gapPhys = 8.0 * dpi;
+
+            Rect ComputeWinDip(double s)
+            {
+                var layout = FullPanelResizePolicy.ResolveLayout(cardW, cardH, 0, s, workDip);
+                var origin = TaskbarPopupPlacement.CalculateOrigin(
+                    workPhys,
+                    capsuleAnchorPhys,
+                    new Size(Math.Ceiling(layout.WindowWidth * dpi), Math.Ceiling(layout.WindowHeight * dpi)),
+                    gapPhys,
+                    alignRight: false,
+                    TaskbarEdge.Bottom);
+                return new Rect(origin.X / dpi, origin.Y / dpi, layout.WindowWidth, layout.WindowHeight);
+            }
+
+            double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, 0, workDip);
+            Rect unionDip = Rect.Union(
+                Rect.Union(ComputeWinDip(FullPanelPresentationSettings.MinimumPanelScale), ComputeWinDip(maxFit)),
+                ComputeWinDip(1.0));
+            unionDip.Inflate(2.0, 2.0);
+            double envOriginY = Math.Floor(unionDip.Top * dpi) / dpi;
+            double envBottomY = Math.Ceiling(unionDip.Bottom * dpi) / dpi;
+
+            // Envelope bottom must never intrude into the taskbar capsule
+            Assert.IsTrue(envBottomY <= workDip.Height + 3.0,
+                $"{name}: GPU envelope bottom ({envBottomY:F1}) intruded past work area bottom ({workDip.Height:F1}).");
+
+            for (int pct = 80; pct <= 135; pct++)
+            {
+                double s = Math.Min(pct / 100.0, maxFit);
+                var layout = FullPanelResizePolicy.ResolveLayout(cardW, cardH, 0, s, workDip);
+                Rect winDip = ComputeWinDip(layout.EffectiveScale);
+                double cardTopDip = winDip.Top + layout.MarginTop;
+                double cardBottomDip = cardTopDip + cardH * layout.EffectiveScale;
+                double translateY = cardTopDip - envOriginY;
+
+                Assert.IsTrue(translateY >= 0,
+                    $"{name} @ {pct}%: card top ({cardTopDip:F1}) escaped above envelope origin ({envOriginY:F1}).");
+                Assert.IsTrue(cardBottomDip <= envBottomY + 0.5,
+                    $"{name} @ {pct}%: card bottom ({cardBottomDip:F1}) clipped outside envelope bottom ({envBottomY:F1}).");
+                Assert.IsTrue(cardBottomDip <= workDip.Height - 16.0,
+                    $"{name} @ {pct}%: rendered card bottom ({cardBottomDip:F1}) dropped too close to / covered bottom taskbar (workBottom={workDip.Height:F1}).");
+            }
+        }
     }
 
     private static Rect ResolveGripBounds(XElement grip, double cardWidth, double cardHeight, double overlayMargin)

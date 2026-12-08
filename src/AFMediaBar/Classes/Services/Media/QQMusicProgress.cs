@@ -20,6 +20,8 @@ internal static class QQMusicProgress
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
     private static (nint Window, int Pid, int ClientWidth, int ClientHeight, Bar Bar, DateTimeOffset CachedAt)? _cachedBar;
+    private static long _lastPrewarmAttemptTicks;
+    private static readonly long PrewarmCooldownTicks = Stopwatch.Frequency * 5;
     private static bool _isLegacyClientDetected;
     private static string? _legacyClientVersion;
     private static string? _lastLoggedLegacyVersion;
@@ -141,6 +143,13 @@ internal static class QQMusicProgress
             return;
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
         if (window == 0 || processId != owner.Pid || HasFreshCachedBarForWindow(window, owner.Pid))
+            return;
+
+        long now = Stopwatch.GetTimestamp();
+        long prev = Volatile.Read(ref _lastPrewarmAttemptTicks);
+        if (prev != 0 && now - prev < PrewarmCooldownTicks)
+            return;
+        if (Interlocked.CompareExchange(ref _lastPrewarmAttemptTicks, now, prev) != prev)
             return;
 
         _ = Task.Run(async () =>

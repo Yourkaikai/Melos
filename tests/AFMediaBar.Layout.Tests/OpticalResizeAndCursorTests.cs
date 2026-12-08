@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -159,6 +161,75 @@ public sealed class OpticalResizeAndCursorTests
         if (failure is not null)
             throw new AssertFailedException($"STA cursor verification failed: {failure}", failure);
     }
+
+    [TestMethod]
+    public void OpticalResizeHotPath_RepeatedCursorAndSpotlightUpdates_ProduceZeroGdiOrUserHandleGrowth()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var kinds = new[]
+                {
+                    LuxuryResizeCursorKind.NorthSouth,
+                    LuxuryResizeCursorKind.EastWest,
+                    LuxuryResizeCursorKind.NorthWestSouthEast,
+                    LuxuryResizeCursorKind.NorthEastSouthWest
+                };
+
+                // Warm the cursor cache across common DPI scales
+                foreach (var kind in kinds)
+                {
+                    _ = LuxuryResizeCursorFactory.GetCursor(kind, 1.0);
+                    _ = LuxuryResizeCursorFactory.GetCursor(kind, 1.5);
+                    _ = LuxuryResizeCursorFactory.GetCursor(kind, 2.0);
+                }
+
+                var palette = OpticalResizeVisualPolicy.ResolvePalette(
+                    PanelColorFieldPolicy.Resolve(null, Color.FromRgb(0x6D, 0x90, 0xF5), followArtwork: false));
+                var outer = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+                    palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, 0.28, 0.42);
+                var inner = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+                    palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, 0.22, 0.34);
+
+                IntPtr procHandle = Process.GetCurrentProcess().Handle;
+                uint gdiBefore = GetGuiResources(procHandle, 0);
+                uint userBefore = GetGuiResources(procHandle, 1);
+
+                for (int i = 0; i < 1000; i++)
+                {
+                    var kind = kinds[i & 3];
+                    _ = LuxuryResizeCursorFactory.GetCursor(kind, (i % 3) switch { 0 => 1.0, 1 => 1.5, _ => 2.0 });
+                    var uv = OpticalResizeVisualPolicy.NormalizePointerToPerimeter(new Point(i % 636, i % 224), 636, 224, "TopRight");
+                    outer.Center = uv;
+                    outer.GradientOrigin = uv;
+                    inner.Center = uv;
+                    inner.GradientOrigin = uv;
+                }
+
+                uint gdiAfter = GetGuiResources(procHandle, 0);
+                uint userAfter = GetGuiResources(procHandle, 1);
+
+                Assert.AreEqual(gdiBefore, gdiAfter, $"GDI handles leaked during 1000 resize hot-path iterations ({gdiBefore} -> {gdiAfter}).");
+                Assert.AreEqual(userBefore, userAfter, $"USER handles leaked during 1000 resize hot-path iterations ({userBefore} -> {userAfter}).");
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new AssertFailedException($"STA handle leak stress test failed: {failure}", failure);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
 
     private static double RelativeLuma(Color c) =>
         (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;

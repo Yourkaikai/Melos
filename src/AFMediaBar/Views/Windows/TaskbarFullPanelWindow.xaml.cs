@@ -41,6 +41,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private readonly UpdateService? _updateService;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _playbackModeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DispatcherTimer? _closeFallbackTimer;
     private bool _qqModeChangePending;
     private readonly LyricLinePresenter _lyricPresenter = new();
     private string _lastPanelLyric = string.Empty;
@@ -296,19 +297,29 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
         // 安全兜底：防止个别显卡/合成器丢掉动画 Completed 回调导致窗口滞留在半关闭不可点击状态。
         // Safety fallback so a dropped compositor animation callback can never leave the card stuck half-closed.
+        StopCloseFallbackTimer();
         var fallbackDelay = motion.ExitDuration + TimeSpan.FromMilliseconds(280);
         var closeFallback = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = fallbackDelay };
+        _closeFallbackTimer = closeFallback;
         closeFallback.Tick += (_, _) =>
         {
-            closeFallback.Stop();
+            StopCloseFallbackTimer();
             if (_isClosing && !_surfaceDisposed && exitVersion == _panelExitVersion)
                 Close();
         };
         closeFallback.Start();
     }
 
+    private void StopCloseFallbackTimer()
+    {
+        if (_closeFallbackTimer is null) return;
+        _closeFallbackTimer.Stop();
+        _closeFallbackTimer = null;
+    }
+
     private void ReversePanelClose()
     {
+        StopCloseFallbackTimer();
         _isClosing = false;
         _panelExitVersion++;
         PanelRoot.IsHitTestVisible = true;
@@ -382,6 +393,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void PositionNear(Rect anchor, string targetMonitorDeviceId)
     {
+        if (_gpuResizeActive)
+            return;
         var monitor = _displayMonitorService.ResolveFixedMonitor(targetMonitorDeviceId);
         var scaleX = Math.Max(1d / 96d, (monitor?.DpiX ?? 96) / 96d);
         var scaleY = Math.Max(1d / 96d, (monitor?.DpiY ?? 96) / 96d);
@@ -430,7 +443,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void PanelMonitorsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
-        if (IsVisible && !_isClosing && _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
+        if (IsVisible && !_isClosing && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
             PositionNear(anchor, monitor);
     });
 
@@ -1202,6 +1216,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        StopCloseFallbackTimer();
         DisposeSolidColorThemeHooks();
         _displayMonitorService.MonitorsChanged -= PanelMonitorsChanged;
         if (DeviceCombo is not null)
@@ -1966,7 +1981,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void SourceFollowStrip_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (e.HeightChanged && IsVisible && SourceFollowStrip.Visibility == Visibility.Visible &&
+        if (e.HeightChanged && IsVisible && !_gpuResizeActive && !_isResizing && !_isSpringResetting &&
+            SourceFollowStrip.Visibility == Visibility.Visible &&
             _anchor is { } anchor && _targetMonitorDeviceId is { } monitor)
             PositionNear(anchor, monitor);
     }

@@ -227,6 +227,11 @@ public partial class TaskbarFullPanelWindow
     private OpticalResizePalette _opticalResizePalette;
     private RadialGradientBrush? _panelOpticalOuterSpotlight;
     private RadialGradientBrush? _panelOpticalInnerSpotlight;
+    private Brush? _panelBadgeBorderBrush;
+    private SolidColorBrush? _panelGaugeFillBrush;
+    private SolidColorBrush? _panelDetentTickBrush;
+    private double _lastResizeBadgeGaugeWidth = double.NaN;
+    private bool? _lastResizeBadgeAtDefault;
 
     // Zero-layout GPU RenderTransform resize envelope state (eliminates per-frame LayoutTransform/UpdateLayout/SetWindowPos churn).
     private bool _gpuResizeActive;
@@ -340,6 +345,11 @@ public partial class TaskbarFullPanelWindow
             palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, radiusX: 0.28, radiusY: 0.42);
         _panelOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
             palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.22, radiusY: 0.34);
+        _panelBadgeBorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
+            palette.IsLightSurface, palette.LuminousAccent);
+        _panelGaugeFillBrush = CreateFrozenBrush(palette.GaugeFill);
+        _panelDetentTickBrush = CreateFrozenBrush(palette.DetentHomeTick);
+        _lastResizeBadgeAtDefault = null;
 
         if (PanelResizeOpticalOuterHalo is not null)
             PanelResizeOpticalOuterHalo.BorderBrush = _panelOpticalOuterSpotlight;
@@ -481,19 +491,15 @@ public partial class TaskbarFullPanelWindow
             return;
 
         bool compact = HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 380;
-        if (compact)
-        {
-            PanelResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Center;
+        var targetAlign = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        // Aligned on the exact vertical centerline of PanelMoreButton (Margin=0,12,16,0, H=28) in open upper-right gallery space.
+        var targetMargin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0, 14, 50, 0);
+        if (PanelResizeScaleBadge.HorizontalAlignment != targetAlign)
+            PanelResizeScaleBadge.HorizontalAlignment = targetAlign;
+        if (PanelResizeScaleBadge.VerticalAlignment != VerticalAlignment.Top)
             PanelResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
-            PanelResizeScaleBadge.Margin = new Thickness(0, 10, 0, 0);
-        }
-        else
-        {
-            // Aligned on the exact vertical centerline of PanelMoreButton (Margin=0,12,16,0, H=28) in open upper-right gallery space.
-            PanelResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
-            PanelResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
-            PanelResizeScaleBadge.Margin = new Thickness(0, 14, 50, 0);
-        }
+        if (PanelResizeScaleBadge.Margin != targetMargin)
+            PanelResizeScaleBadge.Margin = targetMargin;
     }
 
     private void SyncPanelResizeBadgeSurface()
@@ -505,9 +511,14 @@ public partial class TaskbarFullPanelWindow
         SyncPanelResizeBadgePosition();
 
         bool light = _opticalResizePalette.IsLightSurface;
-        PanelResizeScaleBadge.Background = light ? LightResizeBadgeBg : DarkResizeBadgeBg;
-        PanelResizeScaleBadge.BorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(light, _opticalResizePalette.LuminousAccent);
-        PanelResizeScaleGaugeBg.Background = light ? LightResizeGaugeTrack : DarkResizeGaugeTrack;
+        var targetBg = light ? LightResizeBadgeBg : DarkResizeBadgeBg;
+        if (!ReferenceEquals(PanelResizeScaleBadge.Background, targetBg))
+            PanelResizeScaleBadge.Background = targetBg;
+        if (_panelBadgeBorderBrush is not null && !ReferenceEquals(PanelResizeScaleBadge.BorderBrush, _panelBadgeBorderBrush))
+            PanelResizeScaleBadge.BorderBrush = _panelBadgeBorderBrush;
+        var targetTrack = light ? LightResizeGaugeTrack : DarkResizeGaugeTrack;
+        if (!ReferenceEquals(PanelResizeScaleGaugeBg.Background, targetTrack))
+            PanelResizeScaleGaugeBg.Background = targetTrack;
     }
 
     private void ShowPanelResizeScaleBadge(double scale, bool pulseDetent = false)
@@ -525,17 +536,28 @@ public partial class TaskbarFullPanelWindow
             PanelResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0}%", percent);
         }
 
-        bool atDefault = Math.Abs(scale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
-        PanelResizeScaleBadgeText.FontWeight = atDefault ? FontWeights.Bold : FontWeights.SemiBold;
-        PanelResizeScaleGaugeFill.Width = FullPanelResizePolicy.ComputeGaugeFillWidth(scale);
-        PanelResizeScaleGaugeFill.Background = CreateFrozenBrush(_opticalResizePalette.GaugeFill);
-
-        if (PanelResizeScaleGaugeHomeTick is not null)
+        double gaugeWidth = FullPanelResizePolicy.ComputeGaugeFillWidth(scale);
+        if (double.IsNaN(_lastResizeBadgeGaugeWidth) || Math.Abs(gaugeWidth - _lastResizeBadgeGaugeWidth) >= 0.05)
         {
-            PanelResizeScaleGaugeHomeTick.Background = atDefault
-                ? CreateFrozenBrush(_opticalResizePalette.DetentHomeTick)
-                : (Brush?)TryFindResource("HiFiDockInkStrongBrush") ?? Brushes.White;
-            PanelResizeScaleGaugeHomeTick.Opacity = atDefault ? 1.0 : 0.48;
+            _lastResizeBadgeGaugeWidth = gaugeWidth;
+            PanelResizeScaleGaugeFill.Width = gaugeWidth;
+        }
+
+        if (_panelGaugeFillBrush is not null && !ReferenceEquals(PanelResizeScaleGaugeFill.Background, _panelGaugeFillBrush))
+            PanelResizeScaleGaugeFill.Background = _panelGaugeFillBrush;
+
+        bool atDefault = Math.Abs(scale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
+        if (_lastResizeBadgeAtDefault != atDefault)
+        {
+            _lastResizeBadgeAtDefault = atDefault;
+            PanelResizeScaleBadgeText.FontWeight = atDefault ? FontWeights.Bold : FontWeights.SemiBold;
+            if (PanelResizeScaleGaugeHomeTick is not null)
+            {
+                PanelResizeScaleGaugeHomeTick.Background = atDefault
+                    ? (_panelDetentTickBrush ?? Brushes.White)
+                    : (Brush?)TryFindResource("HiFiDockInkStrongBrush") ?? Brushes.White;
+                PanelResizeScaleGaugeHomeTick.Opacity = atDefault ? 1.0 : 0.48;
+            }
         }
 
         bool animate = IsVisible && !_isClosing && ResolvePanelMotion().UseTransitions;
@@ -757,6 +779,10 @@ public partial class TaskbarFullPanelWindow
         PanelStack.RenderTransform = _gpuResizeTransformGroup;
 
         ApplyGpuPanelResizeFrame(baseScale, edge);
+        // Move & expand the HWND atomically BEFORE updating logical Width/Height so WPF never expands
+        // downward from the pre-drag Top into the taskbar before relocating up to physY.
+        NativeMethods.SetWindowPos(hwnd, 0, physX, physY, physW, physH,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         Width = physW / sx;
         Height = physH / sy;
         UpdateLayout();
@@ -823,17 +849,40 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        _gpuResizeActive = false;
+        if (_isClosing)
+        {
+            _gpuResizeActive = false;
+            if (PanelStack is not null)
+                PanelStack.RenderTransform = null;
+            return;
+        }
+
+        // Restore normal margins & scale BEFORE clearing _gpuResizeActive and restoring SizeToContent
+        // so no intermediate Panel_SurfaceSizeChanged can ever run with PanelRoot.Margin == 0.
+        if (HeroDeck is not null && PanelRoot is not null && WorkAreaScale is not null)
+        {
+            double cardWidth = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
+            double cardHeight = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
+            var layout = FullPanelResizePolicy.ResolveLayout(
+                cardWidth,
+                cardHeight,
+                GetSourceFollowStripExtraHeight(),
+                commitScale,
+                _panelWorkArea);
+            PanelRoot.Margin = new Thickness(layout.MarginHorizontal, layout.MarginTop, layout.MarginHorizontal, layout.MarginBottom);
+            WorkAreaScale.ScaleX = layout.EffectiveScale;
+            WorkAreaScale.ScaleY = layout.EffectiveScale;
+            Width = layout.WindowWidth;
+        }
         if (PanelStack is not null)
         {
             PanelStack.RenderTransform = null;
             PanelStack.HorizontalAlignment = HorizontalAlignment.Left;
             PanelStack.VerticalAlignment = VerticalAlignment.Top;
         }
-        if (_isClosing)
-            return;
         Height = double.NaN;
         SizeToContent = SizeToContent.Height;
+        _gpuResizeActive = false;
         ApplyPanelLiveScale(commitScale);
     }
 
@@ -1070,10 +1119,6 @@ public partial class TaskbarFullPanelWindow
                 ApplyGpuPanelResizeFrame(targetScale, _activeResizeEdge);
                 ShowPanelResizeScaleBadge(targetScale, pulseDetent: true);
             }
-            else
-            {
-                ShowPanelResizeScaleBadge(targetScale, pulseDetent: false);
-            }
             return;
         }
 
@@ -1295,11 +1340,31 @@ public partial class TaskbarFullPanelWindow
     private void DisposePanelResize()
     {
         CleanupPanelResizeForClose();
+        UnsubscribeGpuPanelDragRendering();
+        _gpuResizeActive = false;
+        if (PanelStack is not null)
+            PanelStack.RenderTransform = null;
         if (_resizeBadgeHideTimer is not null)
         {
             _resizeBadgeHideTimer.Stop();
             _resizeBadgeHideTimer.Tick -= ResizeBadgeHideTimer_Tick;
             _resizeBadgeHideTimer = null;
         }
+        if (PanelResizeActiveRimGlow is not null) PanelResizeActiveRimGlow.BorderBrush = null;
+        if (PanelResizeDetentFlashRim is not null) PanelResizeDetentFlashRim.BorderBrush = null;
+        if (PanelResizeOpticalOuterHalo is not null) PanelResizeOpticalOuterHalo.BorderBrush = null;
+        if (PanelResizeOpticalInnerEdge is not null) PanelResizeOpticalInnerEdge.BorderBrush = null;
+        if (PanelResizeScaleBadge is not null) PanelResizeScaleBadge.BorderBrush = null;
+        if (PanelResizeScaleGaugeFill is not null) PanelResizeScaleGaugeFill.Background = null;
+        if (PanelResizeScaleGaugeHomeTick is not null) PanelResizeScaleGaugeHomeTick.Background = null;
+        _lastOpticalResizeField = null;
+        _panelOpticalOuterSpotlight = null;
+        _panelOpticalInnerSpotlight = null;
+        _panelBadgeBorderBrush = null;
+        _panelGaugeFillBrush = null;
+        _panelDetentTickBrush = null;
+        _gpuResizeScaleTransform = null;
+        _gpuResizeTranslateTransform = null;
+        _gpuResizeTransformGroup = null;
     }
 }

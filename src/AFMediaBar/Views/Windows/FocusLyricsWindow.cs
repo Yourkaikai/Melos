@@ -1258,7 +1258,9 @@ public sealed class FocusLyricsWindow : Window
         Deactivated -= OnWindowDeactivated;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
+        _occlusionTimer.Stop();
         _occlusionTimer.Tick -= OnOcclusionPollTick;
+        _stateAckRetryTimer.Stop();
         _stateAckRetryTimer.Tick -= OnStateAckRetryTick;
         DisposeBrowserHost();
         (_pruneCoordinator ?? MemoryPruneCoordinator.Current)?.RequestTrim(MemoryTrimTrigger.FocusWindowClosed);

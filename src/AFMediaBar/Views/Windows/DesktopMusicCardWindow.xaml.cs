@@ -67,6 +67,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private readonly PanelSeekConfirmation _seekConfirmation = new();
     private int _seekDispatchVersion;
     private long _lastScrubLyricPreviewTicks;
+    private MouseButtonEventHandler? _desktopProgressDownHandler;
     private bool _isSeeking;
     private bool _updatingSlider;
     private bool _updatingLyricsToggle;
@@ -155,12 +156,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _resizeBadgeHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DesktopCardResizePolicy.BadgeLingerMs) };
         _resizeBadgeHideTimer.Tick += OnResizeBadgeHideTimerTick;
 
-        ProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
-        WideProgressSlider.MouseEnter += (_, _) => _mediaSessionService.PrewarmSeekTarget();
+        ProgressSlider.MouseEnter += ProgressSlider_MouseEnter;
+        WideProgressSlider.MouseEnter += ProgressSlider_MouseEnter;
+        _desktopProgressDownHandler = ProgressSlider_MouseLeftButtonDown;
         ProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
+            _desktopProgressDownHandler, handledEventsToo: true);
         WideProgressSlider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler(ProgressSlider_MouseLeftButtonDown), handledEventsToo: true);
+            _desktopProgressDownHandler, handledEventsToo: true);
 
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         _qqMusicFavorite.StateChanged += OnFavoriteStateChanged;
@@ -329,7 +331,21 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         StyleSwitcherPopup.IsOpen = false;
         CancelScaleResetAnimation();
         CancelActiveResize();
+        DisposeDesktopResizeResources();
         CancelActiveHairlineSeek();
+        if (ProgressSlider is not null)
+        {
+            ProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
+            if (_desktopProgressDownHandler is not null)
+                ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _desktopProgressDownHandler);
+        }
+        if (WideProgressSlider is not null)
+        {
+            WideProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
+            if (_desktopProgressDownHandler is not null)
+                WideProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _desktopProgressDownHandler);
+        }
+        _desktopProgressDownHandler = null;
         if (_wndProcHooked && _hwndSource is not null)
         {
             _hwndSource.RemoveHook(WndProc);
@@ -1744,6 +1760,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void ArtworkActionStateChanged(object sender, DependencyPropertyChangedEventArgs e) =>
         ArtworkActionInputChanged(sender, new RoutedEventArgs());
+
+    private void ProgressSlider_MouseEnter(object sender, MouseEventArgs e) =>
+        _mediaSessionService.PrewarmSeekTarget();
 
     private void ProgressSlider_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
