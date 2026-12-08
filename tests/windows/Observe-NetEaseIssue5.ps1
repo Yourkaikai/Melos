@@ -66,6 +66,12 @@ public static class Issue5 {
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(nint h, out Rect rect);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint h);
+  [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] private static extern void mouse_event(uint flags,int dx,int dy,uint extra,nuint data);
+  public static void Click(int x,int y) {
+    if (!SetCursorPos(x,y)) throw new InvalidOperationException("Cannot place pointer on test desktop");
+    mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0);
+  }
   public sealed class Window { public nint Handle; public string Class; public string Title; public bool Visible; }
   public static Window[] Windows(int[] pids) {
     var list = new List<Window>();
@@ -133,33 +139,61 @@ for ($i = 0; $i -lt 2; $i++) {
 }
 $windows = [Issue5]::Windows([int[]]@(Get-Process cloudmusic -ErrorAction SilentlyContinue | ForEach-Object Id))
 $windows | Select-Object -First 20 Class,Title,Visible | Format-Table -AutoSize
-# Screenshot only the synthetic NetEase window; this VM has no signed-in user.
+# Use positions that were directly observed on the fixed-size fresh runner view.
+# Do not sign in, and abort geometry-based clicking if the expected view isn't present.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-$foreground = $windows | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' } | Select-Object -First 1
-[Issue5]::SetForegroundWindow($foreground.Handle) | Out-Null
-Start-Sleep -Milliseconds 380
-$rect = [Issue5+Rect]::new()
-if ([Issue5]::GetWindowRect($main.Handle, [ref]$rect)) {
-    $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $bounds = [Drawing.Rectangle]::Intersect($screen, [Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
-    if ($bounds.Width -gt 0 -and $bounds.Height -gt 0) {
-        $bitmap = [Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
-        $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        try {
-            $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
-            $file = Join-Path $base 'client.jpg'
-            $bitmap.Save($file, [Drawing.Imaging.ImageFormat]::Jpeg)
-            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-            for ($part = 0; $part -lt $encoded.Length; $part += 5500) {
-                Write-Host ('SNAPSHOT_PART:' + $encoded.Substring($part,[Math]::Min(5500,$encoded.Length-$part)))
-            }
-        } finally {
-            $graphics.Dispose()
-            $bitmap.Dispose()
+function Windows {
+    [Issue5]::Windows([int[]]@(Get-Process cloudmusic -ErrorAction SilentlyContinue | ForEach-Object Id))
+}
+function Bounds {
+    $rect = [Issue5+Rect]::new()
+    if (-not [Issue5]::GetWindowRect($main.Handle, [ref]$rect)) { throw 'No NetEase window rect.' }
+    [Drawing.Rectangle]::Intersect([System.Windows.Forms.SystemInformation]::VirtualScreen,
+        [Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
+}
+function Save-ClientScreenshot([string]$stage) {
+    $r = Bounds
+    $image = [Drawing.Bitmap]::new($r.Width, $r.Height)
+    $g = [Drawing.Graphics]::FromImage($image)
+    try {
+        $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+        $file = Join-Path $base "$stage.jpg"
+        $image.Save($file, [Drawing.Imaging.ImageFormat]::Jpeg)
+        $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+        for ($part = 0; $part -lt $encoded.Length; $part += 4800) {
+            Write-Host ("SNAPSHOT_${stage}:" + $encoded.Substring($part,[Math]::Min(4800,$encoded.Length-$part)))
         }
+    } finally {
+        $g.Dispose()
+        $image.Dispose()
     }
 }
+$r = Bounds
+Write-Host "Main window lab bounds: $r"
+$dialog = (Windows) | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' -and !$_.Title } | Select-Object -First 1
+if ($r.Width -lt 977 -or $r.Width -gt 991 -or $r.Height -lt 675 -or $r.Height -gt 690) {
+    Write-Warning 'Unexpected dimensions, so no coordinate interaction was performed.'
+    Save-ClientScreenshot 'UNEXPECTED'
+} else {
+    if ($dialog) {
+        [Issue5]::SetForegroundWindow($dialog.Handle) | Out-Null
+        Start-Sleep -Milliseconds 300
+        [Issue5]::Click($r.Left+649,$r.Top+109) # Close the QR sign-in modal; never scan or sign in.
+        Start-Sleep -Milliseconds 1100
+    }
+    if ((Windows) | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' -and !$_.Title }) {
+        Write-Warning 'Sign-in modal did not close.'
+        Save-ClientScreenshot 'MODAL'
+    } else {
+        [Issue5]::SetForegroundWindow($main.Handle) | Out-Null
+        [Issue5]::Click($r.Left+91,$r.Top+328) # 本地音乐 / Local Music.
+        Start-Sleep -Seconds 4
+        Save-ClientScreenshot 'LOCAL'
+    }
+}
+$windows = Windows
+$windows | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' } | Format-Table Class,Title,Visible
 Get-PnpDevice -Status OK -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FriendlyName
 if (-not ($windows.Title -match 'Melos Issue Five Tone')) {
     Write-Warning 'Client launch verified; starting the synthetic track and its SMTC behavior are not yet verified.'
