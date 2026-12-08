@@ -1,0 +1,61 @@
+name: Firefox media timeline diagnostic
+on:
+  push:
+    branches: [fix/firefox-apple-issue-6-20261209]
+    paths:
+      - 'tests/FirefoxMediaTimelineProbe/**'
+      - '.github/workflows/qa-firefox-media-timeline.yml'
+permissions:
+  contents: read
+jobs:
+  firefox-media-clock:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build independent WinRT timeline reader
+        run: dotnet build .\tests\FirefoxMediaTimelineProbe\FirefoxMediaTimelineProbe.csproj -c Release
+      - name: Compare the local fixture's clock with Firefox's actual Windows media session
+        shell: pwsh
+        run: |
+          $p = 'tests\FirefoxMediaTimelineProbe'
+          $firefox = Join-Path $env:ProgramFiles 'Mozilla Firefox\firefox.exe'
+          if (!(Test-Path $firefox)) { throw 'Runner has no Firefox binary.' }
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          "Runner session: $((Get-Process -Id $PID).SessionId)"
+          (Get-Item $firefox).VersionInfo.ProductVersion
+          Get-Service Audiosrv | Select-Object Name, Status, StartType
+          $stdout = Join-Path $env:RUNNER_TEMP 'firefox-probe-output.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'firefox-probe-errors.txt'
+          $server = Start-Process python -ArgumentList '-u', "$p\fixture.py", "$env:RUNNER_TEMP" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $browser = $null
+          try {
+            $url = 'http://127.0.0.1:38681/'
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try { $ready = (Invoke-WebRequest $url -TimeoutSec 2).StatusCode -eq 200 } catch {}
+              if ($ready) { break }
+              Start-Sleep -Milliseconds 300
+            }
+            if (!$ready) { throw 'Loopback fixture did not start.' }
+            $profile = Join-Path $env:RUNNER_TEMP 'melos-firefox-timeline-fixture'
+            New-Item -ItemType Directory -Path $profile | Out-Null
+            @'
+            user_pref("browser.shell.checkDefaultBrowser", false);
+            user_pref("media.hardwaremediakeys.enabled", true);
+            user_pref("media.autoplay.default", 0);
+            user_pref("browser.startup.homepage_override.mstone", "ignore");
+            '@ | Set-Content -Encoding ascii (Join-Path $profile 'user.js')
+            $browser = Start-Process $firefox -ArgumentList '-no-remote','-profile',('"' + $profile + '"'),$url -PassThru
+            dotnet run --project "$p\FirefoxMediaTimelineProbe.csproj" -c Release --no-build
+            if ($LASTEXITCODE -ne 0) { throw "Timeline reader exited: $LASTEXITCODE" }
+          } finally {
+            if ($browser -and !$browser.HasExited) { Stop-Process -Id $browser.Id -ErrorAction SilentlyContinue }
+            if (!$server.HasExited) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
+            Get-Content $stdout,$stderr -ErrorAction SilentlyContinue
+          }
