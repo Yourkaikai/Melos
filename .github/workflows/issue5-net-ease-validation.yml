@@ -21,21 +21,13 @@ jobs:
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~NetEase|FullyQualifiedName~Diagnostic" --logger "console;verbosity=normal"
       - name: Test all
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
-  client-preflight:
+  official-client-smoke:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
-      - name: Check official archived installer only (download, validate provenance, no execution)
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe an authenticated NetEase 3.0.0 beta with a synthetic local WAV (no accounts)
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $url = 'https://d1.music.126.net/dmusic/NeteaseCloudMusic_Music_official_3.0.0.Beta.06.15.201446.64.exe'
-          $f = Join-Path $env:RUNNER_TEMP 'netease-3.0.0-beta-201446.exe'
-          try { Invoke-WebRequest -Uri $url -OutFile $f -TimeoutSec 50 } catch {
-            Write-Warning ("Official CDN preflight did not fetch the installer: " + $_.Exception.Message)
-            exit 0
-          }
-          Get-FileHash -Path $f -Algorithm SHA256
-          $signature = Get-AuthenticodeSignature $f
-          [pscustomobject]@{ Status = $signature.Status; Signer = $signature.SignerCertificate.Subject; Size = (Get-Item $f).Length } | Format-List
-          [Diagnostics.FileVersionInfo]::GetVersionInfo($f) | Select-Object ProductName, CompanyName, ProductVersion, FileVersion | Format-List
+        run: .\tests\windows\Observe-NetEaseIssue5.ps1
