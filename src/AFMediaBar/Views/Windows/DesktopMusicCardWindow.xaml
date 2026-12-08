@@ -44,6 +44,9 @@
 
             <SolidColorBrush x:Key="CardVolumePillBgBrush" Color="#D8141822" />
             <SolidColorBrush x:Key="CardVolumePillBorderBrush" Color="#2CFFFFFF" />
+            <SolidColorBrush x:Key="CardResizeRimBrush" Color="#B8DCE8FF" />
+            <SolidColorBrush x:Key="CardResizeGaugeTrackBrush" Color="#2EFFFFFF" />
+            <SolidColorBrush x:Key="CardResizeDetentAccentBrush" Color="#FFE4F0FF" />
             <SolidColorBrush x:Key="CardCoverRimBrush" Color="#2CFFFFFF" />
             <SolidColorBrush x:Key="CardPopoverSurfaceBrush" Color="#F0141822" />
             <SolidColorBrush x:Key="CardPopoverBorderBrush" Color="#2EFFFFFF" />
@@ -1283,17 +1286,17 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- Bottom Edge Hairline Luminous Progress (Interactive click-to-seek) -->
-                        <Grid x:Name="BarProgressHitHost" Grid.ColumnSpan="3" Height="8" VerticalAlignment="Bottom"
-                              Margin="18,0,18,2" Background="Transparent" Cursor="Hand"
+                        <!-- Bottom Edge Hairline Luminous Progress (Interactive click-to-seek; kept clear of bottom resize grip) -->
+                        <Grid x:Name="BarProgressHitHost" Grid.ColumnSpan="3" Height="6" VerticalAlignment="Bottom"
+                              Margin="18,0,18,4.5" Background="Transparent" Cursor="Hand"
                               MouseLeftButtonDown="HairlineProgress_MouseLeftButtonDown"
                               MouseMove="HairlineProgress_MouseMove"
                               MouseLeftButtonUp="HairlineProgress_MouseLeftButtonUp"
                               LostMouseCapture="HairlineProgress_LostMouseCapture">
-                            <Border Height="2.5" VerticalAlignment="Bottom" Margin="0,0,0,1" CornerRadius="1.25"
+                            <Border Height="2.5" VerticalAlignment="Center" CornerRadius="1.25"
                                     Background="{DynamicResource HiFiProgressTrackBrush}" Opacity="0.55" />
-                            <Border x:Name="BarProgressFill" Height="2.5" Width="0" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                    Margin="0,0,0,1" CornerRadius="1.25" Background="{DynamicResource HiFiProgressFill}" />
+                            <Border x:Name="BarProgressFill" Height="2.5" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    CornerRadius="1.25" Background="{DynamicResource HiFiProgressFill}" />
                         </Grid>
                     </Grid>
 
@@ -1490,7 +1493,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Z=5: Top-lit 1px architectural pearl inner bevel rim -->
+                    <!-- Z=5: Top-lit 1px architectural pearl inner bevel rim + subtle active resize perimeter rim glow -->
                     <Border x:Name="CardInnerRim" Panel.ZIndex="5" CornerRadius="22" BorderThickness="1" IsHitTestVisible="False">
                         <Border.BorderBrush>
                             <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
@@ -1500,69 +1503,246 @@
                             </LinearGradientBrush>
                         </Border.BorderBrush>
                     </Border>
+                    <Border x:Name="ResizeActiveRimGlow"
+                            Panel.ZIndex="5"
+                            CornerRadius="22"
+                            BorderThickness="1.25"
+                            BorderBrush="{DynamicResource CardResizeRimBrush}"
+                            Opacity="0"
+                            IsHitTestVisible="False" />
 
-                    <!-- Z=6: Whisper hover-only bottom-right curved resize arc + active drag scale badge -->
-                    <Path x:Name="ResizeCornerArc"
+                    <!-- Z=6: Symmetrical 8-way whisper resize feedback (4 concentric corner arcs + 4 centered edge hairline pills) -->
+                    <Path x:Name="ResizeArcTopLeft"
+                          Panel.ZIndex="6"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Top"
+                          Margin="5,5,0,0"
+                          Width="15"
+                          Height="15"
+                          Data="M 1.5,12.5 A 11,11 0 0 1 12.5,1.5"
+                          Stroke="{DynamicResource HiFiDockInkStrongBrush}"
+                          StrokeThickness="1.75"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          RenderTransformOrigin="0.5,0.5"
+                          Opacity="0"
+                          IsHitTestVisible="False">
+                        <Path.RenderTransform>
+                            <ScaleTransform x:Name="ResizeArcTopLeftScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Path.RenderTransform>
+                    </Path>
+                    <Path x:Name="ResizeArcTopRight"
+                          Panel.ZIndex="6"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="0,5,5,0"
+                          Width="15"
+                          Height="15"
+                          Data="M 2.5,1.5 A 11,11 0 0 1 13.5,12.5"
+                          Stroke="{DynamicResource HiFiDockInkStrongBrush}"
+                          StrokeThickness="1.75"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          RenderTransformOrigin="0.5,0.5"
+                          Opacity="0"
+                          IsHitTestVisible="False">
+                        <Path.RenderTransform>
+                            <ScaleTransform x:Name="ResizeArcTopRightScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Path.RenderTransform>
+                    </Path>
+                    <Path x:Name="ResizeArcBottomLeft"
+                          Panel.ZIndex="6"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Bottom"
+                          Margin="5,0,0,5"
+                          Width="15"
+                          Height="15"
+                          Data="M 12.5,13.5 A 11,11 0 0 1 1.5,2.5"
+                          Stroke="{DynamicResource HiFiDockInkStrongBrush}"
+                          StrokeThickness="1.75"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          RenderTransformOrigin="0.5,0.5"
+                          Opacity="0"
+                          IsHitTestVisible="False">
+                        <Path.RenderTransform>
+                            <ScaleTransform x:Name="ResizeArcBottomLeftScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Path.RenderTransform>
+                    </Path>
+                    <Path x:Name="ResizeArcBottomRight"
                           Panel.ZIndex="6"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Bottom"
                           Margin="0,0,5,5"
-                          Width="14"
-                          Height="14"
-                          Data="M 13,2 A 11,11 0 0 1 2,13"
+                          Width="15"
+                          Height="15"
+                          Data="M 13.5,2.5 A 11,11 0 0 1 2.5,13.5"
                           Stroke="{DynamicResource HiFiDockInkStrongBrush}"
-                          StrokeThickness="1.6"
+                          StrokeThickness="1.75"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
+                          RenderTransformOrigin="0.5,0.5"
                           Opacity="0"
-                          IsHitTestVisible="False" />
+                          IsHitTestVisible="False">
+                        <Path.RenderTransform>
+                            <ScaleTransform x:Name="ResizeArcBottomRightScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Path.RenderTransform>
+                    </Path>
+
+                    <Border x:Name="ResizeBarTop"
+                            Panel.ZIndex="6"
+                            Width="34"
+                            Height="2.2"
+                            CornerRadius="1.1"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="0,4,0,0"
+                            Background="{DynamicResource HiFiDockInkStrongBrush}"
+                            RenderTransformOrigin="0.5,0.5"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="ResizeBarTopScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="ResizeBarBottom"
+                            Panel.ZIndex="6"
+                            Width="34"
+                            Height="2.2"
+                            CornerRadius="1.1"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,4"
+                            Background="{DynamicResource HiFiDockInkStrongBrush}"
+                            RenderTransformOrigin="0.5,0.5"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="ResizeBarBottomScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="ResizeBarLeft"
+                            Panel.ZIndex="6"
+                            Width="2.2"
+                            Height="34"
+                            CornerRadius="1.1"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            Margin="4,0,0,0"
+                            Background="{DynamicResource HiFiDockInkStrongBrush}"
+                            RenderTransformOrigin="0.5,0.5"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="ResizeBarLeftScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="ResizeBarRight"
+                            Panel.ZIndex="6"
+                            Width="2.2"
+                            Height="34"
+                            CornerRadius="1.1"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Margin="0,0,4,0"
+                            Background="{DynamicResource HiFiDockInkStrongBrush}"
+                            RenderTransformOrigin="0.5,0.5"
+                            Opacity="0"
+                            IsHitTestVisible="False">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="ResizeBarRightScale" ScaleX="0.88" ScaleY="0.88" />
+                        </Border.RenderTransform>
+                    </Border>
+
+                    <!-- Z=6: Refined floating frosted-glass scale telemetry pill (tabular percentage + 38x3 proportional micro-bar gauge + 100% home tick) -->
                     <Border x:Name="ResizeScaleBadge"
                             Panel.ZIndex="6"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
                             Margin="0,0,14,14"
-                            Padding="8,3"
-                            CornerRadius="9"
+                            Padding="9,4.5"
+                            CornerRadius="11"
                             Background="{DynamicResource CardVolumePillBgBrush}"
                             BorderBrush="{DynamicResource CardVolumePillBorderBrush}"
                             BorderThickness="0.85"
+                            RenderTransformOrigin="0.5,0.5"
                             Opacity="0"
                             Visibility="Collapsed"
                             IsHitTestVisible="False">
-                        <TextBlock x:Name="ResizeScaleBadgeText"
-                                   Text="100%"
-                                   FontSize="10.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
+                        <Border.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="ResizeScaleBadgeScale" ScaleX="0.92" ScaleY="0.92" />
+                                <TranslateTransform x:Name="ResizeScaleBadgeShift" Y="4" />
+                            </TransformGroup>
+                        </Border.RenderTransform>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="ResizeScaleBadgeText"
+                                       Text="100%"
+                                       MinWidth="31"
+                                       TextAlignment="Right"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Typography.NumeralStyle="Lining"
+                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}"
+                                       VerticalAlignment="Center" />
+                            <Grid x:Name="ResizeScaleGaugeHost" Width="38" Height="7" Margin="7,0,0,0" VerticalAlignment="Center" ClipToBounds="False">
+                                <Border Height="3" VerticalAlignment="Center" CornerRadius="1.5"
+                                        Background="{DynamicResource CardResizeGaugeTrackBrush}" />
+                                <Border x:Name="ResizeScaleGaugeFill"
+                                        Height="3"
+                                        Width="11.4"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        CornerRadius="1.5"
+                                        Background="{DynamicResource HiFiDockInkStrongBrush}" />
+                                <Border x:Name="ResizeScaleHomeTick"
+                                        Width="1.5"
+                                        Height="7"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        CornerRadius="0.75"
+                                        Background="{DynamicResource HiFiDockInkStrongBrush}"
+                                        Opacity="0.45" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
                 </Grid>
             </Border>
 
-            <!-- Outer-perimeter zero-overlap free drag-to-resize grips (4 edges + 4 corners; double-click corner resets 100%) -->
-            <Grid x:Name="ResizeHandlesOverlay" Margin="-5" ClipToBounds="False">
-                <Border x:Name="ResizeGripTop" Height="6" Margin="14,0,14,0" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNS" Tag="Top"
+            <!-- Outer-perimeter zero-overlap free drag-to-resize grips (#01000000 ensures DWM hit-testing on AllowsTransparency layered window; double-click resets 100%) -->
+            <Grid x:Name="ResizeHandlesOverlay" Panel.ZIndex="10" Margin="-6" Background="{x:Null}" ClipToBounds="False">
+                <Border x:Name="ResizeGripTop" Height="10" Margin="18,0,18,0" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNS" Tag="Top"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripBottom" Height="6" Margin="14,0,14,0" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNS" Tag="Bottom"
+                <Border x:Name="ResizeGripBottom" Height="10" Margin="18,0,18,0" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNS" Tag="Bottom"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripLeft" Width="6" Margin="0,14,0,14" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWE" Tag="Left"
+                <Border x:Name="ResizeGripLeft" Width="10" Margin="0,18,0,18" HorizontalAlignment="Left" Background="#01000000" Cursor="SizeWE" Tag="Left"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripRight" Width="6" Margin="0,14,0,14" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWE" Tag="Right"
+                <Border x:Name="ResizeGripRight" Width="10" Margin="0,18,0,18" HorizontalAlignment="Right" Background="#01000000" Cursor="SizeWE" Tag="Right"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
 
-                <Border x:Name="ResizeGripTopLeft" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNWSE" Tag="TopLeft"
+                <Border x:Name="ResizeGripTopLeft" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNWSE" Tag="TopLeft"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripTopRight" Width="13" Height="13" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNESW" Tag="TopRight"
+                <Border x:Name="ResizeGripTopRight" Width="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNESW" Tag="TopRight"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripBottomLeft" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNESW" Tag="BottomLeft"
+                <Border x:Name="ResizeGripBottomLeft" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNESW" Tag="BottomLeft"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
-                <Border x:Name="ResizeGripBottomRight" Width="15" Height="15" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNWSE" Tag="BottomRight"
+                <Border x:Name="ResizeGripBottomRight" Width="20" Height="20" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNWSE" Tag="BottomRight"
+                        MouseEnter="ResizeGrip_MouseEnter" MouseLeave="ResizeGrip_MouseLeave"
                         MouseLeftButtonDown="ResizeGrip_MouseLeftButtonDown" MouseMove="ResizeGrip_MouseMove"
                         MouseLeftButtonUp="ResizeGrip_MouseLeftButtonUp" LostMouseCapture="ResizeGrip_LostMouseCapture" />
             </Grid>

@@ -51,6 +51,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private readonly LyricLinePresenter _lyricPresenter = new();
     private readonly DispatcherTimer _tickTimer;
     private readonly DispatcherTimer _volumePillHideTimer;
+    private readonly DispatcherTimer _resizeBadgeHideTimer;
 
     private MediaSnapshot _snapshot = MediaSnapshot.Disconnected;
     private QQMusicFavoriteState? _lastFavoriteState;
@@ -147,6 +148,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             _volumePillHideTimer.Stop();
             HideVolumeFeedbackPill();
         };
+
+        _resizeBadgeHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DesktopCardResizePolicy.BadgeLingerMs) };
+        _resizeBadgeHideTimer.Tick += OnResizeBadgeHideTimerTick;
 
         _mediaSessionService.SnapshotChanged += OnSnapshotChanged;
         _qqMusicFavorite.StateChanged += OnFavoriteStateChanged;
@@ -313,6 +317,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _isAutoHideInFlight = false;
         _autoHideVersion++;
         StyleSwitcherPopup.IsOpen = false;
+        CancelScaleResetAnimation();
         CancelActiveResize();
         CancelActiveHairlineSeek();
         if (_wndProcHooked && _hwndSource is not null)
@@ -324,6 +329,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _tickTimer.Stop();
         _tickTimer.Tick -= TickTimer_Tick;
         _volumePillHideTimer.Stop();
+        _resizeBadgeHideTimer.Stop();
+        _resizeBadgeHideTimer.Tick -= OnResizeBadgeHideTimerTick;
         StopAmbientMotion();
 
         _paletteArtwork = null;
@@ -363,6 +370,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void OnWindowVisibilityOrStateChanged(object? sender, DependencyPropertyChangedEventArgs e)
     {
         if (_isClosing) return;
+        if (!IsVisible || WindowState == WindowState.Minimized)
+            CancelScaleResetAnimation();
         SyncTickTimerState();
         SyncAmbientMotionSubscription();
     }
@@ -370,6 +379,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void OnWindowVisibilityOrStateChanged(object? sender, EventArgs e)
     {
         if (_isClosing) return;
+        if (!IsVisible || WindowState == WindowState.Minimized)
+            CancelScaleResetAnimation();
         SyncTickTimerState();
         SyncAmbientMotionSubscription();
     }
@@ -556,6 +567,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         bool shouldReposition = !_isAutoSecondarySession && (reposition || (settings.Left is null && settings.Top is null && _hasSavedPosition));
         _hasSavedPosition = settings.Left.HasValue && settings.Top.HasValue;
 
+        CancelScaleResetAnimation();
         ApplyStyleAndScaleGeometry(settings.Style, settings.Scale, settings.LyricsVisible, shouldReposition);
 
         if (_isAutoSecondarySession)
@@ -1091,6 +1103,15 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         TintResourceSolid("HiFiWhisperPillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x22, 0x18, 0x16, 0x14) : Color.FromArgb(0x1F, 0xE6, 0xEE, 0xFA));
         TintResourceSolid("CardVolumePillBgBrush", field.IsLightSurface ? Color.FromArgb(0xDC, 0xFA, 0xFA, 0xFC) : Color.FromArgb(0xD8, 0x14, 0x18, 0x22));
         TintResourceSolid("CardVolumePillBorderBrush", field.IsLightSurface ? Color.FromArgb(0x26, 0x18, 0x16, 0x14) : Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+        TintResourceSolid("CardResizeRimBrush", field.IsLightSurface
+            ? Alpha(Mix(field.DockInkStrong, railPrimary, 0.36), 0xCC)
+            : Alpha(Mix(field.LyricPeak, railPrimary, 0.28), 0xDC));
+        TintResourceSolid("CardResizeGaugeTrackBrush", field.IsLightSurface
+            ? Color.FromArgb(0x28, 0x18, 0x16, 0x14)
+            : Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        TintResourceSolid("CardResizeDetentAccentBrush", field.IsLightSurface
+            ? Mix(field.DockInkStrong, railPrimary, 0.52)
+            : Mix(railPrimary, Colors.White, 0.45));
         TintResourceSolid("CardCoverRimBrush", field.IsLightSurface ? Color.FromArgb(0x36, 0x18, 0x16, 0x14) : Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
 
         TintResourceGradient("HiFiPlayOrbFillBrush", [field.OrbButtonStart, field.OrbButtonEnd]);
@@ -1417,7 +1438,6 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.96, dur, anim);
                 break;
         }
-        GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, _isResizing ? 0.85 : 0.42, dur, anim);
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
@@ -1440,7 +1460,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 break;
         }
         if (!_isResizing)
-            GlassControlMotion.Animate(ResizeCornerArc, OpacityProperty, 0.0, dur, anim);
+            ClearHoveredResizeIndicators();
 
         SquareHoverTransportHost.IsHitTestVisible = false;
         if (SquareHoverOverlay.Visibility == Visibility.Visible)
