@@ -279,11 +279,11 @@ public sealed class UpdateService : IDisposable
             return;
 
         _ = Task.Run(() => state.Phase == UpdatePhase.Failed
-            ? RefreshManifestAndRetryAsync(manifest, token)
+            ? RefreshManifestAndRetryAsync(state, token)
             : DownloadLoopAsync(manifest, token));
     }
 
-    private async Task RefreshManifestAndRetryAsync(UpdateManifest previousManifest, CancellationToken token)
+    private async Task RefreshManifestAndRetryAsync(UpdateState failed, CancellationToken token)
     {
         // The same release URL may now point to a different official asset.
         // A retry must consult the trusted manifest again, never waive verification.
@@ -291,20 +291,18 @@ public sealed class UpdateService : IDisposable
         try
         {
             fetch = await _manifestClient.FetchAsync($"Melos/{CurrentVersion}", token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            PublishState(CurrentState with { Phase = UpdatePhase.Available, ActiveSource = null });
+            // No fresh manifest was accepted. Restore the previous error and its retry action;
+            // Available would let the next click download using the previously failed manifest.
+            PublishState(failed);
             return;
         }
 
         if (_disposed)
             return;
-        if (token.IsCancellationRequested)
-        {
-            PublishState(CurrentState with { Phase = UpdatePhase.Available, ActiveSource = null });
-            return;
-        }
 
         if (fetch.Manifest is not { } manifest)
         {
@@ -317,7 +315,7 @@ public sealed class UpdateService : IDisposable
             return;
         }
 
-        if (manifest.Version != previousManifest.Version || !manifest.HasInstallablePackage ||
+        if (manifest.Version != failed.Manifest!.Version || !manifest.HasInstallablePackage ||
             !UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, manifest.Version))
         {
             ApplyManifest(manifest, manual: true);

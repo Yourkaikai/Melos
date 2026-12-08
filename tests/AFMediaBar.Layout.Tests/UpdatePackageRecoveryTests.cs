@@ -123,6 +123,83 @@ public sealed class UpdatePackageRecoveryTests
     }
 
     [STATestMethod]
+    public void CancelDuringRetryRefreshKeepsNextDownloadBehindAFreshManifest()
+    {
+        var savedOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
+        var savedSettings = SettingsManager.Current.Update;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, "https://example.com/latest.json");
+            var manifestRequests = 0;
+            var packageRequests = 0;
+            var releaseFreshManifest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var manifests = new HttpClient(new Handler(async token =>
+            {
+                var request = Interlocked.Increment(ref manifestRequests);
+                if (request == 2)
+                    await Task.Delay(Timeout.Infinite, token);
+                if (request >= 3)
+                    await releaseFreshManifest.Task.WaitAsync(token);
+
+                var json = JsonSerializer.Serialize(new
+                {
+                    product = "melos", version = "91.0", accelerators = Array.Empty<string>(),
+                    packages = new[] { new { url = "https://example.com/Melos-Setup-V91.exe",
+                        sha256 = request == 1 ? new string('a', 64) : Digest } }
+                });
+                return new HttpResponseMessage { Content = new StringContent(json) };
+            }));
+            using var packages = new HttpClient(new Handler(_ =>
+            {
+                Interlocked.Increment(ref packageRequests);
+                return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) });
+            }));
+            var store = new UpdatePackageStore(_directory);
+            using var mutex = new InstallCoordinatorMutex();
+            using var service = new UpdateService(new UpdateManifestClient(manifests),
+                new UpdatePackageDownloader(store, packages, TimeSpan.FromSeconds(2)), store, new TestInstallation(_directory), mutex);
+
+            var check = service.CheckAsync(manual: true);
+            PumpUntil(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            var failed = service.CurrentState;
+            Assert.AreEqual(UpdatePhase.Failed, failed.Phase);
+            Assert.IsNotNull(failed.FailureReason);
+            Assert.AreEqual(1, Volatile.Read(ref packageRequests));
+            Assert.IsNull(store.ReadPendingRecord());
+
+            service.StartDownload();
+            PumpUntil(() => Volatile.Read(ref manifestRequests) == 2);
+            service.CancelDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+            Assert.AreEqual(failed.FailureReason, service.CurrentState.FailureReason);
+            Assert.AreEqual(UpdatePrimaryAction.Download, UpdatePresentationPolicy.ResolvePrimaryAction(service.CurrentState));
+            Assert.AreEqual(1, Volatile.Read(ref packageRequests));
+
+            service.StartDownload();
+            PumpUntil(() => Volatile.Read(ref manifestRequests) == 3 || !service.CurrentState.IsBusy);
+            Assert.AreEqual(3, Volatile.Read(ref manifestRequests));
+            Assert.AreEqual(1, Volatile.Read(ref packageRequests), "No transfer before the fresh manifest arrives.");
+            releaseFreshManifest.SetResult();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
+            Assert.AreEqual(2, Volatile.Read(ref packageRequests));
+            var record = store.ReadPendingRecord();
+            Assert.IsNotNull(record);
+            CollectionAssert.AreEqual(Package, File.ReadAllBytes(record.Path));
+        }
+        finally
+        {
+            SettingsManager.Current.Update = savedSettings;
+            Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, savedOverride);
+        }
+    }
+
+    [STATestMethod]
     public void DuplicateRunningAtStartupDefersInstallAndLeavesManualRetryAvailable()
     {
         Directory.CreateDirectory(_directory);
