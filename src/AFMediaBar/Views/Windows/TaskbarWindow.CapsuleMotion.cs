@@ -249,6 +249,9 @@ public partial class TaskbarWindow
     {
         ApplyPrimaryLength(primaryLength);
         MediaControl.ApplyResizeExpression(_capsuleResize.Velocity);
+        if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended)
+            return;
+
         if (_lastTaskbarHandle != IntPtr.Zero && _taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var taskbarRect))
         {
             double dpiScale = _taskBarService.GetTaskbarDpiScale(_lastTaskbarHandle);

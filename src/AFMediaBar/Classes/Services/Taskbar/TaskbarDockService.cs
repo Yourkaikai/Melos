@@ -41,12 +41,21 @@ public class TaskbarDockService : ITaskbarDockService
     private const uint SMTO_BLOCK = 0x0001;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint ExplorerResponsiveTimeoutMs = 120;
+    private const int WS_EX_NOPARENTNOTIFY = 0x00000004;
 
     private readonly IDisplayMonitorService _displayMonitorService;
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, [MarshalAs(UnmanagedType.Bool)] bool bErase);
 
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     private static extern IntPtr SendMessageTimeout(
@@ -262,6 +271,10 @@ public class TaskbarDockService : ITaskbarDockService
 
     private static TaskbarEdge? TryQueryPrimaryAppBarEdge()
     {
+        var mainTaskbar = FindWindow("Shell_TrayWnd", null);
+        if (!IsTargetWindowResponsive(mainTaskbar))
+            return null;
+
         var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>() };
         if (SHAppBarMessage(ABM_GETTASKBARPOS, ref data) == IntPtr.Zero)
             return null;
@@ -293,12 +306,15 @@ public class TaskbarDockService : ITaskbarDockService
             return false;
 
         int style = GetWindowLong(windowHandle, GWL_STYLE);
+        int exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
         SetWindowLong(windowHandle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
+        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle | WS_EX_NOPARENTNOTIFY);
         SetParent(windowHandle, taskbarHandle);
         // SetParent can return NULL on success when the previous parent was the desktop.
         if (GetParent(windowHandle) == taskbarHandle)
             return true;
 
+        SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle);
         SetWindowLong(windowHandle, GWL_STYLE, style);
         return false;
     }
@@ -327,36 +343,95 @@ public class TaskbarDockService : ITaskbarDockService
         var style = GetWindowLong(windowHandle, GWL_STYLE);
         style = (style & ~WS_CHILD) | WS_POPUP;
         SetWindowLong(windowHandle, GWL_STYLE, style);
+
+        var exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_NOPARENTNOTIFY) != 0)
+            SetWindowLong(windowHandle, GWL_EXSTYLE, exStyle & ~WS_EX_NOPARENTNOTIFY);
     }
 
     /// <summary>
-    /// 将屏幕物理坐标转换为任务栏客户区坐标，并以 <c>SWP_ASYNCWINDOWPOS</c> 定位已停靠窗口，
-    /// 不强制显示窗口，避免跨进程同步等待卡死的 Explorer 线程，同时保持“先落地稳定几何，再恢复显示”的顺序。
-    /// Converts physical screen coordinates to taskbar-client coordinates and positions the docked window with <c>SWP_ASYNCWINDOWPOS</c>
-    /// without forcing visibility, preventing cross-process stalls on a hung Explorer thread while preserving "land stable geometry first, then reveal".
+    /// 将停靠子窗口直接锚定在任务栏客户区原点 (0, 0) 并以 <c>SWP_ASYNCWINDOWPOS</c> 应用尺寸，
+    /// 避免在自动隐藏动画期间通过 <c>ScreenToClient</c> 换算过期 <c>GetWindowRect</c> 造成负 Y 上移，
+    /// 同时避免跨进程同步等待卡死的 Explorer 线程，并保持“先落地稳定几何，再恢复显示”的顺序。
+    /// Anchors the docked child directly at taskbar client origin (0, 0) and applies its size with <c>SWP_ASYNCWINDOWPOS</c>,
+    /// preventing negative-Y upward drift caused by racing <c>ScreenToClient</c> against a stale <c>GetWindowRect</c> during auto-hide animations
+    /// while avoiding cross-process stalls on a hung Explorer thread and preserving "land stable geometry first, then reveal".
     /// </summary>
     public void SetWindowPosition(IntPtr windowHandle, IntPtr taskbarHandle, RECT taskbarRect, int width, int height)
     {
+        SetWindowPositionCore(
+            windowHandle,
+            taskbarHandle,
+            width,
+            height,
+            TryGetClientRect,
+            SetWindowPos);
+    }
+
+    private static bool TryGetClientRect(IntPtr hWnd, out RECT rect) => GetClientRect(hWnd, out rect);
+
+    internal delegate bool TryGetClientRectDelegate(IntPtr hWnd, out RECT rect);
+
+    internal delegate bool SetWindowPosDelegate(IntPtr hWnd, int hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    internal static bool SetWindowPositionCore(
+        IntPtr windowHandle,
+        IntPtr taskbarHandle,
+        int width,
+        int height,
+        TryGetClientRectDelegate getClientRect,
+        SetWindowPosDelegate setWindowPos)
+    {
         if (windowHandle == IntPtr.Zero || taskbarHandle == IntPtr.Zero)
-            return;
+            return false;
 
-        // SetWindowPos positions the child relative to its parent, so convert screen coords first.
-        POINT containerPos = new() { X = taskbarRect.Left, Y = taskbarRect.Top };
-        if (!ScreenToClient(taskbarHandle, ref containerPos))
-            return;
+        RECT? parentClientRect = getClientRect(taskbarHandle, out var clientRect) ? clientRect : null;
+        var bounds = ResolveChildHostBounds(width, height, parentClientRect);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            return false;
 
-        SetWindowPos(windowHandle, 0,
-            containerPos.X, containerPos.Y,
-            width, height,
+        return setWindowPos(
+            windowHandle,
+            0,
+            bounds.X,
+            bounds.Y,
+            bounds.Width,
+            bounds.Height,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+
+    internal static (int X, int Y, int Width, int Height) ResolveChildHostBounds(
+        int requestedWidth,
+        int requestedHeight,
+        RECT? parentClientRect)
+    {
+        int width = requestedWidth;
+        int height = requestedHeight;
+        if (parentClientRect is { } client)
+        {
+            int clientWidth = client.Right - client.Left;
+            int clientHeight = client.Bottom - client.Top;
+            if (clientWidth > 0 && clientHeight > 0)
+            {
+                width = clientWidth;
+                height = clientHeight;
+            }
+        }
+
+        if (width <= 0 || height <= 0)
+            return (0, 0, 0, 0);
+
+        return (0, 0, width, height);
     }
 
     /// <summary>
     /// 合并给定物理矩形并转移 GDI 区域所有权给窗口，以限制任务栏子窗口的可交互范围。
+    /// 调用 <c>SetWindowRgn</c> 时显式传 <c>bRedraw = false</c> 再异步失效本窗口客户区，避免跨进程同步迫使 <c>Shell_TrayWnd</c> 重绘导致任务栏死锁；
     /// 若 GDI 区域构造失败，绝不以 <see cref="IntPtr.Zero"/> 解除裁剪（否则透明全宽窗口会拦截整条任务栏点击），而是回退到 0×0 空区域。
     /// Combines the physical rectangles and transfers the resulting GDI region to the window to constrain its interactive area.
-    /// Never clears clipping with <see cref="IntPtr.Zero"/> on failure (which would make the full-width transparent window block all taskbar clicks);
-    /// instead falls back safely to an empty 0x0 region.
+    /// Passes <c>bRedraw = false</c> to <c>SetWindowRgn</c> followed by non-blocking local invalidation so cross-process parent redraws cannot deadlock <c>Shell_TrayWnd</c>;
+    /// never clears clipping with <see cref="IntPtr.Zero"/> on failure (which would make the full-width transparent window block all taskbar clicks),
+    /// instead falling back safely to an empty 0x0 region.
     /// </summary>
     public void ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
     {
@@ -366,8 +441,12 @@ public class TaskbarDockService : ITaskbarDockService
             CreateRectRgn,
             CombineRgn,
             SetWindowRgn,
-            DeleteObject);
+            DeleteObject,
+            InvalidateWindowNonBlocking);
     }
+
+    private static void InvalidateWindowNonBlocking(IntPtr windowHandle) =>
+        InvalidateRect(windowHandle, IntPtr.Zero, false);
 
     internal static bool ApplyInputRegionCore(
         IntPtr windowHandle,
@@ -375,7 +454,8 @@ public class TaskbarDockService : ITaskbarDockService
         Func<int, int, int, int, IntPtr> createRectRgn,
         Func<IntPtr, IntPtr, IntPtr, int, int> combineRgn,
         Func<IntPtr, IntPtr, bool, bool> setWindowRgn,
-        Func<IntPtr, bool> deleteObject)
+        Func<IntPtr, bool> deleteObject,
+        Action<IntPtr>? invalidateWindow = null)
     {
         if (windowHandle == IntPtr.Zero)
             return false;
@@ -403,9 +483,10 @@ public class TaskbarDockService : ITaskbarDockService
             deleteObject(newRgn);
         }
 
-        if (!setWindowRgn(windowHandle, rgn, true))
+        if (!setWindowRgn(windowHandle, rgn, false))
             goto on_error;
 
+        invalidateWindow?.Invoke(windowHandle);
         return true;
 
     on_error:
@@ -414,9 +495,16 @@ public class TaskbarDockService : ITaskbarDockService
         // taskbar host never becomes unclipped and blocks Explorer taskbar clicks on Win10/11.
         deleteObject(rgn);
         IntPtr emptyFallback = createRectRgn(0, 0, 0, 0);
-        if (emptyFallback != IntPtr.Zero && !setWindowRgn(windowHandle, emptyFallback, true))
+        if (emptyFallback != IntPtr.Zero)
         {
-            deleteObject(emptyFallback);
+            if (setWindowRgn(windowHandle, emptyFallback, false))
+            {
+                invalidateWindow?.Invoke(windowHandle);
+            }
+            else
+            {
+                deleteObject(emptyFallback);
+            }
         }
         return false;
     }

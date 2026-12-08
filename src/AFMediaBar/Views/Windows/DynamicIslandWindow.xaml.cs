@@ -204,59 +204,65 @@ public partial class DynamicIslandWindow : Window
         if (_isClosing)
             return;
 
-        Dispatcher.Invoke(() =>
+        if (!Dispatcher.CheckAccess())
         {
-            var wasVisible = Visibility == Visibility.Visible;
-            bool refreshAppearance = !fromMediaSession || _lastSnapshot is null ||
-                _lastSnapshot.IsConnected != snapshot.IsConnected || _lastSnapshot.SourceId != snapshot.SourceId ||
-                _lastSnapshot.IsPlaying != snapshot.IsPlaying || !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
-            if (_trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
-                (_lastSnapshot?.IsConnected != snapshot.IsConnected ||
-                 !string.Equals(_lastSnapshot?.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) ||
-                 !string.Equals(_lastSnapshot?.SourceName, snapshot.SourceName, StringComparison.OrdinalIgnoreCase)))
-            {
-                _menuVolume = null;
-                _trayAudioMenu.Dismiss();
-            }
-            _lastSnapshot = snapshot;
-            if (!snapshot.IsConnected)
-            {
-                MediaControl.UpdateSongInfo(snapshot);
-                if (refreshAppearance) MediaControl.ApplyAppearanceSettings();
-                Visibility = Visibility.Visible;
-                if (!wasVisible)
-                    Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
-                if (_isDragging)
-                    return;
-                if (SettingsManager.Current.DynamicIslandEdgeDocked && !IsCursorWithinWindow())
-                    Collapse(animated: true);
-                else
-                    Expand(animated: true);
-                return;
-            }
+            Dispatcher.BeginInvoke(() => ApplySnapshotCore(snapshot, fromMediaSession), DispatcherPriority.Background);
+            return;
+        }
 
-            ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
+        if (_isClosing)
+            return;
+
+        var wasVisible = Visibility == Visibility.Visible;
+        bool refreshAppearance = !fromMediaSession || _lastSnapshot is null ||
+            _lastSnapshot.IsConnected != snapshot.IsConnected || _lastSnapshot.SourceId != snapshot.SourceId ||
+            _lastSnapshot.IsPlaying != snapshot.IsPlaying || !ReferenceEquals(_lastSnapshot.Artwork, snapshot.Artwork);
+        if (_trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
+            (_lastSnapshot?.IsConnected != snapshot.IsConnected ||
+             !string.Equals(_lastSnapshot?.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(_lastSnapshot?.SourceName, snapshot.SourceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            _menuVolume = null;
+            _trayAudioMenu.Dismiss();
+        }
+        _lastSnapshot = snapshot;
+        if (!snapshot.IsConnected)
+        {
             MediaControl.UpdateSongInfo(snapshot);
             if (refreshAppearance) MediaControl.ApplyAppearanceSettings();
             Visibility = Visibility.Visible;
             if (!wasVisible)
                 Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
-
             if (_isDragging)
                 return;
-
-            if (snapshot.IsPlaying)
-            {
-                Expand(animated: true);
-            }
+            if (SettingsManager.Current.DynamicIslandEdgeDocked && !IsCursorWithinWindow())
+                Collapse(animated: true);
             else
-            {
-                if (SettingsManager.Current.DynamicIslandEdgeDocked && !IsCursorWithinWindow())
-                    Collapse(animated: true);
-                else
-                    Expand(animated: true);
-            }
-        });
+                Expand(animated: true);
+            return;
+        }
+
+        ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
+        MediaControl.UpdateSongInfo(snapshot);
+        if (refreshAppearance) MediaControl.ApplyAppearanceSettings();
+        Visibility = Visibility.Visible;
+        if (!wasVisible)
+            Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
+
+        if (_isDragging)
+            return;
+
+        if (snapshot.IsPlaying)
+        {
+            Expand(animated: true);
+        }
+        else
+        {
+            if (SettingsManager.Current.DynamicIslandEdgeDocked && !IsCursorWithinWindow())
+                Collapse(animated: true);
+            else
+                Expand(animated: true);
+        }
     }
 
     /// <summary>
@@ -355,7 +361,9 @@ public partial class DynamicIslandWindow : Window
 
     /// <summary>
     /// 用最新会话列表与未连接播放器诊断重建灵动岛的媒体源菜单。
+    /// 非 UI 线程调用始终以非阻塞方式派发到后台优先级，消除同步 <c>Dispatcher.Invoke</c> 死锁风险。
     /// Rebuilds the dynamic-island media-source menu from the latest session list and unconnected-player diagnostics.
+    /// Off-UI callers always dispatch asynchronously at Background priority, eliminating synchronous <c>Dispatcher.Invoke</c> deadlock risks.
     /// </summary>
     public void ApplySessions(
         IReadOnlyList<MediaSessionOption> options,
@@ -364,54 +372,62 @@ public partial class DynamicIslandWindow : Window
         if (_isClosing)
             return;
 
-        Dispatcher.Invoke(() =>
+        if (!Dispatcher.CheckAccess())
         {
-            SessionsMenuItem.Items.Clear();
-            foreach (var option in options)
+            var optionSnapshot = options.ToArray();
+            var diagnosticSnapshot = diagnostics?.ToArray();
+            Dispatcher.BeginInvoke(() => ApplySessions(optionSnapshot, diagnosticSnapshot), DispatcherPriority.Background);
+            return;
+        }
+
+        if (_isClosing)
+            return;
+
+        SessionsMenuItem.Items.Clear();
+        foreach (var option in options)
+        {
+            SessionsMenuItem.Items.Add(new MenuItem
             {
+                Header = option.DisplayName,
+                IsCheckable = true,
+                IsChecked = option.IsSelected,
+                Command = _viewModel.SelectMediaSessionCommand,
+                CommandParameter = option.Key
+            });
+        }
+
+        if (diagnostics is { Count: > 0 })
+        {
+            if (SessionsMenuItem.Items.Count > 0)
+                SessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
+
+            foreach (var diagnostic in diagnostics.Take(4))
+            {
+                var key = diagnostic.IsFilteredByAllowList
+                    ? "Menu.MediaSource.FilteredItem"
+                    : "Menu.MediaSource.UnconnectedItem";
                 SessionsMenuItem.Items.Add(new MenuItem
                 {
-                    Header = option.DisplayName,
-                    IsCheckable = true,
-                    IsChecked = option.IsSelected,
-                    Command = _viewModel.SelectMediaSessionCommand,
-                    CommandParameter = option.Key
+                    Header = Translations.Format(key, diagnostic.DisplayName),
+                    Command = _viewModel.OpenSettingsCommand
                 });
             }
-
-            if (diagnostics is { Count: > 0 })
+        }
+        else if (options.Count == 0)
+        {
+            SessionsMenuItem.Items.Add(new MenuItem
             {
-                if (SessionsMenuItem.Items.Count > 0)
-                    SessionsMenuItem.Items.Add(new System.Windows.Controls.Separator());
-
-                foreach (var diagnostic in diagnostics.Take(4))
-                {
-                    var key = diagnostic.IsFilteredByAllowList
-                        ? "Menu.MediaSource.FilteredItem"
-                        : "Menu.MediaSource.UnconnectedItem";
-                    SessionsMenuItem.Items.Add(new MenuItem
-                    {
-                        Header = Translations.Format(key, diagnostic.DisplayName),
-                        Command = _viewModel.OpenSettingsCommand
-                    });
-                }
-            }
-            else if (options.Count == 0)
+                Header = Translations.Get("Menu.MediaSource.EmptyHint"),
+                IsEnabled = false
+            });
+            SessionsMenuItem.Items.Add(new MenuItem
             {
-                SessionsMenuItem.Items.Add(new MenuItem
-                {
-                    Header = Translations.Get("Menu.MediaSource.EmptyHint"),
-                    IsEnabled = false
-                });
-                SessionsMenuItem.Items.Add(new MenuItem
-                {
-                    Header = Translations.Get("Common.ReconnectSmtc"),
-                    Command = _viewModel.ReconnectMediaSessionCommand
-                });
-            }
+                Header = Translations.Get("Common.ReconnectSmtc"),
+                Command = _viewModel.ReconnectMediaSessionCommand
+            });
+        }
 
-            SessionsMenuItem.IsEnabled = SessionsMenuItem.Items.Count > 0;
-        });
+        SessionsMenuItem.IsEnabled = SessionsMenuItem.Items.Count > 0;
     }
 
     private void Expand(bool animated)
