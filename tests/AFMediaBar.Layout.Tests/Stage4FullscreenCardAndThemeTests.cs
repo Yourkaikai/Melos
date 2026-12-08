@@ -163,6 +163,93 @@ public sealed class Stage4FullscreenCardAndThemeTests
     }
 
     [TestMethod]
+    public void SolidCardThemePalette_FollowArtworkByDefault_ExtractsAlbumSolidAndSupportsManualOverride()
+    {
+        Assert.IsTrue(FullPanelPresentationSettings.Default.SolidFollowArtwork);
+
+        // Missing field in legacy JSON must default to album-following solid color.
+        var legacyRestored = JsonSerializer.Deserialize<FullPanelPresentationSettings>(
+            """{"VisualTheme":3,"SolidBackgroundColor":"#142620"}""").Normalize();
+        Assert.IsTrue(legacyRestored.SolidFollowArtwork);
+
+        var crimsonCover = CreateSolidBitmap(Color.FromRgb(0x9C, 0x1D, 0x35));
+        var paperCover = CreateSolidBitmap(Color.FromRgb(0xF0, 0xEC, 0xE4));
+
+        var autoPrefs = FullPanelPresentationSettings.Default with
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = true,
+            SolidBackgroundColor = "#142620"
+        };
+
+        var crimsonSolid = SolidCardThemePalette.ResolveEffectiveSolidColor(crimsonCover, autoPrefs, useFocusPalette: false);
+        var crimsonSoft = SolidCardThemePalette.ResolveEffectiveSolidColor(crimsonCover, autoPrefs, useFocusPalette: true);
+        var paperSolid = SolidCardThemePalette.ResolveEffectiveSolidColor(paperCover, autoPrefs, useFocusPalette: false);
+        var standbySolid = SolidCardThemePalette.ResolveEffectiveSolidColor(null, autoPrefs, useFocusPalette: false);
+
+        Assert.IsFalse(SolidCardThemePalette.IsLightSurface(crimsonSolid), "Crimson album cover should yield dark velvety solid card.");
+        Assert.IsTrue(crimsonSolid.R > crimsonSolid.B + 12, $"Crimson solid {crimsonSolid} should retain genuine warm-crimson hue.");
+        Assert.IsTrue(OklchColor.FromColor(crimsonSoft).C <= OklchColor.FromColor(crimsonSolid).C + 0.002,
+            "Focus palette should keep or reduce solid album chroma.");
+
+        Assert.IsTrue(SolidCardThemePalette.IsLightSurface(paperSolid), "Bright paper cover should yield airy light paper solid card.");
+        Assert.IsTrue(OklchColor.FromColor(paperSolid).L >= 0.87, $"Paper solid {paperSolid} should lift cleanly to airy alabaster.");
+
+        Assert.AreEqual(Color.FromRgb(0x14, 0x26, 0x20), standbySolid, "Missing artwork should fall back to SolidBackgroundColor.");
+
+        var crimsonField = SolidCardThemePalette.BuildColorFieldPalette(crimsonSolid);
+        var paperField = SolidCardThemePalette.BuildColorFieldPalette(paperSolid);
+        Assert.AreEqual(crimsonSolid, crimsonField.FieldStart);
+        Assert.AreEqual(crimsonSolid, crimsonField.FieldMid);
+        Assert.AreEqual(crimsonSolid, crimsonField.FieldEnd);
+        Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(crimsonField.LyricSung, crimsonSolid) >= 7.0);
+        Assert.IsTrue(PanelArtworkPalettePolicy.ContrastRatio(paperField.LyricSung, paperSolid) >= 10.0);
+
+        // Manual override disables album sampling and pins the user's exact custom solid hex.
+        var manualPrefs = autoPrefs with { SolidFollowArtwork = false, SolidBackgroundColor = "#111C2E" };
+        Assert.AreEqual(
+            Color.FromRgb(0x11, 0x1C, 0x2E),
+            SolidCardThemePalette.ResolveEffectiveSolidColor(paperCover, manualPrefs, useFocusPalette: false));
+
+        var originalAppearance = SettingsManager.Current.Appearance;
+        var originalPresentation = SettingsManager.Current.FullPanelPresentation;
+        try
+        {
+            SettingsManager.SetAppearanceSettings(originalAppearance with { ApplicationThemeMode = ApplicationThemeMode.Automatic });
+            SettingsManager.SetFullPanelPresentationSettings(autoPrefs);
+
+            var darkPopup = SettingsGlassPalette.ResolveSurfaceTheme(crimsonCover, followCardPolarity: true);
+            var lightPopup = SettingsGlassPalette.ResolveSurfaceTheme(paperCover, followCardPolarity: true);
+            Assert.IsFalse(darkPopup.IsLightCard);
+            Assert.IsTrue(darkPopup.IsDark);
+            Assert.IsTrue(lightPopup.IsLightCard);
+            Assert.IsFalse(lightPopup.IsDark);
+        }
+        finally
+        {
+            SettingsManager.SetAppearanceSettings(originalAppearance);
+            SettingsManager.SetFullPanelPresentationSettings(originalPresentation);
+        }
+    }
+
+    private static System.Windows.Media.Imaging.WriteableBitmap CreateSolidBitmap(Color color)
+    {
+        const int size = 32;
+        var bitmap = new System.Windows.Media.Imaging.WriteableBitmap(size, size, 96, 96, PixelFormats.Bgra32, null);
+        var pixels = new byte[size * size * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = color.B;
+            pixels[i + 1] = color.G;
+            pixels[i + 2] = color.R;
+            pixels[i + 3] = 255;
+        }
+        bitmap.WritePixels(new Int32Rect(0, 0, size, size), pixels, size * 4, 0);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    [TestMethod]
     public void FullscreenSecondaryCardPolicy_AutoShowsOnlyWhenAllPreconditionsHold()
     {
         // All preconditions satisfied -> AutoShow

@@ -1284,8 +1284,12 @@ internal static class StringsZhHans
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "主屏全屏时在副屏自动弹出");
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "播放音乐且主屏进入全屏应用或游戏时，在副屏自动弹出桌面音乐卡片，退出全屏后自动收起");
         table.Add("Panel.Preferences.ThemeSolidColor", "纯色");
-        table.Add("Panel.Preferences.ThemeHint.SolidColor", "自定义纯净单色背景，自动适配深浅文字对比度，关闭流体着色器更省电。");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "默认根据当前专辑封面提取纯净单色，也支持自由调色；自动适配深浅对比度，零着色器更省电。");
         table.Add("Panel.Preferences.SolidColor.Title", "纯色背景");
+        table.Add("Panel.Preferences.SolidColor.FollowArtwork", "跟随封面取色");
+        table.Add("Panel.Preferences.SolidColor.FollowArtworkHint", "默认从当前专辑封面提取纯净单色并随切歌切换；关闭或手动选色后可自由调色。");
+        table.Add("Panel.Preferences.SolidColor.PickerTooltip", "打开 RGB 调色板微调纯色");
+        table.Add("Panel.Preferences.SolidColor.AlbumBadge", "封面取色 · {0}");
         table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "输入 #RRGGBB");
         table.Add("Panel.Preferences.SolidColor.Apply", "应用");
         table.Add("Panel.Preferences.SolidColor.InvalidHex", "请输入 6 位十六进制色值，例如 #171B24");

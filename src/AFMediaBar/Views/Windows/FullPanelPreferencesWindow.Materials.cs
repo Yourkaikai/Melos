@@ -74,6 +74,7 @@ public partial class FullPanelPreferencesWindow
 
     private void DismissMaterialColorEditors()
     {
+        SolidCustomColorPicker.DismissPopup();
         MaterialColor1.DismissPopup();
         MaterialColor2.DismissPopup();
         MaterialColor3.DismissPopup();

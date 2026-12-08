@@ -252,7 +252,9 @@ public partial class FullPanelPreferencesWindow : Window
         try
         {
             bool themeChanged = previous?.VisualTheme != preferences.VisualTheme;
-            bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase);
+            bool solidColorChanged = !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
+                previous?.SolidFollowArtwork != preferences.SolidFollowArtwork ||
+                previous?.UseFocusPalette != preferences.UseFocusPalette;
             if (_displayedSections != sections || reconcileControls)
                 SectionPicker.ShowSections(sections);
             if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
@@ -317,6 +319,7 @@ public partial class FullPanelPreferencesWindow : Window
         var oldMaterial = previous?.GetMaterial();
         var material = preferences.GetMaterial();
         if (previous?.VisualTheme != preferences.VisualTheme || previous?.UseFocusPalette != preferences.UseFocusPalette ||
+            previous?.SolidFollowArtwork != preferences.SolidFollowArtwork ||
             !string.Equals(previous?.SolidBackgroundColor, preferences.SolidBackgroundColor, StringComparison.OrdinalIgnoreCase) ||
             oldMaterial?.FollowArtwork != material.FollowArtwork || oldMaterial?.Color1 != material.Color1 ||
             oldMaterial?.Color2 != material.Color2 || oldMaterial?.Color3 != material.Color3 || oldMaterial?.Scale != material.Scale)
@@ -327,8 +330,12 @@ public partial class FullPanelPreferencesWindow : Window
 
     private void RefreshSolidColorPicker(FullPanelPresentationSettings preferences, bool syncTextBox)
     {
-        string normalizedHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
-        var solidColor = SolidCardThemePalette.ParseSolidColor(normalizedHex);
+        bool followArtwork = preferences.SolidFollowArtwork;
+        var artwork = _artworkImage?.Source;
+        bool focusPalette = preferences.UseFocusPalette && !SystemParameters.HighContrast;
+        var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(artwork, preferences, focusPalette);
+        string activeHex = ColorHex.Format(solidColor);
+        string customHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
         var swatchInk = SolidCardThemePalette.ResolvePrimaryInk(solidColor);
 
         var previewBrush = new SolidColorBrush(solidColor);
@@ -340,34 +347,82 @@ public partial class FullPanelPreferencesWindow : Window
 
         bool showPicker = preferences.VisualTheme == PlayerVisualTheme.SolidColor;
         SolidColorPickerSection.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
-        SolidColorActiveHexText.Text = normalizedHex;
+        if (!showPicker)
+            SolidCustomColorPicker.DismissPopup();
 
+        bool usingAlbumSample = followArtwork && artwork is not null;
+        SolidColorActiveHexText.Text = usingAlbumSample
+            ? Translations.Format("Panel.Preferences.SolidColor.AlbumBadge", activeHex)
+            : activeHex;
+
+        if (SolidFollowArtworkCheckBox.IsChecked != followArtwork)
+            SolidFollowArtworkCheckBox.IsChecked = followArtwork;
+
+        SolidColorSwatchGrid.Opacity = followArtwork ? 0.86 : 1.0;
         foreach (var child in SolidColorSwatchGrid.Children)
         {
             if (child is Button { CommandParameter: string swatchHex } btn)
             {
-                btn.Tag = string.Equals(swatchHex, normalizedHex, StringComparison.OrdinalIgnoreCase)
+                btn.Tag = !followArtwork && string.Equals(swatchHex, customHex, StringComparison.OrdinalIgnoreCase)
                     ? "Selected"
                     : null;
             }
         }
+
+        if (!string.Equals(SolidCustomColorPicker.Hex, activeHex, StringComparison.OrdinalIgnoreCase))
+            SolidCustomColorPicker.Hex = activeHex;
 
         if (syncTextBox || !SolidColorHexTextBox.IsKeyboardFocused)
         {
             _updatingSolidHexInput = true;
             try
             {
-                SolidColorHexTextBox.Text = normalizedHex;
+                SolidColorHexTextBox.Text = activeHex;
             }
             finally
             {
                 _updatingSolidHexInput = false;
             }
-            SolidColorInputPreview.Background = previewBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;
         }
+    }
+
+    private void SolidFollowArtwork_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not CheckBox checkBox) return;
+        bool follow = checkBox.IsChecked == true;
+        var current = SettingsManager.Current.FullPanelPresentation;
+        if (current.SolidFollowArtwork == follow) return;
+
+        if (!follow)
+        {
+            // Turning off album follow captures the current album-sampled solid color as the starting point for fine-tuning.
+            var seedColor = SolidCardThemePalette.ResolveEffectiveSolidColor(
+                _artworkImage?.Source,
+                current,
+                current.UseFocusPalette && !SystemParameters.HighContrast);
+            SettingsManager.SetFullPanelPresentationSettings(current with
+            {
+                VisualTheme = PlayerVisualTheme.SolidColor,
+                SolidFollowArtwork = false,
+                SolidBackgroundColor = ColorHex.Format(seedColor)
+            });
+            return;
+        }
+
+        SettingsManager.SetFullPanelPresentationSettings(current with
+        {
+            VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = true
+        });
+    }
+
+    private void SolidCustomColorPicker_ColorChanged(object? sender, EventArgs e)
+    {
+        if (_loading || _closed) return;
+        CommitSolidBackgroundColor(SolidCustomColorPicker.Hex);
     }
 
     private void SolidSwatch_Click(object sender, RoutedEventArgs e)
@@ -381,11 +436,8 @@ public partial class FullPanelPreferencesWindow : Window
         if (_loading || _updatingSolidHexInput) return;
 
         string raw = SolidColorHexTextBox.Text.Trim();
-        if (ColorHex.TryParse(raw, out var parsed))
+        if (ColorHex.TryParse(raw, out _))
         {
-            var parsedBrush = new SolidColorBrush(Color.FromRgb(parsed.R, parsed.G, parsed.B));
-            parsedBrush.Freeze();
-            SolidColorInputPreview.Background = parsedBrush;
             SolidColorHexTextBox.Tag = null;
             SolidColorErrorText.Visibility = Visibility.Collapsed;
             SolidColorApplyButton.IsEnabled = true;
@@ -434,6 +486,7 @@ public partial class FullPanelPreferencesWindow : Window
         string normalized = SolidCardThemePalette.NormalizeHex(rawHex);
         var current = SettingsManager.Current.FullPanelPresentation;
         if (current.VisualTheme == PlayerVisualTheme.SolidColor &&
+            !current.SolidFollowArtwork &&
             string.Equals(current.SolidBackgroundColor, normalized, StringComparison.OrdinalIgnoreCase))
         {
             RefreshSolidColorPicker(current, syncTextBox: true);
@@ -443,6 +496,7 @@ public partial class FullPanelPreferencesWindow : Window
         SettingsManager.SetFullPanelPresentationSettings(current with
         {
             VisualTheme = PlayerVisualTheme.SolidColor,
+            SolidFollowArtwork = false,
             SolidBackgroundColor = normalized
         });
     }
@@ -726,7 +780,8 @@ public partial class FullPanelPreferencesWindow : Window
         if (e.Key != Key.Escape) return;
 
         e.Handled = true;
-        if (MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
+        if (SolidCustomColorPicker.ClosePopupOnEscape() ||
+            MaterialColor1.ClosePopupOnEscape() || MaterialColor2.ClosePopupOnEscape() || MaterialColor3.ClosePopupOnEscape())
             return;
 
         if (SessionSourceCombo.IsDropDownOpen)
@@ -761,6 +816,8 @@ public partial class FullPanelPreferencesWindow : Window
         var presentation = SettingsManager.Current.FullPanelPresentation;
         if (presentation.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora)
             RefreshMaterialColors(presentation.GetMaterial());
+        if (presentation.SolidFollowArtwork)
+            RefreshSolidColorPicker(presentation, syncTextBox: !SolidColorHexTextBox.IsKeyboardFocused);
     });
 
     private void Theme_Changed(ApplicationTheme theme, Color accent) => Dispatcher.InvokeAsync(RefreshGlassPalette);

@@ -1095,7 +1095,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- Custom Solid Background Color Customization Row (Visible only when SolidColor theme is selected) -->
+                        <!-- Solid Background Color Section: defaults to live album-sampled pigment with full custom RGB/swatch/hex tuning -->
                         <Border x:Name="SolidColorPickerSection"
                                 Margin="0,0,0,9"
                                 Padding="10,8,10,9"
@@ -1106,7 +1106,7 @@
                                 Visibility="Collapsed"
                                 SnapsToDevicePixels="False">
                             <StackPanel>
-                                <DockPanel Margin="0,0,0,7">
+                                <DockPanel Margin="0,0,0,4">
                                     <TextBlock x:Name="SolidColorActiveHexText"
                                                DockPanel.Dock="Right"
                                                FontSize="11.5"
@@ -1118,6 +1118,19 @@
                                     <TextBlock Style="{StaticResource SectionEyebrow}"
                                                Text="{DynamicResource Loc.Panel.Preferences.SolidColor.Title}" />
                                 </DockPanel>
+
+                                <CheckBox x:Name="SolidFollowArtworkCheckBox"
+                                          Margin="-4,0,-4,6"
+                                          Padding="4,4"
+                                          MinHeight="30"
+                                          Style="{StaticResource PanelToggle}"
+                                          Content="{DynamicResource Loc.Panel.Preferences.SolidColor.FollowArtwork}"
+                                          ContentTemplate="{StaticResource WrapLabel}"
+                                          AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.FollowArtwork}"
+                                          ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.FollowArtworkHint}"
+                                          AutomationProperties.HelpText="{DynamicResource Loc.Panel.Preferences.SolidColor.FollowArtworkHint}"
+                                          Checked="SolidFollowArtwork_Toggled"
+                                          Unchecked="SolidFollowArtwork_Toggled" />
 
                                 <UniformGrid x:Name="SolidColorSwatchGrid" Columns="8" Margin="0,0,0,8">
                                     <Button Style="{StaticResource SolidSwatchButton}" Background="#171B24" CommandParameter="#171B24"
@@ -1160,16 +1173,14 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border x:Name="SolidColorInputPreview"
-                                            Grid.Column="0"
-                                            Width="24"
-                                            Height="24"
-                                            CornerRadius="6.5"
-                                            VerticalAlignment="Center"
-                                            Background="#171B24"
-                                            BorderBrush="#428892A4"
-                                            BorderThickness="0.85"
-                                            SnapsToDevicePixels="False" />
+                                    <components:GradFlowColorPicker x:Name="SolidCustomColorPicker"
+                                                                    Grid.Column="0"
+                                                                    MinHeight="29"
+                                                                    Padding="7,4"
+                                                                    UseSettingsPalette="True"
+                                                                    ToolTip="{DynamicResource Loc.Panel.Preferences.SolidColor.PickerTooltip}"
+                                                                    AutomationProperties.Name="{DynamicResource Loc.Panel.Preferences.SolidColor.PickerTooltip}"
+                                                                    ColorChanged="SolidCustomColorPicker_ColorChanged" />
                                     <Grid Grid.Column="1" Margin="7,0,7,0">
                                         <TextBox x:Name="SolidColorHexTextBox"
                                                  Style="{StaticResource SolidHexInputBox}"

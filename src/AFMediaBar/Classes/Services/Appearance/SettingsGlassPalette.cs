@@ -24,7 +24,10 @@ internal static partial class SettingsGlassPalette
     {
         var preferences = SettingsManager.Current.FullPanelPresentation;
         if (preferences.VisualTheme == PlayerVisualTheme.SolidColor)
-            return SolidCardThemePalette.ParseSolidColor(preferences.SolidBackgroundColor);
+            return SolidCardThemePalette.ResolveEffectiveSolidColor(
+                artwork,
+                preferences,
+                preferences.UseFocusPalette && !SystemParameters.HighContrast);
 
         var material = preferences.GetMaterial();
         if (preferences.VisualTheme != PlayerVisualTheme.Default && !material.FollowArtwork)

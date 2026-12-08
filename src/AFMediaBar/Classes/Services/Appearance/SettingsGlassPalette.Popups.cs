@@ -63,6 +63,53 @@ public static class SolidCardThemePalette
     }
 
     /// <summary>
+    /// 从专辑色场结果中提炼纯净无杂光的单色底面：浅纸封面柔和提亮至通透画廊纸白（补偿去掉环境光球后的明度落差），
+    /// 深色与彩色封面直接取 OKLCH 校准后的专辑主色域底色，呈现干净克制的「一曲一纯色」。
+    /// Extracts a single museum-grade flat pigment from an album color field: lifts light paper sleeves
+    /// to airy gallery alabaster (compensating for the absence of ambient orbs) and preserves calibrated
+    /// velvety OKLCH tones for dark and chromatic sleeves.
+    /// </summary>
+    public static Color DeriveAlbumSolidSurface(PanelColorFieldPolicy.ColorFieldPalette albumField)
+    {
+        if (albumField.IsLightSurface)
+        {
+            var ok = OklchColor.FromColor(albumField.FieldMid);
+            double lightL = Math.Clamp(ok.L + 0.068, 0.875, 0.935);
+            double lightC = Math.Min(ok.C * 0.78, 0.045);
+            return new OklchColor(lightL, lightC, ok.H).ToColor();
+        }
+
+        return Color.FromRgb(albumField.FieldMid.R, albumField.FieldMid.G, albumField.FieldMid.B);
+    }
+
+    /// <summary>
+    /// 解析纯色主题当前实际生效的单色底面：当 <see cref="FullPanelPresentationSettings.SolidFollowArtwork"/> 开启且存在专辑封面时，
+    /// 按封面实时提取纯净单色（支持柔和配色衰减）；否则使用 <see cref="FullPanelPresentationSettings.SolidBackgroundColor"/>。
+    /// Resolves the effective solid card surface color for the active artwork and presentation preferences.
+    /// </summary>
+    public static Color ResolveEffectiveSolidColor(
+        ImageSource? artwork,
+        FullPanelPresentationSettings preferences,
+        bool useFocusPalette = false)
+    {
+        if (preferences.SolidFollowArtwork && artwork is not null)
+        {
+            var fallback = PanelArtworkPalettePolicy.Resolve(artwork);
+            var albumField = PanelColorFieldPolicy.Resolve(
+                artwork,
+                fallback.Accent,
+                fallback.Highlight,
+                followArtwork: true,
+                useAlbumLights: true);
+            if (useFocusPalette)
+                albumField = PanelColorFieldPolicy.Soften(albumField);
+            return DeriveAlbumSolidSurface(albumField);
+        }
+
+        return ParseSolidColor(preferences.SolidBackgroundColor);
+    }
+
+    /// <summary>
     /// 按 WCAG 2.1 sRGB 定义计算相对亮度（范围 [0, 1]）。
     /// Computes WCAG 2.1 sRGB relative luminance in [0, 1].
     /// </summary>
@@ -300,8 +347,11 @@ internal static partial class SettingsGlassPalette
 
         if (isSolidTheme)
         {
-            solidHex = SolidCardThemePalette.NormalizeHex(preferences.SolidBackgroundColor);
-            var solidColor = SolidCardThemePalette.ParseSolidColor(solidHex);
+            var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(
+                artwork,
+                preferences,
+                preferences.UseFocusPalette && !SystemParameters.HighContrast);
+            solidHex = ColorHex.Format(solidColor);
             isLightCard = SolidCardThemePalette.IsLightSurface(solidColor);
             pigment = solidColor;
             detail = solidColor;
@@ -355,7 +405,7 @@ internal static partial class SettingsGlassPalette
             : ResolveAppDarkMode();
 
         var sourceKey = isSolidTheme
-            ? ((ImageSource?)null, theme, false, solidHex, (string?)null, (string?)null, 1d, preferences.UseFocusPalette, isDark)
+            ? (preferences.SolidFollowArtwork ? artwork : null, theme, preferences.SolidFollowArtwork, solidHex, (string?)null, (string?)null, 1d, preferences.UseFocusPalette, isDark)
             : (follow ? artwork : null, theme, follow, follow ? null : material.Color1,
                 follow ? null : material.Color2, follow ? null : material.Color3,
                 theme == PlayerVisualTheme.Default ? 1 : material.Scale, preferences.UseFocusPalette, isDark);

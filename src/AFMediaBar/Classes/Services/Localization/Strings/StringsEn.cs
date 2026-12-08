@@ -1284,8 +1284,12 @@ internal static class StringsEn
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Title", "Auto-show on secondary display during fullscreen");
         table.Add("DisplayModes.Row.DesktopCardFullscreenSecondary.Description", "Automatically show the desktop card on a secondary monitor when the primary monitor enters fullscreen during playback, and retract it on exit");
         table.Add("Panel.Preferences.ThemeSolidColor", "Solid");
-        table.Add("Panel.Preferences.ThemeHint.SolidColor", "Clean custom solid background with adaptive text contrast and zero shader load.");
+        table.Add("Panel.Preferences.ThemeHint.SolidColor", "Samples a clean solid tone from the active album cover by default, with full custom color tuning and zero shader load.");
         table.Add("Panel.Preferences.SolidColor.Title", "Solid background");
+        table.Add("Panel.Preferences.SolidColor.FollowArtwork", "Follow artwork color");
+        table.Add("Panel.Preferences.SolidColor.FollowArtworkHint", "Automatically extracts a clean solid tone from the active album cover; turn off or pick a color to customize.");
+        table.Add("Panel.Preferences.SolidColor.PickerTooltip", "Open RGB color tuner");
+        table.Add("Panel.Preferences.SolidColor.AlbumBadge", "Artwork · {0}");
         table.Add("Panel.Preferences.SolidColor.CustomHexPlaceholder", "Enter #RRGGBB");
         table.Add("Panel.Preferences.SolidColor.Apply", "Apply");
         table.Add("Panel.Preferences.SolidColor.InvalidHex", "Enter a 6-digit hex color, e.g. #171B24");

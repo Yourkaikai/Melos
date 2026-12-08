@@ -74,9 +74,11 @@ public partial class TaskbarFullPanelWindow
             EnsureSolidColorThemeHooks();
             PanelGradFlow?.Configure(PlayerVisualTheme.Default, null, false);
 
-            string targetSolidHex = SolidCardThemePalette.NormalizeHex(PanelPreferences.SolidBackgroundColor);
+            var targetSolidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, focus);
             bool solidNeedsApply = !_hasArtworkPalette ||
-                !string.Equals(_lastSolidBackgroundHex, targetSolidHex, StringComparison.OrdinalIgnoreCase) ||
+                !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) ||
+                _lastSolidSurfaceColor != targetSolidColor ||
+                _lastSolidFollowArtwork != PanelPreferences.SolidFollowArtwork ||
                 focus != _focusPalette ||
                 ColorFieldOrbCanvas?.Visibility != Visibility.Collapsed;
 
@@ -97,7 +99,8 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        _lastSolidBackgroundHex = null;
+        _lastSolidSurfaceColor = null;
+        _lastSolidFollowArtwork = null;
         EnsureOrbDynamicHelpers();
         if (_cardTopSheenHost is not null && _cardTopSheenHost.Visibility != Visibility.Visible)
             _cardTopSheenHost.Visibility = Visibility.Visible;

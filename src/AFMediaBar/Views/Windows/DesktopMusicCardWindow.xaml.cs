@@ -85,7 +85,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private MemoryPruneLevel _pruneLevel = MemoryPruneLevel.None;
     private bool _hasSavedPosition;
     private PlayerVisualTheme _appliedVisualTheme = PlayerVisualTheme.Default;
-    private string _appliedSolidBackgroundHex = FullPanelPresentationSettings.DefaultSolidBackgroundColorHex;
+    private Color _appliedSolidSurfaceColor = SolidCardThemePalette.ParseSolidColor(FullPanelPresentationSettings.DefaultSolidBackgroundColorHex);
+    private bool _appliedSolidFollowArtwork = true;
+    private bool _appliedFocusPalette;
     private bool _isAutoSecondarySession;
     private bool _isAutoHideInFlight;
     private DisplayMonitorInfo? _autoSecondaryMonitor;
@@ -1068,19 +1070,25 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         var presentation = SettingsManager.Current.FullPanelPresentation;
         bool isSolidTheme = presentation.VisualTheme == PlayerVisualTheme.SolidColor;
-        string solidHex = SolidCardThemePalette.NormalizeHex(presentation.SolidBackgroundColor);
+        bool focusPalette = presentation.UseFocusPalette && !SystemParameters.HighContrast;
+        var resolvedSolidColor = isSolidTheme
+            ? SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, presentation, focusPalette)
+            : _appliedSolidSurfaceColor;
 
         bool appearanceChanged = !_hasPalette ||
             !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) ||
             _appliedVisualTheme != presentation.VisualTheme ||
-            (isSolidTheme && !string.Equals(_appliedSolidBackgroundHex, solidHex, StringComparison.OrdinalIgnoreCase));
+            _appliedFocusPalette != focusPalette ||
+            (isSolidTheme && (_appliedSolidFollowArtwork != presentation.SolidFollowArtwork || _appliedSolidSurfaceColor != resolvedSolidColor));
         if (!appearanceChanged)
             return;
 
         _paletteArtwork = _snapshot.Artwork;
         _hasPalette = true;
         _appliedVisualTheme = presentation.VisualTheme;
-        _appliedSolidBackgroundHex = solidHex;
+        _appliedFocusPalette = focusPalette;
+        _appliedSolidFollowArtwork = presentation.SolidFollowArtwork;
+        _appliedSolidSurfaceColor = resolvedSolidColor;
 
         TimeSpan duration = animate && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast
             ? TimeSpan.FromMilliseconds(isSolidTheme ? 240 : 520)
@@ -1095,7 +1103,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         if (isSolidTheme)
         {
-            var solidColor = SolidCardThemePalette.ParseSolidColor(solidHex);
+            var solidColor = resolvedSolidColor;
             field = SolidCardThemePalette.BuildColorFieldPalette(solidColor);
             _activeColorField = field;
 

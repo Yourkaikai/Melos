@@ -8,7 +8,8 @@ namespace AFMediaBar.Views.Windows;
 public partial class TaskbarFullPanelWindow
 {
     private bool _solidThemeHooksAttached;
-    private string? _lastSolidBackgroundHex;
+    private Color? _lastSolidSurfaceColor;
+    private bool? _lastSolidFollowArtwork;
 
     private bool HasActivePlayerPalette => _snapshot.Artwork is not null ||
         PanelPreferences.VisualTheme is PlayerVisualTheme.Caustics or PlayerVisualTheme.Aurora &&
@@ -24,8 +25,9 @@ public partial class TaskbarFullPanelWindow
         var theme = PanelPreferences.VisualTheme;
         if (theme == PlayerVisualTheme.SolidColor)
         {
-            string targetHex = SolidCardThemePalette.NormalizeHex(PanelPreferences.SolidBackgroundColor);
-            if (!string.Equals(_lastSolidBackgroundHex, targetHex, StringComparison.OrdinalIgnoreCase) ||
+            var targetColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+            if (_lastSolidSurfaceColor != targetColor ||
+                _lastSolidFollowArtwork != PanelPreferences.SolidFollowArtwork ||
                 PanelGradFlow.Visibility != Visibility.Collapsed ||
                 ColorFieldOrbCanvas?.Visibility != Visibility.Collapsed)
             {
@@ -34,7 +36,8 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        _lastSolidBackgroundHex = null;
+        _lastSolidSurfaceColor = null;
+        _lastSolidFollowArtwork = null;
         EnsureOrbDynamicHelpers();
         if (_cardTopSheenHost is not null)
             _cardTopSheenHost.Visibility = Visibility.Visible;
@@ -77,8 +80,9 @@ public partial class TaskbarFullPanelWindow
             if (PanelPreferences.VisualTheme != PlayerVisualTheme.SolidColor)
                 return;
 
-            string nextHex = SolidCardThemePalette.NormalizeHex(PanelPreferences.SolidBackgroundColor);
-            if (string.Equals(_lastSolidBackgroundHex, nextHex, StringComparison.OrdinalIgnoreCase) &&
+            var nextColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+            if (_lastSolidSurfaceColor == nextColor &&
+                _lastSolidFollowArtwork == PanelPreferences.SolidFollowArtwork &&
                 PanelGradFlow?.Visibility == Visibility.Collapsed)
             {
                 return;
@@ -93,10 +97,10 @@ public partial class TaskbarFullPanelWindow
         if (_isClosing || _surfaceDisposed)
             return;
 
-        string solidHex = SolidCardThemePalette.NormalizeHex(PanelPreferences.SolidBackgroundColor);
-        _lastSolidBackgroundHex = solidHex;
+        var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+        _lastSolidSurfaceColor = solidColor;
+        _lastSolidFollowArtwork = PanelPreferences.SolidFollowArtwork;
 
-        var solidColor = SolidCardThemePalette.ParseSolidColor(solidHex);
         var field = SolidCardThemePalette.BuildColorFieldPalette(solidColor);
         _activeColorField = field;
 
