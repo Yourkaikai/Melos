@@ -57,6 +57,7 @@ internal sealed class BodianLocalStateReader
     private string _partialLine = string.Empty;
 
     private BodianTrackInfo? _logTrack;
+    private DateTimeOffset? _supersededLogBeforeUtc;
     private bool? _logIsPlaying;
     private bool _hasPlayedCurrentTrack;
     private double _anchorPositionSeconds;
@@ -92,6 +93,7 @@ internal sealed class BodianLocalStateReader
         _logOffset = 0;
         _partialLine = string.Empty;
         _logTrack = null;
+        _supersededLogBeforeUtc = null;
         _logIsPlaying = null;
         _hasPlayedCurrentTrack = false;
         _anchorPositionSeconds = 0;
@@ -111,21 +113,24 @@ internal sealed class BodianLocalStateReader
 
         ReadLogIncremental(processStartUtc);
         var prefs = ReadPreferences();
-        var dbEntry = ReadLatestSongDbTrack(nowUtc);
+        var dbSample = ReadLatestSongDbTrack(nowUtc);
+        bool fallbackOnly = false;
 
         BodianTrackInfo? activeTrack = _logTrack;
-        if (dbEntry is { } db)
+        if (dbSample.Entry is { } db)
         {
-            bool dbFromCurrentSession = db.Track.UpdatedAt >= processStartUtc.AddSeconds(-5);
+            bool dbFromCurrentSession = db.Track.UpdatedAt >= processStartUtc &&
+                                        db.Track.UpdatedAt <= nowUtc.AddSeconds(5);
             if (activeTrack is null)
             {
                 // Active audio identifies a process, not which history row it is playing.
                 if (dbFromCurrentSession)
                 {
                     activeTrack = db.Track;
+                    fallbackOnly = dbSample.LastKnownOnly;
                 }
             }
-            else if (db.Track.SongId == activeTrack.SongId)
+            else if (!dbSample.LastKnownOnly && db.Track.SongId == activeTrack.SongId)
             {
                 // Enrich with structured JSON fields if log line missed album/artwork/duration.
                 activeTrack = activeTrack with
@@ -136,10 +141,13 @@ internal sealed class BodianLocalStateReader
                     DurationSeconds = activeTrack.DurationSeconds > 0 ? activeTrack.DurationSeconds : db.Track.DurationSeconds
                 };
             }
-            else if (dbFromCurrentSession && db.Track.UpdatedAt > activeTrack.UpdatedAt.AddSeconds(1))
+            else if (!dbSample.LastKnownOnly && dbFromCurrentSession && db.Track.UpdatedAt > activeTrack.UpdatedAt.AddSeconds(1))
             {
                 activeTrack = db.Track;
-                _logTrack = db.Track;
+                // The older log was superseded, but the new row is not a log event. Otherwise
+                // deleting the DB or expiring its last-good result would leave a phantom track.
+                _logTrack = null;
+                _supersededLogBeforeUtc = db.Track.UpdatedAt;
                 _hasPlayedCurrentTrack = hasActiveAudio;
                 _anchorPositionSeconds = 0;
                 _anchorTimestamp = db.Track.UpdatedAt;
@@ -150,7 +158,7 @@ internal sealed class BodianLocalStateReader
         if (playing is null && activeTrack is not null)
         {
             playing = hasActiveAudio;
-            if (hasActiveAudio && _anchorTimestamp == default)
+            if (!fallbackOnly && hasActiveAudio && _anchorTimestamp == default)
             {
                 _anchorTimestamp = activeTrack.UpdatedAt;
             }
@@ -243,16 +251,16 @@ internal sealed class BodianLocalStateReader
 
     private void ProcessLogLines(ReadOnlySpan<string> lines, DateTimeOffset processStartUtc)
     {
-        var sessionFloor = processStartUtc.AddSeconds(-5);
         foreach (var raw in lines)
         {
             var line = raw.TrimStart('\uFEFF').TrimEnd('\r');
             if (line.Length < 24) continue;
             if (!TryParseLogTimestamp(line, out var timestamp)) continue;
-            if (timestamp < sessionFloor) continue;
+            if (timestamp < processStartUtc) continue;
 
             if (TryParseSongInfoLine(line, timestamp, out var track))
             {
+                if (_supersededLogBeforeUtc is { } floor && timestamp < floor) continue;
                 bool trackChanged = _logTrack is null ||
                                     _logTrack.SongId != track.SongId ||
                                     !string.Equals(_logTrack.Title, track.Title, StringComparison.Ordinal);
@@ -333,7 +341,9 @@ internal sealed class BodianLocalStateReader
         _cachedDbTrack = null;
     }
 
-    private (long Ord, BodianTrackInfo Track)? ReadLatestSongDbTrack(DateTimeOffset nowUtc)
+    private readonly record struct DbSample((long Ord, BodianTrackInfo Track)? Entry, bool LastKnownOnly);
+
+    private DbSample ReadLatestSongDbTrack(DateTimeOffset nowUtc)
     {
         if (_lastDbProbeUtc is { } previous)
         {
@@ -350,7 +360,7 @@ internal sealed class BodianLocalStateReader
             var stamp = (db.Length, db.LastWriteTimeUtc, wal.Exists ? wal.Length : 0L,
                 wal.Exists ? wal.LastWriteTimeUtc : DateTime.MinValue);
             if (_dbStamp == stamp && _lastDbSuccessUtc is { } ok && nowUtc - ok < DbRevalidateInterval)
-                return _cachedDbTrack;
+                return new(_cachedDbTrack, LastKnownOnly: false);
 
             // A BUSY/error/invalid row is not a successful read of this stamp. Retry on a later poll,
             // even if the files have not changed. Never sleep or spin on the player's lock.
@@ -373,8 +383,9 @@ internal sealed class BodianLocalStateReader
         }
         return LastGood();
 
-        (long Ord, BodianTrackInfo Track)? LastGood() =>
-            _lastDbSuccessUtc is { } success && nowUtc - success <= DbLastGoodLifetime ? _cachedDbTrack : null;
+        DbSample LastGood() => new(
+            _lastDbSuccessUtc is { } success && nowUtc - success <= DbLastGoodLifetime ? _cachedDbTrack : null,
+            LastKnownOnly: _dbStamp is null);
     }
 
     // The single SELECT is an implicit SQLite read transaction across main + WAL; copying those

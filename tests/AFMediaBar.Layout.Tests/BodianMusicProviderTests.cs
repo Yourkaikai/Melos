@@ -243,6 +243,190 @@ public sealed class BodianMusicProviderTests
         provider.Dispose();
     }
 
+    [TestMethod]
+    public void BodianReadsCommittedWalRowsAcrossCheckpointWithoutChangingDatabaseOrWal()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Sql("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+        f.Add(1);
+        f.Sql("PRAGMA wal_checkpoint(TRUNCATE);");
+        f.Add(2); // Committed to WAL, not to the main file.
+        var main = ReadSharedBytes(f.DbPath);
+        var wal = ReadSharedBytes(f.DbPath + "-wal");
+        Assert.IsTrue(wal.Length > 32);
+
+        // Deterministic negative control for the previous separate-copy algorithm: save main,
+        // let the writer checkpoint, then save WAL. The copied database is valid, but stale.
+        var split = Path.Combine(f.DirectoryPath, "split.db");
+        File.WriteAllBytes(split, main);
+        Assert.AreEqual(2L, f.Read(0)?.SongId);
+        CollectionAssert.AreEqual(main, ReadSharedBytes(f.DbPath));
+        CollectionAssert.AreEqual(wal, ReadSharedBytes(f.DbPath + "-wal"));
+
+        f.Sql("PRAGMA wal_checkpoint(TRUNCATE);");
+        var clearedWal = ReadSharedBytes(f.DbPath + "-wal");
+        Assert.AreEqual(0, clearedWal.Length);
+        File.WriteAllBytes(split + "-wal", clearedWal);
+        Assert.AreEqual(1L, f.Read(0, reader: f.NewReader(split))?.SongId);
+        Assert.AreEqual(2L, f.Read(6)?.SongId);
+
+        f.Sql("BEGIN IMMEDIATE;");
+        f.Add(3);
+        Assert.AreEqual(2L, f.Read(12)?.SongId, "Uncommitted row must stay invisible.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(2L, f.Read(18)?.SongId);
+        f.Add(4);
+        Assert.AreEqual(4L, f.Read(24)?.SongId, "A committed row must become visible.");
+    }
+
+    [TestMethod]
+    public void BodianBusyReadKeepsLastGoodAndRetriesEvenWhenTheFilesDoNotChange()
+    {
+        using var f = new LiveHistoryFixture(); // DELETE journal, so BEGIN EXCLUSIVE really denies readers.
+        f.Add(1);
+        f.CloseWriter();
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+        f.OpenWriter();
+        f.Add(2);
+        f.CloseWriter();
+        File.SetLastWriteTimeUtc(f.DbPath, new DateTime(2025, 1, 2, 1, 2, 3, DateTimeKind.Utc));
+
+        f.OpenWriter();
+        f.Sql("BEGIN EXCLUSIVE;");
+        var before = f.MainStamp();
+        Assert.AreEqual(1L, f.Read(2)?.SongId, "Never accept even readable raw bytes behind the player's SQLite lock.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(before, f.MainStamp(), "Unlocking without a write must not change the test stamp.");
+        Assert.AreEqual(1L, f.Read(2.25)?.SongId, "Repeated polls must not spin on contention.");
+        Assert.AreEqual(2L, f.Read(3.25)?.SongId, "A failed read must not consume the changed-file notification.");
+    }
+
+    [TestMethod]
+    public void BodianRevalidatesAliasedStampsAndClearsSuccessfulEmptyOrDeletedDatabase()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        f.CloseWriter();
+        var fixedTime = new DateTime(2025, 1, 3, 1, 2, 3, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(f.DbPath, fixedTime);
+        var original = f.MainStamp();
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+
+        f.OpenWriter();
+        f.Sql("""UPDATE hist_song SET id=2, json='{"name":"Song2"}';""");
+        f.CloseWriter();
+        File.SetLastWriteTimeUtc(f.DbPath, fixedTime);
+        Assert.AreEqual(original, f.MainStamp(), "Different committed contents must really have identical size + mtime.");
+        Assert.AreEqual(2L, f.Read(6)?.SongId);
+
+        f.OpenWriter();
+        f.Sql("DELETE FROM hist_song;");
+        f.CloseWriter();
+        Assert.IsNull(f.Read(12), "SQLITE_DONE without a row is a valid empty history.");
+        f.OpenWriter();
+        f.Add(3);
+        f.CloseWriter();
+        Assert.AreEqual(3L, f.Read(18)?.SongId);
+        File.Delete(f.DbPath);
+        Assert.IsNull(f.Read(20));
+        Assert.IsFalse(File.Exists(f.DbPath), "A read must never create a missing player database.");
+    }
+
+    [TestMethod]
+    public void BodianDropsExpiredFallbackAndDoesNotTreatAnOldOrUndatedSongAsNewSessionPlayback()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Add(1);
+        Assert.AreEqual(1L, f.Read(0)?.SongId);
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(1L, f.Read(6)?.SongId);
+        Assert.IsNull(f.Read(16), "A long outage must not leave a last-known song visible forever.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(1L, f.Read(17)?.SongId);
+
+        // Simulate the same PID reused only two seconds after the previous song was written.
+        var nextProcessStart = f.Start.AddSeconds(2);
+        Assert.IsNull(f.Read(60, session: nextProcessStart), "The OS can reuse the PID; audio alone doesn't identify a historical song.");
+        f.Sql("""UPDATE hist_song SET time='not a date';""");
+        Assert.IsNull(f.Read(66, session: nextProcessStart), "A missing timestamp is not 'now'.");
+    }
+
+    [TestMethod]
+    public void BodianDatabaseOverrideIsNotASecondLogEventAndCanExpire()
+    {
+        using var f = new LiveHistoryFixture();
+        f.Log(1, 0);
+        f.Add(2, 2);
+        Assert.AreEqual(2L, f.Read(3)?.SongId, "Fresh DB B should supersede log A.");
+        Assert.AreEqual(2L, f.Read(4)?.SongId);
+
+        f.Sql("BEGIN EXCLUSIVE;");
+        Assert.AreEqual(2L, f.Read(9)?.SongId, "Brief outage may retain B.");
+        f.Log(1, 0); // A rotated log can replay previously seen lines.
+        Assert.IsNull(f.Read(19), "Neither an expired database B nor its superseded log A is current.");
+        f.Sql("ROLLBACK;");
+        Assert.AreEqual(2L, f.Read(20)?.SongId);
+        f.Sql("DELETE FROM hist_song;");
+        Assert.IsNull(f.Read(26), "A confirmed empty history must also clear B in mixed-source playback.");
+        f.Log(3, 27);
+        Assert.AreEqual(3L, f.Read(27)?.SongId, "The next genuine log C must win.");
+    }
+
+    private static byte[] ReadSharedBytes(string path)
+    {
+        using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var copy = new MemoryStream();
+        source.CopyTo(copy);
+        return copy.ToArray();
+    }
+
+    // The only read/write SQLite connection in these tests belongs to this synthetic player.
+    // Every production read goes through BodianLocalStateReader.Read against this private temp directory.
+    private sealed class LiveHistoryFixture : IDisposable
+    {
+        internal readonly string DirectoryPath = CreateTempDir();
+        internal readonly DateTimeOffset Start = new DateTimeOffset(new DateTime(2026, 3, 4, 12, 0, 0, DateTimeKind.Local)).ToUniversalTime();
+        internal string DbPath => Path.Combine(DirectoryPath, "songDB.db");
+        private readonly BodianLocalStateReader _reader;
+        private nint _writer;
+        internal LiveHistoryFixture()
+        {
+            _reader = NewReader(DbPath);
+            OpenWriter();
+            Sql("CREATE TABLE hist_song(ord INTEGER PRIMARY KEY, id INTEGER, json TEXT, time TEXT);");
+        }
+        internal BodianLocalStateReader NewReader(string db) =>
+            new(Path.Combine(DirectoryPath, "missing.log"), db, Path.Combine(DirectoryPath, "missing.json"));
+        internal BodianTrackInfo? Read(double seconds, BodianLocalStateReader? reader = null, DateTimeOffset? session = null) =>
+            (reader ?? _reader).Read(4242, session ?? Start, hasActiveAudio: true, nowUtc: Start.AddSeconds(seconds)).Track;
+        internal (long Length, DateTime Modified) MainStamp() => (new FileInfo(DbPath).Length, File.GetLastWriteTimeUtc(DbPath));
+        internal void OpenWriter() =>
+            Assert.AreEqual(0, sqlite3_open_v2(Encoding.UTF8.GetBytes(DbPath + "\0"), out _writer, 2 | 4, 0));
+        internal void Sql(string sql) => ExecSql(_writer, sql);
+        internal void Add(int id, double offset = 0)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            Sql($$"""INSERT INTO hist_song VALUES ({{id}},{{id}},'{"name":"Song{{id}}"}','{{time}}');""");
+        }
+        internal void Log(int id, double offset)
+        {
+            var time = Start.AddSeconds(offset).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            File.AppendAllText(Path.Combine(DirectoryPath, "missing.log"),
+                $"{time} [I] 歌曲的完整参数信息:{{id: {id}, name: Log{id}, albumId: 1, album: Album, artist: A, artistId: 1, duration: 100, releaseDate: 2020-01-01}}\n");
+        }
+        internal void CloseWriter()
+        {
+            if (_writer == 0) return;
+            Assert.AreEqual(0, sqlite3_close_v2(_writer));
+            _writer = 0;
+        }
+        public void Dispose()
+        {
+            CloseWriter();
+            Directory.Delete(DirectoryPath, recursive: true); // Also catches leaked test/production handles on Windows.
+        }
+    }
+
     private static string CreateTempDir()
     {
         var path = Path.Combine(Path.GetTempPath(), "melos-bodian-test-" + Guid.NewGuid().ToString("N"));
