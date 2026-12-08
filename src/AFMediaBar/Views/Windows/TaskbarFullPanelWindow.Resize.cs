@@ -46,6 +46,7 @@ internal static class FullPanelResizePolicy
     internal const double MinimumShadowMarginTop = 14.0;
     internal const double MinimumShadowMarginBottom = 18.0;
 
+    internal const double PanelGap = 8.0;
     internal const double MinimumFitScale = 0.25;
     internal const double MagneticDetentTolerance = 0.015;
     internal const double DetentEnterTolerance = 0.012;
@@ -67,6 +68,33 @@ internal static class FullPanelResizePolicy
         double bottom = Math.Max(MinimumShadowMarginBottom, Math.Ceiling(BaseShadowMarginBottom * safeScale));
         return (horizontal, top, bottom);
     }
+
+    internal static Size ResolveEffectiveWorkArea(Rect workDip, Rect anchorDip, TaskbarEdge edge)
+    {
+        if (!double.IsFinite(workDip.Width) || !double.IsFinite(workDip.Height) ||
+            workDip.Width <= 0 || workDip.Height <= 0)
+        {
+            return new Size(double.PositiveInfinity, double.PositiveInfinity);
+        }
+
+        if (edge == TaskbarEdge.Bottom && double.IsFinite(anchorDip.Top))
+        {
+            double effectiveBottomDip = Math.Min(workDip.Bottom, anchorDip.Top - PanelGap);
+            double effectiveHeight = Math.Max(1.0, effectiveBottomDip - workDip.Top);
+            return new Size(workDip.Width, effectiveHeight);
+        }
+
+        return new Size(workDip.Width, workDip.Height);
+    }
+
+    internal static double ComputeMaxFitScale(
+        double cardWidth,
+        double cardHeight,
+        double extraHeight,
+        Rect workDip,
+        Rect anchorDip,
+        TaskbarEdge edge) =>
+        ComputeMaxFitScale(cardWidth, cardHeight, extraHeight, ResolveEffectiveWorkArea(workDip, anchorDip, edge));
 
     internal static double ComputeMaxFitScale(double cardWidth, double cardHeight, double extraHeight, Size workAreaDip)
     {
@@ -347,6 +375,9 @@ public partial class TaskbarFullPanelWindow
     private ScaleTransform? _gpuResizeScaleTransform;
     private TranslateTransform? _gpuResizeTranslateTransform;
     private TransformGroup? _gpuResizeTransformGroup;
+
+    /// <summary>展开卡片可视边界在缩放或落位变化时触发（固定包络下 HWND 尺寸不变，靠此事件同步偏好侧栏）。/ Raised when the expanded panel's visual bounds change so anchored sheets stay aligned during fixed-envelope resizing.</summary>
+    internal event Action? PanelVisualBoundsChanged;
 
     private static CubicEase CreateFrozenResizeEaseOut()
     {
@@ -810,6 +841,24 @@ public partial class TaskbarFullPanelWindow
         _gpuResizeTransformGroup.Children.Add(_gpuResizeTranslateTransform);
     }
 
+    private Size ResolveEffectivePanelWorkAreaDip()
+    {
+        if (!_gpuResizeHasAnchorPlacement || _gpuResizeDpiX <= 0 || _gpuResizeDpiY <= 0)
+            return _panelWorkArea;
+
+        Rect workDip = new(
+            _gpuResizeWorkPhys.Left / _gpuResizeDpiX,
+            _gpuResizeWorkPhys.Top / _gpuResizeDpiY,
+            _gpuResizeWorkPhys.Width / _gpuResizeDpiX,
+            _gpuResizeWorkPhys.Height / _gpuResizeDpiY);
+        Rect anchorDip = new(
+            _gpuResizeAnchorPhys.Left / _gpuResizeDpiX,
+            _gpuResizeAnchorPhys.Top / _gpuResizeDpiY,
+            _gpuResizeAnchorPhys.Width / _gpuResizeDpiX,
+            _gpuResizeAnchorPhys.Height / _gpuResizeDpiY);
+        return FullPanelResizePolicy.ResolveEffectiveWorkArea(workDip, anchorDip, _gpuResizeResolvedEdge);
+    }
+
     private Rect ComputeStablePanelCardRectDip(double scale)
     {
         double clamped = Math.Clamp(scale, FullPanelResizePolicy.MinimumFitScale, _gpuResizeMaxFit);
@@ -840,7 +889,7 @@ public partial class TaskbarFullPanelWindow
         double minCardTop = workDip.Top + maxMarginTop;
         double maxCardTop = Math.Max(minCardTop, workDip.Bottom - maxMarginBottom - scaledTotalH);
 
-        const double gapDip = 8.0;
+        const double gapDip = FullPanelResizePolicy.PanelGap;
         double cardLeft;
         double cardTop;
         switch (_gpuResizeResolvedEdge)
@@ -861,13 +910,17 @@ public partial class TaskbarFullPanelWindow
                 break;
 
             default:
-                // Bottom taskbar: lock visual card bottom at a steady shadow-safe clearance above workDip.Bottom
-                // so scaling across 0.80x..1.35x has 0.0 DIP vertical staircase drift and never touches the taskbar.
+                // Bottom taskbar (including auto-hide): clamp effectiveBottomDip to anchorDip.Top - PanelGap
+                // so cardRect.Bottom never drops below anchorDip.Top - PanelGap or occludes the taskbar capsule.
+                double effectiveBottomDip = Math.Min(workDip.Bottom, anchorDip.Top - gapDip);
                 double fixedCardBottom = Math.Min(
-                    workDip.Bottom - maxMarginBottom,
+                    effectiveBottomDip - maxMarginBottom,
                     anchorDip.Top - gapDip - FullPanelResizePolicy.BaseShadowMarginBottom);
+                double maxBottomCardTop = Math.Min(maxCardTop, effectiveBottomDip - scaledTotalH);
                 cardLeft = Math.Clamp(anchorDip.Left + (anchorDip.Width - scaledW) * 0.5, minCardLeft, maxCardLeft);
-                cardTop = Math.Clamp(fixedCardBottom - scaledTotalH, minCardTop, maxCardTop);
+                cardTop = Math.Clamp(fixedCardBottom - scaledTotalH, minCardTop, Math.Max(minCardTop, maxBottomCardTop));
+                if (cardTop + scaledTotalH > effectiveBottomDip)
+                    cardTop = Math.Max(workDip.Top, effectiveBottomDip - scaledTotalH);
                 break;
         }
 
@@ -890,8 +943,10 @@ public partial class TaskbarFullPanelWindow
 
     private void SyncAnchoredEdgeGripAvailability(TaskbarEdge edge)
     {
-        // Disable the taskbar-facing anchored edge so dragging never feels inverted and ProgressSlider stays 100% clear.
+        // Disable taskbar-facing anchored edges (and bottom corners on bottom taskbar) so dragging never feels inverted and ProgressSlider stays 100% clear.
         if (PanelResizeGripBottom is not null) PanelResizeGripBottom.IsHitTestVisible = edge != TaskbarEdge.Bottom;
+        if (PanelResizeGripBottomLeft is not null) PanelResizeGripBottomLeft.IsHitTestVisible = edge != TaskbarEdge.Bottom;
+        if (PanelResizeGripBottomRight is not null) PanelResizeGripBottomRight.IsHitTestVisible = edge != TaskbarEdge.Bottom;
         if (PanelResizeGripTop is not null) PanelResizeGripTop.IsHitTestVisible = edge != TaskbarEdge.Top;
         if (PanelResizeGripLeft is not null) PanelResizeGripLeft.IsHitTestVisible = edge != TaskbarEdge.Left;
         if (PanelResizeGripRight is not null) PanelResizeGripRight.IsHitTestVisible = edge != TaskbarEdge.Right;
@@ -918,7 +973,10 @@ public partial class TaskbarFullPanelWindow
         double cardW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double cardH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         double extraH = GetSourceFollowStripExtraHeight();
-        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, _panelWorkArea);
+        var resolvedEdge = TaskbarPopupPlacement.ResolveAnchorEdge(workPhys, anchorPhys, _anchorEdge);
+        Rect workDip = new(workPhys.Left / sx, workPhys.Top / sy, workPhys.Width / sx, workPhys.Height / sy);
+        Rect anchorDip = new(anchorPhys.Left / sx, anchorPhys.Top / sy, anchorPhys.Width / sx, anchorPhys.Height / sy);
+        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, workDip, anchorDip, resolvedEdge);
         double minScale = Math.Min(FullPanelPresentationSettings.MinimumPanelScale, maxFit);
         double effectiveScale = Math.Clamp(_activePanelScale, FullPanelResizePolicy.MinimumFitScale, maxFit);
 
@@ -936,7 +994,7 @@ public partial class TaskbarFullPanelWindow
         _gpuResizeWorkPhys = workPhys;
         _gpuResizeAnchorPhys = anchorPhys;
         _gpuResizeHasAnchorPlacement = true;
-        _gpuResizeResolvedEdge = TaskbarPopupPlacement.ResolveAnchorEdge(workPhys, anchorPhys, _anchorEdge);
+        _gpuResizeResolvedEdge = resolvedEdge;
 
         SyncAnchoredEdgeGripAvailability(_gpuResizeResolvedEdge);
 
@@ -946,7 +1004,6 @@ public partial class TaskbarFullPanelWindow
         Rect cardCur = ComputeStablePanelCardRectDip(effectiveScale);
         Rect unionCards = Rect.Union(Rect.Union(cardMin, cardMax), cardCur);
 
-        Rect workDip = new(workPhys.Left / sx, workPhys.Top / sy, workPhys.Width / sx, workPhys.Height / sy);
         double envLeft = Math.Max(workDip.Left, unionCards.Left - maxMarginH - 2.0);
         double envTop = Math.Max(workDip.Top, unionCards.Top - maxMarginTop - 2.0);
         double envRight = Math.Min(workDip.Right, unionCards.Right + maxMarginH + 2.0);
@@ -1010,6 +1067,7 @@ public partial class TaskbarFullPanelWindow
         {
             _gpuResizeActive = wasGpuActive;
         }
+        PanelVisualBoundsChanged?.Invoke();
         return true;
     }
 
@@ -1104,7 +1162,7 @@ public partial class TaskbarFullPanelWindow
 
     private Rect ComputePanelWindowRectDipForScale(double scale, string edge)
     {
-        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, _panelWorkArea);
+        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, ResolveEffectivePanelWorkAreaDip());
         if (_gpuResizeHasAnchorPlacement)
         {
             Rect card = ComputeStablePanelCardRectDip(layout.EffectiveScale);
@@ -1131,7 +1189,7 @@ public partial class TaskbarFullPanelWindow
         if (!_gpuResizeActive || _gpuResizeScaleTransform is null || _gpuResizeTranslateTransform is null)
             return;
 
-        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, _panelWorkArea);
+        var layout = FullPanelResizePolicy.ResolveLayout(_gpuResizeCardWidth, _gpuResizeCardHeight, _gpuResizeExtraHeight, scale, ResolveEffectivePanelWorkAreaDip());
         _activePanelScale = layout.RequestedScale;
         _effectivePanelScale = layout.EffectiveScale;
         _gpuResizeVisualScale = layout.EffectiveScale;
@@ -1149,6 +1207,46 @@ public partial class TaskbarFullPanelWindow
         _gpuResizeScaleTransform.ScaleY = ratio;
         _gpuResizeTranslateTransform.X = cardRect.Left - _gpuResizeEnvOriginDipX;
         _gpuResizeTranslateTransform.Y = cardRect.Top - _gpuResizeEnvOriginDipY;
+        PanelVisualBoundsChanged?.Invoke();
+    }
+
+    private void ApplyGpuEnvelopeScaleTransform(double requestedScale)
+    {
+        if (HeroDeck is null || PanelRoot is null || WorkAreaScale is null ||
+            _gpuResizeScaleTransform is null || _gpuResizeTranslateTransform is null)
+        {
+            return;
+        }
+
+        double cardWidth = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
+        double cardHeight = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
+        double extraHeight = GetSourceFollowStripExtraHeight();
+        var layout = FullPanelResizePolicy.ResolveLayout(
+            cardWidth,
+            cardHeight,
+            extraHeight,
+            requestedScale,
+            ResolveEffectivePanelWorkAreaDip());
+
+        _activePanelScale = layout.RequestedScale;
+        _effectivePanelScale = layout.EffectiveScale;
+        _gpuResizeBaseScale = layout.EffectiveScale;
+        _gpuResizeTargetScale = layout.EffectiveScale;
+        _gpuResizeVisualScale = layout.EffectiveScale;
+        _gpuResizeMaxFit = layout.MaxFitScale;
+        _gpuResizeCardWidth = cardWidth;
+        _gpuResizeCardHeight = cardHeight;
+        _gpuResizeExtraHeight = extraHeight;
+
+        Rect cardRect = ComputeStablePanelCardRectDip(layout.EffectiveScale);
+        WorkAreaScale.ScaleX = layout.EffectiveScale;
+        WorkAreaScale.ScaleY = layout.EffectiveScale;
+        _gpuResizeScaleTransform.ScaleX = 1.0;
+        _gpuResizeScaleTransform.ScaleY = 1.0;
+        _gpuResizeTranslateTransform.X = cardRect.Left - _gpuResizeEnvOriginDipX;
+        _gpuResizeTranslateTransform.Y = cardRect.Top - _gpuResizeEnvOriginDipY;
+        UpdateLayout();
+        PanelVisualBoundsChanged?.Invoke();
     }
 
     private void EndGpuPanelResizeEnvelope(double commitScale)
@@ -1171,26 +1269,7 @@ public partial class TaskbarFullPanelWindow
         // Fixed click-through envelope path: commit crisp WorkAreaScale atomically inside the SAME unmoved HWND -> ZERO SetWindowPos, ZERO flash!
         if (_panelFixedEnvelopeActive && WorkAreaScale is not null && _gpuResizeScaleTransform is not null && _gpuResizeTranslateTransform is not null)
         {
-            var layout = FullPanelResizePolicy.ResolveLayout(
-                _gpuResizeCardWidth,
-                _gpuResizeCardHeight,
-                _gpuResizeExtraHeight,
-                commitScale,
-                _panelWorkArea);
-            _activePanelScale = layout.RequestedScale;
-            _effectivePanelScale = layout.EffectiveScale;
-            _gpuResizeBaseScale = layout.EffectiveScale;
-            _gpuResizeTargetScale = layout.EffectiveScale;
-            _gpuResizeVisualScale = layout.EffectiveScale;
-
-            Rect cardRect = ComputeStablePanelCardRectDip(layout.EffectiveScale);
-            WorkAreaScale.ScaleX = layout.EffectiveScale;
-            WorkAreaScale.ScaleY = layout.EffectiveScale;
-            _gpuResizeScaleTransform.ScaleX = 1.0;
-            _gpuResizeScaleTransform.ScaleY = 1.0;
-            _gpuResizeTranslateTransform.X = cardRect.Left - _gpuResizeEnvOriginDipX;
-            _gpuResizeTranslateTransform.Y = cardRect.Top - _gpuResizeEnvOriginDipY;
-            UpdateLayout();
+            ApplyGpuEnvelopeScaleTransform(commitScale);
             _gpuResizeActive = false;
             return;
         }
@@ -1262,6 +1341,14 @@ public partial class TaskbarFullPanelWindow
             return;
 
         EnsurePanelResizeCursors();
+        // Fixed envelope keeps HWND geometry immutable; never overwrite PanelRoot.Margin or Window.Width while active
+        // (prevents right-edge clipping on Esc cancel or reduced-motion double-click reset).
+        if (_panelFixedEnvelopeActive && _gpuResizeScaleTransform is not null && _gpuResizeTranslateTransform is not null)
+        {
+            ApplyGpuEnvelopeScaleTransform(requestedScale);
+            return;
+        }
+
         double cardWidth = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double cardHeight = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         var layout = FullPanelResizePolicy.ResolveLayout(
@@ -1269,7 +1356,7 @@ public partial class TaskbarFullPanelWindow
             cardHeight,
             GetSourceFollowStripExtraHeight(),
             requestedScale,
-            _panelWorkArea);
+            ResolveEffectivePanelWorkAreaDip());
 
         _activePanelScale = layout.RequestedScale;
         _effectivePanelScale = layout.EffectiveScale;
@@ -1281,6 +1368,7 @@ public partial class TaskbarFullPanelWindow
 
         UpdateLayout();
         RepositionPanelAfterResize();
+        PanelVisualBoundsChanged?.Invoke();
     }
 
     private void RepositionPanelAfterResize()
@@ -1462,7 +1550,7 @@ public partial class TaskbarFullPanelWindow
 
         double baseW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double baseH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
-        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), _panelWorkArea);
+        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), ResolveEffectivePanelWorkAreaDip());
 
         var (targetScale, snappedToDefault, nextArmed) = FullPanelResizePolicy.ComputeInteractiveDraggedScale(
             _resizeStartScale,
@@ -1600,6 +1688,9 @@ public partial class TaskbarFullPanelWindow
         if (_resizeBadgeVisible && !_isClosing)
             SchedulePanelResizeBadgeHide();
 
+        if (!_isClosing)
+            PanelVisualBoundsChanged?.Invoke();
+
         if (!wasResizing || !wasCommitted || !persist || _isClosing)
             return;
 
@@ -1618,7 +1709,7 @@ public partial class TaskbarFullPanelWindow
 
         double baseW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double baseH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
-        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), _panelWorkArea);
+        double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(baseW, baseH, GetSourceFollowStripExtraHeight(), ResolveEffectivePanelWorkAreaDip());
         double targetEffective = Math.Min(FullPanelPresentationSettings.DefaultPanelScale, maxFit);
 
         if (Math.Abs(_effectivePanelScale - targetEffective) < 0.001)

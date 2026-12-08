@@ -576,11 +576,6 @@ namespace AFMediaBar.Views.Windows
 
         #endregion INavigationWindow methods
 
-        INavigationView INavigationWindow.GetNavigation()
-        {
-            throw new NotImplementedException();
-        }
-
         /// <summary>
         /// 为当前设置窗口提供导航页面。
         /// Supplies the page services for this settings window.

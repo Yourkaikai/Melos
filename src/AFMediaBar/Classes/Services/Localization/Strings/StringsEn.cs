@@ -1234,7 +1234,7 @@ internal static class StringsEn
         table.Add("Lyrics.Row.LanguageMode.Title", "Lyric language");
         table.Add("Lyrics.Row.LanguageMode.Description", "Choose bilingual display, original only, or translation-first across the taskbar capsule and expanded card.");
         table.Add("Lyrics.Row.LyricDrum.Title", "Expanded card 3D lyric drum");
-        table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyric transitions along a curved 3D optical cylinder with depth-of-field blur; turn off for crisp flat scrolling.");
+        table.Add("Lyrics.Row.LyricDrum.Description", "Roll lyric transitions along a curved 3D optical cylinder; turn off for crisp flat scrolling.");
         table.Add("Lyrics.Row.CapsuleNextLine.Title", "Taskbar next-line preview");
         table.Add("Lyrics.Row.CapsuleNextLine.Description", "Append a dimmed inline preview of the upcoming line when taskbar space allows; turn off to show only the active line.");
 

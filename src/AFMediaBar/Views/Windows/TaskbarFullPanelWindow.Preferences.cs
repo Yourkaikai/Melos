@@ -174,7 +174,7 @@ public partial class TaskbarFullPanelWindow
         bool dockVisible = transportVisible || audioVisible;
 
         bool showSleeve = !lyricsOn && infoVisible && controlsVisible;
-        bool hideArtworkNoLyricsCard = !lyricsOn && hideArtwork && controlsVisible;
+        bool textOnlyNoLyricsCard = !infoVisible && (!lyricsOn || !controlsVisible);
         _showSquareSleeve = showSleeve && PanelPreferences.SquareSleeve;
         bool panoramic = showSleeve && !PanelPreferences.SquareSleeve;
         double pureLyricsWidth = Math.Clamp(availableWidth, 432, compact ? 444 : 476);
@@ -183,13 +183,11 @@ public partial class TaskbarFullPanelWindow
             : (infoVisible ? wideCardWidth : pureLyricsWidth);
         double cardHeight = infoVisible
             ? (compact ? 214 : 224)
-            : (lyricsOn
-                ? (compact ? 228 : 240)
-                : (hideArtworkNoLyricsCard ? (compact ? 128 : 138) : 86));
+            : (textOnlyNoLyricsCard
+                ? (controlsVisible ? (compact ? 152 : 164) : (compact ? 104 : 114))
+                : (compact ? 228 : 240));
 
         if (_showSquareSleeve) cardHeight = cardWidth + 82;
-        if (!infoVisible && !controlsVisible)
-            cardHeight = 76;
 
         var layout = FullPanelResizePolicy.ResolveLayout(
             cardWidth,
@@ -218,7 +216,7 @@ public partial class TaskbarFullPanelWindow
         MediaInfoSection.OpacityMask = panoramic ? (Brush)FindResource("PanoramicCoverFade") : null;
         MediaTextPanel.Visibility = SleeveCaptionBackdrop.Visibility = panoramic || !infoVisible ? Visibility.Collapsed : Visibility.Visible;
         PanoramicBackdrop.Visibility = panoramic ? Visibility.Visible : Visibility.Collapsed;
-        PanoramicCaption.Visibility = panoramic || hideArtworkNoLyricsCard ? Visibility.Visible : Visibility.Collapsed;
+        PanoramicCaption.Visibility = panoramic || textOnlyNoLyricsCard ? Visibility.Visible : Visibility.Collapsed;
         if (CompactTrackHeader is not null)
             CompactTrackHeader.Visibility = !infoVisible && lyricsOn && controlsVisible ? Visibility.Visible : Visibility.Collapsed;
         TitleText.FontSize = _showSquareSleeve ? 18 : 15;
@@ -259,15 +257,17 @@ public partial class TaskbarFullPanelWindow
         AudioTriggerHost.Visibility = audioVisible ? Visibility.Visible : Visibility.Collapsed;
         DockDivider.Visibility = Visibility.Collapsed;
 
-        // Keep the transport on the bottom rail in both cover layouts; in 86px strip mode give clearance to PanelMoreButton.
-        bool compactStrip = !infoVisible && !lyricsOn && !hideArtworkNoLyricsCard;
-        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve || hideArtworkNoLyricsCard ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        // Keep the transport on the bottom rail in both cover and text-only caption layouts.
+        bool compactStrip = !infoVisible && !lyricsOn && !textOnlyNoLyricsCard;
+        CantileverDockHost.VerticalAlignment = lyricsOn || showSleeve || textOnlyNoLyricsCard ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         if (panoramic)
             PanoramicCaption.Margin = new Thickness(Math.Round(cardWidth * 0.52), 16, 48, 70);
-        else if (hideArtworkNoLyricsCard)
-            PanoramicCaption.Margin = new Thickness(24, 14, 48, 52);
+        else if (textOnlyNoLyricsCard)
+            PanoramicCaption.Margin = controlsVisible
+                ? new Thickness(24, 14, 48, 52)
+                : new Thickness(24, 14, 48, 14);
         CantileverDockHost.Margin = panoramic ? new Thickness(22, 0, 22, 11)
-            : lyricsOn || showSleeve || hideArtworkNoLyricsCard ? new Thickness(20, 0, 16, 16)
+            : lyricsOn || showSleeve || textOnlyNoLyricsCard ? new Thickness(20, 0, 16, 16)
             : compactStrip ? new Thickness(20, 0, 48, 4)
             : new Thickness(20, 0, 16, 4);
         if (PanelMoreButton is not null)
@@ -321,7 +321,8 @@ public partial class TaskbarFullPanelWindow
         SettingsManager.SetFullPanelPresentationSettings(preferences with
         {
             LyricsVisible = lyricsVisible,
-            SquareSleeve = lyricsVisible ? preferences.SquareSleeve : squareSleeve
+            SquareSleeve = lyricsVisible ? preferences.SquareSleeve : squareSleeve,
+            HideArtwork = lyricsVisible ? preferences.HideArtwork : false
         });
     }
 

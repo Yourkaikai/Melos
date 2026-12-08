@@ -258,7 +258,7 @@ internal sealed class BodianLocalStateReader
 
             if (TryParseMpvPlayingEvent(line, out var playing))
             {
-                if (_hasPlayedCurrentTrack && _logIsPlaying == true && !playing && _anchorTimestamp != default)
+                if (_hasPlayedCurrentTrack && _logIsPlaying == true && _anchorTimestamp != default)
                 {
                     var elapsed = (timestamp - _anchorTimestamp).TotalSeconds;
                     if (double.IsFinite(elapsed) && elapsed > 0)

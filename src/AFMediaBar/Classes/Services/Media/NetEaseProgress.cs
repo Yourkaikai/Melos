@@ -32,8 +32,8 @@ internal static class NetEaseProgress
     private const int ColdStartRetryDelayMs = 350;
     private const int PointerSettleDelayMs = 15;
     private const int ReadbackPollIntervalMs = 20;
-    private const int ReadbackPollAttempts = 26;
-    private const int CachedBarFastPollAttempts = 6;
+    private const int ReadbackPollAttempts = 50;
+    private const int CachedBarFastPollAttempts = 10;
     private static readonly SemaphoreSlim Gate = new(1);
     private static readonly object BarCacheGate = new();
     private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
@@ -179,14 +179,16 @@ internal static class NetEaseProgress
             return false;
         }
 
-        var requestedDelta = Math.Abs(clampedTarget - initialPosition);
-        if (requestedDelta <= tolerance)
+        var signedDelta = clampedTarget - initialPosition;
+        var requestedDelta = Math.Abs(signedDelta);
+        if (requestedDelta <= 1.0)
         {
             return true;
         }
 
         var unseekedProjected = Math.Clamp(initialPosition + (isPaused ? 0 : elapsedSeconds), 0, duration);
-        return Math.Abs(observedPosition - unseekedProjected) >= Math.Min(1.0, requestedDelta * 0.4);
+        var directionalMovement = (observedPosition - unseekedProjected) * Math.Sign(signedDelta);
+        return directionalMovement >= Math.Min(1.0, requestedDelta * 0.4);
     }
 
     private static async Task<NetEaseSeekResult> SeekAsync(
@@ -257,18 +259,37 @@ internal static class NetEaseProgress
 
         ClearBarCache();
         var freshBar = await LocateProgressBarAsync(host, processId, stillSelected).ConfigureAwait(false);
+        if (!stillSelected() || !Owns(host, processId))
+            return NetEaseSeekResult.Unconfirmed;
+
+        var elapsedSinceFirstClick = Stopwatch.GetElapsedTime(dispatchedAt);
+        var hasLiveClock = readClock(out var currentPos, out var currentDur, out var currentPaused);
+        if (hasLiveClock && IsSeekReadbackConfirmed(
+                initialPositionSeconds,
+                targetSeconds,
+                currentDur,
+                currentPos,
+                currentPaused,
+                elapsedSinceFirstClick,
+                freshBar?.Width ?? targetBar.Width))
+        {
+            if (freshBar is { } confirmedBar)
+                CacheBar(host, processId, confirmedBar);
+            return NetEaseSeekResult.FromConfirmed(currentPos, currentDur, currentPaused, DateTimeOffset.UtcNow);
+        }
+
         if (freshBar is { } relocated)
         {
             CacheBar(host, processId, relocated);
             var barMoved = relocated != targetBar;
-            var clockUnchanged = readClock(out var currentPos, out var currentDur, out var currentPaused) &&
+            var clockUnchanged = hasLiveClock &&
                 ShouldRetryAfterCachedMiss(
                     initialPositionSeconds,
                     targetSeconds,
                     currentDur,
                     currentPos,
                     currentPaused,
-                    Stopwatch.GetElapsedTime(dispatchedAt),
+                    elapsedSinceFirstClick,
                     barMoved);
             if (barMoved || clockUnchanged)
             {

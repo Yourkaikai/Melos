@@ -30,7 +30,7 @@ internal static partial class KugouClientControls
     private static readonly SemaphoreSlim Access = new(1, 1);
 
     private sealed record PlayerView(nint Handle, int ProcessId, KugouClientState State, IAccessible? ModeButton);
-    private readonly record struct SliderTarget(int X, int Y, int Width, int ClientRight);
+    private readonly record struct SliderTarget(nint TargetHwnd, int X, int Y, int Width, int ClientRight);
     internal readonly record struct WindowCandidate(nint Window, int ProcessId, bool Visible, bool Minimized, long Area);
 
     internal static bool IsSource(string? sourceId)
@@ -50,16 +50,25 @@ internal static partial class KugouClientControls
 
     internal static async Task<KugouClientState?> ReadAsync(MediaSnapshot snapshot, CancellationToken token)
     {
-        if (!IsPlayable(snapshot) || !Access.Wait(0, token))
+        if (!IsPlayable(snapshot))
             return null;
 
+        var acquired = false;
         try
         {
+            if (!Access.Wait(0, token))
+                return null;
+            acquired = true;
             return await Task.Run(() => ReadPlayer(snapshot, token, keepModeButton: false)?.State, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return null;
         }
         finally
         {
-            Access.Release();
+            if (acquired)
+                Access.Release();
         }
     }
 
@@ -72,11 +81,13 @@ internal static partial class KugouClientControls
         if (!IsPlayable(snapshot) || !double.IsFinite(positionSeconds) || !stillSelected())
             return null;
 
-        if (!await Access.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false))
-            return null;
-
+        var acquired = false;
         try
         {
+            if (!await Access.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false))
+                return null;
+            acquired = true;
+
             return await Task.Run(async () =>
             {
                 if (!stillSelected())
@@ -87,9 +98,9 @@ internal static partial class KugouClientControls
                     return null;
 
                 using var background = BackgroundPlayerWindow.TryOpen(hwnd, processId);
-                if (background is null && NativeMethods.IsIconic(hwnd))
+                if (background is null)
                     return null;
-                if (background?.NeedsLayout == true)
+                if (background.NeedsLayout)
                     await Task.Delay(95, token).ConfigureAwait(false);
 
                 if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) ||
@@ -106,11 +117,11 @@ internal static partial class KugouClientControls
                     return beforeState with { UpdatedAt = DateTimeOffset.UtcNow };
 
                 var dispatchedAt = Stopwatch.GetTimestamp();
-                if (!await DispatchSliderClickAsync(hwnd, processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
+                if (!await DispatchSliderClickAsync(processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
                     return null;
 
                 var retried = false;
-                for (var attempt = 0; attempt < 16; attempt++)
+                for (var attempt = 0; attempt < 20; attempt++)
                 {
                     await Task.Delay(attempt < 8 ? 50 : 90, token).ConfigureAwait(false);
                     if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) ||
@@ -127,9 +138,9 @@ internal static partial class KugouClientControls
                         }
                     }
 
-                    // 若约 300ms 后酷狗原生时钟仍未移动，重新读取滑块坐标并静默补点一次，兜底布局刷新或首击落空。
-                    // If Kugou's footer clock hasn't moved by ~300ms, re-locate the slider and retry once cleanly.
-                    if (attempt == 5 && !retried)
+                    // 若约 400ms 后酷狗原生时钟仍未移动，重新读取滑块坐标并静默补点一次，兜底布局刷新或首击落空。
+                    // If Kugou's footer clock hasn't moved by ~400ms, re-locate the slider and retry once cleanly.
+                    if (attempt == 7 && !retried)
                     {
                         retried = true;
                         if (TryReadPlayerAndSlider(hwnd, processId, snapshot, token, out var freshState, out var freshSlider) &&
@@ -144,7 +155,7 @@ internal static partial class KugouClientControls
                             duration = freshState.Duration;
                             target = Math.Clamp(positionSeconds, 0, duration);
                             dispatchedAt = Stopwatch.GetTimestamp();
-                            if (!await DispatchSliderClickAsync(hwnd, processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
+                            if (!await DispatchSliderClickAsync(processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
                                 return null;
                         }
                     }
@@ -159,7 +170,8 @@ internal static partial class KugouClientControls
         }
         finally
         {
-            Access.Release();
+            if (acquired)
+                Access.Release();
         }
     }
 
@@ -186,16 +198,17 @@ internal static partial class KugouClientControls
         if (Math.Abs(observedPosition - expected) > tolerance)
             return false;
 
-        var requestedDelta = Math.Abs(clampedTarget - initialPosition);
-        if (requestedDelta <= tolerance)
+        var signedDelta = clampedTarget - initialPosition;
+        var requestedDelta = Math.Abs(signedDelta);
+        if (requestedDelta <= 1.25)
             return true;
 
         var unseekedProjected = Math.Clamp(initialPosition + (isPlaying ? elapsedSeconds : 0), 0, duration);
-        return Math.Abs(observedPosition - unseekedProjected) >= Math.Min(1.5, requestedDelta * 0.4);
+        var directionalMovement = (observedPosition - unseekedProjected) * Math.Sign(signedDelta);
+        return directionalMovement >= Math.Min(1.5, requestedDelta * 0.4);
     }
 
     private static async Task<bool> DispatchSliderClickAsync(
-        nint hwnd,
         int processId,
         SliderTarget slider,
         double targetSeconds,
@@ -203,7 +216,7 @@ internal static partial class KugouClientControls
         Func<bool> stillSelected,
         CancellationToken token)
     {
-        if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) || slider.Width < 40 || durationSeconds <= 0)
+        if (!stillSelected() || !BackgroundPlayerWindow.Owns(slider.TargetHwnd, processId) || slider.Width < 40 || durationSeconds <= 0)
             return false;
 
         var fraction = Math.Clamp(targetSeconds / durationSeconds, 0, 1);
@@ -212,14 +225,14 @@ internal static partial class KugouClientControls
             slider.X + 1,
             Math.Min(slider.X + slider.Width, slider.ClientRight) - 1);
 
-        _ = SendPointerWithWindowDpi(hwnd, 0x200, 0, clickX, slider.Y);
+        _ = SendPointerWithWindowDpi(slider.TargetHwnd, 0x200, 0, clickX, slider.Y);
         await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
-        if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId))
+        if (!stillSelected() || !BackgroundPlayerWindow.Owns(slider.TargetHwnd, processId))
             return false;
 
-        var down = SendPointerWithWindowDpi(hwnd, 0x201, 1, clickX, slider.Y);
+        var down = SendPointerWithWindowDpi(slider.TargetHwnd, 0x201, 1, clickX, slider.Y);
         await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
-        var up = SendPointerWithWindowDpi(hwnd, 0x202, 0, clickX, slider.Y);
+        var up = SendPointerWithWindowDpi(slider.TargetHwnd, 0x202, 0, clickX, slider.Y);
         return down && up;
     }
 
@@ -239,11 +252,16 @@ internal static partial class KugouClientControls
 
     internal static async Task<bool?> CycleModeAsync(MediaSnapshot snapshot, CancellationToken token)
     {
-        if (!IsPlayable(snapshot) || !await Access.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false))
+        if (!IsPlayable(snapshot))
             return null;
 
+        var acquired = false;
         try
         {
+            if (!await Access.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false))
+                return null;
+            acquired = true;
+
             return await Task.Run(async () =>
             {
                 var before = ReadPlayer(snapshot, token, keepModeButton: true);
@@ -333,9 +351,14 @@ internal static partial class KugouClientControls
                 }
             }, token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return null;
+        }
         finally
         {
-            Access.Release();
+            if (acquired)
+                Access.Release();
         }
     }
 
@@ -425,10 +448,56 @@ internal static partial class KugouClientControls
             if (progressSlider is null)
                 return false;
 
-            progressSlider.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
-            var x = barLeft - origin.X;
-            var y = barTop - origin.Y + height / 2;
-            if (width < 40 || height <= 0 || x < 0 || x + width > client.Right + 4 || y < 0 || y >= client.Bottom)
+            nint sliderHostHwnd = hwnd;
+            try
+            {
+                if (WindowFromAccessibleObject(progressSlider, out var sliderHwnd) == 0 &&
+                    sliderHwnd != 0 &&
+                    BackgroundPlayerWindow.Owns(sliderHwnd, processId))
+                {
+                    sliderHostHwnd = sliderHwnd;
+                }
+            }
+            catch (Exception error) when (IsAccessibilityFailure(error))
+            {
+                sliderHostHwnd = hwnd;
+            }
+
+            bool TryResolveSliderBounds(nint candidateHwnd, out SliderTarget resolvedTarget)
+            {
+                resolvedTarget = default;
+                var prevDpi = BackgroundPlayerWindow.SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(candidateHwnd));
+                try
+                {
+                    var candidateOrigin = new Point();
+                    if (!BackgroundPlayerWindow.Owns(candidateHwnd, processId) ||
+                        !ClientToScreen(candidateHwnd, ref candidateOrigin) ||
+                        !BackgroundPlayerWindow.GetClientRect(candidateHwnd, out var candidateClient) ||
+                        candidateClient.Right <= 40 || candidateClient.Bottom <= 0)
+                    {
+                        return false;
+                    }
+
+                    progressSlider.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
+                    var x = barLeft - candidateOrigin.X;
+                    var y = barTop - candidateOrigin.Y + height / 2;
+                    if (width < 40 || height <= 0 || x < 0 || x + width > candidateClient.Right + 4 || y < 0 || y >= candidateClient.Bottom)
+                        return false;
+
+                    resolvedTarget = new SliderTarget(candidateHwnd, x, y, width, candidateClient.Right);
+                    return true;
+                }
+                finally
+                {
+                    if (prevDpi != 0)
+                        BackgroundPlayerWindow.SetThreadDpiAwarenessContext(prevDpi);
+                }
+            }
+
+            SliderTarget resolvedSlider = default;
+            var hasSliderBounds = (sliderHostHwnd != hwnd && TryResolveSliderBounds(sliderHostHwnd, out resolvedSlider)) ||
+                                  TryResolveSliderBounds(hwnd, out resolvedSlider);
+            if (!hasSliderBounds)
                 return false;
 
             var modeButton = FindModeButton(footer, token, acquired);
@@ -438,7 +507,7 @@ internal static partial class KugouClientControls
                 return false;
             }
 
-            slider = new SliderTarget(x, y, width, client.Right);
+            slider = resolvedSlider;
             state = new KugouClientState(
                 position,
                 duration,
@@ -1102,4 +1171,7 @@ internal static partial class KugouClientControls
     [DllImport("oleacc.dll")]
     private static extern int AccessibleChildren(IAccessible container, int start, int count,
         [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] object[] children, out int received);
+
+    [DllImport("oleacc.dll")]
+    private static extern int WindowFromAccessibleObject(IAccessible pacc, out nint phwnd);
 }

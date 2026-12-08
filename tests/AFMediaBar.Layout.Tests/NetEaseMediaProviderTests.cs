@@ -95,6 +95,10 @@ public sealed class NetEaseMediaProviderTests
         Assert.IsTrue(NetEaseProgress.IsSeekReadbackConfirmed(
             initialPosition: 100, targetPosition: 1800, duration: 3600, observedPosition: 1811,
             isPaused: true, elapsed: TimeSpan.FromMilliseconds(100), barWidth: 300));
+        // Dropped ±5s keyboard seek on a 15-min mix must NOT be falsely confirmed by scaled tolerance.
+        Assert.IsFalse(NetEaseProgress.IsSeekReadbackConfirmed(
+            initialPosition: 100, targetPosition: 105, duration: 900, observedPosition: 100.1,
+            isPaused: true, elapsed: TimeSpan.FromMilliseconds(80), barWidth: 400));
     }
 
     [TestMethod]

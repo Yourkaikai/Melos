@@ -153,8 +153,9 @@ public sealed class FocusLyricsWindow : Window
     private bool _suspendInFlight;
     private bool _browserDisposed;
     private int _suspendVersion;
+    private int _seekVersion;
     private bool _ready;
-    private bool _closed;
+    private volatile bool _closed;
 
     private bool ShouldSuspendBrowser => WindowState == WindowState.Minimized || _backgroundPruned || _occluded;
 
@@ -806,7 +807,10 @@ public sealed class FocusLyricsWindow : Window
                 case "seek" when snapshot is { IsConnected: true, CanSeek: true } && MatchesDisplayedTrack(message, snapshot):
                     if (message.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number &&
                         position.TryGetDouble(out var target) && double.IsFinite(target))
-                        await _media.SeekAsync(target);
+                    {
+                        var version = Interlocked.Increment(ref _seekVersion);
+                        await _media.SeekWithReadbackAsync(target, () => !_closed && version == Volatile.Read(ref _seekVersion));
+                    }
                     break;
             }
         }

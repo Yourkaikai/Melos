@@ -17,6 +17,7 @@ using AFMediaBar.Classes.Services.Appearance;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Utils;
 using AFMediaBar.Components;
 using AFMediaBar.Resources;
 using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
@@ -78,6 +79,8 @@ public partial class DesktopMusicCardWindow
 
     // Double-buffered zero-flash GPU resize stage state (eliminates layered SetWindowPos jump/flash on press, drag, reset & release).
     private DesktopCardResizeStageWindow? _desktopResizeStage;
+    private readonly List<DesktopCardResizeStageWindow> _dismissingResizeStages = [];
+    private int _desktopResizeSessionVersion;
     private bool _gpuDesktopResizeActive;
     private bool _gpuDesktopDragFrameDirty;
     private bool _gpuDesktopResizeDragSubscribed;
@@ -87,6 +90,8 @@ public partial class DesktopMusicCardWindow
     private double _gpuDesktopResizeVisualScale = DesktopCardSettings.DefaultScale;
     private double _gpuDesktopResizeEnvOriginX;
     private double _gpuDesktopResizeEnvOriginY;
+
+    private bool IsDesktopResizeStageShowing => _desktopResizeStage is not null || _dismissingResizeStages.Count > 0;
 
     private void ApplyStyleAndScaleGeometry(DesktopCardStyle style, double scale, bool lyricsVisible, bool reposition)
     {
@@ -257,6 +262,36 @@ public partial class DesktopMusicCardWindow
         PortraitPrevDrumScale.ScaleY = prevPose.ScaleY;
         PortraitNextDrumScale.ScaleX = nextPose.ScaleX;
         PortraitNextDrumScale.ScaleY = nextPose.ScaleY;
+
+        if (WideLyricsStageHost is not null)
+        {
+            var desiredWideMask = drumEnabled ? _wideLyricsCylinderFadeMask : null;
+            if (!ReferenceEquals(WideLyricsStageHost.OpacityMask, desiredWideMask))
+                WideLyricsStageHost.OpacityMask = desiredWideMask;
+        }
+        if (LyricsFadeHost is not null)
+        {
+            var desiredPortraitMask = drumEnabled ? _portraitLyricsCylinderFadeMask : null;
+            if (!ReferenceEquals(LyricsFadeHost.OpacityMask, desiredPortraitMask))
+                LyricsFadeHost.OpacityMask = desiredPortraitMask;
+        }
+
+        if (!drumEnabled)
+        {
+            CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            CurrentLyricScale.ScaleX = 1.0;
+            CurrentLyricScale.ScaleY = 1.0;
+            CurrentSubLyricShift.BeginAnimation(TranslateTransform.YProperty, null);
+            CurrentSubLyricShift.Y = 0.0;
+
+            WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            WideActiveLyricScale.ScaleX = 1.0;
+            WideActiveLyricScale.ScaleY = 1.0;
+            WideCurrentSubShift.BeginAnimation(TranslateTransform.YProperty, null);
+            WideCurrentSubShift.Y = 0.0;
+        }
     }
 
     private void SyncMultiStyleSnapshot(MediaSnapshot snapshot, bool connected, bool playing, bool hasCover, string sourceName, string title, string artist)
@@ -467,50 +502,85 @@ public partial class DesktopMusicCardWindow
         {
             bool drumEnabled = SettingsManager.Current.FullPanelPresentation.LyricDrumEnabled;
             int fps = DisplayRefreshRatePolicy.CurrentDesiredFrameRate;
-            var dur = TimeSpan.FromMilliseconds(drumEnabled ? 390 : 280);
-            var subDur = TimeSpan.FromMilliseconds(drumEnabled ? 340 : 250);
-            var ease = EaseOutLyricRoll;
 
-            if (_activeStyle == DesktopCardStyle.PortraitVinyl)
+            if (!drumEnabled)
             {
-                var shiftAnim = new DoubleAnimation(drumEnabled ? 17 : 10, 0, dur) { EasingFunction = ease };
-                var scaleAnim = new DoubleAnimation(drumEnabled ? 0.92 : 0.97, 1.0, dur) { EasingFunction = ease };
-                Timeline.SetDesiredFrameRate(shiftAnim, fps);
-                Timeline.SetDesiredFrameRate(scaleAnim, fps);
-                LyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
-                CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
-                CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
-
-                if (CurrentSubLyricText.Visibility == Visibility.Visible)
+                // Crisp 1:1 flat editorial switch: 150ms subtle 4-5 DIP vertical glide, zero zoom, zero staggered follow-through.
+                var flatDur = TimeSpan.FromMilliseconds(150);
+                if (_activeStyle == DesktopCardStyle.PortraitVinyl)
                 {
-                    var subShift = new DoubleAnimation(drumEnabled ? 7 : 4, 0, subDur)
-                    {
-                        BeginTime = TimeSpan.FromMilliseconds(30),
-                        EasingFunction = ease
-                    };
-                    Timeline.SetDesiredFrameRate(subShift, fps);
-                    CurrentSubLyricShift.BeginAnimation(TranslateTransform.YProperty, subShift);
+                    CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    CurrentLyricScale.ScaleX = 1.0;
+                    CurrentLyricScale.ScaleY = 1.0;
+                    CurrentSubLyricShift.BeginAnimation(TranslateTransform.YProperty, null);
+                    CurrentSubLyricShift.Y = 0.0;
+
+                    var shiftAnim = new DoubleAnimation(4, 0, flatDur) { EasingFunction = EaseOutCubic };
+                    Timeline.SetDesiredFrameRate(shiftAnim, fps);
+                    LyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
+                }
+                else if (_activeStyle == DesktopCardStyle.FlagshipWidescreen)
+                {
+                    WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    WideActiveLyricScale.ScaleX = 1.0;
+                    WideActiveLyricScale.ScaleY = 1.0;
+                    WideCurrentSubShift.BeginAnimation(TranslateTransform.YProperty, null);
+                    WideCurrentSubShift.Y = 0.0;
+
+                    var shiftAnim = new DoubleAnimation(5, 0, flatDur) { EasingFunction = EaseOutCubic };
+                    Timeline.SetDesiredFrameRate(shiftAnim, fps);
+                    WideLyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
                 }
             }
-            else if (_activeStyle == DesktopCardStyle.FlagshipWidescreen)
+            else
             {
-                var shiftAnim = new DoubleAnimation(drumEnabled ? 22 : 12, 0, dur) { EasingFunction = ease };
-                var scaleAnim = new DoubleAnimation(drumEnabled ? 0.91 : 0.96, 1.0, dur) { EasingFunction = ease };
-                Timeline.SetDesiredFrameRate(shiftAnim, fps);
-                Timeline.SetDesiredFrameRate(scaleAnim, fps);
-                WideLyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
-                WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
-                WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+                var dur = TimeSpan.FromMilliseconds(390);
+                var subDur = TimeSpan.FromMilliseconds(340);
+                var ease = EaseOutLyricRoll;
 
-                if (WideCurrentSubText.Visibility == Visibility.Visible)
+                if (_activeStyle == DesktopCardStyle.PortraitVinyl)
                 {
-                    var subShift = new DoubleAnimation(drumEnabled ? 8 : 4, 0, subDur)
+                    var shiftAnim = new DoubleAnimation(17, 0, dur) { EasingFunction = ease };
+                    var scaleAnim = new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(shiftAnim, fps);
+                    Timeline.SetDesiredFrameRate(scaleAnim, fps);
+                    LyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
+                    CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+                    CurrentLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+
+                    if (CurrentSubLyricText.Visibility == Visibility.Visible)
                     {
-                        BeginTime = TimeSpan.FromMilliseconds(32),
-                        EasingFunction = ease
-                    };
-                    Timeline.SetDesiredFrameRate(subShift, fps);
-                    WideCurrentSubShift.BeginAnimation(TranslateTransform.YProperty, subShift);
+                        var subShift = new DoubleAnimation(7, 0, subDur)
+                        {
+                            BeginTime = TimeSpan.FromMilliseconds(30),
+                            EasingFunction = ease
+                        };
+                        Timeline.SetDesiredFrameRate(subShift, fps);
+                        CurrentSubLyricShift.BeginAnimation(TranslateTransform.YProperty, subShift);
+                    }
+                }
+                else if (_activeStyle == DesktopCardStyle.FlagshipWidescreen)
+                {
+                    var shiftAnim = new DoubleAnimation(22, 0, dur) { EasingFunction = ease };
+                    var scaleAnim = new DoubleAnimation(0.91, 1.0, dur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(shiftAnim, fps);
+                    Timeline.SetDesiredFrameRate(scaleAnim, fps);
+                    WideLyricGlideShift.BeginAnimation(TranslateTransform.YProperty, shiftAnim);
+                    WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+                    WideActiveLyricScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+
+                    if (WideCurrentSubText.Visibility == Visibility.Visible)
+                    {
+                        var subShift = new DoubleAnimation(8, 0, subDur)
+                        {
+                            BeginTime = TimeSpan.FromMilliseconds(32),
+                            EasingFunction = ease
+                        };
+                        Timeline.SetDesiredFrameRate(subShift, fps);
+                        WideCurrentSubShift.BeginAnimation(TranslateTransform.YProperty, subShift);
+                    }
                 }
             }
         }
@@ -1064,6 +1134,7 @@ public partial class DesktopMusicCardWindow
         if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
             AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.985, 120);
 
+        _desktopResizeSessionVersion++;
         _isResizing = true;
         _desktopDragCommitted = false;
         _resizeScaleChanged = false;
@@ -1144,13 +1215,22 @@ public partial class DesktopMusicCardWindow
         {
             var rtb = new RenderTargetBitmap(pxW, pxH, renderDpiX, renderDpiY, PixelFormats.Pbgra32);
             var dv = new DrawingVisual();
-            using (var dc = dv.RenderOpen())
+            var visualBrush = new VisualBrush(CardRoot) { Stretch = Stretch.None };
+            try
             {
-                dc.DrawRectangle(new VisualBrush(CardRoot) { Stretch = Stretch.None }, null, new Rect(0, 0, winW, winH));
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawRectangle(visualBrush, null, new Rect(0, 0, winW, winH));
+                }
+                rtb.Render(dv);
+                rtb.Freeze();
+                return rtb;
             }
-            rtb.Render(dv);
-            rtb.Freeze();
-            return rtb;
+            finally
+            {
+                visualBrush.Visual = null;
+                using (dv.RenderOpen()) { }
+            }
         }
         finally
         {
@@ -1159,6 +1239,27 @@ public partial class DesktopMusicCardWindow
             ResizeOpticalInnerEdge.Opacity = prevInner;
             ResizeDetentFlashRim.Opacity = prevFlash;
             ResizeScaleBadge.Visibility = prevBadgeVis;
+        }
+    }
+
+    private static DesktopCardStageBadgeAnchor ResolveStageBadgeAnchor(DesktopCardStyle style) => style switch
+    {
+        DesktopCardStyle.FlagshipWidescreen => DesktopCardStageBadgeAnchor.TopLeft,
+        DesktopCardStyle.MinimalLyricBar => DesktopCardStageBadgeAnchor.RightCenter,
+        DesktopCardStyle.SquareSleeve => DesktopCardStageBadgeAnchor.TopCenter,
+        _ => DesktopCardStageBadgeAnchor.PortraitUpper
+    };
+
+    private void CloseAllDesktopResizeStagesImmediate()
+    {
+        _desktopResizeStage?.ForceCloseImmediate();
+        _desktopResizeStage = null;
+        if (_dismissingResizeStages.Count > 0)
+        {
+            var pending = _dismissingResizeStages.ToArray();
+            _dismissingResizeStages.Clear();
+            foreach (var stage in pending)
+                stage.ForceCloseImmediate();
         }
     }
 
@@ -1180,7 +1281,23 @@ public partial class DesktopMusicCardWindow
         Rect unionDip = Rect.Union(Rect.Union(rectMin, rectMax), rectBase);
         unionDip.Inflate(4.0, 4.0);
 
-        if (!double.IsFinite(unionDip.Left) || !double.IsFinite(unionDip.Top) ||
+        // Clamp stage envelope to the target monitor's work area so active dragging never drops behind the taskbar.
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero && double.IsFinite(Left) && double.IsFinite(Top))
+        {
+            var monitor = MonitorUtil.GetMonitor(hwnd);
+            if (!monitor.workArea.IsEmpty && monitor.workArea.Width > 0 && monitor.workArea.Height > 0)
+            {
+                Point workTopLeftLocal = PointFromScreen(new Point(monitor.workArea.Left, monitor.workArea.Top));
+                Point workBottomRightLocal = PointFromScreen(new Point(monitor.workArea.Right, monitor.workArea.Bottom));
+                Rect monitorWorkDip = new(
+                    new Point(Left + workTopLeftLocal.X, Top + workTopLeftLocal.Y),
+                    new Point(Left + workBottomRightLocal.X, Top + workBottomRightLocal.Y));
+                unionDip.Intersect(monitorWorkDip);
+            }
+        }
+
+        if (unionDip.IsEmpty || !double.IsFinite(unionDip.Left) || !double.IsFinite(unionDip.Top) ||
             unionDip.Width <= 1 || unionDip.Height <= 1)
         {
             return false;
@@ -1190,7 +1307,9 @@ public partial class DesktopMusicCardWindow
         if (snapshot is null)
             return false;
 
-        _desktopResizeStage?.ForceCloseImmediate();
+        CloseAllDesktopResizeStagesImmediate();
+        HideResizeScaleBadge(immediate: true);
+
         var stage = new DesktopCardResizeStageWindow();
         _desktopResizeStage = stage;
 
@@ -1219,13 +1338,14 @@ public partial class DesktopMusicCardWindow
             baseSpec.CornerRadius,
             snapshot,
             ResizeActiveRimGlow.BorderBrush,
+            ResizeDetentFlashRim.BorderBrush,
             ResizeScaleBadge.Background,
             _desktopBadgeBorderBrush,
             ResizeScaleBadgeText.Foreground,
             TryFindResource("CardResizeGaugeTrackBrush") as Brush,
             _desktopGaugeFillBrush,
             _desktopDetentTickBrush,
-            Topmost,
+            ResolveStageBadgeAnchor(_activeStyle),
             initialCardLeft,
             initialCardTop,
             onFirstFramePainted: () =>
@@ -1256,7 +1376,6 @@ public partial class DesktopMusicCardWindow
             spec.ScaleFactor,
             cardLeftDip,
             cardTopDip,
-            spec.CornerRadius,
             TryFindResource("HiFiDockInkStrongBrush") as Brush,
             _desktopDetentTickBrush);
     }
@@ -1295,7 +1414,12 @@ public partial class DesktopMusicCardWindow
 
         if (stage is not null)
         {
-            stage.DismissAfterFrames(2, onCommitted);
+            _dismissingResizeStages.Add(stage);
+            stage.DismissAfterFrames(2, () =>
+            {
+                _dismissingResizeStages.Remove(stage);
+                onCommitted?.Invoke();
+            });
         }
         else
         {
@@ -1351,22 +1475,28 @@ public partial class DesktopMusicCardWindow
             : _resizeAnchorTop - _activeSpec.ShadowMarginTop;
 
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero && PresentationSource.FromVisual(this) is not null)
+        if (handle != IntPtr.Zero &&
+            PresentationSource.FromVisual(this) is { CompositionTarget: { } compositionTarget } &&
+            double.IsFinite(Left) && double.IsFinite(Top))
         {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-            double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+            // Convert relative DIP shift via PointToScreen + TransformToDevice so mixed-DPI secondary monitors never teleport.
+            Point targetOriginPhys = PointToScreen(new Point(targetLeft - Left, targetTop - Top));
+            Vector sizePhys = compositionTarget.TransformToDevice.Transform(
+                new Vector(_activeSpec.WindowWidth, _activeSpec.WindowHeight));
             NativeMethods.SetWindowPos(
                 handle,
                 0,
-                (int)Math.Round(targetLeft * sx),
-                (int)Math.Round(targetTop * sy),
-                Math.Max(1, (int)Math.Ceiling(_activeSpec.WindowWidth * sx)),
-                Math.Max(1, (int)Math.Ceiling(_activeSpec.WindowHeight * sy)),
+                (int)Math.Round(targetOriginPhys.X),
+                (int)Math.Round(targetOriginPhys.Y),
+                Math.Max(1, (int)Math.Ceiling(sizePhys.X)),
+                Math.Max(1, (int)Math.Ceiling(sizePhys.Y)),
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         }
-        Left = targetLeft;
-        Top = targetTop;
+        else
+        {
+            Left = targetLeft;
+            Top = targetTop;
+        }
     }
 
     private void ResizeGrip_MouseMove(object sender, MouseEventArgs e)
@@ -1432,6 +1562,7 @@ public partial class DesktopMusicCardWindow
             {
                 _gpuDesktopDragFrameDirty = false;
                 ApplyGpuDesktopResizeFrame(targetScale, _resizeEdge);
+                _desktopResizeStage?.TriggerDetentFlash();
             }
             return;
         }
@@ -1487,8 +1618,11 @@ public partial class DesktopMusicCardWindow
         _resizeEdge = string.Empty;
         _pendingLiveResizeScale = double.NaN;
 
+        int releaseSessionVersion = _desktopResizeSessionVersion;
         void ReleaseCaptureAfterCommit()
         {
+            if (releaseSessionVersion != _desktopResizeSessionVersion)
+                return;
             if (grip is { IsMouseCaptured: true })
                 grip.ReleaseMouseCapture();
         }
@@ -1497,9 +1631,17 @@ public partial class DesktopMusicCardWindow
         if (_gpuDesktopResizeActive)
         {
             double commitScale = persist && wasCommitted && !_isClosing ? finalScale : _resizeStartScale;
-            if (persist && wasCommitted && !_isClosing)
-                ShowResizeScaleBadge(commitScale, triggerDetentPulse: false);
-            EndGpuDesktopResizeEnvelope(commitScale, finishedEdge, clampToWorkArea: false, onCommitted: ReleaseCaptureAfterCommit);
+            bool showSettledBadge = persist && wasCommitted && !_isClosing;
+            EndGpuDesktopResizeEnvelope(commitScale, finishedEdge, clampToWorkArea: false, onCommitted: () =>
+            {
+                ReleaseCaptureAfterCommit();
+                if (showSettledBadge && !_isClosing && !_isResizing && !_scaleResetSubscribed &&
+                    releaseSessionVersion == _desktopResizeSessionVersion)
+                {
+                    ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+                    ScheduleResizeBadgeHide();
+                }
+            });
         }
         else
         {
@@ -1622,6 +1764,7 @@ public partial class DesktopMusicCardWindow
             return;
         }
 
+        _desktopResizeSessionVersion++;
         _scaleResetStartScale = _activeScale;
         _scaleResetCenterX = centerX;
         _scaleResetCenterY = centerY;
@@ -1659,20 +1802,29 @@ public partial class DesktopMusicCardWindow
 
         if (finished)
         {
+            int resetSessionVersion = _desktopResizeSessionVersion;
             CancelScaleResetAnimation(restoreEnvelope: false);
-            EndGpuDesktopResizeEnvelope(DesktopCardSettings.DefaultScale, string.Empty, clampToWorkArea: true);
+            EndGpuDesktopResizeEnvelope(DesktopCardSettings.DefaultScale, string.Empty, clampToWorkArea: true, onCommitted: () =>
+            {
+                if (!_isClosing && !_isResizing && !_scaleResetSubscribed &&
+                    resetSessionVersion == _desktopResizeSessionVersion)
+                {
+                    ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
+                    ScheduleResizeBadgeHide();
+                }
+            });
             PersistCurrentScale(DesktopCardSettings.DefaultScale);
             GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(220), CanUseResizeTransitions(), easing: EaseOutCubic);
-            ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
-            ScheduleResizeBadgeHide();
         }
         else
         {
             if (_gpuDesktopResizeActive)
                 ApplyGpuDesktopResizeFrame(appliedScale, string.Empty);
             else
+            {
                 ApplyResetScaleFrame(appliedScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea: false);
-            UpdateResizeScaleBadgeVisual(appliedScale);
+                UpdateResizeScaleBadgeVisual(appliedScale);
+            }
         }
     }
 
@@ -1705,7 +1857,7 @@ public partial class DesktopMusicCardWindow
 
     private void ShowResizeScaleBadge(double scale, bool triggerDetentPulse)
     {
-        if (_isClosing)
+        if (_isClosing || IsDesktopResizeStageShowing)
             return;
 
         CancelResizeBadgeHideTimer();
@@ -1809,11 +1961,11 @@ public partial class DesktopMusicCardWindow
             _desktopHoverLeaveDebounceTimer.Tick -= DesktopHoverLeaveDebounceTimer_Tick;
             _desktopHoverLeaveDebounceTimer = null;
         }
+        _desktopResizeSessionVersion++;
         UnsubscribeGpuDesktopDragRendering();
         CancelScaleResetAnimation(restoreEnvelope: false);
         CancelResizeBadgeHideTimer();
-        _desktopResizeStage?.ForceCloseImmediate();
-        _desktopResizeStage = null;
+        CloseAllDesktopResizeStagesImmediate();
         CardRoot.Opacity = 1.0;
         _gpuDesktopResizeActive = false;
         _gpuDesktopResizeIsCenteredReset = false;

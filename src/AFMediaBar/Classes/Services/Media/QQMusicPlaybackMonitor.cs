@@ -184,7 +184,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_fresh is not { } sample || displayed.SourceId != SourceId || _title != displayed.Title ||
             _artist != displayed.Artist || sample.Title != _title || sample.Artist != _artist ||
             !_trackTimeline.CanSeek(reading.Duration) || _trackTimeline.Observe(reading) is not { } accepted ||
-            accepted.UpdatedAt < reading.UpdatedAt) return false;
+            accepted.UpdatedAt != reading.UpdatedAt || Math.Abs(accepted.Position - reading.Position) > 0.01) return false;
 
         // Share the clock read at the seek destination with the panel and later QQ polls.
         WaitingForCommandSample = false;

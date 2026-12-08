@@ -142,7 +142,9 @@ internal static class QQMusicProgress
         if (!Supports(owner) || snapshot.Duration <= 0)
             return;
         var window = QQMusicPlaybackMode.FindPlayer(out var processId);
-        if (window == 0 || processId != owner.Pid || HasFreshCachedBarForWindow(window, owner.Pid))
+        if (window == 0 || processId != owner.Pid ||
+            !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
+            HasFreshCachedBarForWindow(window, owner.Pid))
             return;
 
         long now = Stopwatch.GetTimestamp();
@@ -158,16 +160,11 @@ internal static class QQMusicProgress
                 return;
             try
             {
-                if (HasFreshCachedBarForWindow(window, owner.Pid))
+                if (!Owns(window, processId) ||
+                    !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window) ||
+                    HasFreshCachedBarForWindow(window, owner.Pid))
                     return;
                 using var process = Process.GetProcessById(owner.Pid);
-                if (!IsOwner(process, owner))
-                    return;
-                using var background = TryOpen(window, processId);
-                if (background is null)
-                    return;
-                if (background.NeedsLayout)
-                    await Task.Delay(95).ConfigureAwait(false);
                 if (!IsOwner(process, owner) || TryGetCachedBar(window, owner.Pid).HasValue)
                     return;
                 if (FindBar(window, snapshot.Duration) is { } found)
@@ -234,16 +231,17 @@ internal static class QQMusicProgress
         using var background = TryOpen(window, processId);
         if (background is null) return Skip("window unavailable");
 
-        // 优先复用同窗口同客户区尺寸的近期进度条几何，避免每次拖拽都整棵树跑一次跨进程 UIA 全扫描。
-        // Reuse recent bar geometry for the same window and client size to avoid a full cross-process UIA tree scan on every drag.
-        var usedCachedBar = false;
-        var resolved = TryGetCachedBar(window, owner.Pid);
-        // 托盘/最小化唤醒后需留足 TXGui 布局与命中区重建时间（95ms），避免首击落空；窗口可见时零等待。
-        // After waking from tray/minimized state, give TXGui 95ms to rebuild its layout & slider hit-test; 0ms when already visible.
+        // 托盘/最小化唤醒后需留足 TXGui 布局与命中区重建时间（95ms），再校验客户区尺寸并复用缓存坐标；窗口可见时零等待。
+        // After waking from tray/minimized state, give TXGui 95ms to rebuild its layout & client rect before checking cached bar geometry; 0ms when already visible.
         if (background.NeedsLayout)
             await Task.Delay(95).ConfigureAwait(false);
         bool CanSend() => stillSelected() && HasTrack() && IsOwner(process, owner);
         if (!CanSend()) return Skip("selection changed during layout");
+
+        // 优先复用同窗口同客户区尺寸的近期进度条几何，避免每次拖拽都整棵树跑一次跨进程 UIA 全扫描。
+        // Reuse recent bar geometry for the same window and client size to avoid a full cross-process UIA tree scan on every drag.
+        var usedCachedBar = false;
+        var resolved = TryGetCachedBar(window, owner.Pid);
 
         if (resolved.HasValue)
         {
@@ -276,9 +274,12 @@ internal static class QQMusicProgress
         var target = Math.Clamp(positionSeconds, 0, duration);
         var paused = playback == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused;
         var dispatchedAt = DateTimeOffset.UtcNow;
-        var projectedPosition = QQMusicSeekConfirmation.Project(position, timeline.LastUpdatedTime, dispatchedAt, !paused, duration);
+        var snapshotNewerThanSmtc = snapshot.TimelineUpdatedAt > timeline.LastUpdatedTime;
+        var projectedPosition = snapshotNewerThanSmtc
+            ? QQMusicSeekConfirmation.Project(snapshot.Position, snapshot.TimelineUpdatedAt, dispatchedAt, !paused, duration)
+            : QQMusicSeekConfirmation.Project(position, timeline.LastUpdatedTime, dispatchedAt, !paused, duration);
         var nativePosition = usedCachedBar ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
-        if (timeline.LastUpdatedTime != default && nativePosition == projectedPosition &&
+        if (!snapshotNewerThanSmtc && timeline.LastUpdatedTime != default && nativePosition == projectedPosition &&
             Math.Abs(projectedPosition - target) < 0.2 && HasTrack())
         {
             onConfirmed?.Invoke(new(position, duration, timeline.LastUpdatedTime));
@@ -290,18 +291,21 @@ internal static class QQMusicProgress
         var point = bar.PositionAt(target / duration);
         if (!CanSend()) return Skip("selection changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
+        var effectivePreviousUpdate = snapshotNewerThanSmtc ? snapshot.TimelineUpdatedAt : timeline.LastUpdatedTime;
 
         try
         {
             var pauseRestored = false;
             var retried = false;
+            var nativeVerifiedAttempted = false;
+            var lateNativeVerifiedAttempted = false;
             int? nativeClockConfirmed = null;
             DateTimeOffset nativeClockObservedAt = default;
             int? lastNativeElapsed = null;
             double lastActual = double.NaN;
             DateTimeOffset lastUpdated = default;
             GlobalSystemMediaTransportControlsSession activeSession = session;
-            for (var attempt = 0; attempt < 46; attempt++)
+            for (var attempt = 0; attempt < 56; attempt++)
             {
                 await Task.Delay(attempt < 14 ? 20 : 30).ConfigureAwait(false);
                 if (!stillSelected() || !HasTrack() || !IsOwner(process, owner))
@@ -311,9 +315,9 @@ internal static class QQMusicProgress
                 // 在关键落点多次采样以兼顾本地秒切与在线缓冲场景。
                 // Request a genuinely fresh SMTC session on demand (never reusing a stale long-lived manager that lags 5-10s)
                 // across fast/medium/buffered checkpoints.
-                if (attempt is 2 or 7 or 15 or 26 or 38)
+                if (attempt is 2 or 7 or 15 or 26 or 38 or 48)
                 {
-                    if (await TryGetFreshQQSessionAsync().ConfigureAwait(false) is { } fresh)
+                    if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } fresh)
                         activeSession = fresh;
                 }
 
@@ -325,6 +329,9 @@ internal static class QQMusicProgress
                     pauseRestored = true;
                     await QQMusicTransport.TryLaunchAsync("/playcontrol", "pause",
                         client => IsOwner(client, owner) && HasTrack()).ConfigureAwait(false);
+                    await Task.Delay(80).ConfigureAwait(false);
+                    if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } postPauseSession)
+                        activeSession = postPauseSession;
                     continue;
                 }
 
@@ -335,16 +342,16 @@ internal static class QQMusicProgress
                 lastUpdated = readback.LastUpdatedTime;
                 if (currentStatus == playback && Math.Abs(actualDuration - duration) <= 1 && HasTrack() &&
                     QQMusicSeekConfirmation.IsConfirmed(nativePosition, target, duration, !paused, dispatchedAt,
-                        timeline.LastUpdatedTime, actual, readback.LastUpdatedTime, bar.Width - 1))
+                        effectivePreviousUpdate, actual, readback.LastUpdatedTime, bar.Width - 1))
                 {
                     onConfirmed?.Invoke(new(actual, actualDuration, readback.LastUpdatedTime));
                     return true;
                 }
 
-                // 若约 220ms 后 SMTC 仍未回吐新位置：核查原生底部时钟与滑块几何，
-                // 自动兜底「切过 QQ 视图导致缓存坐标偏移」或「托盘唤醒首击落空」，并在 SMTC 持续滞后时直接以原生时钟确认。
-                // If SMTC hasn't confirmed by ~220ms, inspect QQ's live native footer bar/clock to recover from
-                // view-changed stale coordinates or a dropped tray-wakeup click, or verify via native clock if SMTC lags.
+                // 若约 220ms 后 SMTC 仍未回吐新位置：先检查缓存坐标是否偏移（切过 QQ 视图立即重定位并补点）；
+                // 未偏移时先观察原生时钟，将未移动时钟的补点延后到 attempt == 14 (~300ms) 以避免在线缓冲误触发重复点击。
+                // At ~220ms, recover immediately if cached coordinates shifted (view change); otherwise observe native clock
+                // and defer unmoved-clock retry until attempt == 14 (~300ms) so buffered streams don't get double-clicked.
                 if (attempt == 10 && !retried)
                 {
                     if (FindBar(window, snapshot.Duration) is { } freshBar)
@@ -370,8 +377,39 @@ internal static class QQMusicProgress
                             nativeClockConfirmed = freshBar.Elapsed;
                             nativeClockObservedAt = nowUtc;
                         }
+                    }
+                    else if (usedCachedBar)
+                    {
+                        ClearBarCache();
+                    }
+                }
+                else if (attempt == 14 && !retried && nativeClockConfirmed is null)
+                {
+                    if (FindBar(window, snapshot.Duration) is { } retryBar)
+                    {
+                        lastNativeElapsed = retryBar.Elapsed;
+                        var nowUtc = DateTimeOffset.UtcNow;
+                        bool geometryMoved = usedCachedBar &&
+                            (retryBar.X != bar.X || retryBar.Y != bar.Y || retryBar.Width != bar.Width);
+                        if (geometryMoved)
+                        {
+                            bar = retryBar;
+                            CacheBar(window, owner.Pid, retryBar);
+                            if (CanSend())
+                            {
+                                dispatchedAt = DateTimeOffset.UtcNow;
+                                (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
+                                retried = true;
+                            }
+                        }
+                        else if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
+                            dispatchedAt, retryBar.Elapsed, nowUtc, bar.Width - 1))
+                        {
+                            nativeClockConfirmed = retryBar.Elapsed;
+                            nativeClockObservedAt = nowUtc;
+                        }
                         else if (QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
-                            dispatchedAt, freshBar.Elapsed, nowUtc) && CanSend())
+                            dispatchedAt, retryBar.Elapsed, nowUtc) && CanSend())
                         {
                             dispatchedAt = DateTimeOffset.UtcNow;
                             (pressed, released) = DispatchSliderClick(window, bar.PositionAt(target / duration), bar.Y);
@@ -383,8 +421,19 @@ internal static class QQMusicProgress
                         ClearBarCache();
                     }
                 }
-                else if (attempt == 20 && currentStatus == playback && HasTrack())
+                else if (((attempt >= 20 && !nativeVerifiedAttempted) || (attempt >= 36 && !lateNativeVerifiedAttempted)) &&
+                    currentStatus == playback && HasTrack())
                 {
+                    if (attempt >= 36)
+                    {
+                        nativeVerifiedAttempted = true;
+                        lateNativeVerifiedAttempted = true;
+                    }
+                    else
+                    {
+                        nativeVerifiedAttempted = true;
+                    }
+
                     if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration) is { } verifyBar)
                     {
                         var observedNow = DateTimeOffset.UtcNow;
@@ -407,13 +456,46 @@ internal static class QQMusicProgress
                 }
             }
 
-            if (nativeClockConfirmed is { } finalNativeSeconds && HasTrack() &&
-                activeSession.GetPlaybackInfo()?.PlaybackStatus == playback)
+            if (await TryGetFreshQQSessionAsync(snapshot).ConfigureAwait(false) is { } finalSession)
+                activeSession = finalSession;
+            if (!stillSelected() || !HasTrack() || !IsOwner(process, owner))
+                return Unconfirmed("selection or recording changed before final check");
+
+            var finalStatus = activeSession.GetPlaybackInfo()?.PlaybackStatus;
+            if (finalStatus == playback)
             {
-                var nowUtc = DateTimeOffset.UtcNow;
-                var projectedNative = ProjectNativeClock(finalNativeSeconds, nativeClockObservedAt, nowUtc, paused, duration);
-                onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
-                return true;
+                var finalReadback = activeSession.GetTimelineProperties();
+                var finalActual = (finalReadback.Position - finalReadback.StartTime).TotalSeconds;
+                var finalDuration = (finalReadback.EndTime - finalReadback.StartTime).TotalSeconds;
+                lastActual = finalActual;
+                lastUpdated = finalReadback.LastUpdatedTime;
+                if (Math.Abs(finalDuration - duration) <= 1 &&
+                    QQMusicSeekConfirmation.IsConfirmed(nativePosition, target, duration, !paused, dispatchedAt,
+                        effectivePreviousUpdate, finalActual, finalReadback.LastUpdatedTime, bar.Width - 1))
+                {
+                    onConfirmed?.Invoke(new(finalActual, finalDuration, finalReadback.LastUpdatedTime));
+                    return true;
+                }
+
+                if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration) is { } finalBar)
+                {
+                    var observedNow = DateTimeOffset.UtcNow;
+                    lastNativeElapsed = finalBar.Elapsed;
+                    if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
+                        dispatchedAt, finalBar.Elapsed, observedNow, bar.Width - 1))
+                    {
+                        nativeClockConfirmed = finalBar.Elapsed;
+                        nativeClockObservedAt = observedNow;
+                    }
+                }
+
+                if (nativeClockConfirmed is { } finalNativeSeconds && HasTrack())
+                {
+                    var nowUtc = DateTimeOffset.UtcNow;
+                    var projectedNative = ProjectNativeClock(finalNativeSeconds, nativeClockObservedAt, nowUtc, paused, duration);
+                    onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
+                    return true;
+                }
             }
 
             if (usedCachedBar)
@@ -654,7 +736,7 @@ internal static class QQMusicProgress
     /// Requests a fresh Windows SMTC manager strictly on-demand during an active user seek, bypassing the 5-10s timeline lag
     /// of long-lived SMTC session wrappers without ever running on a background polling timer.
     /// </summary>
-    private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync()
+    private static async Task<GlobalSystemMediaTransportControlsSession?> TryGetFreshQQSessionAsync(MediaSnapshot? expected = null)
     {
         try
         {
@@ -662,7 +744,42 @@ internal static class QQMusicProgress
             var matches = manager?.GetSessions()
                 .Where(s => string.Equals(s?.SourceAppUserModelId, QQMusicPlaybackMonitor.SourceId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
-            return matches is { Length: 1 } ? matches[0] : null;
+            if (matches is not { Length: > 0 })
+                return null;
+            if (matches.Length == 1)
+                return matches[0];
+            if (expected is null || string.IsNullOrWhiteSpace(expected.Title))
+                return null;
+
+            var expectedTitle = expected.Title.Trim();
+            GlobalSystemMediaTransportControlsSession? matched = null;
+            foreach (var candidate in matches)
+            {
+                if (candidate is null)
+                    continue;
+                GlobalSystemMediaTransportControlsSessionMediaProperties? props;
+                try
+                {
+                    props = await candidate.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var candidateTitle = props?.Title?.Trim();
+                if (string.IsNullOrEmpty(candidateTitle) ||
+                    !string.Equals(candidateTitle, expectedTitle, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (matched is not null)
+                    return null;
+                matched = candidate;
+            }
+
+            return matched;
         }
         catch
         {

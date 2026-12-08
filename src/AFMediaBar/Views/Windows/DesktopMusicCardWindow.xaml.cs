@@ -65,9 +65,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private double? _prevLyricSeekSeconds;
     private double? _nextLyricSeekSeconds;
     private readonly PanelSeekConfirmation _seekConfirmation = new();
+    private readonly PanelAudioCommandQueue _seekCommandQueue = new();
+    private readonly CancellationTokenSource _interactionLifetime = new();
     private int _seekDispatchVersion;
     private long _lastScrubLyricPreviewTicks;
     private MouseButtonEventHandler? _desktopProgressDownHandler;
+    private Brush? _wideLyricsCylinderFadeMask;
+    private Brush? _portraitLyricsCylinderFadeMask;
     private bool _isSeeking;
     private bool _updatingSlider;
     private bool _updatingLyricsToggle;
@@ -318,6 +322,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         {
             if (_isClosing) return;
             ApplyColorFieldAppearance(animate: IsVisible);
+            ApplyWidescreenDrumRestPose();
             SyncDitherGrain();
             SyncAmbientMotionSubscription();
         });
@@ -328,6 +333,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _isClosing = true;
         _isAutoHideInFlight = false;
         _autoHideVersion++;
+        _seekDispatchVersion++;
+        _seekConfirmation.Cancel();
+        if (!_interactionLifetime.IsCancellationRequested)
+            _interactionLifetime.Cancel();
         StyleSwitcherPopup.IsOpen = false;
         CancelScaleResetAnimation();
         CancelActiveResize();
@@ -335,17 +344,22 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         CancelActiveHairlineSeek();
         if (ProgressSlider is not null)
         {
+            if (ProgressSlider.IsMouseCaptured)
+                ProgressSlider.ReleaseMouseCapture();
             ProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
             if (_desktopProgressDownHandler is not null)
                 ProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _desktopProgressDownHandler);
         }
         if (WideProgressSlider is not null)
         {
+            if (WideProgressSlider.IsMouseCaptured)
+                WideProgressSlider.ReleaseMouseCapture();
             WideProgressSlider.MouseEnter -= ProgressSlider_MouseEnter;
             if (_desktopProgressDownHandler is not null)
                 WideProgressSlider.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _desktopProgressDownHandler);
         }
         _desktopProgressDownHandler = null;
+        _interactionLifetime.Dispose();
         if (_wndProcHooked && _hwndSource is not null)
         {
             _hwndSource.RemoveHook(WndProc);
@@ -360,6 +374,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         StopAmbientMotion();
 
         _paletteArtwork = null;
+        _wideLyricsCylinderFadeMask = null;
+        _portraitLyricsCylinderFadeMask = null;
+        if (WideLyricsStageHost is not null) WideLyricsStageHost.OpacityMask = null;
+        if (LyricsFadeHost is not null) LyricsFadeHost.OpacityMask = null;
         _snapshot = MediaSnapshot.Disconnected;
         ArtworkImage.Source = null;
         WideArtworkImage.Source = null;
@@ -385,10 +403,18 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void FreezeStaticVisualBrushes()
     {
-        if (WideLyricsStageHost?.OpacityMask is Freezable { CanFreeze: true, IsFrozen: false } wideMask)
-            wideMask.Freeze();
-        if (LyricsFadeHost?.OpacityMask is Freezable { CanFreeze: true, IsFrozen: false } portraitMask)
-            portraitMask.Freeze();
+        if (WideLyricsStageHost?.OpacityMask is Brush wideMask)
+        {
+            if (wideMask is Freezable { CanFreeze: true, IsFrozen: false } freezableWide)
+                freezableWide.Freeze();
+            _wideLyricsCylinderFadeMask = wideMask;
+        }
+        if (LyricsFadeHost?.OpacityMask is Brush portraitMask)
+        {
+            if (portraitMask is Freezable { CanFreeze: true, IsFrozen: false } freezablePortrait)
+                freezablePortrait.Freeze();
+            _portraitLyricsCylinderFadeMask = portraitMask;
+        }
         if (SquareProgressFill?.Background is Freezable { CanFreeze: true, IsFrozen: false } squareFill)
             squareFill.Freeze();
     }
@@ -437,7 +463,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void SyncTickTimerState()
     {
         bool shouldTick = !_isClosing && IsLoaded && IsVisible && WindowState != WindowState.Minimized &&
-            _snapshot.IsConnected && _snapshot.IsPlaying &&
+            _snapshot.IsConnected && (_snapshot.IsPlaying || _seekConfirmation.IsPending) &&
             _pruneLevel < MemoryPruneLevel.DisplayOff;
         if (shouldTick && !_tickTimer.IsEnabled)
             _tickTimer.Start();
@@ -836,7 +862,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         {
             _seekDispatchVersion++;
             _seekConfirmation.Cancel();
+            CancelActiveHairlineSeek();
             _isSeeking = false;
+            _lastScrubLyricPreviewTicks = 0;
+            if (ProgressSlider.IsMouseCaptured)
+                ProgressSlider.ReleaseMouseCapture();
+            if (WideProgressSlider.IsMouseCaptured)
+                WideProgressSlider.ReleaseMouseCapture();
         }
         _snapshot = snapshot;
 
@@ -891,6 +923,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         if (_isClosing || !IsVisible) return;
         UpdateTimingAndLyrics(forceLyricUpdate: false);
+        SyncTickTimerState();
     }
 
     private double ResolveLivePositionSeconds()
@@ -1882,24 +1915,70 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         var dispatch = ++_seekDispatchVersion;
         var track = _snapshot;
+        if (_mediaSessionService.CurrentSnapshot is not { } current || !PanelSeekConfirmation.SameTrack(track, current))
+        {
+            _seekConfirmation.Cancel();
+            SyncTickTimerState();
+            UpdateTimingAndLyrics(forceLyricUpdate: false);
+            return;
+        }
+
         double clamped = Math.Clamp(targetSeconds, 0, track.Duration);
-        _seekConfirmation.Begin(track, clamped, DateTimeOffset.UtcNow);
+        var request = _seekConfirmation.Begin(track, clamped, DateTimeOffset.UtcNow);
+        if (request == 0)
+            return;
+        SyncTickTimerState();
         UpdateTimingAndLyrics(forceLyricUpdate: false);
 
-        bool CurrentRequest() => !_isClosing && dispatch == _seekDispatchVersion;
         try
         {
-            var verified = await _mediaSessionService.SeekWithReadbackAsync(clamped, CurrentRequest);
-            if (verified && CurrentRequest() &&
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_interactionLifetime.Token);
+            timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
+            var token = timeout.Token;
+            bool CurrentRequest() => !token.IsCancellationRequested && !_isClosing && dispatch == _seekDispatchVersion;
+            var result = SeekDispatchResult.PendingAsync;
+            var executed = await _seekCommandQueue.RunAsync(
+                async () =>
+                {
+                    result = await _mediaSessionService.SeekWithReadbackAsync(clamped, CurrentRequest);
+                    return true;
+                },
+                () => CurrentRequest() &&
+                _mediaSessionService.CurrentSnapshot is { } selected && PanelSeekConfirmation.SameTrack(track, selected),
+                token).WaitAsync(token);
+
+            if (!executed || _isClosing || dispatch != _seekDispatchVersion)
+                return;
+
+            if (result == SeekDispatchResult.Verified &&
                 _mediaSessionService.CurrentSnapshot is { } confirmed &&
                 PanelSeekConfirmation.SameTrack(track, confirmed))
             {
                 _seekConfirmation.Cancel();
+                SyncTickTimerState();
                 ApplySnapshot(confirmed);
+            }
+            else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
+            {
+                SyncTickTimerState();
+                UpdateTimingAndLyrics(forceLyricUpdate: false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
+            {
+                SyncTickTimerState();
+                UpdateTimingAndLyrics(forceLyricUpdate: false);
             }
         }
         catch (Exception ex)
         {
+            if (!_isClosing && dispatch == _seekDispatchVersion && _seekConfirmation.Fail(request))
+            {
+                SyncTickTimerState();
+                UpdateTimingAndLyrics(forceLyricUpdate: false);
+            }
             Debug.WriteLine($"[DesktopMusicCardWindow] Seek failed: {ex.Message}");
         }
     }

@@ -114,4 +114,37 @@ public sealed class QQMusicSeekConfirmationTests
         Assert.IsTrue(desktopStyles.Contains("_mediaSessionService.PrewarmSeekTarget();", StringComparison.Ordinal),
             "DesktopMusicCardWindow hairline progress press should prewarm native seek targets.");
     }
+
+    [TestMethod]
+    public void RedTeamGuardsVerifyQQTransportPrewarmSettingsSearchAndDarkModeBadge()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string qqTransport = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicTransport.cs"));
+        string qqProgress = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Media", "QQMusicProgress.cs"));
+        string settingsWin = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Views", "Windows", "SettingsWindow.xaml.cs"));
+        string displayModes = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Views", "Pages", "DisplayModesPage.xaml"));
+
+        Assert.IsFalse(qqTransport.Contains("FileMajorPart != 22", StringComparison.Ordinal),
+            "QQMusicTransport must accept MinimumSupportedMajorVersion (>=20), not only v22.");
+        Assert.IsTrue(qqProgress.Contains("!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)", StringComparison.Ordinal),
+            "QQMusicProgress.PrewarmBarCache must never wake a hidden/minimized QQ Music window on hover.");
+        Assert.IsFalse(settingsWin.Contains("INavigationView INavigationWindow.GetNavigation()", StringComparison.Ordinal),
+            "SettingsWindow must not keep a throwing explicit INavigationWindow.GetNavigation() stub.");
+        Assert.IsFalse(displayModes.Contains("Foreground=\"#FFFFFFFF\"", StringComparison.Ordinal),
+            "DisplayModesPage AUTO badge must use AfSettingsPopupOnAccentBrush instead of hardcoded white.");
+
+        var licenses = SettingsSearchIndex.Entries.Single(e =>
+            e.Page == SettingsPageKey.About &&
+            e.Keywords.Any(k => k.Contains("MIT", StringComparison.OrdinalIgnoreCase)));
+        Assert.AreEqual(3, licenses.GroupIndex, "AboutPage Licenses group must point to index 3 (after Product, Update, Diagnostics).");
+
+        var desktopOtherModes = SettingsSearchIndex.Entries.Single(e =>
+            e.Page == SettingsPageKey.DisplayModes &&
+            e.Mode == SettingsSearchMode.DesktopCard &&
+            e.Keywords.Any(k => k.Contains("承载模式", StringComparison.Ordinal)));
+        Assert.AreEqual(1, desktopOtherModes.GroupIndex, "DesktopCard OtherModes foldout must point to group index 1.");
+
+        Assert.IsTrue(SettingsSearchIndex.Entries.Any(e => e.Keywords.Any(k => k.Contains("隐藏封面", StringComparison.Ordinal))),
+            "SettingsSearchIndex should index the hide-artwork feature.");
+    }
 }

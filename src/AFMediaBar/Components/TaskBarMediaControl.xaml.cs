@@ -442,6 +442,9 @@ namespace AFMediaBar.Components
         /// <summary>指针进入音量按钮，宿主应刷新该按钮提示。 / Pointer entered the volume button; the host should refresh its tooltip.</summary>
         public event EventHandler? VolumeInfoRequested;
 
+        /// <summary>用户开始按住任务栏胶囊底部进度条准备拖拽跳转，宿主可预热底层进度条目标坐标。 / Raised when the user presses down on the bottom progress rail to begin scrubbing so the host can prewarm native seek geometry.</summary>
+        public event EventHandler? ProgressSeekPrewarmRequested;
+
         /// <summary>用户在任务栏胶囊底部进度条点击或拖拽跳转播放位置（单位：秒）。 / Raised when the user clicks or drags on the bottom progress rail to seek playback (in seconds).</summary>
         public event EventHandler<double>? ProgressSeekRequested;
 
@@ -4600,6 +4603,7 @@ namespace AFMediaBar.Components
             _hoverOpenTimer.Stop();
             CloseWheelTooltips();
             TaskbarRestProgressHitRail.CaptureMouse();
+            ProgressSeekPrewarmRequested?.Invoke(this, EventArgs.Empty);
 
             var pointer = e.GetPosition(TaskbarRestProgressHitRail);
             _progressScrubPreviewSeconds = ComputeProgressSeekSeconds(pointer.X, TaskbarRestProgressHitRail.ActualWidth, _snapshot.Duration);

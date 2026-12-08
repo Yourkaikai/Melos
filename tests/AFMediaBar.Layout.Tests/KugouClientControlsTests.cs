@@ -164,6 +164,10 @@ public sealed class KugouClientControlsTests
         Assert.IsTrue(KugouClientControls.IsSeekClockConfirmed(
             initialPosition: 100, targetPosition: 1800, duration: 3600, isPlaying: true,
             elapsed: TimeSpan.FromMilliseconds(400), observedPosition: 1812, barWidth: 300));
+        // Dropped small-delta click (2.5s forward) must NOT be falsely confirmed by scaled tolerance.
+        Assert.IsFalse(KugouClientControls.IsSeekClockConfirmed(
+            initialPosition: 15, targetPosition: 17.5, duration: 240, isPlaying: true,
+            elapsed: TimeSpan.FromMilliseconds(200), observedPosition: 15.2, barWidth: 300));
     }
 
     [TestMethod]

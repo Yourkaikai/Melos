@@ -86,6 +86,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     /// <summary>播放中记录进度所需的最小位置变化（秒）。/ Smallest position change, in seconds, that earns a progress line while playing.</summary>
     private const double PositionLogStepSeconds = 1;
 
+    /// <summary>当前运行中的媒体会话服务实例，供无法通过构造注入的任务栏胶囊预热跳转目标。 / Active media session service instance for taskbar capsule seek prewarm.</summary>
+    internal static MediaSessionService? Current { get; private set; }
+
     /// <summary>最新的媒体快照。 / Latest published media snapshot.</summary>
     public MediaSnapshot? CurrentSnapshot { get; private set; }
 
@@ -190,6 +193,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         _catalog = catalog;
         _selection = selection;
         _snapshotBuilder = snapshotBuilder;
+        Current = this;
         _qqPlayback = new QQMusicPlaybackMonitor(trackTimeline: snapshotBuilder.QQTimeline,
             recoveryCaption: () => _qqOwner.Generation > 0 ? _qqOwner.ReadCaption() : null);
         _qqPlayback.NativeStateChanged += OnQQNativeStateChanged;
@@ -686,11 +690,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     /// <summary>跳转到当前媒体的相对播放位置。 / Seeks to a relative position in the selected media item.</summary>
     public Task SeekAsync(double positionSeconds) => SeekWithReadbackAsync(positionSeconds);
 
-    // True only after the player's verified clock has been published. Other routes
-    // acknowledge asynchronously through their normal timeline updates.
-    internal async Task<bool> SeekWithReadbackAsync(double positionSeconds, Func<bool>? isCurrentRequest = null)
+    // Verified only after the player's verified clock has been published; PendingAsync when an async seek
+    // was accepted and expects timeline readback; Failed when rejected, cancelled, or deterministically unconfirmed.
+    internal async Task<SeekDispatchResult> SeekWithReadbackAsync(double positionSeconds, Func<bool>? isCurrentRequest = null)
     {
-        if (!double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed) return false;
+        if (!double.IsFinite(positionSeconds) || CurrentSnapshot is not { IsConnected: true, CanSeek: true } displayed)
+            return SeekDispatchResult.Failed;
         var key = _selection.SelectedKey;
         var connectionVersion = _catalog.ConnectionVersion;
         var standaloneProvider = GetActiveDisplayedStandaloneProvider(displayed);
@@ -713,81 +718,121 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             if (result.HasValue)
             {
                 if (result != true || readback is not { } clock || !SameQQTrack() ||
-                    !_qqPlayback.ApplyConfirmedSeek(displayed, clock)) return false;
+                    !_qqPlayback.ApplyConfirmedSeek(displayed, clock))
+                    return SeekDispatchResult.Failed;
                 PublishResolved(ResolveSnapshot(_sessionSnapshot));
-                return true;
+                return SeekDispatchResult.Verified;
             }
         }
         if (SpotifyTransport.IsDesktopSource(displayed.SourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
         {
-            if (!HasUniqueSpotifySession) return false;
+            if (!HasUniqueSpotifySession) return SeekDispatchResult.Failed;
             SpotifyTrackState? readback = null;
             var result = await SpotifyTransport.Current.SeekAsync(displayed, positionSeconds, StillSelected, _spotifyTrack,
                 sample => readback = sample);
             if (result.HasValue)
             {
-                if (result != true || readback is null || !StillSelected()) return false;
+                if (result != true || readback is null || !StillSelected())
+                    return SeekDispatchResult.Failed;
                 _spotifySeekClock = readback;
                 PublishSpotifyTrack(displayed, readback);
                 _ = RefreshSpotifySeekAfterGraceAsync(readback);
-                return CurrentSnapshot?.TimelineUpdatedAt == readback.ObservedAt;
+                return CurrentSnapshot?.TimelineUpdatedAt == readback.ObservedAt
+                    ? SeekDispatchResult.Verified
+                    : SeekDispatchResult.PendingAsync;
             }
         }
         if (KugouClientControls.IsSource(displayed.SourceId) && !_sessionSnapshot.CanSeek)
         {
             if (!TryAcquireKugouToken(out var kugouContext, out var kugouToken))
-                return false;
+                return SeekDispatchResult.Failed;
             bool StillSelectedFast() => !_isDisposed && !_dispatcher.HasShutdownStarted &&
                 !kugouToken.IsCancellationRequested &&
                 (isCurrentRequest?.Invoke() ?? true) &&
                 connectionVersion == _catalog.ConnectionVersion &&
                 string.Equals(key, _selection.SelectedKey, StringComparison.Ordinal);
-            var confirmed = await KugouClientControls.TrySeekAsync(displayed, positionSeconds, StillSelectedFast, kugouToken);
+            KugouClientState? confirmed;
+            try
+            {
+                confirmed = await KugouClientControls.TrySeekAsync(displayed, positionSeconds, StillSelectedFast, kugouToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return SeekDispatchResult.Failed;
+            }
             AppLogService.Current?.Info("Transport",
                 $"Kugou seek target={positionSeconds:F2} confirmed={confirmed is not null} readback={confirmed?.Position:F2}");
             if (confirmed is not { Duration: > 0 } || !StillSelected())
-                return false;
+                return SeekDispatchResult.Failed;
             PublishDisplayResult kugouPublish;
             lock (_publishGate)
             {
                 if (_isDisposed || kugouToken.IsCancellationRequested ||
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(displayed))
-                    return false;
+                    return SeekDispatchResult.Failed;
+                _kugouNullReads = 0;
                 _kugouState = confirmed;
                 _kugouReadAt = confirmed.UpdatedAt;
                 _nativeMode = confirmed.RepeatMode;
                 kugouPublish = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
             FinalizePublishDisplay(kugouPublish);
-            return true;
+            return SeekDispatchResult.Verified;
         }
         if (standaloneProvider is NetEaseMediaProvider standaloneNetEase)
-            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected);
+        {
+            return await TrySeekNetEaseAsync(standaloneNetEase, displayed, positionSeconds, StillSelected)
+                ? SeekDispatchResult.Verified
+                : SeekDispatchResult.Failed;
+        }
         if (standaloneProvider is not null)
         {
-            await standaloneProvider.TrySeekAsync(displayed, positionSeconds, StillSelected);
-            return false;
+            return await standaloneProvider.TrySeekAsync(displayed, positionSeconds, StillSelected)
+                ? SeekDispatchResult.PendingAsync
+                : SeekDispatchResult.Failed;
         }
-        if (!StillSelected()) return false;
+        if (!StillSelected()) return SeekDispatchResult.Failed;
         if (NetEaseTransport.IsSource(displayed.SourceId))
         {
+            var netEasePlayer = _sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault();
             if (_sessionSnapshot.CanSeek && await SeekSystemAsync(positionSeconds))
-                return false;
-
-            if (StillSelected() && _sourceProviders.OfType<NetEaseMediaProvider>().FirstOrDefault() is { } player)
             {
-                return await TrySeekNetEaseAsync(player, displayed, positionSeconds, StillSelected);
+                netEasePlayer?.ForceRefreshNow();
+                return SeekDispatchResult.PendingAsync;
             }
 
-            return false;
+            if (StillSelected() && netEasePlayer is not null)
+            {
+                return await TrySeekNetEaseAsync(netEasePlayer, displayed, positionSeconds, StillSelected)
+                    ? SeekDispatchResult.Verified
+                    : SeekDispatchResult.Failed;
+            }
+
+            return SeekDispatchResult.Failed;
         }
-        if (!StillSelected()) return false;
+        if (!StillSelected()) return SeekDispatchResult.Failed;
         if (!_sessionSnapshot.CanSeek && FindMatchingControlProvider(displayed, sample => sample.CanSeek) is { } provider)
         {
-            await provider.TrySeekAsync(displayed, positionSeconds, StillSelected);
-            return false;
+            return await provider.TrySeekAsync(displayed, positionSeconds, StillSelected)
+                ? SeekDispatchResult.PendingAsync
+                : SeekDispatchResult.Failed;
         }
-        await SeekSystemAsync(positionSeconds);
+        var systemAccepted = await SeekSystemAsync(positionSeconds);
+        if (!systemAccepted)
+        {
+            if (StillSelected() && FindMatchingControlProvider(displayed, sample => sample.CanSeek) is { } fallbackProvider)
+            {
+                return await fallbackProvider.TrySeekAsync(displayed, positionSeconds, StillSelected)
+                    ? SeekDispatchResult.PendingAsync
+                    : SeekDispatchResult.Failed;
+            }
+            return SeekDispatchResult.Failed;
+        }
+
+        if (StillSelected() && FindMatchingControlProvider(displayed, _ => true) is { } matchingProvider)
+        {
+            matchingProvider.ForceRefreshNow();
+        }
         if (_qqPlayback.IsSelected && StillSelected())
         {
             _ = Task.Run(async () =>
@@ -802,7 +847,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 });
             });
         }
-        return false;
+        return SeekDispatchResult.PendingAsync;
     }
 
     private async Task<bool> TrySeekNetEaseAsync(
@@ -895,6 +940,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             }
 
             _isDisposed = true;
+            if (ReferenceEquals(Current, this))
+                Current = null;
             retiredKugou = _kugouContext;
             _kugouContext = null;
             retiredFoobar = _foobarTimelineContext;
@@ -2201,15 +2248,45 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                                    FoobarClientTimeline.IsSource(snapshot.SourceId) &&
                                    snapshot.Duration <= 0;
         UpdateAppleSnapshotTimer(snapshot);
+        var playStateChanged = _lastResolvedSnapshot.IsConnected &&
+                               snapshot.IsConnected &&
+                               string.Equals(_lastResolvedSnapshot.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) &&
+                               _lastResolvedSnapshot.IsPlaying != snapshot.IsPlaying;
         if (_nativeModeSource != snapshot.SourceId || kugou && !IsDisplayedRecording(snapshot))
         {
             retiredKugou = _kugouContext;
             _kugouContext = kugou ? new CancellationTokenSource() : null;
             _kugouState = null;
             _kugouReadAt = default;
+            _kugouNullReads = 0;
             if (kugou)
             {
                 _nativeMode = MediaRepeatMode.Unavailable;
+                _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
+            }
+        }
+        else if (kugou && playStateChanged)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (_kugouState is { Duration: > 0 } currentKugou)
+            {
+                if (!snapshot.IsPlaying)
+                {
+                    var elapsed = currentKugou.UpdatedAt != default ? Math.Max(0, (now - currentKugou.UpdatedAt).TotalSeconds) : 0;
+                    _kugouState = currentKugou with
+                    {
+                        Position = Math.Clamp(currentKugou.Position + elapsed, 0, currentKugou.Duration),
+                        UpdatedAt = now
+                    };
+                }
+                else
+                {
+                    _kugouState = currentKugou with { UpdatedAt = now };
+                }
+            }
+            if (snapshot.IsPlaying)
+            {
+                _kugouReadAt = default;
                 _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
             }
         }
@@ -2225,6 +2302,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             _foobarTimelineContext = foobarNeedsTimeline ? new CancellationTokenSource() : null;
             _foobarTimelineState = null;
             _foobarTimelineReadAt = default;
+            _foobarNullReads = 0;
             _foobarTimelineTrackKey = foobarTrackKey;
             if (foobarNeedsTimeline)
             {
@@ -2233,6 +2311,23 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         else if (foobarPlayStateChanged)
         {
+            var now = DateTimeOffset.UtcNow;
+            if (_foobarTimelineState is { Duration: > 0 } currentFoobar)
+            {
+                if (!snapshot.IsPlaying)
+                {
+                    var elapsed = currentFoobar.UpdatedAt != default ? Math.Max(0, (now - currentFoobar.UpdatedAt).TotalSeconds) : 0;
+                    _foobarTimelineState = currentFoobar with
+                    {
+                        Position = Math.Clamp(currentFoobar.Position + elapsed, 0, currentFoobar.Duration),
+                        UpdatedAt = now
+                    };
+                }
+                else
+                {
+                    _foobarTimelineState = currentFoobar with { UpdatedAt = now };
+                }
+            }
             _dispatcher.BeginInvoke(new Action(() => _ = RefreshFoobarTimelineAsync(force: true)));
         }
         UpdateFoobarTimelineTimer(foobarNeedsTimeline, snapshot.IsPlaying);
@@ -2252,7 +2347,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (MediaRepeatAvailability.UsesNativeMode(snapshot.SourceId))
             snapshot = snapshot with { RepeatMode = _nativeMode, CanChangeRepeat = _nativeMode != MediaRepeatMode.Unavailable };
-        if (kugou && _kugouState is { Duration: > 0 } kugouTrack && snapshot.Duration <= 0)
+        if (kugou && _kugouState is { Duration: > 0 } kugouTrack &&
+            (snapshot.Duration <= 0 || (!snapshot.CanSeek && snapshot.Position <= 0.01)))
             snapshot = snapshot with
             {
                 Position = kugouTrack.Position,

@@ -622,7 +622,7 @@
                                                                 <TextBlock
                                                                     FontSize="8.5"
                                                                     FontWeight="SemiBold"
-                                                                    Foreground="#FFFFFFFF"
+                                                                    Foreground="{DynamicResource AfSettingsPopupOnAccentBrush}"
                                                                     Text="AUTO" />
                                                             </Border>
                                                             <Border

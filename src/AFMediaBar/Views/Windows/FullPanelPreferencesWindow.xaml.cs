@@ -75,7 +75,10 @@ public partial class FullPanelPreferencesWindow : Window
             ArtworkSourceProperty?.AddValueChanged(_artworkImage, OnArtworkChanged);
 
         if (Player is { } player)
+        {
             player.PanelSessionOptionsChanged += Player_SessionsChanged;
+            player.PanelVisualBoundsChanged += RepositionToOwner;
+        }
         if (_updateService is not null)
         {
             _updateService.UpdateStateChanged += UpdateService_StateChanged;
@@ -103,6 +106,9 @@ public partial class FullPanelPreferencesWindow : Window
     }
 
     private void Placement_Changed(object? sender, EventArgs e) => PositionBesideCard();
+
+    /// <summary>在宿主展开卡片可视边界变化后重新贴靠侧栏。/ Repositions the preferences sheet beside the owner panel when its visual bounds change.</summary>
+    internal void RepositionToOwner() => PositionBesideCard();
 
     private void PositionBesideCard()
     {
@@ -250,10 +256,11 @@ public partial class FullPanelPreferencesWindow : Window
             if (_displayedSections != sections || reconcileControls)
                 SectionPicker.ShowSections(sections);
             if (_displayedSections != sections || previous?.LyricsVisible != preferences.LyricsVisible ||
-                previous?.SquareSleeve != preferences.SquareSleeve || reconcileControls)
+                previous?.SquareSleeve != preferences.SquareSleeve ||
+                previous?.HideArtwork != preferences.HideArtwork || reconcileControls)
             {
                 bool lyrics = preferences.LyricsVisible && sections.MediaControlsVisible;
-                bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible;
+                bool sleeve = !preferences.LyricsVisible && sections.MediaControlsVisible && sections.MediaInfoVisible && !preferences.HideArtwork;
                 LayoutIndicator.Visibility = lyrics || sleeve ? Visibility.Visible : Visibility.Hidden;
                 LyricsLayoutButton.IsChecked = lyrics;
                 WideLayoutButton.IsChecked = sleeve && !preferences.SquareSleeve;
@@ -515,15 +522,21 @@ public partial class FullPanelPreferencesWindow : Window
         else
         {
             var current = SettingsManager.Current.FullPanelPresentation;
-            SettingsManager.SetFullPanelPresentationSettings(current with { LyricsVisible = lyrics, SquareSleeve = lyrics ? current.SquareSleeve : square });
+            SettingsManager.SetFullPanelPresentationSettings(current with
+            {
+                LyricsVisible = lyrics,
+                SquareSleeve = lyrics ? current.SquareSleeve : square,
+                HideArtwork = lyrics ? current.HideArtwork : false
+            });
         }
     }
 
     private void Layout_Click(object sender, RoutedEventArgs e)
     {
-        // Clicking an already selected choice can restore sections hidden in More settings.
+        // Clicking an already selected choice can restore sections hidden in More settings or unhide artwork.
         var sections = SettingsManager.Current.TaskbarExperience.FullPanel;
-        if (!sections.MediaControlsVisible || (sender != LyricsLayoutButton && !sections.MediaInfoVisible))
+        if (!sections.MediaControlsVisible ||
+            (sender != LyricsLayoutButton && (!sections.MediaInfoVisible || SettingsManager.Current.FullPanelPresentation.HideArtwork)))
             Layout_Checked(sender, e);
     }
 
@@ -786,7 +799,10 @@ public partial class FullPanelPreferencesWindow : Window
         _panelOwner.LocationChanged -= Placement_Changed;
         _panelOwner.SizeChanged -= Placement_Changed;
         if (Player is { } player)
+        {
             player.PanelSessionOptionsChanged -= Player_SessionsChanged;
+            player.PanelVisualBoundsChanged -= RepositionToOwner;
+        }
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= UpdateService_StateChanged;
         if (_artworkImage is not null)

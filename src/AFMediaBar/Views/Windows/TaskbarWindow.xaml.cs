@@ -231,6 +231,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged += MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested += MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested += MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekPrewarmRequested += MediaControl_ProgressSeekPrewarmRequested;
         MediaControl.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
 
         _taskBarService = taskBarService;
@@ -1519,6 +1520,18 @@ public partial class TaskbarWindow : Window
         }
 
         var wasHidden = Visibility != Visibility.Visible;
+        var hwnd = _windowHandle != IntPtr.Zero ? _windowHandle : new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            var parent = GetParent(hwnd);
+            if (parent != IntPtr.Zero && !IsParentWindowResponsive(parent))
+            {
+                // Explorer 任务栏卡顿期间跳过同步 ShowWindow，避免跨进程父子窗口消息互等阻塞 UI 线程，待下一次时钟重试。
+                // Skip synchronous Window.Visibility (ShowWindow) while the docked Explorer taskbar parent is unresponsive
+                // so cross-process child-parent messaging cannot deadlock the UI thread; the next tick retries cleanly.
+                return;
+            }
+        }
         Visibility = target;
         // 运动期间不请求背景采样：那一刻窗口正在被父窗口带着走，采样矩形没有意义，恢复后由位置计时器补一次。
         // No background sampling is requested while the taskbar moves: the window is being carried by its parent at that moment, the sample
@@ -1706,6 +1719,13 @@ public partial class TaskbarWindow : Window
 
             OpenFullPanelRequested?.Invoke(this, releaseId);
         }, DispatcherPriority.Background);
+    }
+
+    private void MediaControl_ProgressSeekPrewarmRequested(object? sender, EventArgs e)
+    {
+        if (_isClosing || _isEnvironmentSuspended)
+            return;
+        MediaSessionService.Current?.PrewarmSeekTarget();
     }
 
     private void MediaControl_ProgressSeekRequested(object? sender, double targetSeconds) =>
@@ -3143,6 +3163,7 @@ public partial class TaskbarWindow : Window
         MediaControl.DesiredSizeChanged -= MediaControl_DesiredSizeChanged;
         MediaControl.OutputDeviceInfoRequested -= MediaControl_OutputDeviceInfoRequested;
         MediaControl.VolumeInfoRequested -= MediaControl_VolumeInfoRequested;
+        MediaControl.ProgressSeekPrewarmRequested -= MediaControl_ProgressSeekPrewarmRequested;
         MediaControl.ProgressSeekRequested -= MediaControl_ProgressSeekRequested;
         if (_compactFlyout is { } compactFlyout)
         {
@@ -3170,6 +3191,37 @@ public partial class TaskbarWindow : Window
         if (wasPerformanceVisible != MediaControl.IsPerformanceComponentVisible)
             SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
     }
+
+    private const uint WmNull = 0x0000;
+    private const uint SmtoBlock = 0x0001;
+    private const uint SmtoAbortIfHung = 0x0002;
+    private const uint ExplorerResponsiveTimeoutMs = 120;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        UIntPtr wParam,
+        IntPtr lParam,
+        uint flags,
+        uint timeout,
+        out UIntPtr result);
+
+    private static bool IsParentWindowResponsive(IntPtr handle) =>
+        handle != IntPtr.Zero &&
+        IsWindow(handle) &&
+        SendMessageTimeout(
+            handle,
+            WmNull,
+            UIntPtr.Zero,
+            IntPtr.Zero,
+            SmtoAbortIfHung | SmtoBlock,
+            ExplorerResponsiveTimeoutMs,
+            out _) != IntPtr.Zero;
 
     private readonly record struct TaskbarSafeRangeSnapshot(
         IntPtr TaskbarHandle,

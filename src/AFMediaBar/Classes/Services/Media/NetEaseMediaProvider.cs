@@ -344,9 +344,12 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         Func<bool>? stillSelected = null,
         Action<MediaSnapshot>? onConfirmed = null)
     {
-        if (!double.IsFinite(positionSeconds) || !NetEaseTransport.IsSource(snapshot.SourceId) ||
-            _currentInfo is not { } expected || _currentSnapshot is not { CanSeek: true } current ||
-            !PanelSeekConfirmation.SameTrack(current, snapshot with { SourceId = MemoryPlayerSourceId }))
+        if (!double.IsFinite(positionSeconds) || !snapshot.IsConnected || !NetEaseTransport.IsSource(snapshot.SourceId) ||
+            _currentInfo is not { } expected || _currentSnapshot is not { IsConnected: true, CanSeek: true, Duration: > 0 } current ||
+            !double.IsFinite(current.Duration) ||
+            (string.IsNullOrWhiteSpace(snapshot.Title) && !string.IsNullOrWhiteSpace(current.Title)) ||
+            !MatchesSystemRecording(snapshot, current) ||
+            (snapshot.Duration > 0 && Math.Abs(current.Duration - snapshot.Duration) >= 2))
             return null;
 
         var playerId = _memoryPlayerId;

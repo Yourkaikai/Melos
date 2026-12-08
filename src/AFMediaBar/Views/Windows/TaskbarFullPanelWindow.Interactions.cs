@@ -308,17 +308,30 @@ public partial class TaskbarFullPanelWindow
             timeout.CancelAfter(PanelSeekConfirmation.ConfirmationTimeout);
             var token = timeout.Token;
             bool CurrentRequest() => !token.IsCancellationRequested && !_isClosing && dispatch == _seekDispatchVersion;
-            var verified = await _seekCommandQueue.RunAsync(
-                () => _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest),
+            var result = SeekDispatchResult.PendingAsync;
+            var executed = await _seekCommandQueue.RunAsync(
+                async () =>
+                {
+                    result = await _mediaSessionService.SeekWithReadbackAsync(Math.Clamp(position, 0, track.Duration), CurrentRequest);
+                    return true;
+                },
                 () => CurrentRequest() &&
                 _mediaSessionService.CurrentSnapshot is { } selected && PanelSeekConfirmation.SameTrack(track, selected),
                 token).WaitAsync(token);
-            if (verified && !_isClosing && dispatch == _seekDispatchVersion &&
+            if (!executed || _isClosing || dispatch != _seekDispatchVersion)
+                return;
+            if (result == SeekDispatchResult.Verified &&
                 _mediaSessionService.CurrentSnapshot is { } confirmed && PanelSeekConfirmation.SameTrack(track, confirmed))
             {
                 _seekConfirmation.Cancel();
                 if (_seekFeedbackActive) HideAudioFeedback();
                 ApplySnapshot(confirmed);
+            }
+            else if (result == SeekDispatchResult.Failed && _seekConfirmation.Fail(request))
+            {
+                ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
+                UpdateProgress();
+                UpdateLyrics();
             }
         }
         catch (OperationCanceledException)
@@ -327,6 +340,7 @@ public partial class TaskbarFullPanelWindow
             {
                 ShowAudioFeedback("Panel.Feedback.SeekUnconfirmed", error: true);
                 UpdateProgress();
+                UpdateLyrics();
             }
         }
         catch (Exception exception)
@@ -335,6 +349,7 @@ public partial class TaskbarFullPanelWindow
             {
                 ShowAudioFeedback("Panel.Feedback.SeekFailed", error: true);
                 UpdateProgress();
+                UpdateLyrics();
             }
             Debug.WriteLine($"[TaskbarFullPanelWindow] Seek request failed: {exception}");
         }

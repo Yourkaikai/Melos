@@ -11,15 +11,18 @@ public sealed partial class MediaSessionService
     private SpotifyTrackState? _spotifyTrack;
     private SpotifyTrackState? _spotifySeekClock;
     private DateTimeOffset _spotifyReadAt;
+    private const int MaxConsecutiveFallbackNullReads = 3;
     private readonly DispatcherTimer _kugouTimelineTimer;
     private CancellationTokenSource? _kugouContext;
     private KugouClientState? _kugouState;
     private DateTimeOffset _kugouReadAt;
+    private int _kugouNullReads;
     private readonly SemaphoreSlim _foobarTimelineAccess = new(1, 1);
     private readonly DispatcherTimer _foobarTimelineTimer;
     private CancellationTokenSource? _foobarTimelineContext;
     private FoobarTimelineState? _foobarTimelineState;
     private DateTimeOffset _foobarTimelineReadAt;
+    private int _foobarNullReads;
     private string? _foobarTimelineTrackKey;
     private void OnKugouTimelineTick(object? sender, EventArgs args) => _ = RefreshPlaybackModeAsync();
     private void OnFoobarTimelineTick(object? sender, EventArgs args) => _ = RefreshFoobarTimelineAsync(force: false);
@@ -196,16 +199,21 @@ public sealed partial class MediaSessionService
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
                     return;
                 _kugouReadAt = DateTimeOffset.UtcNow;
-                // Preserve the last verified Kugou clock on a single transient null read (e.g. tray hide or UI rebuild);
-                // track switches already clear _kugouState inside PreparePublishDisplayLocked.
+                // Preserve the last verified Kugou clock across up to 2 transient null reads (e.g. tray hide or UI rebuild);
+                // clear stale state after 3 consecutive null reads so a hidden/unreadable client does not linger indefinitely.
                 if (state is not null)
                 {
+                    _kugouNullReads = 0;
                     _kugouState = state;
                     _nativeMode = state.RepeatMode;
                 }
                 else if (_kugouState is not null)
                 {
-                    return;
+                    if (++_kugouNullReads < MaxConsecutiveFallbackNullReads)
+                        return;
+                    _kugouNullReads = 0;
+                    _kugouState = null;
+                    _nativeMode = MediaRepeatMode.Unavailable;
                 }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
@@ -260,11 +268,15 @@ public sealed partial class MediaSessionService
                 _foobarTimelineReadAt = DateTimeOffset.UtcNow;
                 if (state is not null)
                 {
+                    _foobarNullReads = 0;
                     _foobarTimelineState = state;
                 }
                 else if (_foobarTimelineState is not null)
                 {
-                    return;
+                    if (++_foobarNullReads < MaxConsecutiveFallbackNullReads)
+                        return;
+                    _foobarNullReads = 0;
+                    _foobarTimelineState = null;
                 }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }

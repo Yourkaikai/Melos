@@ -560,6 +560,15 @@
                             </LinearGradientBrush>
                         </Rectangle.Fill>
                     </Rectangle>
+                    <StackPanel x:Name="PanoramicCaption" Panel.ZIndex="2" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock Text="{Binding Text, ElementName=TitleText}" FontSize="27" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" LineHeight="32" LineStackingStrategy="BlockLineHeight" MaxHeight="64"
+                                   Foreground="{DynamicResource HiFiDockInkStrongBrush}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                        <TextBlock Text="{Binding Text, ElementName=ArtistText}" Visibility="{Binding Visibility, ElementName=ArtistText}"
+                                   FontSize="14" Margin="0,5,0,0" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.8"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                    </StackPanel>
                     <Grid x:Name="MediaControlsSection" Panel.ZIndex="2"
                           HorizontalAlignment="Left" VerticalAlignment="Stretch"
                           Margin="224,0,0,0" Width="412"
@@ -583,15 +592,6 @@
                              full vertical headroom for kinetic lyric cascades and halo glow.
                              OpacityMask lives strictly on LyricLinesFadeHost so 60fps MelodyStage never triggers an
                              offscreen render target and MelodyHoverHintButton is never edge-eroded. -->
-                        <StackPanel x:Name="PanoramicCaption" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock Text="{Binding Text, ElementName=TitleText}" FontSize="27" FontWeight="SemiBold"
-                                       TextWrapping="Wrap" LineHeight="32" LineStackingStrategy="BlockLineHeight" MaxHeight="64"
-                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}" TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                            <TextBlock Text="{Binding Text, ElementName=ArtistText}" Visibility="{Binding Visibility, ElementName=ArtistText}"
-                                       FontSize="14" Margin="0,5,0,0" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.8"
-                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                        </StackPanel>
                         <DockPanel x:Name="ReadingArea" Margin="24,14,22,56">
                             <!-- Refined single-line track eyebrow shown automatically when album artwork is hidden -->
                             <Grid x:Name="CompactTrackHeader" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,38,6" IsHitTestVisible="False">

@@ -435,7 +435,7 @@ public partial class TaskbarFullPanelWindow
         if (!_toggleLatched) _panelLyricLatchedPosition = null;
         if (_isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending)
         {
-            double seekPosition = _isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : _seekConfirmation.Read(_snapshot, now).Position;
+            double seekPosition = _isSeeking || _isKeyboardSeeking ? ProgressSlider.Value : _seekConfirmation.Peek(_snapshot, now).Position;
             if (_panelLyricLatchedPosition is not null)
             {
                 _panelLyricLatchedPosition = seekPosition;
@@ -446,7 +446,7 @@ public partial class TaskbarFullPanelWindow
         return _panelLyricLatchedPosition is { } position
             ? Math.Clamp(position + (_panelLyricLatchedPlaying ? (now - _panelLyricLatchedAt).TotalSeconds * _snapshot.PlaybackRate : 0),
                 0, Math.Max(0, _snapshot.Duration))
-            : _seekConfirmation.Read(_snapshot, now).Position;
+            : _seekConfirmation.Peek(_snapshot, now).Position;
     }
 
     private void LatchPanelLyricPlayback(bool playing)

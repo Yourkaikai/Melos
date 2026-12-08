@@ -157,6 +157,7 @@ public static class SettingsSearchIndex
             {
                 SettingsSearchMode.Taskbar => 5,
                 SettingsSearchMode.DynamicIsland => 1,
+                SettingsSearchMode.DesktopCard => 1,
                 _ => 0,
             },
             "Settings.Capsule.OtherModes",
@@ -219,6 +220,7 @@ public static class SettingsSearchIndex
         Create(
             SettingsPageKey.PanelPreferences, 0, "Panel.Utility.Settings", "Search.PanelPreferences.Description", language,
             ["panel settings", "布局", "佈局", "分区", "預設", "预设", "宽幅封面", "寬幅封面", "方形唱片", "歌词卡片", "歌詞卡片",
+             "隐藏封面", "隱藏封面", "封面", "hide artwork",
              "水纹", "水紋", "极光", "極光", "纯色", "純色", "solid", "aurora", "caustics", "固定卡片", "柔和配色", "歌词校准", "歌詞校準", "媒体信息", "播放控制", "音频控制",
              "滚轮", "滾輪", "3d", "drum", "双语", "雙語", "翻译", "翻譯", "中文", "下句预告", "下句預告"]),
 
@@ -418,7 +420,7 @@ public static class SettingsSearchIndex
             ["更新", "升级", "升級", "检查更新", "檢查更新", "update", "upgrade", "installer", "便携版", "可攜版", "portable"]),
         Create(
             SettingsPageKey.About,
-            2,
+            3,
             "Common.Group.Licenses",
             "Search.About.Licenses.Description",
             language,
