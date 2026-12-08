@@ -11,10 +11,10 @@ namespace AFMediaBar.Classes.Services;
 /// </summary>
 public enum HardwarePerformanceTier
 {
-    /// <summary>省电档：面向中低配核显、节电模式或远程桌面，锁定 60 Hz 动画上限并关闭非必要离屏装饰。/ Efficiency tier for modest iGPUs, Battery Saver, or RDP: caps animations at 60 Hz and disables costly offscreen flourishes.</summary>
+    /// <summary>省电档：面向核显轻薄本、低显存 GPU、节电模式或远程桌面，锁定 60 Hz 动画上限并关闭非必要离屏装饰与常驻回环。/ Efficiency tier for integrated-GPU laptops, low-VRAM GPUs, Battery Saver, or RDP: caps animations at 60 Hz and disables costly offscreen flourishes and ambient-only loopback.</summary>
     Efficiency = 0,
 
-    /// <summary>均衡档：面向主流核显本与未插电笔记本，最高 120 Hz 动画并平衡视觉质感与功耗。/ Balanced tier for modern iGPUs and unplugged laptops: up to 120 Hz animation with balanced visuals and power draw.</summary>
+    /// <summary>均衡档：面向未插电独显本或入门独显主机，最高 120 Hz 动画并平衡视觉质感与功耗。/ Balanced tier for unplugged dGPU laptops and entry dGPU machines: up to 120 Hz animation with balanced visuals and power draw.</summary>
     Balanced = 1,
 
     /// <summary>高性能档：面向插电独显主机/笔记本，开放 240 Hz 高刷动画与全部实时着色器效果。/ High-performance tier for AC-powered dGPU machines: unlocks up to 240 Hz animation and full real-time shader effects.</summary>
@@ -440,6 +440,71 @@ public static class HardwarePerformanceTierPolicy
         return string.Join(" · ", parts);
     }
 
+    /// <summary>
+    /// 判断适配器是否属于核显或低专用显存 GPU（专用显存 &lt; 1024 MiB，或 2048 MiB 以内 UMA 核显命名，如 Intel Iris Xe / UHD / Arc 核显、
+    /// AMD Radeon(TM) Graphics / Vega / 680M–890M 核显与 Qualcomm Adreno），用于将核显轻薄本稳妥归入 60 Hz 静音省电档。
+    /// Determines whether the adapter is an integrated or sub-1 GiB VRAM GPU (dedicated VRAM &lt; 1024 MiB, or &lt;= 2048 MiB UMA
+    /// matching known iGPU naming such as Intel Iris Xe/UHD/Arc Graphics, AMD Radeon(TM) Graphics/Vega/680M–890M, or Qualcomm Adreno),
+    /// keeping thin-and-light iGPU laptops on the quiet, fan-safe 60 Hz Efficiency tier.
+    /// </summary>
+    internal static bool IsIntegratedOrLowVramGpu(HardwareCapabilitySnapshot hw)
+    {
+        ArgumentNullException.ThrowIfNull(hw);
+
+        if (hw.DedicatedVramMiB < 1024)
+            return true;
+
+        if (hw.DedicatedVramMiB <= 2048 && IsKnownIntegratedGpuName(hw.AdapterName))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsKnownIntegratedGpuName(string? adapterName)
+    {
+        if (string.IsNullOrWhiteSpace(adapterName))
+            return false;
+
+        string name = adapterName.Trim();
+
+        if (name.Contains("Intel", StringComparison.OrdinalIgnoreCase))
+        {
+            if (name.Contains("UHD", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Iris", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("HD Graphics", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Intel(R) Graphics", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Arc(TM) Graphics", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Arc Graphics", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        if (name.Contains("Radeon", StringComparison.OrdinalIgnoreCase) &&
+            !name.Contains(" RX ", StringComparison.OrdinalIgnoreCase) &&
+            !name.Contains(" PRO ", StringComparison.OrdinalIgnoreCase))
+        {
+            if (name.Equals("AMD Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("AMD Radeon Graphics", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Vega", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("610M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("660M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("680M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("740M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("760M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("780M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("840M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("860M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("880M", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("890M", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return name.Contains("Adreno", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static HardwarePerformanceTier ResolveAutoTier(
         HardwareCapabilitySnapshot hw,
         PowerProfileSnapshot power)
@@ -457,7 +522,7 @@ public static class HardwarePerformanceTierPolicy
         if (hw.WpfRenderTier == 1 ||
             power.IsRemoteSession ||
             power.IsBatterySaverActive ||
-            (hw.DedicatedVramMiB < 512 && (hw.TotalRamGiB <= 8.5 || hw.LogicalCoreCount <= 4)))
+            IsIntegratedOrLowVramGpu(hw))
         {
             return HardwarePerformanceTier.Efficiency;
         }
