@@ -1,11 +1,15 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
+using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Appearance;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 
@@ -27,10 +31,10 @@ internal readonly record struct FullPanelScaleLayout(
 
 /// <summary>
 /// 任务栏展开卡片自由拖拽缩放的纯数学与布局策略：涵盖拖拽增量换算、100% 磁吸刻度、
-/// 工作区等比防溢出与阴影留白保护、微进度条宽度以及 QuarticEase 复位弹性曲线。
+/// 工作区等比防溢出与阴影留白保护、微进度条宽度以及轻欠阻尼物理弹簧复位曲线。
 /// Pure geometry and motion policy for free-drag resizing of the expanded taskbar panel:
 /// drag-delta conversion, 100% magnetic detent, work-area fit clamping with proportional shadow margins,
-/// telemetry micro-gauge geometry, and QuarticEase spring-reset progression.
+/// telemetry micro-gauge geometry, and lightly-underdamped optical spring-reset progression.
 /// </summary>
 internal static class FullPanelResizePolicy
 {
@@ -44,7 +48,7 @@ internal static class FullPanelResizePolicy
 
     internal const double MinimumFitScale = 0.25;
     internal const double MagneticDetentTolerance = 0.015;
-    internal const double SpringResetDurationMs = 240.0;
+    internal const double SpringResetDurationMs = OpticalResizeVisualPolicy.SpringResetDurationMs;
     internal const double GaugeTrackWidth = 38.0;
     internal const double GaugeMinimumFillWidth = 3.0;
 
@@ -71,8 +75,6 @@ internal static class FullPanelResizePolicy
         double safeCardWidth = Math.Max(1.0, cardWidth);
         double safeTotalHeight = Math.Max(1.0, cardHeight + Math.Max(0.0, extraHeight));
 
-        // Account for both proportional shadow growth (+2px ceiling headroom) and minimum shadow floors
-        // so the scaled card + shadows never overflow the monitor work area at any scale or DPI.
         double linearWidthFit = Math.Max(MinimumFitScale, (workAreaDip.Width - 2.0) / (safeCardWidth + BaseShadowMarginHorizontal * 2.0));
         double floorWidthFit = Math.Max(MinimumFitScale, (workAreaDip.Width - MinimumShadowMarginHorizontal * 2.0) / safeCardWidth);
         double linearHeightFit = Math.Max(MinimumFitScale, (workAreaDip.Height - 2.0) / (safeTotalHeight + BaseShadowMarginTop + BaseShadowMarginBottom));
@@ -165,18 +167,15 @@ internal static class FullPanelResizePolicy
         return (clamped, false);
     }
 
-    /// <summary>QuarticEase EaseOut progression: rapid tactile response with silky cushioned landing.</summary>
-    internal static double EvaluateResetSpringProgress(double normalizedTime)
-    {
-        double t = double.IsFinite(normalizedTime) ? Math.Clamp(normalizedTime, 0.0, 1.0) : 1.0;
-        double inv = 1.0 - t;
-        return 1.0 - inv * inv * inv * inv;
-    }
+    /// <summary>轻欠阻尼光学物理弹簧曲线（ζ ≈ 0.78，带细腻玻璃阻尼回弹并在 t=1 精确收敛）。/ Lightly-underdamped physical spring progression converging cleanly to 1.0 at t=1.</summary>
+    internal static double EvaluateResetSpringProgress(double normalizedTime) =>
+        OpticalResizeVisualPolicy.EvaluateOpticalSpringProgress(normalizedTime);
 
     internal static double EvaluateResetScale(double fromScale, double targetScale, double normalizedTime)
     {
         double progress = EvaluateResetSpringProgress(normalizedTime);
-        return fromScale + (targetScale - fromScale) * progress;
+        double candidate = fromScale + (targetScale - fromScale) * progress;
+        return Math.Clamp(candidate, FullPanelPresentationSettings.MinimumPanelScale, FullPanelPresentationSettings.MaximumPanelScale);
     }
 
     internal static double ComputeGaugeFillWidth(double scale)
@@ -197,10 +196,8 @@ public partial class TaskbarFullPanelWindow
     ];
 
     private static readonly CubicEase ResizeEaseOut = CreateFrozenResizeEaseOut();
-    private static readonly SolidColorBrush DarkResizeBadgeBg = CreateFrozenBrush(Color.FromArgb(0xDE, 0x14, 0x18, 0x22));
-    private static readonly SolidColorBrush DarkResizeBadgeBorder = CreateFrozenBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightResizeBadgeBg = CreateFrozenBrush(Color.FromArgb(0xEA, 0xF6, 0xF8, 0xFC));
-    private static readonly SolidColorBrush LightResizeBadgeBorder = CreateFrozenBrush(Color.FromArgb(0x28, 0x18, 0x1C, 0x24));
+    private static readonly SolidColorBrush DarkResizeBadgeBg = CreateFrozenBrush(Color.FromArgb(0xDC, 0x12, 0x16, 0x20));
+    private static readonly SolidColorBrush LightResizeBadgeBg = CreateFrozenBrush(Color.FromArgb(0xEA, 0xF8, 0xFA, 0xFE));
     private static readonly SolidColorBrush DarkResizeGaugeTrack = CreateFrozenBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightResizeGaugeTrack = CreateFrozenBrush(Color.FromArgb(0x20, 0x18, 0x1C, 0x24));
 
@@ -209,24 +206,61 @@ public partial class TaskbarFullPanelWindow
     private bool _isResizing;
     private FrameworkElement? _activeResizeGrip;
     private string _activeResizeEdge = string.Empty;
+    private string _hoveredResizeEdge = string.Empty;
     private Point _resizeStartScreenDip;
     private double _resizeStartScale = FullPanelPresentationSettings.DefaultPanelScale;
     private double _resizeOriginalPersistedScale = FullPanelPresentationSettings.DefaultPanelScale;
     private bool _resizeWasAtDefaultDetent = true;
+    private long _lastLiveResizeCommitTicks;
+    private double _pendingLiveResizeScale = double.NaN;
     private bool _isSpringResetting;
     private long _springResetStartTicks;
     private double _springResetFromScale = FullPanelPresentationSettings.DefaultPanelScale;
     private double _springResetTargetScale = FullPanelPresentationSettings.DefaultPanelScale;
     private DispatcherTimer? _resizeBadgeHideTimer;
     private int _resizeBadgeVersion;
+    private int _resizeDetentFlashVersion;
     private bool _resizeBadgeVisible;
     private int _lastResizeBadgePercent = -1;
+    private bool _resizeCursorsApplied;
+    private PanelColorFieldPolicy.ColorFieldPalette? _lastOpticalResizeField;
+    private OpticalResizePalette _opticalResizePalette;
+    private RadialGradientBrush? _panelOpticalOuterSpotlight;
+    private RadialGradientBrush? _panelOpticalInnerSpotlight;
 
     private static CubicEase CreateFrozenResizeEaseOut()
     {
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         ease.Freeze();
         return ease;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        RefreshPanelResizeCursors();
+    }
+
+    private void EnsurePanelResizeCursors()
+    {
+        if (_resizeCursorsApplied)
+            return;
+        RefreshPanelResizeCursors();
+    }
+
+    private void RefreshPanelResizeCursors()
+    {
+        _resizeCursorsApplied = true;
+        LuxuryResizeCursorFactory.ApplyToGrips(
+            this,
+            PanelResizeGripTop,
+            PanelResizeGripBottom,
+            PanelResizeGripLeft,
+            PanelResizeGripRight,
+            PanelResizeGripTopLeft,
+            PanelResizeGripTopRight,
+            PanelResizeGripBottomLeft,
+            PanelResizeGripBottomRight);
     }
 
     private double GetSourceFollowStripExtraHeight() =>
@@ -258,6 +292,126 @@ public partial class TaskbarFullPanelWindow
         _ => (null, null)
     };
 
+    private void SyncPanelResizeOpticalBrushes(bool force = false)
+    {
+        if (!force && _lastOpticalResizeField.HasValue && _lastOpticalResizeField.Value == _activeColorField)
+            return;
+
+        _lastOpticalResizeField = _activeColorField;
+        bool forceDarkGlass = PanelPreferences.VisualTheme is PlayerVisualTheme.Aurora or PlayerVisualTheme.Caustics;
+        var palette = OpticalResizeVisualPolicy.ResolvePalette(_activeColorField, forceDarkGlass);
+        _opticalResizePalette = palette;
+
+        if (PanelResizeActiveRimGlow is not null)
+            PanelResizeActiveRimGlow.BorderBrush = OpticalResizeVisualPolicy.CreatePerimeterRimBrush(palette);
+
+        if (PanelResizeDetentFlashRim is not null)
+        {
+            PanelResizeDetentFlashRim.BorderBrush = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush(
+                "TopLeft", palette.DetentFlashCore, palette.DetentFlashWing);
+        }
+
+        _panelOpticalOuterSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+            palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, radiusX: 0.28, radiusY: 0.42);
+        _panelOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+            palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.22, radiusY: 0.34);
+
+        if (PanelResizeOpticalOuterHalo is not null)
+            PanelResizeOpticalOuterHalo.BorderBrush = _panelOpticalOuterSpotlight;
+        if (PanelResizeOpticalInnerEdge is not null)
+            PanelResizeOpticalInnerEdge.BorderBrush = _panelOpticalInnerSpotlight;
+
+        ApplyTaperedPathBrush(PanelResizeArcTopLeft, "TopLeft", palette);
+        ApplyTaperedPathBrush(PanelResizeArcTopRight, "TopRight", palette);
+        ApplyTaperedPathBrush(PanelResizeArcBottomLeft, "BottomLeft", palette);
+        ApplyTaperedPathBrush(PanelResizeArcBottomRight, "BottomRight", palette);
+
+        ApplyTaperedBarBrush(PanelResizeBarTop, "Top", palette);
+        ApplyTaperedBarBrush(PanelResizeBarBottom, "Bottom", palette);
+        ApplyTaperedBarBrush(PanelResizeBarLeft, "Left", palette);
+        ApplyTaperedBarBrush(PanelResizeBarRight, "Right", palette);
+    }
+
+    private static void ApplyTaperedPathBrush(Path? path, string edge, OpticalResizePalette palette)
+    {
+        if (path is not null)
+            path.Stroke = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush(edge, palette.FiligreePeak, palette.FiligreeWing);
+    }
+
+    private static void ApplyTaperedBarBrush(Border? bar, string edge, OpticalResizePalette palette)
+    {
+        if (bar is not null)
+            bar.Background = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush(edge, palette.FiligreePeak, palette.FiligreeWing);
+    }
+
+    private void UpdatePanelOpticalSpotlight(MouseEventArgs? e, string edge, bool activeDrag)
+    {
+        SyncPanelResizeOpticalBrushes();
+        if (_panelOpticalOuterSpotlight is null || _panelOpticalInnerSpotlight is null || HeroDeck is null)
+            return;
+
+        double w = HeroDeck.ActualWidth > 1 ? HeroDeck.ActualWidth : (HeroDeck.Width > 1 ? HeroDeck.Width : 636.0);
+        double h = HeroDeck.ActualHeight > 1 ? HeroDeck.ActualHeight : (HeroDeck.Height > 1 ? HeroDeck.Height : 224.0);
+        Point localPos = e is not null ? e.GetPosition(HeroDeck) : DefaultPointForEdge(edge, w, h);
+        Point uv = OpticalResizeVisualPolicy.NormalizePointerToPerimeter(localPos, w, h, edge);
+
+        _panelOpticalOuterSpotlight.Center = uv;
+        _panelOpticalOuterSpotlight.GradientOrigin = uv;
+        _panelOpticalInnerSpotlight.Center = uv;
+        _panelOpticalInnerSpotlight.GradientOrigin = uv;
+
+        _panelOpticalOuterSpotlight.RadiusX = activeDrag ? 0.44 : 0.26;
+        _panelOpticalOuterSpotlight.RadiusY = activeDrag ? 0.62 : 0.40;
+        _panelOpticalInnerSpotlight.RadiusX = activeDrag ? 0.36 : 0.20;
+        _panelOpticalInnerSpotlight.RadiusY = activeDrag ? 0.52 : 0.32;
+    }
+
+    private static Point DefaultPointForEdge(string edge, double w, double h) => edge switch
+    {
+        "Top" => new Point(w * 0.5, 0),
+        "Bottom" => new Point(w * 0.5, h),
+        "Left" => new Point(0, h * 0.5),
+        "Right" => new Point(w, h * 0.5),
+        "TopLeft" => new Point(0, 0),
+        "TopRight" => new Point(w, 0),
+        "BottomLeft" => new Point(0, h),
+        "BottomRight" => new Point(w, h),
+        _ => new Point(w * 0.5, h * 0.5)
+    };
+
+    private void SetPanelOpticalSpotlightOpacity(double outerTarget, double innerTarget, double durationMs, bool? forceAnimate = null)
+    {
+        bool animate = forceAnimate ?? (IsVisible && !_isClosing && ResolvePanelMotion().UseTransitions);
+        var dur = TimeSpan.FromMilliseconds(durationMs);
+        if (PanelResizeOpticalOuterHalo is not null)
+            GlassControlMotion.Animate(PanelResizeOpticalOuterHalo, OpacityProperty, outerTarget, dur, animate, easing: ResizeEaseOut);
+        if (PanelResizeOpticalInnerEdge is not null)
+            GlassControlMotion.Animate(PanelResizeOpticalInnerEdge, OpacityProperty, innerTarget, dur, animate, easing: ResizeEaseOut);
+    }
+
+    private void TriggerPanelDetentRimFlash()
+    {
+        if (PanelResizeDetentFlashRim is null || _isClosing || !IsVisible || !ResolvePanelMotion().UseTransitions)
+            return;
+
+        SyncPanelResizeOpticalBrushes();
+        int version = ++_resizeDetentFlashVersion;
+        GlassControlMotion.Cancel(PanelResizeDetentFlashRim, OpacityProperty);
+        PanelResizeDetentFlashRim.Opacity = 0.0;
+        GlassControlMotion.Animate(
+            PanelResizeDetentFlashRim,
+            OpacityProperty,
+            0.92,
+            TimeSpan.FromMilliseconds(75),
+            true,
+            easing: ResizeEaseOut,
+            completed: () =>
+            {
+                if (!_isClosing && _resizeDetentFlashVersion == version && PanelResizeDetentFlashRim is not null)
+                    GlassControlMotion.Animate(PanelResizeDetentFlashRim, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(220), true, easing: ResizeEaseOut);
+            });
+    }
+
     private void AnimateResizeCue(string edge, double targetOpacity, double targetScale, double durationMs, bool? forceAnimate = null)
     {
         var (cue, scale) = ResolveResizeCue(edge);
@@ -277,7 +431,7 @@ public partial class TaskbarFullPanelWindow
         {
             if (activeEdge is not null && string.Equals(edge, activeEdge, StringComparison.Ordinal))
                 continue;
-            AnimateResizeCue(edge, 0.0, 0.88, 160, forceAnimate: animate);
+            AnimateResizeCue(edge, 0.0, 0.90, 160, forceAnimate: animate);
         }
     }
 
@@ -296,14 +450,38 @@ public partial class TaskbarFullPanelWindow
             easing: ResizeEaseOut);
     }
 
+    private void SyncPanelResizeBadgePosition()
+    {
+        if (PanelResizeScaleBadge is null)
+            return;
+
+        bool compact = PanelPreferences.Compact || (HeroDeck is not null && HeroDeck.Width > 1 && HeroDeck.Width < 460);
+        if (compact)
+        {
+            PanelResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Center;
+            PanelResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+            PanelResizeScaleBadge.Margin = new Thickness(0, 10, 0, 0);
+        }
+        else
+        {
+            // Aligned on the exact vertical centerline of PanelMoreButton (Margin=0,12,16,0, H=28) in open upper-right gallery space.
+            PanelResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
+            PanelResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+            PanelResizeScaleBadge.Margin = new Thickness(0, 14, 50, 0);
+        }
+    }
+
     private void SyncPanelResizeBadgeSurface()
     {
         if (PanelResizeScaleBadge is null || PanelResizeScaleGaugeBg is null)
             return;
 
-        bool light = _activeColorField.IsLightSurface;
+        SyncPanelResizeOpticalBrushes();
+        SyncPanelResizeBadgePosition();
+
+        bool light = _opticalResizePalette.IsLightSurface;
         PanelResizeScaleBadge.Background = light ? LightResizeBadgeBg : DarkResizeBadgeBg;
-        PanelResizeScaleBadge.BorderBrush = light ? LightResizeBadgeBorder : DarkResizeBadgeBorder;
+        PanelResizeScaleBadge.BorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(light, _opticalResizePalette.LuminousAccent);
         PanelResizeScaleGaugeBg.Background = light ? LightResizeGaugeTrack : DarkResizeGaugeTrack;
     }
 
@@ -322,11 +500,17 @@ public partial class TaskbarFullPanelWindow
             PanelResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0}%", percent);
         }
 
+        bool atDefault = Math.Abs(scale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
+        PanelResizeScaleBadgeText.FontWeight = atDefault ? FontWeights.Bold : FontWeights.SemiBold;
         PanelResizeScaleGaugeFill.Width = FullPanelResizePolicy.ComputeGaugeFillWidth(scale);
+        PanelResizeScaleGaugeFill.Background = CreateFrozenBrush(_opticalResizePalette.GaugeFill);
+
         if (PanelResizeScaleGaugeHomeTick is not null)
         {
-            bool atDefault = Math.Abs(scale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
-            PanelResizeScaleGaugeHomeTick.Opacity = atDefault ? 0.96 : 0.56;
+            PanelResizeScaleGaugeHomeTick.Background = atDefault
+                ? CreateFrozenBrush(_opticalResizePalette.DetentHomeTick)
+                : (Brush?)TryFindResource("HiFiDockInkStrongBrush") ?? Brushes.White;
+            PanelResizeScaleGaugeHomeTick.Opacity = atDefault ? 1.0 : 0.48;
         }
 
         bool animate = IsVisible && !_isClosing && ResolvePanelMotion().UseTransitions;
@@ -363,7 +547,10 @@ public partial class TaskbarFullPanelWindow
         }
 
         if (pulseDetent && animate)
+        {
             PulsePanelResizeScaleBadgeDetent();
+            TriggerPanelDetentRimFlash();
+        }
     }
 
     private void PulsePanelResizeScaleBadgeDetent()
@@ -373,13 +560,13 @@ public partial class TaskbarFullPanelWindow
 
         int version = _resizeBadgeVersion;
         var upDur = TimeSpan.FromMilliseconds(72);
-        var downDur = TimeSpan.FromMilliseconds(118);
-        GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleXProperty, 1.07, upDur, true, easing: ResizeEaseOut, completed: () =>
+        var downDur = TimeSpan.FromMilliseconds(128);
+        GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleXProperty, 1.06, upDur, true, easing: ResizeEaseOut, completed: () =>
         {
             if (!_isClosing && _resizeBadgeVisible && _resizeBadgeVersion == version)
                 GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleXProperty, 1.0, downDur, true, easing: ResizeEaseOut);
         });
-        GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleYProperty, 1.07, upDur, true, easing: ResizeEaseOut, completed: () =>
+        GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleYProperty, 1.06, upDur, true, easing: ResizeEaseOut, completed: () =>
         {
             if (!_isClosing && _resizeBadgeVisible && _resizeBadgeVersion == version)
                 GlassControlMotion.Animate(PanelResizeScaleBadgeScale, ScaleTransform.ScaleYProperty, 1.0, downDur, true, easing: ResizeEaseOut);
@@ -456,6 +643,7 @@ public partial class TaskbarFullPanelWindow
         if (HeroDeck is null || PanelRoot is null || WorkAreaScale is null)
             return;
 
+        EnsurePanelResizeCursors();
         double cardWidth = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double cardHeight = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         var layout = FullPanelResizePolicy.ResolveLayout(
@@ -517,11 +705,18 @@ public partial class TaskbarFullPanelWindow
 
     private void PanelResizeGrip_MouseEnter(object sender, MouseEventArgs e)
     {
+        EnsurePanelResizeCursors();
         if (_isClosing || _isResizing || _isSpringResetting)
             return;
 
         if (sender is FrameworkElement { Tag: string edge })
-            AnimateResizeCue(edge, targetOpacity: 0.60, targetScale: 1.0, durationMs: 140);
+        {
+            _hoveredResizeEdge = edge;
+            SyncPanelResizeOpticalBrushes();
+            UpdatePanelOpticalSpotlight(e, edge, activeDrag: false);
+            AnimateResizeCue(edge, targetOpacity: 0.86, targetScale: 1.0, durationMs: 140);
+            SetPanelOpticalSpotlightOpacity(outerTarget: 0.65, innerTarget: 0.92, durationMs: 150);
+        }
     }
 
     private void PanelResizeGrip_MouseLeave(object sender, MouseEventArgs e)
@@ -529,14 +724,20 @@ public partial class TaskbarFullPanelWindow
         if (sender is not FrameworkElement { Tag: string edge })
             return;
 
+        if (string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
+            _hoveredResizeEdge = string.Empty;
+
         if (_isResizing && ReferenceEquals(sender, _activeResizeGrip))
             return;
 
-        AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.88, durationMs: 180);
+        AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.90, durationMs: 180);
+        if (string.IsNullOrEmpty(_hoveredResizeEdge) && !_isResizing && !_isSpringResetting)
+            SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 200);
     }
 
     private void PanelResizeGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        EnsurePanelResizeCursors();
         if (_isClosing || sender is not FrameworkElement grip || grip.Tag is not string edge)
             return;
 
@@ -555,20 +756,34 @@ public partial class TaskbarFullPanelWindow
         _isResizing = true;
         _activeResizeGrip = grip;
         _activeResizeEdge = edge;
+        _hoveredResizeEdge = edge;
         _resizeStartScreenDip = GetResizeScreenCursorDip();
         _resizeStartScale = _effectivePanelScale;
         _resizeOriginalPersistedScale = _activePanelScale;
         _resizeWasAtDefaultDetent = Math.Abs(_effectivePanelScale - FullPanelPresentationSettings.DefaultPanelScale) < 0.002;
+        _lastLiveResizeCommitTicks = 0;
+        _pendingLiveResizeScale = double.NaN;
 
         grip.CaptureMouse();
+        SyncPanelResizeOpticalBrushes();
+        UpdatePanelOpticalSpotlight(e, edge, activeDrag: true);
         ResetOtherResizeCues(edge, animate: ResolvePanelMotion().UseTransitions);
-        AnimateResizeCue(edge, targetOpacity: 0.96, targetScale: 1.06, durationMs: 120);
-        SetPanelResizeRimGlow(targetOpacity: 0.45, durationMs: 150);
+        AnimateResizeCue(edge, targetOpacity: 1.0, targetScale: 1.06, durationMs: 110);
+        SetPanelOpticalSpotlightOpacity(outerTarget: 0.88, innerTarget: 1.0, durationMs: 120);
+        SetPanelResizeRimGlow(targetOpacity: 0.56, durationMs: 150);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
     }
 
     private void PanelResizeGrip_MouseMove(object sender, MouseEventArgs e)
     {
+        if (sender is FrameworkElement { Tag: string hoverEdge } && !_isResizing)
+        {
+            // Live pointer-tracking conformal rim spotlight while gliding along the beveled glass edge.
+            if (!_isClosing && !_isSpringResetting)
+                UpdatePanelOpticalSpotlight(e, hoverEdge, activeDrag: false);
+            return;
+        }
+
         if (!_isResizing || !ReferenceEquals(sender, _activeResizeGrip))
             return;
 
@@ -577,6 +792,8 @@ public partial class TaskbarFullPanelWindow
             FinishActivePanelResize(persist: true);
             return;
         }
+
+        UpdatePanelOpticalSpotlight(e, _activeResizeEdge, activeDrag: true);
 
         Point cursor = GetResizeScreenCursorDip();
         double dx = cursor.X - _resizeStartScreenDip.X;
@@ -596,10 +813,23 @@ public partial class TaskbarFullPanelWindow
 
         bool enteredDetent = snappedToDefault && !_resizeWasAtDefaultDetent;
         _resizeWasAtDefaultDetent = snappedToDefault;
+        _pendingLiveResizeScale = targetScale;
 
         if (Math.Abs(targetScale - _effectivePanelScale) < 0.001 && !enteredDetent)
             return;
 
+        // Frame-cadence throttle (~60Hz) prevents raw 1000Hz mouse polling from churning dozens of D3D9Ex layered render targets.
+        long nowTicks = Stopwatch.GetTimestamp();
+        if (!enteredDetent &&
+            _lastLiveResizeCommitTicks != 0 &&
+            Stopwatch.GetElapsedTime(_lastLiveResizeCommitTicks, nowTicks).TotalMilliseconds < OpticalResizeVisualPolicy.LiveResizeFrameThrottleMs)
+        {
+            ShowPanelResizeScaleBadge(targetScale, pulseDetent: false);
+            return;
+        }
+
+        _lastLiveResizeCommitTicks = nowTicks;
+        _pendingLiveResizeScale = double.NaN;
         ApplyPanelLiveScale(targetScale);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: enteredDetent);
     }
@@ -621,17 +851,16 @@ public partial class TaskbarFullPanelWindow
         FinishActivePanelResize(persist: true);
     }
 
-    private void CancelActivePanelResize(bool restoreStartScale)
+    private void CancelActivePanelResize(bool restoreStartScale = true)
     {
         if (!_isResizing)
             return;
 
-        double originalScale = _resizeOriginalPersistedScale;
+        double original = _resizeOriginalPersistedScale;
         FinishActivePanelResize(persist: false);
-
-        if (restoreStartScale && !_isClosing && Math.Abs(_activePanelScale - originalScale) >= 0.001)
+        if (restoreStartScale && !_isClosing)
         {
-            ApplyPanelLiveScale(originalScale);
+            ApplyPanelLiveScale(original);
             ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
             SchedulePanelResizeBadgeHide();
         }
@@ -643,23 +872,39 @@ public partial class TaskbarFullPanelWindow
         var grip = _activeResizeGrip;
         string edge = _activeResizeEdge;
         double startScale = _resizeStartScale;
+        double pendingScale = _pendingLiveResizeScale;
 
         _isResizing = false;
         _activeResizeGrip = null;
         _activeResizeEdge = string.Empty;
+        _pendingLiveResizeScale = double.NaN;
 
         if (grip is { IsMouseCaptured: true })
             grip.ReleaseMouseCapture();
 
-        SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 180);
+        if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _effectivePanelScale) >= 0.001)
+        {
+            ApplyPanelLiveScale(pendingScale);
+            ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
+        }
 
+        SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 200);
         if (!string.IsNullOrEmpty(edge))
         {
-            bool stillHovered = grip?.IsMouseOver == true && !_isClosing && IsVisible;
-            if (stillHovered)
-                AnimateResizeCue(edge, targetOpacity: 0.60, targetScale: 1.0, durationMs: 160);
+            if (grip is { IsMouseOver: true } && !_isClosing)
+            {
+                AnimateResizeCue(edge, targetOpacity: 0.86, targetScale: 1.0, durationMs: 160);
+                SetPanelOpticalSpotlightOpacity(outerTarget: 0.65, innerTarget: 0.92, durationMs: 180);
+            }
             else
-                AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.88, durationMs: 180);
+            {
+                AnimateResizeCue(edge, targetOpacity: 0.0, targetScale: 0.90, durationMs: 180);
+                SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 200);
+            }
+        }
+        else
+        {
+            SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 200);
         }
 
         if (_resizeBadgeVisible && !_isClosing)
@@ -668,7 +913,6 @@ public partial class TaskbarFullPanelWindow
         if (!wasResizing || !persist || _isClosing)
             return;
 
-        // Skip redundant disk writes when a grip was merely clicked (e.g. first click of double-click reset).
         if (Math.Abs(_effectivePanelScale - startScale) >= 0.001)
             PersistPanelScale(_activePanelScale);
     }
@@ -710,7 +954,8 @@ public partial class TaskbarFullPanelWindow
         _springResetFromScale = _effectivePanelScale;
         _springResetTargetScale = targetEffective;
 
-        SetPanelResizeRimGlow(targetOpacity: 0.36, durationMs: 120);
+        SyncPanelResizeOpticalBrushes();
+        SetPanelResizeRimGlow(targetOpacity: 0.50, durationMs: 120);
         ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: false);
         CompositionTarget.Rendering += OnPanelResizeSpringResetTick;
     }
@@ -731,7 +976,7 @@ public partial class TaskbarFullPanelWindow
             StopPanelScaleSpringReset();
             ApplyPanelLiveScale(FullPanelPresentationSettings.DefaultPanelScale);
             PersistPanelScale(FullPanelPresentationSettings.DefaultPanelScale);
-            SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 180);
+            SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 220);
             ShowPanelResizeScaleBadge(_effectivePanelScale, pulseDetent: true);
             SchedulePanelResizeBadgeHide();
             return;
@@ -756,8 +1001,15 @@ public partial class TaskbarFullPanelWindow
         StopPanelScaleSpringReset();
         if (_isResizing)
             FinishActivePanelResize(persist: false);
+        _hoveredResizeEdge = string.Empty;
         ResetOtherResizeCues(activeEdge: null, animate: false);
         SetPanelResizeRimGlow(targetOpacity: 0.0, durationMs: 0, forceAnimate: false);
+        SetPanelOpticalSpotlightOpacity(outerTarget: 0.0, innerTarget: 0.0, durationMs: 0, forceAnimate: false);
+        if (PanelResizeDetentFlashRim is not null)
+        {
+            GlassControlMotion.Cancel(PanelResizeDetentFlashRim, OpacityProperty);
+            PanelResizeDetentFlashRim.Opacity = 0.0;
+        }
         HidePanelResizeScaleBadge(animate: false);
     }
 

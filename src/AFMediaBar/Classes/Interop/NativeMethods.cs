@@ -462,6 +462,26 @@ public static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DestroyIcon(IntPtr icon);
 
+    /// <summary>Win32 光标/图标构造描述结构，用于从 32 位 BGRA 位图创建 HiDPI 抗锯齿自定义指针。/ Win32 icon/cursor descriptor used to create HiDPI anti-aliased custom cursors from 32-bit BGRA bitmaps.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    /// <summary>从颜色与掩码位图创建原生 Win32 光标或图标句柄。/ Creates a native Win32 cursor or icon handle from color and mask bitmaps.</summary>
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CreateIconIndirect(ref ICONINFO iconInfo);
+
+    /// <summary>创建单色掩码位图（配合 32 位 BGRA 彩色位图构造透明抗锯齿光标）。/ Creates a monochrome mask bitmap paired with a 32-bit BGRA color bitmap for alpha-blended cursors.</summary>
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint cPlanes, uint cBitsPerPel, IntPtr lpvBits);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetWindowsHookEx(int hookId, LowLevelMouseProc callback, IntPtr module, uint threadId);
 

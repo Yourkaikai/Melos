@@ -10,6 +10,7 @@ using System.Windows.Shapes;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Appearance;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
@@ -21,8 +22,6 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class DesktopMusicCardWindow
 {
-    private static readonly SolidColorBrush SquareSleeveResizeInkBrush = CreateFrozenBrush(Color.FromArgb(0xEA, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush SquareSleeveResizeRimBrush = CreateFrozenBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush SquareUnlikedFavoriteInkBrush = CreateFrozenBrush(Color.FromRgb(0xF7, 0xF9, 0xFD));
     private static readonly string[] AllResizeEdges = ["Top", "Bottom", "Left", "Right", "TopLeft", "TopRight", "BottomLeft", "BottomRight"];
 
@@ -48,6 +47,15 @@ public partial class DesktopMusicCardWindow
     private bool _resizeBadgeVisible;
     private int _resizeBadgeVersion;
     private int _resizeDetentPulseVersion;
+    private int _resizeDetentFlashVersion;
+    private long _lastLiveResizeCommitTicks;
+    private double _pendingLiveResizeScale = double.NaN;
+    private bool _resizeCursorsApplied;
+    private PanelColorFieldPolicy.ColorFieldPalette? _lastOpticalResizeField;
+    private DesktopCardStyle _lastOpticalResizeStyle = DesktopCardStyle.PortraitVinyl;
+    private OpticalResizePalette _opticalResizePalette;
+    private RadialGradientBrush? _desktopOpticalOuterSpotlight;
+    private RadialGradientBrush? _desktopOpticalInnerSpotlight;
 
     private bool _scaleResetSubscribed;
     private long _scaleResetStartTicks;
@@ -106,6 +114,10 @@ public partial class DesktopMusicCardWindow
         CardSurface.CornerRadius = new CornerRadius(r);
         CardInnerRim.CornerRadius = new CornerRadius(r);
         ResizeActiveRimGlow.CornerRadius = new CornerRadius(r);
+        ResizeOpticalOuterHalo.CornerRadius = new CornerRadius(r + 3.2);
+        ResizeOpticalInnerEdge.CornerRadius = new CornerRadius(r);
+        ResizeDetentFlashRim.CornerRadius = new CornerRadius(r);
+        EnsureDesktopResizeCursors();
         CardClipGeometry.Rect = new Rect(0, 0, spec.BaseWidth, spec.BaseHeight);
         CardClipGeometry.RadiusX = r;
         CardClipGeometry.RadiusY = r;
@@ -662,34 +674,142 @@ public partial class DesktopMusicCardWindow
         }
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        RefreshDesktopResizeCursors();
+    }
+
+    private void EnsureDesktopResizeCursors()
+    {
+        if (_resizeCursorsApplied)
+            return;
+        RefreshDesktopResizeCursors();
+    }
+
+    private void RefreshDesktopResizeCursors()
+    {
+        _resizeCursorsApplied = true;
+        LuxuryResizeCursorFactory.ApplyToGrips(
+            this,
+            ResizeGripTop,
+            ResizeGripBottom,
+            ResizeGripLeft,
+            ResizeGripRight,
+            ResizeGripTopLeft,
+            ResizeGripTopRight,
+            ResizeGripBottomLeft,
+            ResizeGripBottomRight);
+    }
+
     private static bool CanUseResizeTransitions() =>
         SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
-    private void SyncResizeIndicatorBrushes(DesktopCardStyle style)
+    private void SyncResizeIndicatorBrushes(DesktopCardStyle style) =>
+        SyncDesktopResizeOpticalBrushes(style, force: true);
+
+    private void SyncDesktopResizeOpticalBrushes(DesktopCardStyle style, bool force = false)
     {
-        if (style == DesktopCardStyle.SquareSleeve)
+        if (!force &&
+            _lastOpticalResizeStyle == style &&
+            _lastOpticalResizeField.HasValue &&
+            _lastOpticalResizeField.Value == _activeColorField)
         {
-            ResizeArcTopLeft.Stroke = SquareSleeveResizeInkBrush;
-            ResizeArcTopRight.Stroke = SquareSleeveResizeInkBrush;
-            ResizeArcBottomLeft.Stroke = SquareSleeveResizeInkBrush;
-            ResizeArcBottomRight.Stroke = SquareSleeveResizeInkBrush;
-            ResizeBarTop.Background = SquareSleeveResizeInkBrush;
-            ResizeBarBottom.Background = SquareSleeveResizeInkBrush;
-            ResizeBarLeft.Background = SquareSleeveResizeInkBrush;
-            ResizeBarRight.Background = SquareSleeveResizeInkBrush;
-            ResizeActiveRimGlow.BorderBrush = SquareSleeveResizeRimBrush;
             return;
         }
 
-        ResizeArcTopLeft.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
-        ResizeArcTopRight.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
-        ResizeArcBottomLeft.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
-        ResizeArcBottomRight.SetResourceReference(Shape.StrokeProperty, "HiFiDockInkStrongBrush");
-        ResizeBarTop.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
-        ResizeBarBottom.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
-        ResizeBarLeft.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
-        ResizeBarRight.SetResourceReference(Border.BackgroundProperty, "HiFiDockInkStrongBrush");
-        ResizeActiveRimGlow.SetResourceReference(Border.BorderBrushProperty, "CardResizeRimBrush");
+        _lastOpticalResizeStyle = style;
+        _lastOpticalResizeField = _activeColorField;
+        bool forceDarkGlass = style == DesktopCardStyle.SquareSleeve;
+        var palette = OpticalResizeVisualPolicy.ResolvePalette(_activeColorField, forceDarkGlass);
+        _opticalResizePalette = palette;
+
+        ResizeActiveRimGlow.BorderBrush = OpticalResizeVisualPolicy.CreatePerimeterRimBrush(palette);
+        ResizeDetentFlashRim.BorderBrush = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush(
+            "TopLeft", palette.DetentFlashCore, palette.DetentFlashWing);
+
+        _desktopOpticalOuterSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+            palette.OuterHaloCore, palette.SpotlightEdge, palette.OuterHaloEdge, radiusX: 0.30, radiusY: 0.36);
+        _desktopOpticalInnerSpotlight = OpticalResizeVisualPolicy.CreateMutableSpotlightBrush(
+            palette.SpotlightCore, palette.SpotlightMid, palette.SpotlightEdge, radiusX: 0.24, radiusY: 0.30);
+
+        ResizeOpticalOuterHalo.BorderBrush = _desktopOpticalOuterSpotlight;
+        ResizeOpticalInnerEdge.BorderBrush = _desktopOpticalInnerSpotlight;
+
+        ResizeArcTopLeft.Stroke = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("TopLeft", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeArcTopRight.Stroke = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("TopRight", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeArcBottomLeft.Stroke = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("BottomLeft", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeArcBottomRight.Stroke = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("BottomRight", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeBarTop.Background = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("Top", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeBarBottom.Background = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("Bottom", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeBarLeft.Background = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("Left", palette.FiligreePeak, palette.FiligreeWing);
+        ResizeBarRight.Background = OpticalResizeVisualPolicy.CreateTaperedFiligreeBrush("Right", palette.FiligreePeak, palette.FiligreeWing);
+    }
+
+    private void UpdateDesktopOpticalSpotlight(MouseEventArgs? e, string edge, bool activeDrag)
+    {
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
+        if (_desktopOpticalOuterSpotlight is null || _desktopOpticalInnerSpotlight is null)
+            return;
+
+        double w = CardDeck.ActualWidth > 1 ? CardDeck.ActualWidth : _activeSpec.BaseWidth;
+        double h = CardDeck.ActualHeight > 1 ? CardDeck.ActualHeight : _activeSpec.BaseHeight;
+        Point localPos = e is not null ? e.GetPosition(CardDeck) : DefaultDesktopEdgePoint(edge, w, h);
+        Point uv = OpticalResizeVisualPolicy.NormalizePointerToPerimeter(localPos, w, h, edge);
+
+        _desktopOpticalOuterSpotlight.Center = uv;
+        _desktopOpticalOuterSpotlight.GradientOrigin = uv;
+        _desktopOpticalInnerSpotlight.Center = uv;
+        _desktopOpticalInnerSpotlight.GradientOrigin = uv;
+
+        _desktopOpticalOuterSpotlight.RadiusX = activeDrag ? 0.48 : 0.28;
+        _desktopOpticalOuterSpotlight.RadiusY = activeDrag ? 0.54 : 0.34;
+        _desktopOpticalInnerSpotlight.RadiusX = activeDrag ? 0.38 : 0.22;
+        _desktopOpticalInnerSpotlight.RadiusY = activeDrag ? 0.44 : 0.28;
+    }
+
+    private static Point DefaultDesktopEdgePoint(string edge, double w, double h) => edge switch
+    {
+        "Top" => new Point(w * 0.5, 0),
+        "Bottom" => new Point(w * 0.5, h),
+        "Left" => new Point(0, h * 0.5),
+        "Right" => new Point(w, h * 0.5),
+        "TopLeft" => new Point(0, 0),
+        "TopRight" => new Point(w, 0),
+        "BottomLeft" => new Point(0, h),
+        "BottomRight" => new Point(w, h),
+        _ => new Point(w * 0.5, h * 0.5)
+    };
+
+    private void SetDesktopOpticalSpotlightOpacity(double outerTarget, double innerTarget, int durationMs, bool immediate = false)
+    {
+        bool animate = !immediate && !_isClosing && CanUseResizeTransitions();
+        var dur = TimeSpan.FromMilliseconds(durationMs);
+        GlassControlMotion.Animate(ResizeOpticalOuterHalo, OpacityProperty, outerTarget, dur, animate, easing: EaseOutCubic);
+        GlassControlMotion.Animate(ResizeOpticalInnerEdge, OpacityProperty, innerTarget, dur, animate, easing: EaseOutCubic);
+    }
+
+    private void TriggerDesktopDetentRimFlash()
+    {
+        if (_isClosing || !CanUseResizeTransitions())
+            return;
+
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
+        int version = ++_resizeDetentFlashVersion;
+        GlassControlMotion.Cancel(ResizeDetentFlashRim, OpacityProperty);
+        ResizeDetentFlashRim.Opacity = 0.0;
+        GlassControlMotion.Animate(
+            ResizeDetentFlashRim,
+            OpacityProperty,
+            0.92,
+            TimeSpan.FromMilliseconds(75),
+            true,
+            easing: EaseOutCubic,
+            completed: () =>
+            {
+                if (!_isClosing && _resizeDetentFlashVersion == version)
+                    GlassControlMotion.Animate(ResizeDetentFlashRim, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(220), true, easing: EaseOutCubic);
+            });
     }
 
     private void AnchorResizeScaleBadge(DesktopCardStyle style)
@@ -701,15 +821,22 @@ public partial class DesktopMusicCardWindow
                 ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Center;
                 ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 0);
                 break;
+            case DesktopCardStyle.FlagshipWidescreen:
+                // Clean upper-left corner over the album jacket: zero collision with bottom title, lyrics, or top-right icons.
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Left;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+                ResizeScaleBadge.Margin = new Thickness(12, 12, 0, 0);
+                break;
             case DesktopCardStyle.SquareSleeve:
-                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
-                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Bottom;
-                ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 22);
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Center;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+                ResizeScaleBadge.Margin = new Thickness(0, 14, 0, 0);
                 break;
             default:
-                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Right;
-                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Bottom;
-                ResizeScaleBadge.Margin = new Thickness(0, 0, 14, 14);
+                // PortraitVinyl: centered gracefully near the top edge of the album cover, clear of both top bar and bottom transport/lyrics toggle.
+                ResizeScaleBadge.HorizontalAlignment = HorizontalAlignment.Center;
+                ResizeScaleBadge.VerticalAlignment = VerticalAlignment.Top;
+                ResizeScaleBadge.Margin = new Thickness(0, 52, 0, 0);
                 break;
         }
     }
@@ -755,12 +882,15 @@ public partial class DesktopMusicCardWindow
         {
             if (_isResizing && string.Equals(edge, _resizeEdge, StringComparison.Ordinal))
                 continue;
-            AnimateResizeIndicator(edge, 0.0, 0.88, 180, immediate);
+            AnimateResizeIndicator(edge, 0.0, 0.90, 180, immediate);
         }
+        if (!_isResizing)
+            SetDesktopOpticalSpotlightOpacity(0.0, 0.0, 200, immediate);
     }
 
     private void ResizeGrip_MouseEnter(object sender, MouseEventArgs e)
     {
+        EnsureDesktopResizeCursors();
         if (sender is not FrameworkElement { Tag: string edge })
             return;
 
@@ -771,10 +901,13 @@ public partial class DesktopMusicCardWindow
         }
 
         if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
-            AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.88, 180);
+            AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.90, 180);
 
         _hoveredResizeEdge = edge;
-        AnimateResizeIndicator(edge, 0.62, 1.0, 140);
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
+        UpdateDesktopOpticalSpotlight(e, edge, activeDrag: false);
+        AnimateResizeIndicator(edge, 0.86, 1.0, 140);
+        SetDesktopOpticalSpotlightOpacity(0.65, 0.92, 150);
     }
 
     private void ResizeGrip_MouseLeave(object sender, MouseEventArgs e)
@@ -788,7 +921,9 @@ public partial class DesktopMusicCardWindow
         if (_isResizing && string.Equals(_resizeEdge, edge, StringComparison.Ordinal))
             return;
 
-        AnimateResizeIndicator(edge, 0.0, 0.88, 180);
+        AnimateResizeIndicator(edge, 0.0, 0.90, 180);
+        if (string.IsNullOrEmpty(_hoveredResizeEdge) && !_isResizing)
+            SetDesktopOpticalSpotlightOpacity(0.0, 0.0, 200);
     }
 
     private Point GetScreenCursorDip()
@@ -829,6 +964,8 @@ public partial class DesktopMusicCardWindow
         _resizeStartScreenDip = GetScreenCursorDip();
         _resizeStartScale = _activeScale;
         _wasAtDetent100 = DesktopCardResizePolicy.IsAtNativeDetent(_activeScale);
+        _lastLiveResizeCommitTicks = 0;
+        _pendingLiveResizeScale = double.NaN;
 
         double w = ActualWidth > 1 ? ActualWidth : _activeSpec.WindowWidth;
         double h = ActualHeight > 1 ? ActualHeight : _activeSpec.WindowHeight;
@@ -838,13 +975,39 @@ public partial class DesktopMusicCardWindow
         _resizeAnchorBottom = Top + h - _activeSpec.ShadowMarginBottom;
 
         grip.CaptureMouse();
-        AnimateResizeIndicator(edge, 0.96, 1.06, 110);
-        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.45, TimeSpan.FromMilliseconds(150), CanUseResizeTransitions(), easing: EaseOutCubic);
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
+        UpdateDesktopOpticalSpotlight(e, edge, activeDrag: true);
+        AnimateResizeIndicator(edge, 1.0, 1.06, 110);
+        SetDesktopOpticalSpotlightOpacity(0.88, 1.0, 120);
+        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.56, TimeSpan.FromMilliseconds(150), CanUseResizeTransitions(), easing: EaseOutCubic);
         ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+    }
+
+    private void ApplyAnchoredLiveDesktopResize(double targetScale, string edge)
+    {
+        ApplyStyleAndScaleGeometry(_activeStyle, targetScale, _lyricsVisible, reposition: false);
+
+        bool anchorRightEdge = edge is "Left" or "TopLeft" or "BottomLeft";
+        bool anchorBottomEdge = edge is "Top" or "TopLeft" or "TopRight";
+
+        Left = anchorRightEdge
+            ? _resizeAnchorRight + _activeSpec.ShadowMarginHorizontal - _activeSpec.WindowWidth
+            : _resizeAnchorLeft - _activeSpec.ShadowMarginHorizontal;
+
+        Top = anchorBottomEdge
+            ? _resizeAnchorBottom + _activeSpec.ShadowMarginBottom - _activeSpec.WindowHeight
+            : _resizeAnchorTop - _activeSpec.ShadowMarginTop;
     }
 
     private void ResizeGrip_MouseMove(object sender, MouseEventArgs e)
     {
+        if (sender is FrameworkElement { Tag: string hoverEdge } && !_isResizing)
+        {
+            if (!_isClosing && !_scaleResetSubscribed)
+                UpdateDesktopOpticalSpotlight(e, hoverEdge, activeDrag: false);
+            return;
+        }
+
         if (!_isResizing || !ReferenceEquals(sender, _activeResizeGrip))
             return;
 
@@ -853,6 +1016,8 @@ public partial class DesktopMusicCardWindow
             FinishActiveResize(persist: true);
             return;
         }
+
+        UpdateDesktopOpticalSpotlight(e, _resizeEdge, activeDrag: true);
 
         Point cursor = GetScreenCursorDip();
         double dx = cursor.X - _resizeStartScreenDip.X;
@@ -872,21 +1037,20 @@ public partial class DesktopMusicCardWindow
         _resizeScaleChanged = true;
         bool crossedIntoNativeDetent = snappedToNative && !_wasAtDetent100;
         _wasAtDetent100 = snappedToNative;
+        _pendingLiveResizeScale = targetScale;
 
-        ApplyStyleAndScaleGeometry(_activeStyle, targetScale, _lyricsVisible, reposition: false);
+        long nowTicks = Stopwatch.GetTimestamp();
+        if (!crossedIntoNativeDetent &&
+            _lastLiveResizeCommitTicks != 0 &&
+            Stopwatch.GetElapsedTime(_lastLiveResizeCommitTicks, nowTicks).TotalMilliseconds < OpticalResizeVisualPolicy.LiveResizeFrameThrottleMs)
+        {
+            ShowResizeScaleBadge(targetScale, triggerDetentPulse: false);
+            return;
+        }
 
-        // Lock opposite anchor edge/corner so the anchored side stays rock-solid with zero pixel drift.
-        bool anchorRightEdge = _resizeEdge is "Left" or "TopLeft" or "BottomLeft";
-        bool anchorBottomEdge = _resizeEdge is "Top" or "TopLeft" or "TopRight";
-
-        Left = anchorRightEdge
-            ? _resizeAnchorRight + _activeSpec.ShadowMarginHorizontal - _activeSpec.WindowWidth
-            : _resizeAnchorLeft - _activeSpec.ShadowMarginHorizontal;
-
-        Top = anchorBottomEdge
-            ? _resizeAnchorBottom + _activeSpec.ShadowMarginBottom - _activeSpec.WindowHeight
-            : _resizeAnchorTop - _activeSpec.ShadowMarginTop;
-
+        _lastLiveResizeCommitTicks = nowTicks;
+        _pendingLiveResizeScale = double.NaN;
+        ApplyAnchoredLiveDesktopResize(targetScale, _resizeEdge);
         ShowResizeScaleBadge(_activeScale, triggerDetentPulse: crossedIntoNativeDetent);
     }
 
@@ -911,22 +1075,33 @@ public partial class DesktopMusicCardWindow
         bool scaleChanged = _resizeScaleChanged;
         string finishedEdge = _resizeEdge;
         var grip = _activeResizeGrip;
+        double pendingScale = _pendingLiveResizeScale;
 
         _isResizing = false;
         _resizeScaleChanged = false;
         _activeResizeGrip = null;
         _resizeEdge = string.Empty;
+        _pendingLiveResizeScale = double.NaN;
 
         if (grip is { IsMouseCaptured: true })
             grip.ReleaseMouseCapture();
 
+        if (wasResizing && persist && !_isClosing && double.IsFinite(pendingScale) && Math.Abs(pendingScale - _activeScale) >= 0.001)
+        {
+            ApplyAnchoredLiveDesktopResize(pendingScale, finishedEdge);
+            ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
+        }
+
         bool allowTransition = persist && !_isClosing && CanUseResizeTransitions();
-        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(180), allowTransition, easing: EaseOutCubic);
+        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(200), allowTransition, easing: EaseOutCubic);
 
         if (!persist || _isClosing)
         {
             CancelScaleResetAnimation();
             CancelResizeBadgeHideTimer();
+            SetDesktopOpticalSpotlightOpacity(0.0, 0.0, 0, immediate: true);
+            GlassControlMotion.Cancel(ResizeDetentFlashRim, OpacityProperty);
+            ResizeDetentFlashRim.Opacity = 0.0;
             HideResizeScaleBadge(immediate: true);
             ClearHoveredResizeIndicators(immediate: true);
             return;
@@ -937,18 +1112,28 @@ public partial class DesktopMusicCardWindow
             if (grip?.IsMouseOver == true)
             {
                 _hoveredResizeEdge = finishedEdge;
-                AnimateResizeIndicator(finishedEdge, 0.62, 1.0, 160);
+                AnimateResizeIndicator(finishedEdge, 0.86, 1.0, 160);
+                SetDesktopOpticalSpotlightOpacity(0.65, 0.92, 180);
             }
             else
             {
                 if (string.Equals(_hoveredResizeEdge, finishedEdge, StringComparison.Ordinal))
                     _hoveredResizeEdge = string.Empty;
-                AnimateResizeIndicator(finishedEdge, 0.0, 0.88, 180);
+                AnimateResizeIndicator(finishedEdge, 0.0, 0.90, 180);
+                if (string.IsNullOrEmpty(_hoveredResizeEdge))
+                    SetDesktopOpticalSpotlightOpacity(0.0, 0.0, 200);
             }
+        }
+        else if (string.IsNullOrEmpty(_hoveredResizeEdge))
+        {
+            SetDesktopOpticalSpotlightOpacity(0.0, 0.0, 200);
         }
 
         if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, finishedEdge, StringComparison.Ordinal))
-            AnimateResizeIndicator(_hoveredResizeEdge, 0.62, 1.0, 140);
+        {
+            AnimateResizeIndicator(_hoveredResizeEdge, 0.86, 1.0, 140);
+            SetDesktopOpticalSpotlightOpacity(0.65, 0.92, 160);
+        }
 
         if (wasResizing)
             ScheduleResizeBadgeHide();
@@ -1023,6 +1208,8 @@ public partial class DesktopMusicCardWindow
         _scaleResetCenterY = centerY;
         _scaleResetStartTicks = Stopwatch.GetTimestamp();
 
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
+        GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.50, TimeSpan.FromMilliseconds(120), CanUseResizeTransitions(), easing: EaseOutCubic);
         ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
         CompositionTarget.Rendering += OnScaleResetRendering;
         _scaleResetSubscribed = true;
@@ -1052,6 +1239,7 @@ public partial class DesktopMusicCardWindow
         {
             CancelScaleResetAnimation();
             PersistCurrentScale(DesktopCardSettings.DefaultScale);
+            GlassControlMotion.Animate(ResizeActiveRimGlow, OpacityProperty, 0.0, TimeSpan.FromMilliseconds(220), CanUseResizeTransitions(), easing: EaseOutCubic);
             ShowResizeScaleBadge(DesktopCardSettings.DefaultScale, triggerDetentPulse: true);
             ScheduleResizeBadgeHide();
         }
@@ -1134,21 +1322,29 @@ public partial class DesktopMusicCardWindow
         }
 
         if (triggerDetentPulse)
+        {
             TriggerResizeDetentPulse();
+            TriggerDesktopDetentRimFlash();
+        }
     }
 
     private void UpdateResizeScaleBadgeVisual(double scale)
     {
+        SyncDesktopResizeOpticalBrushes(_activeStyle);
         bool atNative = DesktopCardResizePolicy.IsAtNativeDetent(scale);
         ResizeScaleBadgeText.Text = string.Format(CultureInfo.InvariantCulture, "{0:0}%", Math.Round(scale * 100.0));
         ResizeScaleBadgeText.FontWeight = atNative ? FontWeights.Bold : FontWeights.SemiBold;
+        ResizeScaleBadge.BorderBrush = OpticalResizeVisualPolicy.CreatePillSpecularBorderBrush(
+            _opticalResizePalette.IsLightSurface,
+            _opticalResizePalette.LuminousAccent);
 
         double fillRatio = DesktopCardResizePolicy.ComputeGaugeRatio(scale);
         ResizeScaleGaugeFill.Width = Math.Clamp(DesktopCardResizePolicy.GaugeTrackWidth * fillRatio, 3.0, DesktopCardResizePolicy.GaugeTrackWidth);
+        ResizeScaleGaugeFill.Background = CreateFrozenBrush(_opticalResizePalette.GaugeFill);
 
         if (atNative)
         {
-            ResizeScaleHomeTick.SetResourceReference(Border.BackgroundProperty, "CardResizeDetentAccentBrush");
+            ResizeScaleHomeTick.Background = CreateFrozenBrush(_opticalResizePalette.DetentHomeTick);
             ResizeScaleHomeTick.Opacity = 1.0;
         }
         else
@@ -1380,7 +1576,7 @@ internal static class DesktopCardResizePolicy
     internal const double NativeDetentTolerance = 0.015;
 
     /// <summary>双击平滑还原至 100% 的动画时长（毫秒）。 / Duration in milliseconds for the double-click spring reset to 100%.</summary>
-    internal const double ResetAnimationDurationMs = 240.0;
+    internal const double ResetAnimationDurationMs = OpticalResizeVisualPolicy.SpringResetDurationMs;
 
     /// <summary>松手后缩放胶囊静置停留时长（毫秒）。 / Calm linger delay in milliseconds before the scale telemetry pill glides out.</summary>
     internal const int BadgeLingerMs = 380;
@@ -1470,8 +1666,8 @@ internal static class DesktopCardResizePolicy
         ComputeGaugeRatio(DesktopCardSettings.DefaultScale, minScale, maxScale);
 
     /// <summary>
-    /// 使用四次方 EaseOut 曲线评估双击还原至目标倍率的中间值，t=1 时精确收敛到 targetScale。
-    /// Evaluates the QuarticEase EaseOut spring-reset curve, converging cleanly to exact targetScale at t=1.
+    /// 使用轻欠阻尼光学物理弹簧曲线评估双击还原至目标倍率的中间值，t=1 时精确收敛到 targetScale。
+    /// Evaluates the lightly-underdamped optical spring-reset curve, converging cleanly to exact targetScale at t=1.
     /// </summary>
     internal static double EvaluateSpringResetScale(
         double startScale,
@@ -1483,9 +1679,11 @@ internal static class DesktopCardResizePolicy
         if (normalizedProgress <= 0.0)
             return startScale;
 
-        double inv = 1.0 - normalizedProgress;
-        double eased = 1.0 - (inv * inv * inv * inv);
-        return startScale + (targetScale - startScale) * eased;
+        double eased = OpticalResizeVisualPolicy.EvaluateOpticalSpringProgress(normalizedProgress);
+        return Math.Clamp(
+            startScale + (targetScale - startScale) * eased,
+            DesktopCardSettings.MinimumScale,
+            DesktopCardSettings.MaximumScale);
     }
 
     /// <summary>

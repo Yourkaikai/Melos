@@ -162,10 +162,13 @@ public sealed class FullPanelResizeTests
             Assert.IsFalse(string.IsNullOrWhiteSpace((string?)el.Attribute("MouseLeave")));
         }
 
-        // Verify whisper cues, rim glow, and scale telemetry pill exist, are non-hit-testable, rest at Opacity 0, and use zero DropShadowEffect
+        // Verify whisper cues, optical rim spotlight layers, detent flash rim, and scale telemetry pill exist, are non-hit-testable, rest at Opacity 0, and use zero DropShadowEffect
         var nonHitCues = new[]
         {
             "PanelResizeActiveRimGlow",
+            "PanelResizeOpticalOuterHalo",
+            "PanelResizeOpticalInnerEdge",
+            "PanelResizeDetentFlashRim",
             "PanelResizeArcTopLeft", "PanelResizeArcTopRight", "PanelResizeArcBottomLeft", "PanelResizeArcBottomRight",
             "PanelResizeBarTop", "PanelResizeBarBottom", "PanelResizeBarLeft", "PanelResizeBarRight",
             "PanelResizeScaleBadge"
@@ -178,6 +181,12 @@ public sealed class FullPanelResizeTests
             Assert.IsFalse(cue.Descendants().Any(d => d.Name.LocalName == "DropShadowEffect"),
                 $"{cueName} must not use GPU DropShadowEffect.");
         }
+
+        // Verify zero-collision top-right telemetry pill placement aligned beside PanelMoreButton (clear of lyrics)
+        var badge = FindByName("PanelResizeScaleBadge");
+        Assert.AreEqual("Right", (string?)badge.Attribute("HorizontalAlignment"));
+        Assert.AreEqual("Top", (string?)badge.Attribute("VerticalAlignment"));
+        Assert.AreEqual("0,14,50,0", (string?)badge.Attribute("Margin"));
 
         // Verify micro-gauge & home tick inside scale telemetry pill
         Assert.IsNotNull(FindByName("PanelResizeScaleBadgeText"));
@@ -324,32 +333,40 @@ public sealed class FullPanelResizeTests
     }
 
     [TestMethod]
-    public void FullPanelResizePolicy_QuarticSpringReset_ConvergesMonotonicallyToDefaultWithoutOvershoot()
+    public void FullPanelResizePolicy_OpticalSpringReset_ConvergesSmoothlyWithSubtleTactileSettleToDefault()
     {
         Assert.AreEqual(0.0, FullPanelResizePolicy.EvaluateResetSpringProgress(-0.3), 1e-9);
         Assert.AreEqual(0.0, FullPanelResizePolicy.EvaluateResetSpringProgress(0.0), 1e-9);
-        Assert.AreEqual(0.9375, FullPanelResizePolicy.EvaluateResetSpringProgress(0.5), 1e-9);
+        double mid = FullPanelResizePolicy.EvaluateResetSpringProgress(0.5);
+        Assert.IsTrue(mid is > 0.98 and < 1.04, $"Expected lightly-underdamped spring near 1.02 at t=0.5, got {mid}");
         Assert.AreEqual(1.0, FullPanelResizePolicy.EvaluateResetSpringProgress(1.0), 1e-9);
         Assert.AreEqual(1.0, FullPanelResizePolicy.EvaluateResetSpringProgress(1.4), 1e-9);
         Assert.AreEqual(1.0, FullPanelResizePolicy.EvaluateResetSpringProgress(double.NaN), 1e-9);
 
-        double prevDown = 1.35;
-        double prevUp = 0.80;
+        double lastDown = 1.35;
+        double lastUp = 0.80;
+        double minDown = 1.35;
+        double maxUp = 0.80;
         for (int step = 1; step <= 40; step++)
         {
             double t = step / 40.0;
             double scaleDown = FullPanelResizePolicy.EvaluateResetScale(1.35, 1.0, t);
             double scaleUp = FullPanelResizePolicy.EvaluateResetScale(0.80, 1.0, t);
 
-            Assert.IsTrue(scaleDown <= prevDown && scaleDown >= 1.0 - 1e-9, $"Downward reset overshot or reversed at t={t}: {scaleDown}");
-            Assert.IsTrue(scaleUp >= prevUp && scaleUp <= 1.0 + 1e-9, $"Upward reset overshot or reversed at t={t}: {scaleUp}");
+            // Lightly-underdamped spring stays tightly bounded (<= 3% of total travel overshoot) and never escapes [0.80, 1.35]
+            Assert.IsTrue(scaleDown >= 0.988 && scaleDown <= 1.35, $"Downward spring reset out of bounded settle envelope at t={t}: {scaleDown}");
+            Assert.IsTrue(scaleUp >= 0.80 && scaleUp <= 1.008, $"Upward spring reset out of bounded settle envelope at t={t}: {scaleUp}");
 
-            prevDown = scaleDown;
-            prevUp = scaleUp;
+            minDown = Math.Min(minDown, scaleDown);
+            maxUp = Math.Max(maxUp, scaleUp);
+            lastDown = scaleDown;
+            lastUp = scaleUp;
         }
 
-        Assert.AreEqual(1.0, prevDown, 1e-9);
-        Assert.AreEqual(1.0, prevUp, 1e-9);
+        Assert.IsTrue(minDown < 1.0 && minDown > 0.99, $"Expected gentle tactile settle (< 1.0) on downward reset, got {minDown}");
+        Assert.IsTrue(maxUp > 1.0 && maxUp < 1.008, $"Expected gentle tactile settle (> 1.0) on upward reset, got {maxUp}");
+        Assert.AreEqual(1.0, lastDown, 1e-9);
+        Assert.AreEqual(1.0, lastUp, 1e-9);
 
         // Telemetry micro-gauge monotonically tracks [0.80..1.35] and lands on the 100% home tick (~13.8px)
         double gMin = FullPanelResizePolicy.ComputeGaugeFillWidth(0.80);

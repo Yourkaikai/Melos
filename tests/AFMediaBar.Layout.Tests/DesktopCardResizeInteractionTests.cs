@@ -106,9 +106,16 @@ public sealed class DesktopCardResizeInteractionTests
 
         var rimGlow = FindByName(doc, "ResizeActiveRimGlow");
         Assert.AreEqual("5", (string?)rimGlow.Attribute("Panel.ZIndex"));
-        Assert.AreEqual("1.25", (string?)rimGlow.Attribute("BorderThickness"));
+        Assert.AreEqual("1.15", (string?)rimGlow.Attribute("BorderThickness"));
         Assert.AreEqual("0", (string?)rimGlow.Attribute("Opacity"));
         Assert.AreEqual("False", (string?)rimGlow.Attribute("IsHitTestVisible"));
+
+        foreach (string opticalLayerName in new[] { "ResizeOpticalOuterHalo", "ResizeOpticalInnerEdge", "ResizeDetentFlashRim" })
+        {
+            var opticalLayer = FindByName(doc, opticalLayerName);
+            Assert.AreEqual("0", (string?)opticalLayer.Attribute("Opacity"), $"{opticalLayerName} must rest invisible at Opacity=0.");
+            Assert.AreEqual("False", (string?)opticalLayer.Attribute("IsHitTestVisible"), $"{opticalLayerName} must never intercept pointer events.");
+        }
 
         foreach (string indicatorName in ExpectedIndicatorNames)
         {
@@ -116,7 +123,15 @@ public sealed class DesktopCardResizeInteractionTests
             Assert.AreEqual("6", (string?)indicator.Attribute("Panel.ZIndex"), $"{indicatorName} should sit on Z=6.");
             Assert.AreEqual("0", (string?)indicator.Attribute("Opacity"), $"{indicatorName} must rest at Opacity=0.");
             Assert.AreEqual("False", (string?)indicator.Attribute("IsHitTestVisible"), $"{indicatorName} must be non-hit-testable.");
-            Assert.AreEqual("0.5,0.5", (string?)indicator.Attribute("RenderTransformOrigin"), $"{indicatorName} must scale from center.");
+            string expectedOrigin = indicatorName switch
+            {
+                "ResizeArcTopLeft" => "0.25,0.25",
+                "ResizeArcTopRight" => "0.75,0.25",
+                "ResizeArcBottomLeft" => "0.25,0.75",
+                "ResizeArcBottomRight" => "0.75,0.75",
+                _ => "0.5,0.5"
+            };
+            Assert.AreEqual(expectedOrigin, (string?)indicator.Attribute("RenderTransformOrigin"), $"{indicatorName} must scale from its optical anchor.");
             Assert.IsTrue(indicator.Descendants().Any(d => d.Name.LocalName == "ScaleTransform"),
                 $"{indicatorName} must provide a ScaleTransform for hover/drag glide.");
         }
@@ -222,29 +237,30 @@ public sealed class DesktopCardResizeInteractionTests
     }
 
     [TestMethod]
-    public void ResizePolicy_QuarticSpringResetConvergesMonotonicallyToExactNativeScale()
+    public void ResizePolicy_OpticalSpringResetConvergesSmoothlyToExactNativeScale()
     {
         double start = 1.42;
         double target = DesktopCardSettings.DefaultScale;
 
         double s0 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.0);
-        double s25 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.25);
+        double s20 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.20);
         double s50 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.50);
-        double s75 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.75);
+        double s80 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 0.80);
         double s100 = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 1.0);
         double sOver = DesktopCardResizePolicy.EvaluateSpringResetScale(start, target, 1.5);
 
         Assert.AreEqual(start, s0, 0.00001);
-        Assert.IsTrue(s0 > s25 && s25 > s50 && s50 > s75 && s75 > s100, "QuarticEase reset must decrease monotonically when shrinking to 1.0.");
-        // QuarticEase EaseOut at t=0.5 reaches 1 - 0.5^4 = 0.9375 of total travel.
-        Assert.AreEqual(start + (target - start) * 0.9375, s50, 0.00001);
+        Assert.IsTrue(s20 < s0 && s20 > target, "Spring reset must move rapidly toward target during initial travel.");
+        // Lightly-underdamped spring (ζ ≈ 0.78) reaches subtle ~2% tactile settle past target around t=0.5 before settling cleanly.
+        Assert.IsTrue(s50 < target && s50 > target - 0.015, $"Expected subtle tactile settle near target at t=0.5, got {s50}");
+        Assert.IsTrue(Math.Abs(s80 - target) < 0.005, $"Expected damped settle near target at t=0.8, got {s80}");
         Assert.AreEqual(target, s100, 0.0, "At t=1.0 the spring reset must converge to exact 1.0 with zero floating-point drift.");
         Assert.AreEqual(target, sOver, 0.0);
 
-        // Growing back up from minimum scale also converges monotonically to exact 1.0
-        double upHalf = DesktopCardResizePolicy.EvaluateSpringResetScale(DesktopCardSettings.MinimumScale, target, 0.5);
+        // Growing back up from minimum scale also settles smoothly to exact 1.0
+        double upEarly = DesktopCardResizePolicy.EvaluateSpringResetScale(DesktopCardSettings.MinimumScale, target, 0.20);
         double upEnd = DesktopCardResizePolicy.EvaluateSpringResetScale(DesktopCardSettings.MinimumScale, target, 1.0);
-        Assert.IsTrue(upHalf > DesktopCardSettings.MinimumScale && upHalf < target);
+        Assert.IsTrue(upEarly > DesktopCardSettings.MinimumScale && upEarly < target);
         Assert.AreEqual(target, upEnd, 0.0);
 
         // Reduced-motion & Minimal-tier gating
