@@ -30,6 +30,9 @@ jobs:
           "Runner session: $((Get-Process -Id $PID).SessionId)"
           (Get-Item $firefox).VersionInfo.ProductVersion
           Get-Service Audiosrv | Select-Object Name, Status, StartType
+          Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Select-Object Status, Class, FriendlyName
+          dotnet run --project "$p\FirefoxMediaTimelineProbe.csproj" -c Release --no-build -- --native-control
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Independent native SMTC fixture did not appear either; note runner limits.' }
           $stdout = Join-Path $env:RUNNER_TEMP 'firefox-probe-output.txt'
           $stderr = Join-Path $env:RUNNER_TEMP 'firefox-probe-errors.txt'
           $server = Start-Process python -ArgumentList '-u', "$p\fixture.py", "$env:RUNNER_TEMP" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr

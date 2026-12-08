@@ -32,12 +32,13 @@ async function play() {
       publish();
     });
     await a.play();
+    navigator.mediaSession.playbackState = 'playing';
     phase = 'no-page-position'; log('started');
     setTimeout(() => { phase = 'explicit-sample'; publish(); log('page sets position'); }, 6000);
     setTimeout(() => { phase = 'cleared'; navigator.mediaSession.setPositionState(); log('page clears position'); }, 12000);
     setTimeout(() => { phase = 'seek'; a.currentTime = 23; publish(); log('page seeks'); }, 18000);
-    setTimeout(() => { phase = 'paused'; a.pause(); publish(); log('page pauses'); }, 24000);
-    setTimeout(async () => { phase = 'resumed'; await a.play(); publish(); log('page resumes'); }, 28000);
+    setTimeout(() => { phase = 'paused'; a.pause(); navigator.mediaSession.playbackState = 'paused'; publish(); log('page pauses'); }, 24000);
+    setTimeout(async () => { phase = 'resumed'; await a.play(); navigator.mediaSession.playbackState = 'playing'; publish(); log('page resumes'); }, 28000);
   } catch(e) { log(String(e)); }
 }
 a.addEventListener('error', () => log('media error: ' + a.error?.message));
@@ -70,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix="melos-fixture-", dir=sys.argv[1]) as te
                 self.wfile.write(HTML)
             elif self.path.startswith("/sample?"):
                 print(datetime.datetime.now(datetime.timezone.utc).isoformat(), self.path)
-                self.send_response(204)
+                self.send_response_only(204)
                 self.end_headers()
             else:
                 super().do_GET()
