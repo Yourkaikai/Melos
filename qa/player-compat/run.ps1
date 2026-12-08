@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('aimp','foobar','vlc','edge','chrome')][string]$Player,
+    [Parameter(Mandatory)][ValidateSet('aimp','foobar','vlc','edge','chrome','musicplayer2')][string]$Player,
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Evidence
 )
@@ -20,7 +20,7 @@ $summary=[ordered]@{
     os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     shellArchitecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     userInteractive=[Environment]::UserInteractive; session=(Get-Process -Id $PID).SessionId
-    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; error=$null
+    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; error=$null
 }
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
 $script:firewalls=[Collections.Generic.List[string]]::new()
@@ -152,6 +152,22 @@ function InstallPlayer {
                 if($exe) { break }
             }
             if (!$exe) { throw ('No verified official VideoLAN-origin package available. '+($errorDetails -join '; ')) }
+        }
+        'musicplayer2' {
+            $website='https://github.com/zhongyang219/MusicPlayer2/releases/tag/V2.78'
+            $zip=Join-Path $work 'MusicPlayer2_V2.78_x64.zip'
+            Download 'https://github.com/zhongyang219/MusicPlayer2/releases/download/V2.78/MusicPlayer2_V2.78_x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
+            $hash=CheckHash $zip '195fa94c281f95b50658875f604e23852ed7559bae966fb9136df7f5226df839'
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest
+            $candidates=@(Get-ChildItem -LiteralPath $dest -Filter MusicPlayer2.exe -Recurse -File)
+            if($candidates.Count -ne 1) { throw 'Official MusicPlayer2 portable ZIP did not contain one executable' }
+            $exe=$candidates[0].FullName
+            $signature=Sign $exe
+            $kind='official upstream GitHub portable x64 package V2.78, pinned ZIP hash'
+            $programDirectory=Split-Path -Parent $exe
+            # Use the publisher-documented portable setting; the actual app creates the favourite playlist.
+            @('[config]','portable_mode=1') | Set-Content -LiteralPath (Join-Path $programDirectory 'global_cfg.ini') -Encoding ascii
+            @('[config]','use_media_trans_control=1') | Set-Content -LiteralPath (Join-Path $programDirectory 'config.ini') -Encoding ascii
         }
         'edge' {
             $website='https://www.microsoft.com/edge'
@@ -353,7 +369,112 @@ function ObserveReleaseUi([Diagnostics.Process]$p,[string]$profile,[string]$uri)
     } catch { $result.note=$_.Exception.Message }
     return $result
 }
-function ReleaseSmoke([string]$profile,[string]$uri) {
+function StartReleaseInProfile([string]$exe,[string]$qaProfile) {
+    $oldData=[Environment]::GetEnvironmentVariable('AFMEDIABAR_DATA_DIR')
+    try {
+        [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$qaProfile)
+        return (StartOwned $exe '--startup')
+    } finally { [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$oldData) }
+}
+function ReadMusicPlayer2Playlist([string]$file,[string]$fixtureA) {
+    if(!(Test-Path -LiteralPath $file -PathType Leaf)) { return @{exists=$false; exactEntries=0; fixtureEntries=0; foreignAudioEntries=0; sha256=$null} }
+    $lines=@(Get-Content -LiteralPath $file)
+    $exact=@($lines|Where-Object { $_ -and $_.IndexOf($fixtureA,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    $name=[IO.Path]::GetFileName($fixtureA)
+    $matches=@($lines|Where-Object { $_ -and $_.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    $foreign=@($lines|Where-Object { $_ -match '\.(wav|flac|mp3)(?:\s|$|\|)' -and $_ -notmatch [regex]::Escape($name) })
+    return @{exists=$true; exactEntries=$exact.Count; fixtureEntries=$matches.Count; foreignAudioEntries=$foreign.Count; sha256=(Get-FileHash -LiteralPath $file).Hash}
+}
+function WaitMusicPlayer2Playlist([string]$file,[string]$fixtureA,[int]$want) {
+    $until=[DateTime]::UtcNow.AddSeconds(7); $state=$null
+    do {
+        try {
+            $state=ReadMusicPlayer2Playlist $file $fixtureA
+            if($state.exactEntries -eq $want -and $state.fixtureEntries -eq $want) { return $state }
+        } catch {}
+        Start-Sleep -Milliseconds 200
+    } while([DateTime]::UtcNow -lt $until)
+    return $state
+}
+function CardHeart([Diagnostics.Process]$p,[string]$wantedLabel,[int]$seconds) {
+    $ae=[Windows.Automation.AutomationElement]
+    $end=[DateTime]::UtcNow.AddSeconds($seconds); $seen=$null
+    do {
+        foreach($win in @(OwnWindows $p.Id)) {
+            try {
+                $track=FindUia $win ($ae::NameProperty) 'MelosQA-Tone-Alpha'
+                if(!$track -or $track.Current.IsOffscreen) { continue }
+                foreach($id in @('FavoriteButton','WideFavoriteButton','BarFavoriteButton','SquareFavoriteButton')) {
+                    $heart=FindUia $win ($ae::AutomationIdProperty) $id
+                    if(!$heart -or $heart.Current.IsOffscreen -or !$heart.Current.IsEnabled) { continue }
+                    $label=$heart.Current.Name
+                    $seen=$label
+                    if($label -match $wantedLabel) { return @{element=$heart; label=$label; card=$win.Current.Name} }
+                }
+            } catch [Windows.Automation.ElementNotAvailableException] {}
+        }
+        Start-Sleep -Milliseconds 250
+    } while(!$p.HasExited -and [DateTime]::UtcNow -lt $end)
+    return @{element=$null; label=$seen; card=$null}
+}
+function CloseOwnedRelease([Diagnostics.Process]$p) {
+    if (!$p.HasExited) {
+        $null=$p.CloseMainWindow()
+        if(!$p.WaitForExit(2200)) { $p.Kill($true); $null=$p.WaitForExit(3000) }
+        if(!$p.HasExited) { throw 'Only the disposable Melos process was targeted; it did not close before the reload test' }
+    }
+}
+function VerifyMusicPlayer2Heart([Diagnostics.Process]$p,[string]$app,[string]$qaProfile,[string]$playerExe,[string]$fixtureA) {
+    $out=[ordered]@{
+        baseline=$null; afterLike=$null; afterMelosRestart=$null; afterUnlike=$null
+        addLabel=$null; removeLabel=$null; restoredLabel=$null; readbackAfterRestartLabel=$null
+        diskAddVerified=$false; diskRemoveVerified=$false; packageReadbackAfterRestart=$false; onOffVerified=$false; note=$null
+    }
+    try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $file=Join-Path (Split-Path -Parent $playerExe) 'playlist\favourite.playlist'
+        $nativePlaylistDir=Split-Path -Parent $file
+        if(!(Test-Path -LiteralPath $nativePlaylistDir -PathType Container)) {
+            $out.note='MusicPlayer2 did not create an isolated portable playlist directory; refuse to alter anything else.'
+            return $out
+        }
+        $out.baseline=ReadMusicPlayer2Playlist $file $fixtureA
+        if($out.baseline.foreignAudioEntries -ne 0 -or $out.baseline.fixtureEntries -ne 0){
+            $out.note='Not an empty isolated favorites baseline; no UI change made.'
+            return $out
+        }
+        $addText='^(Add to|加入我喜欢)'
+        $unlikeText='^(Remove from|取消喜欢)'
+        $heart=CardHeart $p $addText 10
+        $out.addLabel=$heart.label
+        if(!$heart.element) { $out.note='No enabled unliked heart exposed in the packaged card for the actual fixture track'; return $out }
+        if(!(InvokeUia $heart.element)) { $out.note='The real packaged heart did not permit a normal UI Automation click'; return $out }
+        $out.afterLike=WaitMusicPlayer2Playlist $file $fixtureA 1
+        $out.diskAddVerified=$null -ne $out.afterLike -and $out.afterLike.exactEntries -eq 1 -and $out.afterLike.fixtureEntries -eq 1 -and $out.afterLike.foreignAudioEntries -eq 0
+        if(!$out.diskAddVerified) { $out.note='Packaged heart did not produce a unique exact fixture entry in the real MusicPlayer2 playlist'; return $out }
+        $liked=CardHeart $p $unlikeText 8
+        $out.removeLabel=$liked.label
+        if(!$liked.element) { $out.note='Player saved the fixture, but Melos did not display the expected liked label'; return $out }
+        # Restart only Melos. The independent player and its real favorite playlist stay in place.
+        CloseOwnedRelease $p
+        $second=StartReleaseInProfile $app $qaProfile
+        Start-Sleep -Seconds 3
+        $persisted=CardHeart $second $unlikeText 14
+        $out.readbackAfterRestartLabel=$persisted.label
+        $out.afterMelosRestart=ReadMusicPlayer2Playlist $file $fixtureA
+        $out.packageReadbackAfterRestart=$null -ne $persisted.element -and $out.afterMelosRestart.exactEntries -eq 1 -and $out.afterMelosRestart.sha256 -eq $out.afterLike.sha256
+        if(!$out.packageReadbackAfterRestart){$out.note='After restart, saved entry remains but packaged liked label did not read back';return $out}
+        if(!(InvokeUia $persisted.element)) {$out.note='After restart, heart could not be clicked for removal'; return $out}
+        $out.afterUnlike=WaitMusicPlayer2Playlist $file $fixtureA 0
+        $out.diskRemoveVerified=$null -ne $out.afterUnlike -and $out.afterUnlike.exactEntries -eq 0 -and $out.afterUnlike.fixtureEntries -eq 0 -and $out.afterUnlike.foreignAudioEntries -eq 0
+        $reset=CardHeart $second $addText 8
+        $out.restoredLabel=$reset.label
+        $out.onOffVerified=$out.diskAddVerified -and $out.packageReadbackAfterRestart -and $out.diskRemoveVerified -and $null -ne $reset.element
+        if(!$out.onOffVerified) {$out.note='Removal was not confirmed at both independent playlist and packaged UI layers'}
+    } catch { $out.note=$_.Exception.Message }
+    return $out
+}
+function ReleaseSmoke([string]$profile,[string]$uri,[string]$playerExe,[string]$fixtureA) {
     $zip=Join-Path $work 'melos.zip'
     Download 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
     $hash=CheckHash $zip '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2'
@@ -369,15 +490,14 @@ function ReleaseSmoke([string]$profile,[string]$uri) {
     New-Item -ItemType Directory -Path $qaProfile|Out-Null
     '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"left":40,"top":40}}}' |
         Set-Content -LiteralPath (Join-Path $qaProfile 'settings.json') -Encoding utf8
-    $oldData=[Environment]::GetEnvironmentVariable('AFMEDIABAR_DATA_DIR')
-    try {
-        [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$qaProfile)
-        $p=StartOwned $app '--startup'
-    } finally { [Environment]::SetEnvironmentVariable('AFMEDIABAR_DATA_DIR',$oldData) }
+    $p=StartReleaseInProfile $app $qaProfile
     Start-Sleep -Seconds 5
     $p.Refresh()
     $alive=!$p.HasExited
     $ui=if($alive){ObserveReleaseUi $p $profile $uri}else{$null}
+    if($alive -and $Player -eq 'musicplayer2') {
+        $summary.musicPlayer2Favorite=VerifyMusicPlayer2Heart $p $app $qaProfile $playerExe $fixtureA
+    }
     return @{sha256=$hash; productVersion=$fi.ProductVersion; peArchitecture=(PeMachine $app); aliveAfter5s=$alive; pid=$p.Id
         scope='unmodified official release (portable ZIP); optional isolated desktop card title and browser-side readback evidence'
         desktopCard=$ui}
@@ -410,6 +530,11 @@ try {
         'aimp' {
             BlockExternal $binary
             $proc=StartOwned $binary ('/ADD_PLAY '+(Quote $fixtureA)+' '+(Quote $fixtureB))
+        }
+        'musicplayer2' {
+            BlockExternal $binary
+            $proc=StartOwned $binary (Quote $fixtureA)
+            Start-Sleep -Seconds 2
         }
         'vlc' {
             # VLC RC listens only on IPv4 loopback for this disposable fixture; keep its
@@ -459,7 +584,7 @@ try {
             } else { $summary.foobarNullOutputTrial=@{selected=$false; fixturePlayback=$false} }
         } catch { $summary.foobarNullOutputTrial=@{selected=$false; error=$_.Exception.Message}; Say ('Foobar optional evidence error: '+$_.Exception.Message) }
     }
-    if($Player -in @('aimp','edge')) { $summary.releaseStartup=ReleaseSmoke $profile $uri }
+    if($Player -in @('aimp','edge','musicplayer2')) { $summary.releaseStartup=ReleaseSmoke $profile $uri $binary $fixtureA }
 
 } catch {
     $summary.error=$_.Exception.Message

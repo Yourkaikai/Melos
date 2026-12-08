@@ -21,6 +21,7 @@ static class PlayerProbe
         "vlc" => id.Contains("vlc",StringComparison.OrdinalIgnoreCase) || id.Contains("VideoLAN",StringComparison.OrdinalIgnoreCase),
         "edge" => id.Contains("edge",StringComparison.OrdinalIgnoreCase),
         "chrome" => id.Contains("chrome",StringComparison.OrdinalIgnoreCase),
+        "musicplayer2" => MusicPlayer2ClientControls.IsMusicPlayer2Source(id),
         _ => false
     });
     static bool Matches(string? title,string expected=TrackA) => title?.Contains(expected,StringComparison.OrdinalIgnoreCase)==true;
@@ -100,7 +101,7 @@ static class PlayerProbe
         bool pauseAck=false,resumeAck=false,pauseObserved=false,resumeObserved=false,seekObserved=false;
         bool resumeKeptPosition=false,seekKeptPlaying=false;
         Engine? paused=null,resumed=null,sought=null,next=null,previous=null;
-        if(lastEngine is { CanPlayPause:true,Playing:true })
+        if(Key!="musicplayer2" && lastEngine is { CanPlayPause:true,Playing:true })
         {
             try
             {
@@ -116,6 +117,7 @@ static class PlayerProbe
                 {
                     await service.SkipNextAsync().WaitAsync(TimeSpan.FromSeconds(6));
                     next=await WaitEngine(service,e=>Matches(e.Title,TrackB),6);
+                    if(next is { Playing:false }) next=(await WaitEngine(service,e=>Matches(e.Title,TrackB)&&e.Playing,5)) ?? next;
                     if(next is {Playing:true}) {
                         await service.SkipPreviousAsync().WaitAsync(TimeSpan.FromSeconds(6));
                         previous=await WaitEngine(service,e=>Matches(e.Title)&&e.Playing,6);
@@ -133,7 +135,7 @@ static class PlayerProbe
             }
             catch(Exception e) { Log(new { stage="command-error",type=e.GetType().Name,hresult=e.HResult }); }
         }
-        Log(new { stage="result",player=Key,
+        Log(new { stage="result",player=Key,transportEvaluated=Key!="musicplayer2",
             nativeManager=native is not null,nativeFixture=lastNative is not null,nativePlaying=lastNative?.Playback=="Playing",elapsedNative,
             melosFixture=lastEngine is not null,melosPlaying=lastEngine?.Playing==true,elapsedEngine,
             pauseAck,pauseObserved,resumeAck,resumeObserved,resumeKeptPosition,seekObserved,seekKeptPlaying,
@@ -145,7 +147,7 @@ static class PlayerProbe
 
     [STAThread] static int Main(string[] args)
     {
-        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome")) return 2;
+        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome" or "musicplayer2")) return 2;
         Key=args[0];
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Dispatcher.BeginInvoke(new Action(async () =>
