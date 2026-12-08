@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Models;
@@ -164,6 +165,104 @@ public sealed class NetEaseMediaProviderTests
         Assert.AreEqual(0.45, observed[^1].Position);
         Assert.AreEqual(start.AddMilliseconds(1150), observed[^1].TimelineUpdatedAt);
         Assert.IsFalse(observed.Any(sample => sample.Lyrics?.Source == "obsolete"));
+    }
+
+    [TestMethod]
+    public void EmptyNetEaseSessionStillAcceptsLiveCaptionForMissingMemoryMetadata()
+    {
+        var blankSession = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "cloudmusic.exe", Title = " " };
+        var expected = NetEaseMediaProvider.ResolveExpectedTrackMetadata(blankSession, true, "Testing Tone", "Melos QA", null);
+        Assert.AreEqual(("Testing Tone", "Melos QA"), expected);
+    }
+
+    [STATestMethod]
+    public void ProviderPollPublishesTitleOnlyFromTheRealWindowWhenNativeTitleIsMissing()
+    {
+        using var window = new CaptionWindow("Testing Tone - Melos QA");
+        using var provider = new NetEaseMediaProvider(new LyricsService(new Source("Netease", _ => Task.FromResult<LyricsResult?>(null))), Dispatcher.CurrentDispatcher);
+        var blankSession = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "cloudmusic.exe", Title = " " };
+        provider.UpdateSessionSnapshot(blankSession);
+        var observed = new List<MediaSnapshot?>();
+        provider.SnapshotChanged += (_, x) => observed.Add(x);
+
+        // Exercise discovery and publication from the same polling entry point the Melos process starts.
+        // The synthetic player exports a Win32 window; it does not imitate private process memory or create an OS session.
+        provider.Start();
+        PumpUntil(() => observed.LastOrDefault() is { Title: "Testing Tone" });
+        var captionOnly = observed.Last()!;
+        Assert.AreEqual("Melos QA", captionOnly.Artist);
+        Assert.AreEqual(0d, captionOnly.Duration);
+        Assert.AreEqual(0d, captionOnly.Position);
+        Assert.IsFalse(captionOnly.CanSeek);
+        Assert.AreSame(captionOnly, MediaSessionService.ResolveMatchedProviderSnapshot(blankSession, provider, true, captionOnly));
+        Assert.IsNull(MediaSessionService.ResolveMatchedProviderSnapshot(blankSession, provider, false, captionOnly));
+
+        provider.UpdateSessionSnapshot(blankSession with { Title = "Actual Windows title" });
+        provider.ForceRefreshNow();
+        PumpUntil(() => observed.Count > 1 && observed.Last() is null);
+    }
+
+    private sealed class CaptionWindow : IDisposable
+    {
+        private static readonly WindowProcCallback WindowProc = DefWindowProc;
+        private readonly nint _instance = GetModuleHandle(null);
+        private nint _window;
+
+        internal CaptionWindow(string caption)
+        {
+            var type = new WindowClass
+            {
+                Procedure = WindowProc,
+                Instance = _instance,
+                ClassName = NetEaseMediaProvider.NetEaseWindowClass
+            };
+            Assert.AreNotEqual((ushort)0, RegisterClass(ref type), "Cannot register test window.");
+            _window = CreateWindowEx(0, type.ClassName, caption, 0, 0, 0, 320, 240, 0, 0, _instance, 0);
+            Assert.AreNotEqual(nint.Zero, _window, "Cannot create test window.");
+        }
+
+        public void Dispose()
+        {
+            if (_window != 0)
+            {
+                DestroyWindow(_window);
+                _window = 0;
+            }
+            UnregisterClass(NetEaseMediaProvider.NetEaseWindowClass, _instance);
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate nint WindowProcCallback(nint hwnd, uint msg, nint wParam, nint lParam);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WindowClass
+        {
+            internal uint Style;
+            [MarshalAs(UnmanagedType.FunctionPtr)] internal WindowProcCallback Procedure;
+            internal int ClassExtra, WindowExtra;
+            internal nint Instance, Icon, Cursor, Background;
+            internal string? MenuName;
+            internal string ClassName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern nint GetModuleHandle(string? name);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern ushort RegisterClass(ref WindowClass windowClass);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool UnregisterClass(string name, nint instance);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern nint CreateWindowEx(uint extraStyle, string windowClass, string caption, uint style,
+            int x, int y, int width, int height, nint parent, nint menu, nint instance, nint data);
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyWindow(nint hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern nint DefWindowProc(nint hwnd, uint msg, nint wParam, nint lParam);
     }
 
     private static void PumpUntil(Func<bool> observed)
