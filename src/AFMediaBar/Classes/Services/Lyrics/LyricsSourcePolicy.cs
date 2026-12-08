@@ -116,7 +116,8 @@ public static class LyricsSourcePolicy
     public static string? ResolvePreferredSourceName(string? sourceAppId)
     {
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.QQMusicIdFragments) ||
-            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.BodianIdFragments))
+            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.BodianIdFragments) ||
+            MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.KuwoIdFragments))
             return LyricsSourceCatalog.QQMusic;
         if (MediaSourceKindPolicy.MatchesSourceId(sourceAppId, MediaSourceKindPolicy.NetEaseIdFragments))
             return LyricsSourceCatalog.NetEase;

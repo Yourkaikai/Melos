@@ -190,18 +190,45 @@ public sealed partial class MediaSessionService
         {
             var canReadKugou = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
                                !string.IsNullOrWhiteSpace(snapshot.Title);
-            var state = canReadKugou
-                ? await KugouClientControls.ReadAsync(snapshot, token) : null;
+            double knownDuration = 0;
+            lock (_publishGate)
+            {
+                if (snapshot.Duration > 0 && double.IsFinite(snapshot.Duration))
+                    knownDuration = snapshot.Duration;
+                else if (CurrentSnapshot is { Duration: > 0 } current &&
+                         IsDisplayedRecording(snapshot) &&
+                         double.IsFinite(current.Duration))
+                    knownDuration = current.Duration;
+                else if (_kugouState is { Duration: > 0 } existingKugou &&
+                         double.IsFinite(existingKugou.Duration))
+                    knownDuration = existingKugou.Duration;
+            }
+
+            var outcome = canReadKugou
+                ? await KugouClientControls.TryReadAsync(snapshot, token, knownDuration)
+                : new KugouReadOutcome(null, IsBusy: false);
+            // 锁被收藏/跳转/切模式占用属于短暂忙态，不是窗口不可读：不得累加 _kugouNullReads，
+            // 不得清空已有 _kugouState，也不写入 _kugouReadAt，以便下一次节拍立即重试。
+            // Lock contention from Favorite/Seek/Mode is transient busy state, not unreadable: leave _kugouNullReads,
+            // _kugouState, and _kugouReadAt untouched so the next tick retries promptly.
+            if (outcome.IsBusy)
+                return;
+
             PublishDisplayResult result;
             lock (_publishGate)
             {
                 if (_isDisposed || token.IsCancellationRequested ||
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
                     return;
-                _kugouReadAt = DateTimeOffset.UtcNow;
+                // 首帧仍未读到状态时回退 300ms 写 _kugouReadAt，避免下一次 500ms 速采被 450ms minInterval 跳过。
+                // When initial state is still missing, backdate _kugouReadAt by 300ms so the next 500ms fast poll
+                // is not skipped by the 450ms minInterval guard.
+                _kugouReadAt = outcome.State is null && _kugouState is null
+                    ? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(300)
+                    : DateTimeOffset.UtcNow;
                 // Preserve the last verified Kugou clock across up to 2 transient null reads (e.g. tray hide or UI rebuild);
                 // clear stale state after 3 consecutive null reads so a hidden/unreadable client does not linger indefinitely.
-                if (state is not null)
+                if (outcome.State is { } state)
                 {
                     _kugouNullReads = 0;
                     _kugouState = state;

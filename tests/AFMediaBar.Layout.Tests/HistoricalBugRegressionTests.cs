@@ -287,10 +287,11 @@ public sealed class HistoricalBugRegressionTests
             Assert.IsTrue(bugHistory.Contains($"RULE-{rule:D2}", StringComparison.Ordinal),
                 $"docs/BUG_HISTORY.md must preserve red-line rule RULE-{rule:D2}.");
         }
-        Assert.IsTrue(bugHistory.Contains("BUG-064", StringComparison.Ordinal));
-        Assert.IsTrue(bugHistory.Contains("BUG-065", StringComparison.Ordinal));
-        Assert.IsTrue(bugHistory.Contains("BUG-066", StringComparison.Ordinal));
-        Assert.IsTrue(bugHistory.Contains("BUG-067", StringComparison.Ordinal));
+        for (int bug = 64; bug <= 77; bug++)
+        {
+            Assert.IsTrue(bugHistory.Contains($"BUG-{bug:D3}", StringComparison.Ordinal),
+                $"docs/BUG_HISTORY.md must preserve BUG-{bug:D3}.");
+        }
     }
 
     [TestMethod]
@@ -372,6 +373,13 @@ public sealed class HistoricalBugRegressionTests
         Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 3000));
         Assert.IsFalse(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("A\u001fB", ref lastKey, ref attempts, ref lastTick, 5000));
         Assert.IsTrue(MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh("B\u001fC", ref lastKey, ref attempts, ref lastTick, 5050));
+
+        // BUG-076 & BUG-077: KuWo resolves KwMusic first (window activation) + KwService (actual WASAPI audio engine),
+        // hides dead repeat button, and prefers TME QQMusic syllable lyrics.
+        var kuwoProcesses = new AFMediaBar.Classes.Services.Audio.MediaSourceProcessResolver().ResolveProcessNames("KwMusic.exe");
+        CollectionAssert.AreEqual(new[] { "KwMusic", "KwService" }, kuwoProcesses.ToArray());
+        Assert.IsTrue(MediaRepeatAvailability.ShouldHideWhenUnavailable("KwMusic.exe"));
+        Assert.AreEqual(LyricsSourceCatalog.QQMusic, LyricsSourcePolicy.ResolvePreferredSourceName("KwMusic.exe"));
     }
 
     private sealed class StubProvider(string sourceName) : ILyricsProvider

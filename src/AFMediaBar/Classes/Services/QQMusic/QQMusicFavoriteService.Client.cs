@@ -28,8 +28,9 @@ public sealed partial class QQMusicFavoriteService
             return false;
 
         // NetEase can report the same recording through SMTC and its desktop player.
-        var key = QQMusicFavoriteResolveKey.Build(spotify ? "Spotify" : netEase ? "CloudMusic" : snapshot.SourceId, snapshot.Title, snapshot.Artist,
-            netEase ? 0 : snapshot.Duration);
+        // KuGou SMTC starts at Duration=0 before MSAA timeline hydration fills in the real duration;
+        // ignore duration in the resolve key so KuGou favorite state is fetched only once per track.
+        var key = BuildClientFavoriteResolveKey(snapshot, spotify, netEase);
         var webPage = youtube ? _mediaSessions.SelectedYouTubePage : null;
         if (webPage is not null) key += "\u001f" + webPage.VideoId;
         if (_resolvedTrackKey == key && ReferenceEquals(_webDocument, webPage?.Document))
@@ -50,6 +51,21 @@ public sealed partial class QQMusicFavoriteService
         PublishUnlocked(new(QQMusicFavoritePhase.Resolving) { ClientName = snapshot.SourceName });
         StartClientFavoriteUnlocked(snapshot, null);
         return true;
+    }
+
+    /// <summary>
+    /// 构造桌面客户端收藏状态解析键：网易云与酷狗忽略时长桶，避免酷狗切歌初期 <c>Duration 0 → 实际时长</c> 变更触发重复红心读取并抢占访问锁。
+    /// Builds the client-favorite resolution key: NetEase and KuGou ignore the duration bucket so KuGou's initial
+    /// <c>Duration 0 to actual</c> hydration does not trigger a duplicate favorite fetch and contend on the access lock.
+    /// </summary>
+    internal static string BuildClientFavoriteResolveKey(MediaSnapshot snapshot, bool spotify, bool netEase)
+    {
+        bool kugou = KugouClientControls.IsSource(snapshot.SourceId);
+        return QQMusicFavoriteResolveKey.Build(
+            spotify ? "Spotify" : netEase ? "CloudMusic" : snapshot.SourceId,
+            snapshot.Title,
+            snapshot.Artist,
+            netEase || kugou ? 0 : snapshot.Duration);
     }
 
     // Re-read while the panel is visible so a change made in the player also reaches Melos.

@@ -2,7 +2,7 @@
 
 > 本台账覆盖 Melos 从首个公开版本 **V1.0（2026-12-04）** 至 **V1.4.1 / V1.4.2-dev（2026-12-09）** 的全部真实历史缺陷、红队 P0/P1 审计项与社区值守事故，供后续开发者与 AI Agent 在改动前检索历史踩坑，杜绝同类回归再次引入。
 >
-> **统计总览**：共收录 **67 条**已核实历史 Bug（`BUG-001` ~ `BUG-067`），横跨 6 大子系统；所有提交哈希、代码路径、类名与反馈人昵称均核实自 `C:\Users\XOS\Melos-Release` Git 提交历史、源码及 `C:\Users\XOS\Melos-Marketing\monitors\escalation_queue.jsonl` / `xhs_unified_hub.log`。
+> **统计总览**：共收录 **77 条**已核实历史 Bug（`BUG-001` ~ `BUG-077`），横跨 6 大子系统；所有提交哈希、代码路径、类名与反馈人昵称均核实自 `C:\Users\XOS\Melos-Release` Git 提交历史、源码及 `C:\Users\XOS\Melos-Marketing\monitors\escalation_queue.jsonl` / `xhs_unified_hub.log`。
 
 ---
 
@@ -13,7 +13,7 @@
 | **一** | 使用约定与回归单测准入门禁 | — | — |
 | **二** | 红线禁区清单（10 条架构铁律） | `RULE-01` ~ `RULE-10` | 10 |
 | **A** | 任务栏挂载、Win10/Win11 兼容性与跨进程死锁 | `BUG-001` ~ `BUG-010` | 10 |
-| **B** | 多平台进度跳转与时间轴（QQ / 网易云 / 酷狗 / foobar2000 / 洛雪 / AIMP / 波点 / 通用确认器） | `BUG-011` ~ `BUG-030`, `BUG-064` ~ `BUG-067` | 24 |
+| **B** | 多平台进度跳转与时间轴（QQ / 网易云 / 酷狗 / 酷我 / foobar2000 / 洛雪 / AIMP / 波点 / 通用确认器） | `BUG-011` ~ `BUG-030`, `BUG-064` ~ `BUG-077` | 34 |
 | **C** | 白条残留、UI 渲染、缩放动效、3D 歌词与封面隐藏 | `BUG-031` ~ `BUG-041` | 11 |
 | **D** | 内存泄漏、句柄泄漏、并发崩溃与资源安全 | `BUG-042` ~ `BUG-051` | 10 |
 | **E** | 歌词源、专注模式、设置搜索与安装包 | `BUG-052` ~ `BUG-058` | 7 |
@@ -347,16 +347,8 @@
 - **修复**：`NetEaseTransport.IsTransportButtonRole` 同时接受 `43` 与 `57`，实机验证无论窗口在后台还是最小化至任务栏（`iconic=True`），`play/pause` 均 100% 即时生效且不弹窗不抢焦点。
 - **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
 
-### BUG-067｜网易云 `3.1.44` 切歌时 `WindowsMediaController` 事件延迟 6–8 秒且兜底空读误落入 2 秒空闲休眠，导致新曲元数据与进度卡滞
-- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
-- **来源**：本机实测网易云 `3.1.44.205670`「相似歌曲」切下一首（`05:34:43.267` 切到《遐想 - 郑润泽》`id=2018733994`，探针 `05:34:44.526` 已直接从 WinRT SMTC 与主窗口标题读到新歌，而运行中的 Melos 直到 `05:34:51.123` 才收到 `OnAnyMediaPropertyChanged`，期间先睡了 2.0s 空闲周期，又被旧 SMTC 拦住 6.6s）
-- **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`、`src/AFMediaBar/Classes/Services/Media/NetEaseMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.Metadata.cs`
-- **根因**：① `NetEase.GetPlayerInfo` 在切歌后进入 450ms 元数据宽限返回 `null` 时，`NetEaseMediaProvider.PollAsync` 直接走 `IdlePollIntervalMilliseconds`（2000ms）休眠；② `ReadMemoryPlayerInfo` 仅读取滞后的 `_sessionSnapshot.Title`，忽视已实时切至新曲的主窗口标题（且关闭 SMTC 时无法识别相似歌曲）；③ 当内存提供器已切到新歌或刚退出旧歌而缓存 SMTC 仍停留在上一首时，`MediaSessionService` 未主动触发限频 `RefreshSnapshot(refreshMetadata: true)` 刷新 WinRT SMTC，只能干等 6–8 秒后的迟到事件。
-- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。
-- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
-
 ### BUG-066｜网易云 `3.1.44`「相似歌曲」切歌时 SMTC 标题滞后数秒，兜底逻辑误把上一首歌名贴到新 song id 上
-- **版本 / 提交**：V1.4.2-dev (`565d1db`) → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **版本 / 提交**：V1.4.2-dev (`565d1db`) → V1.4.2-dev (`798dd15`) · **严重度**：P1
 - **来源**：本机实测网易云 `3.1.44.205670` 点击首页「相似歌曲」（内存从 `id=3436855494`《自由的你》296.9s 切到 `id=300055`《你快乐所以我快乐》258.3s 后，网易云延迟约 7 秒才更新 SMTC 标题）
 - **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`
 - **根因**：内存已切换至未入 `playingList`/`fmPlay` 的新 `song id`，但 450ms 宽限期满时网易云 SMTC 仍挂着上一首的旧歌名/歌手；旧逻辑未核对上曲缓存直接采用旧 SMTC 标题，导致错误拉取上一首歌的歌词与封面持续数秒。
@@ -364,12 +356,92 @@
 - **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
 
 ### BUG-067｜网易云 `3.1.44` 切歌时 `WindowsMediaController` 事件延迟 6–8 秒且兜底空读误落入 2 秒空闲休眠，导致新曲元数据与进度卡滞
-- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev (`798dd15`) · **严重度**：P1
 - **来源**：本机实测网易云 `3.1.44.205670`「相似歌曲」切下一首（`05:34:43.267` 切到《遐想 - 郑润泽》`id=2018733994`，探针 `05:34:44.526` 已直接从 WinRT SMTC 与主窗口标题读到新歌，而运行中的 Melos 直到 `05:34:51.123` 才收到 `OnAnyMediaPropertyChanged`，期间先睡了 2.0s 空闲周期，又被旧 SMTC 拦住 6.6s）
 - **涉及文件**：`src/AFMediaBar/Classes/Services/Players/NetEase.cs`、`src/AFMediaBar/Classes/Services/Media/NetEaseMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.Metadata.cs`
 - **根因**：① `NetEase.GetPlayerInfo` 在切歌后进入 450ms 元数据宽限返回 `null` 时，`NetEaseMediaProvider.PollAsync` 直接走 `IdlePollIntervalMilliseconds`（2000ms）休眠；② `ReadMemoryPlayerInfo` 仅读取滞后的 `_sessionSnapshot.Title`，忽视已实时切至新曲的主窗口标题（且关闭 SMTC 时无法识别相似歌曲）；③ 当内存提供器已切到新歌或刚退出旧歌而缓存 SMTC 仍停留在上一首时，`MediaSessionService` 未主动触发限频 `RefreshSnapshot(refreshMetadata: true)` 刷新 WinRT SMTC，只能干等 6–8 秒后的迟到事件。
-- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。
+- **修复**：① `NetEase.IsAwaitingMetadataFallback` 标记切歌宽限等待态，期间轮询维持 `233ms` 快拍；② `NetEaseMediaProvider.ResolveExpectedTrackMetadata` 在 SMTC 关闭、或 SMTC 仍滞留上曲而主窗口标题已切换为新曲时，优先采用主窗口标题兜底；③ `MediaSessionService.ShouldRequestNetEaseSmtcMetadataRefresh` 在网易云内存快照与缓存 SMTC 错配时按 1000ms 间隔最多主动拉取 3 次最新 SMTC 属性，并在标题变更时同步置位 `_artworkRefreshNeeded`。实机验证切歌延迟由 8s 降至 `0.74s`。
 - **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`（`NetEaseProgressMixedDpiAndRole57AndSimilarSongsStaleSmtcAreProtected`）
+
+### BUG-068｜酷狗 `20.1.61` 限免/VIP 试听曲目将底栏时间文本覆写为 `'限时免费听'` 且锁争用误算空读清零进度，导致「下一首没进度/歌词不动」
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：社区高频反馈（`5rrrr`、`泰迪熊`）+ 本机实测酷狗 `20.1.61.28014`（播放《林俊杰 - 愿与愁》切歌返回后，底栏 `TextRole(41)` 连续 3 分钟被替换为 `'限时免费听'`，全树 338 节点零 `MM:SS/MM:SS`，但进度条 `accValue` 仍实时输出 `'21%' → '38%' → '72%'`；且红心/循环锁争用返回 `null` 触发 3 次空读清零 `_kugouState`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KugouClientControls.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSessionService.PlaybackMode.cs`、`src/AFMediaBar/Classes/Services/QQMusic/QQMusicFavoriteService.Client.cs`
+- **根因**：① `TryReadClockFromFooter` 拿不到 `MM:SS/MM:SS` 直接返回 `null`，彻底放弃进度、跳转与循环模式；② `ReadAsync` 的 `Access.Wait(0)` 锁争用返回 `null` 与不可读无法区分，在红心（且因 `Duration 0→actual` 重复拉取两次）与切模式期间被累计进 `MaxConsecutiveFallbackNullReads=3` 并清空 `_kugouState`；③ 首次切歌空读误写入 `_kugouReadAt` 导致 500ms 快拍被 450ms 门禁跳过。
+- **修复**：① 增加 64 条目曲目时长 LRU 缓存 + 外部 `knownDurationSeconds` 兜底，时钟缺失时解析进度条 `accValue` 百分比并做 1% 区间内单调平滑推进（`TryParseSliderPercent` / `ResolvePercentFallbackPosition`）；② `TryReadAsync` 返回 `KugouReadOutcome(State, IsBusy)`，锁争用不计空读不改时间戳，首次空读不节流；③ 酷狗红心去重键忽略 `Duration` 避免切歌双查抢锁；④ 放宽 `IsSource` 兼容微软商店/品牌 AUMId。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/KugouClientControlsTests.cs`、`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`
+
+### BUG-069｜酷狗 `20.1.61` `kugou_ui` 常驻 `WS_EX_LAYERED` 且最小化客户区缩为 `276×45`，导致最小化/托盘态拖动进度 100% 失效
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：本机实测酷狗 `20.1.61.28014`（`exStyle=0x00080100`，最小化与托盘隐藏态 `TrySeekAsync` 均在 0–3ms 秒退 `confirmed=False`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KugouClientControls.cs`
+- **根因**：① `BackgroundPlayerWindow.TryOpen` 对已带 `WS_EX_LAYERED` 的窗口直接返回 `null`；② 最小化态 `GetClientRect` 缩为 `276×45` 任务栏占位矩形，而 `root.accLocation` 保持真实内部尺寸 `(-32000,-32000) 1855×1260`，按客户区比例缩放会把坐标压毁。
+- **修复**：`KugouClientControls.TrySeekAsync` 不再依赖 `BackgroundPlayerWindow.TryOpen` 唤醒/透明化窗口；新增 `TryMapSliderInWindow`，在最小化/隐藏态直接采用未缩放的 `root.accLocation` 相对坐标直发 `WM_MOUSEMOVE/LBUTTONDOWN/LBUTTONUP`（零闪烁、不弹窗、不抢焦点），并兼容精简模式滑块名 `'调整歌曲进度'`。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/KugouClientControlsTests.cs`
+
+### BUG-070｜酷狗 `FindFooter` 未跳过不可见的歌词写真子树 `root/2`，导致 MSAA 扫描与拖动卡滞 2.5–15 秒
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测酷狗 `20.1.61.28014`（打开一次歌词写真页后，即使关闭写真页，正常态拖动耗时也从 `386ms` 退化至 `2,452ms`，写真页内甚至超时 `15,139ms`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KugouClientControls.cs`
+- **根因**：`FindFooter` 倒序遍历子节点时未检查 `STATE_SYSTEM_INVISIBLE (0x8000)`，每次轮询先爬完含数百节点的不可见 `root/2` 子树。
+- **修复**：`FindFooter` 拆为「可见优先 + 不可见兜底」两阶段遍历，首轮跳过带 `0x8000` 标志的隐藏容器节点。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/KugouClientControlsTests.cs`
+
+### BUG-071｜酷狗取消喜欢触发模态「安全验证」后禁用主窗并霸占信号量锁 3.4 秒
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测酷狗 `20.1.61.28014`（调用 `KugouFavorite.ApplyAsync(target=false)` 后弹出模态 `'安全验证'` 禁用主窗，轮询空转 3.4s 饿死进度读取）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KugouFavorite.cs`
+- **根因**：点击前与确认循环内未检测 `IsWindowEnabled(player)` / `GetLastActivePopup(player)`。
+- **修复**：新增 `HasBlockingModalPopup` 与 `IsBlockingModalCaption`，在主窗被模态弹窗禁用时立即在 ~200ms 内中止重试并释放锁（放行不禁用主窗的非模态 `'歌曲收藏成功'` 提示）。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/KugouClientControlsTests.cs`
+
+### BUG-072｜酷狗跑马灯标题 `shift=9` 必判失配，且 SMTC 将专辑名置于 `AlbumArtist` `《...》` 削弱高清封面匹配
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P2
+- **来源**：本机实测酷狗 `20.1.61.28014`（16 位跑马灯全轮换扫描中 `shift=9` `"- 酷狗音乐 杨丞琳 - 雨爱 "` 100% 误判 `false`；9/9 曲目 SMTC 缩略图仅 `120×120` 且 `AlbumTitle=""`、`AlbumArtist="《黑马》"`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KugouClientControls.cs`、`src/AFMediaBar/Classes/Services/Media/MediaSnapshotBuilder.cs`
+- **根因**：`TryExtractRotatedCaptionBody` 用含前导空格的 `match.Index` 判重，导致首字符为 `'-'` 时二次匹配前导空格偏移小 1 被误判重复；`MediaSnapshotBuilder` 未从酷狗 `AlbumArtist` 剥离 `《...》`。
+- **修复**：改为比较连字符真实位置（并兼容全角空格、无空格 `Artist-Title` 与多歌手首名匹配）；新增 `MediaSnapshotBuilder.ResolveEffectiveAlbumTitle` 为酷狗提取 `《...》` 专辑名参与高清封面与歌词匹配。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/KugouClientControlsTests.cs`
+
+### BUG-073｜酷我 `9.6.0.0` 在 175% DPI 屏下内部量化缩放为 `1.50x`，`KuwoFooter.Read` 硬用系统 DPI 导致 100% 返回 `null`
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：本机实测酷我 `9.6.0.0_W1`（4K 175% 屏 `GetDpiForWindow=168 -> 1.75x`，但酷我 `config.ini` `LastScale=1.500000`，`KuwoFooter.Read` 连续 8 首 100% 返回 `null`，Melos 全程无酷我记录）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KuwoFooter.cs`
+- **根因**：`KuwoFooter` 硬编码 `scale = GetDpiForWindow / 96.0`，采样点落在 `±96px` 背景区而非真实 `±82.5px` 按钮区。
+- **修复**：新增 `BuildScaleCandidates`（优先缓存档位，依次试探窗口缩放与酷我量化档位 `[1.5, 1.0, 1.25, 2.0, 1.75, ...]`，加黄色按钮宽比兜底）。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/PlayerFavoritesAndKuwoTests.cs`
+
+### BUG-074｜酷我 `VipMusicPageDlg` 弹窗禁用主窗拦断播控，且最小化/托盘态 `KuwoFooter` 与 `WM_APPCOMMAND` / `TryOpen` 全失效
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P0
+- **来源**：本机实测酷我 `9.6.0.0_W1`（播试听曲弹 VIP 窗后 `IsWindowEnabled=False`；最小化后 `WM_APPCOMMAND` 返回 `0`、`exStyle=0x00080100` 令 `BackgroundPlayerWindow.TryOpen` 返回 `null`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KuwoFooter.cs`、`src/AFMediaBar/Classes/Services/Media/KuwoClientControls.cs`
+- **根因**：① `KuwoFooter` 在 `!IsWindowEnabled` / `IsIconic` 时直接拒绝读取与点击；② 未缓存客户区按钮坐标。
+- **修复**：按 `(hwnd, ClientWidth, ClientHeight)` 在窗口自身 DPI 上下文中缓存 `KuwoFooterClientLayout` 客户区坐标；最小化及 VIP 弹窗禁用态均直发 `WM_LBUTTONDOWN/UP` 到主窗（实测播/停/切歌/跳转 100% 生效且 `fgChanged=False`、不还原窗口）。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/PlayerFavoritesAndKuwoTests.cs`
+
+### BUG-075｜酷我 `KuwoFooter.FindHeart` 5 个单像素边缘探针在 `1.50x` 下全部落空导致红心 100% 失效
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测酷我 `9.6.0.0_W1`（即使强行用 `1.50x` 找到底栏，`FindHeart` 仍 100% 返回 `(null, 0, 0)`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KuwoFooter.cs`、`src/AFMediaBar/Classes/Services/Media/KuwoFavorite.cs`
+- **根因**：1.50x 缩放下 1.5px 空心描边与抗锯齿灰阶（RGB 152）避开了 5 个固定单像素采样点。
+- **修复**：改用限定在 `BT_Fav` 槽位内的区域统计 `FindHeartInBuffer`（实心红心像素计数 vs 浅/深色主题通用的空心轮廓四象限与中心背景对比度检测），并接入 `KuwoClientControls.Access` 锁与最小化安全退出。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/PlayerFavoritesAndKuwoTests.cs`
+
+### BUG-076｜酷我真实音频由 `KwService.exe` 输出而非 `kwmusic.exe`，导致音频会话/频谱/独立音量失配
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查修复 · **严重度**：P1
+- **来源**：本机实测酷我 `9.6.0.0_W1`（WASAPI 枚举显示 `kwmusic.exe` 始终 `Inactive/0.0000`，实际音频峰值为 `KwService.exe` `0.12–0.59`）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Audio/MediaSourceProcessResolver.cs`
+- **根因**：`KnownSources` 中 `["kwmusic", "kuwo"]` 仅配置了 `["KwMusic"]`。
+- **修复**：补齐为 `["KwMusic", "KwService"]`（保持 `KwMusic` 在前以确保点击来源名优先激活主窗口，同时匹配 `KwService` 音频会话）。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`
+
+### BUG-077｜酷我独立模式缺少共享内存实时进度、拖动跳转、在线逐字歌词与高清封面，且保留无效循环死钮
+- **版本 / 提交**：V1.3–V1.4.2-dev → V1.4.2-dev 实机排查升级 · **严重度**：P2
+- **来源**：本机实测酷我 `9.6.0.0_W1`（发现零提权只读共享内存 `Local\kwplayobject.section`：`+0x000` 速率、`+0x658` 时长 ms、`+0x760` 状态 `3=播放/4=暂停`、`+0x764` 实时毫秒进度，最小化也连续走字）
+- **涉及文件**：`src/AFMediaBar/Classes/Services/Media/KuwoSharedMemory.cs`、`src/AFMediaBar/Classes/Services/Media/KuwoMusicMediaProvider.cs`、`src/AFMediaBar/Classes/Services/Media/KuwoClientControls.cs`、`src/AFMediaBar/Classes/Services/Media/MediaRepeatAvailability.cs`、`src/AFMediaBar/Classes/Services/Lyrics/LyricsSourcePolicy.cs`
+- **根因**：旧版仅靠 600ms 全窗 `PrintWindow` 推断播停，无时间线/跳转/在线歌词/封面，且闲时未释放静态位图。
+- **修复**：① 新增 `KuwoSharedMemory` 实现零 `PrintWindow` 稳态轮询与毫秒级精确时间线；② 接入进度条静默拖动跳转（经共享内存回读确认）；③ 注入 `LyricsService`（优先 TME 逐字词库）与 `OnlineArtworkService`（LRU=4）及 `IPanelIdleMemoryPrunable` 位图回收；④ 在 `MediaRepeatAvailability` 中隐藏酷我无后端的禁用循环按钮。
+- **回归锚点**：`tests/AFMediaBar.Layout.Tests/PlayerFavoritesAndKuwoTests.cs`、`tests/AFMediaBar.Layout.Tests/HistoricalBugRegressionTests.cs`
 
 ---
 
