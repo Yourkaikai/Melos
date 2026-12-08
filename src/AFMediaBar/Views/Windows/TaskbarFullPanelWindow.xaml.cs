@@ -51,6 +51,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _audioControlsVisible;
     private bool _isClosing;
     private long _panelExitVersion;
+    private long _deferredOpenRefreshVersion;
     private int _deviceApplyVersion;
     private int _volumeApplyVersion;
     private Rect? _anchor;
@@ -147,10 +148,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             {
                 _anchor = anchor;
                 _targetMonitorDeviceId = targetMonitorDeviceId;
-                RefreshConnectionPanelUi(refreshDiagnostics: true);
                 UpdateLayout();
                 PositionNear(anchor, targetMonitorDeviceId);
                 Activate();
+                ScheduleDeferredOpenRefresh();
             }
             else RequestClose();
             return;
@@ -162,8 +163,6 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         SyncPanelGlowColor();
         PreparePanelEntrance();
         Show();
-        RefreshConnectionPanelUi(refreshDiagnostics: true);
-        _qqMusicFavorite.RefreshClientFavorite();
         UpdateLayout();
         PositionNear(anchor, targetMonitorDeviceId);
         // The start state was set before Show; start now so the first rendered
@@ -171,6 +170,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         BeginOpenAnimation();
         _ = RefreshAudioAsync();
         Activate();
+        ScheduleDeferredOpenRefresh();
+    }
+
+    /// <summary>
+    /// 将可能枚举进程、音频会话或外部播放器的面板诊断与客户端红心刷新延后到后台优先级，
+    /// 保证首帧展开流畅且不会在打开面板时阻塞与 Explorer 关联的 UI 线程。
+    /// Defers diagnostic process/audio enumeration and client favorite refresh to Background priority
+    /// so opening the panel keeps first-frame visuals crisp without stalling the Explorer-coupled UI thread.
+    /// </summary>
+    private void ScheduleDeferredOpenRefresh()
+    {
+        long version = ++_deferredOpenRefreshVersion;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing || !IsVisible || _surfaceDisposed || version != _deferredOpenRefreshVersion)
+                return;
+
+            RefreshConnectionPanelUi(refreshDiagnostics: true);
+            _qqMusicFavorite.RefreshClientFavorite();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -239,6 +258,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyOnboardingBannerState();
         }
         _isClosing = true;
+        _deferredOpenRefreshVersion++;
         long exitVersion = ++_panelExitVersion;
         if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
         CloseOwnedPanelPreferences();
