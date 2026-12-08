@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "approved": true,
+  "releaseBase": "1c2a1b4689dc63c4f9fde5924b20c535921fc425",
+  "updaterBase": "1788862b6b6e6e7614211c7ff0f189d24431843c",
+  "minMSTest": 1496,
+  "overlays": [
+    {
+      "name": "focus-entry",
+      "approvedTip": "d286b80bf1e1ceaf9e9044d53e0c052bbf0663f2",
+      "paths": [
+        "src/AFMediaBar/Views/Windows/FocusEntryExperiment.cs",
+        "src/AFMediaBar/Views/Windows/FocusFlightTransitionWindow.cs",
+        "tests/AFMediaBar.Layout.Tests/FocusEntryExperimentTests.cs"
+      ]
+    },
+    {
+      "name": "bodian-readonly-history",
+      "approvedTip": "eea3f6b01567c811d242f8e96d0c328012a80a96",
+      "paths": [
+        "src/AFMediaBar/Classes/Services/Media/BodianLocalStateReader.cs",
+        "tests/AFMediaBar.Layout.Tests/BodianMusicProviderTests.cs"
+      ]
+    }
+  ]
+}
