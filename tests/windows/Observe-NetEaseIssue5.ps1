@@ -63,6 +63,9 @@ public static class Issue5 {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(nint h,StringBuilder s,int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(nint h,StringBuilder s,int n);
   [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(nint h, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint h);
   public sealed class Window { public nint Handle; public string Class; public string Title; public bool Visible; }
   public static Window[] Windows(int[] pids) {
     var list = new List<Window>();
@@ -95,12 +98,14 @@ do {
     $windows = if ($pids.Count) { @([Issue5]::Windows([int[]]$pids)) } else { @() }
     $main = $windows | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' } | Select-Object -First 1
 } until ($main -or [DateTime]::UtcNow -ge $deadline)
-$windows | Select-Object -First 20 Class,Title,Visible | Format-Table -AutoSize
+Start-Sleep -Seconds 12
+$windows = [Issue5]::Windows([int[]]@(Get-Process cloudmusic -ErrorAction SilentlyContinue | ForEach-Object Id))
+$windows | Select-Object -First 35 Class,Title,Visible | Format-Table -AutoSize
+$main = $windows | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' -and $_.Title } | Select-Object -First 1
 if (!$main) { throw 'No visible main window; local playback has not been verified.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($main.Handle)
-get-command windows-powershell.exe -ErrorAction SilentlyContinue | Out-Null
 for ($i = 0; $i -lt 2; $i++) {
     $items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     Write-Host ('Available UI elements: ' + $items.Count)
@@ -128,6 +133,34 @@ for ($i = 0; $i -lt 2; $i++) {
 }
 $windows = [Issue5]::Windows([int[]]@(Get-Process cloudmusic -ErrorAction SilentlyContinue | ForEach-Object Id))
 $windows | Select-Object -First 20 Class,Title,Visible | Format-Table -AutoSize
-if ($windows.Title -notmatch 'Melos Issue Five Tone') {
+# Screenshot only the synthetic NetEase window; this VM has no signed-in user.
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$foreground = $windows | Where-Object { $_.Visible -and $_.Class -eq 'OrpheusBrowserHost' } | Select-Object -First 1
+[Issue5]::SetForegroundWindow($foreground.Handle) | Out-Null
+Start-Sleep -Milliseconds 380
+$rect = [Issue5+Rect]::new()
+if ([Issue5]::GetWindowRect($main.Handle, [ref]$rect)) {
+    $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bounds = [Drawing.Rectangle]::Intersect($screen, [Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
+    if ($bounds.Width -gt 0 -and $bounds.Height -gt 0) {
+        $bitmap = [Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+            $file = Join-Path $base 'client.jpg'
+            $bitmap.Save($file, [Drawing.Imaging.ImageFormat]::Jpeg)
+            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+            for ($part = 0; $part -lt $encoded.Length; $part += 5500) {
+                Write-Host ('SNAPSHOT_PART:' + $encoded.Substring($part,[Math]::Min(5500,$encoded.Length-$part)))
+            }
+        } finally {
+            $graphics.Dispose()
+            $bitmap.Dispose()
+        }
+    }
+}
+Get-PnpDevice -Status OK -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FriendlyName
+if (-not ($windows.Title -match 'Melos Issue Five Tone')) {
     Write-Warning 'Client launch verified; starting the synthetic track and its SMTC behavior are not yet verified.'
 }
