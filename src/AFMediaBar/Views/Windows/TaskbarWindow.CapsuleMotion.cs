@@ -269,24 +269,15 @@ public partial class TaskbarWindow
 
     private void ApplyCapsulePaintRegion(IntPtr handle, AFMediaBar.Classes.Interop.NativeMethods.RECT rect, double dpiScale)
     {
-        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+        if (rect.Right > rect.Left && rect.Bottom > rect.Top)
         {
-            var emptyKey = (handle, false, 0, 0, 0, 0);
-            if (_lastAppliedPaintRegion == emptyKey)
-                return;
-            _lastAppliedPaintRegion = emptyKey;
-            _taskBarService.ApplyInputRegion(handle, []);
-            return;
+            int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
+            rect.Left -= padding;
+            rect.Top -= padding;
+            rect.Right += padding;
+            rect.Bottom += padding;
         }
-        int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
-        rect.Left -= padding;
-        rect.Top -= padding;
-        rect.Right += padding;
-        rect.Bottom += padding;
-        var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
-        if (_lastAppliedPaintRegion == regionKey)
-            return;
-        _lastAppliedPaintRegion = regionKey;
-        _taskBarService.ApplyInputRegion(handle, [rect]);
+
+        _taskbarPaintRegion.TryApply(handle, rect, Environment.TickCount64);
     }
 }

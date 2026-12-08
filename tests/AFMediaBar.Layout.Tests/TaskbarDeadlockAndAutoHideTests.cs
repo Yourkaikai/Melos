@@ -292,7 +292,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
 
         // TaskbarDockService.SetWindowPosition must not use ScreenToClient (prevents auto-hide race upward shift).
         int setPosStart = dockServiceSource.IndexOf("public void SetWindowPosition(", StringComparison.Ordinal);
-        int applyRegionStart = dockServiceSource.IndexOf("public void ApplyInputRegion(", StringComparison.Ordinal);
+        int applyRegionStart = dockServiceSource.IndexOf("public bool ApplyInputRegion(", StringComparison.Ordinal);
         Assert.IsTrue(setPosStart >= 0 && applyRegionStart > setPosStart);
         string setPosSection = dockServiceSource[setPosStart..applyRegionStart];
         Assert.IsFalse(setPosSection.Contains("ScreenToClient(", StringComparison.Ordinal),

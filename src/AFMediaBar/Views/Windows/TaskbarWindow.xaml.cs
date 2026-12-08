@@ -111,7 +111,7 @@ public partial class TaskbarWindow : Window
     private int _taskbarChildEventQueued;
     private int _foregroundSampleTickCounter;
     private (IntPtr WindowHandle, IntPtr TaskbarHandle, int Left, int Top, int Right, int Bottom, int Width, int Height)? _lastAppliedHostPosition;
-    private (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom)? _lastAppliedPaintRegion;
+    private readonly TaskbarPaintRegionRetry _taskbarPaintRegion;
 
     private bool _isClosing;
     private bool _isEnvironmentSuspended;
@@ -235,6 +235,7 @@ public partial class TaskbarWindow : Window
         MediaControl.ProgressSeekRequested += MediaControl_ProgressSeekRequested;
 
         _taskBarService = taskBarService;
+        _taskbarPaintRegion = new TaskbarPaintRegionRetry(taskBarService.ApplyInputRegion);
         _occupiedAreaService = occupiedAreaService;
         _occupiedAreaService.SafeRangesUpdated += OccupiedAreaService_SafeRangesUpdated;
         _lengthConstraints = lengthConstraints;
@@ -601,7 +602,7 @@ public partial class TaskbarWindow : Window
 
         _taskbarHiddenTrimTimer.Stop();
         _lastAppliedHostPosition = null;
-        _lastAppliedPaintRegion = null;
+        _taskbarPaintRegion.Invalidate();
         if (previous.IsHidden || previous.IsMoving)
         {
             AppLogService.Current?.Info("Taskbar", $"任务栏动画稳定，宿主恢复 / taskbar motion settled; host resumed: {_targetMonitorDeviceId}");
@@ -698,7 +699,7 @@ public partial class TaskbarWindow : Window
             _hasDragPreviewPlacement = false;
             _hasPendingDragCursor = false;
             _lastAppliedHostPosition = null;
-            _lastAppliedPaintRegion = null;
+            _taskbarPaintRegion.Invalidate();
             _timer.Stop();
             StopSizeAnimation();
             _spectrumTimer.Stop();
@@ -752,7 +753,7 @@ public partial class TaskbarWindow : Window
             _skipOccupiedAreaProbeUntilUtc = DateTime.UtcNow + EnvironmentChangeProbeCooldown;
             _occupiedAreaService.InvalidateCache();
             _lastAppliedHostPosition = null;
-            _lastAppliedPaintRegion = null;
+            _taskbarPaintRegion.Invalidate();
             StopSizeAnimation();
             if (_lastDesiredSizeRequest is { } desiredSize)
                 _pendingSizeRequest = desiredSize;
@@ -929,7 +930,7 @@ public partial class TaskbarWindow : Window
             if (currentParent != taskbarHandle)
             {
                 _lastAppliedHostPosition = null;
-                _lastAppliedPaintRegion = null;
+                _taskbarPaintRegion.Invalidate();
                 if (!_taskBarService.DockWindow(interop.Handle, taskbarHandle))
                 {
                     SetSafePlacement(false);

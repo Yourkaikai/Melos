@@ -433,9 +433,10 @@ public class TaskbarDockService : ITaskbarDockService
     /// never clears clipping with <see cref="IntPtr.Zero"/> on failure (which would make the full-width transparent window block all taskbar clicks),
     /// instead falling back safely to an empty 0x0 region.
     /// </summary>
-    public void ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
+    /// <returns>True only when the requested region was installed, not when the safety fallback was used.</returns>
+    public bool ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
     {
-        ApplyInputRegionCore(
+        return ApplyInputRegionCore(
             windowHandle,
             rects,
             CreateRectRgn,
