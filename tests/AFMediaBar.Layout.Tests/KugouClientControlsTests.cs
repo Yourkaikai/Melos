@@ -1,4 +1,5 @@
 using System.Windows.Interop;
+using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -96,5 +97,93 @@ public sealed class KugouClientControlsTests
         KugouClientControls.DismissOwnedModeMenu(menu.Handle, player.Handle, pid, 100, 100);
         Assert.IsFalse(NativeMethods.IsWindowVisible(menu.Handle));
         Assert.IsTrue(NativeMethods.IsWindowVisible(player.Handle));
+    }
+
+    [TestMethod]
+    public void SelectBestWindowPrefersVisibleMainWindowAndRejectsMultipleProcesses()
+    {
+        var sameProcess = new KugouClientControls.WindowCandidate[]
+        {
+            new(101, 4242, Visible: false, Minimized: false, Area: 1000 * 680),
+            new(102, 4242, Visible: true, Minimized: false, Area: 320 * 90),
+            new(103, 4242, Visible: true, Minimized: false, Area: 1120 * 720)
+        };
+        Assert.AreEqual(((nint)103, 4242), KugouClientControls.SelectBestWindow(sameProcess));
+
+        var hiddenTray = new KugouClientControls.WindowCandidate[]
+        {
+            new(201, 4242, Visible: false, Minimized: false, Area: 320 * 90),
+            new(202, 4242, Visible: false, Minimized: false, Area: 1080 * 700)
+        };
+        Assert.AreEqual(((nint)202, 4242), KugouClientControls.SelectBestWindow(hiddenTray));
+
+        var twoProcesses = new KugouClientControls.WindowCandidate[]
+        {
+            new(301, 4242, Visible: true, Minimized: false, Area: 1080 * 700),
+            new(302, 9999, Visible: true, Minimized: false, Area: 1080 * 700)
+        };
+        Assert.AreEqual(((nint)0, 0), KugouClientControls.SelectBestWindow(twoProcesses));
+    }
+
+    [TestMethod]
+    public void MatchesVersionedEditionCollaborationAndZeroOrDoubleSpaceRotatedCaptions()
+    {
+        Assert.IsTrue(KugouClientControls.MatchesCaption("晴天 - 周杰伦 - 酷狗音乐2024", "晴天", "周杰伦"));
+        Assert.IsTrue(KugouClientControls.MatchesCaption("晴天 - 周杰伦 - 酷狗概念版", "晴天", "周杰伦"));
+        Assert.IsTrue(KugouClientControls.ArtistsMatchLoosely("Eminem feat. Rihanna", "Eminem / Rihanna"));
+        Assert.IsTrue(KugouClientControls.ArtistsMatchLoosely("A × B", "A / B"));
+
+        // Zero-space, double-space, and split-year rotated marquee captions.
+        const string zeroSpace = "晴天 - 周杰伦 - 酷狗音乐";
+        var rotatedZeroSpace = zeroSpace[3..] + zeroSpace[..3];
+        Assert.IsTrue(KugouClientControls.MatchesCaption(rotatedZeroSpace, "晴天", "周杰伦"));
+
+        const string doubleSpace = "晴天 - 周杰伦 - 酷狗音乐  ";
+        var rotatedDoubleSpace = doubleSpace[6..] + doubleSpace[..6];
+        Assert.IsTrue(KugouClientControls.MatchesCaption(rotatedDoubleSpace, "晴天", "周杰伦"));
+
+        const string splitYear = "24 晴天 - 酷狗音乐20";
+        Assert.IsTrue(KugouClientControls.MatchesCaption(splitYear, "晴天", ""));
+
+        Assert.IsFalse(KugouClientControls.MatchesCaption("我爱 - 酷狗", "我爱", ""));
+        Assert.IsFalse(KugouClientControls.MatchesCaption("七里香 - 周杰伦 - 酷狗音乐2024", "晴天", "周杰伦"));
+    }
+
+    [TestMethod]
+    public void SeekClockConfirmationAcceptsVerifiedJumpsAndRejectsUnmovedClock()
+    {
+        Assert.IsTrue(KugouClientControls.IsSeekClockConfirmed(
+            initialPosition: 15, targetPosition: 110, duration: 240, isPlaying: true,
+            elapsed: TimeSpan.FromMilliseconds(350), observedPosition: 110));
+        Assert.IsTrue(KugouClientControls.IsSeekClockConfirmed(
+            initialPosition: 140, targetPosition: 30, duration: 240, isPlaying: false,
+            elapsed: TimeSpan.FromMilliseconds(250), observedPosition: 31));
+        Assert.IsFalse(KugouClientControls.IsSeekClockConfirmed(
+            initialPosition: 15, targetPosition: 110, duration: 240, isPlaying: true,
+            elapsed: TimeSpan.FromMilliseconds(350), observedPosition: 16));
+        Assert.IsTrue(KugouClientControls.IsSeekClockConfirmed(
+            initialPosition: 100, targetPosition: 1800, duration: 3600, isPlaying: true,
+            elapsed: TimeSpan.FromMilliseconds(400), observedPosition: 1812, barWidth: 300));
+    }
+
+    [TestMethod]
+    public void FallbackTimelineTimersStayActiveUnderIdleAndRecoverQuicklyWhenInitialStateMissing()
+    {
+        var normal = TimeSpan.FromMilliseconds(1250);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(500),
+            MediaSessionService.ResolveFallbackTimelinePollInterval(needsInitialRead: true, MemoryPruneLevel.None, normal));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(500),
+            MediaSessionService.ResolveFallbackTimelinePollInterval(needsInitialRead: true, MemoryPruneLevel.Idle, normal));
+        Assert.AreEqual(normal,
+            MediaSessionService.ResolveFallbackTimelinePollInterval(needsInitialRead: false, MemoryPruneLevel.None, normal));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(2000),
+            MediaSessionService.ResolveFallbackTimelinePollInterval(needsInitialRead: false, MemoryPruneLevel.Idle, normal));
+
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string mediaService = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Classes", "Services", "Media", "MediaSessionService.cs"));
+        Assert.IsFalse(mediaService.Contains("kugou && isPlaying && _pruneLevel < MemoryPruneLevel.Idle", StringComparison.Ordinal),
+            "UpdateKugouTimelineTimer must remain active under MemoryPruneLevel.Idle so track 2+ timelines never die.");
+        Assert.IsFalse(mediaService.Contains("foobarNeedsTimeline && isPlaying && _pruneLevel < MemoryPruneLevel.Idle", StringComparison.Ordinal),
+            "UpdateFoobarTimelineTimer must remain active under MemoryPruneLevel.Idle so track 2+ timelines never die.");
     }
 }

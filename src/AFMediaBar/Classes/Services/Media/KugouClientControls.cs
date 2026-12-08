@@ -10,19 +10,28 @@ using AFMediaBar.Classes.Models;
 
 namespace AFMediaBar.Classes.Services;
 
-internal sealed record KugouClientState(double Position, double Duration, DateTimeOffset UpdatedAt, MediaRepeatMode RepeatMode);
+internal sealed record KugouClientState(
+    double Position,
+    double Duration,
+    DateTimeOffset UpdatedAt,
+    MediaRepeatMode RepeatMode,
+    bool CanSeek = false);
 
 internal static partial class KugouClientControls
 {
     private const string WindowClass = "kugou_ui";
-    private const string WindowSuffix = " - 酷狗音乐";
     private const int SliderRole = 51;
     private const int LinkRole = 30;
     private const int TextRole = 41;
     private const int ButtonRole = 43;
+    private const int FooterSearchDepth = 6;
+    private const int MaxFooterScanNodes = 200;
+    private const int PointerSettleDelayMs = 15;
     private static readonly SemaphoreSlim Access = new(1, 1);
 
     private sealed record PlayerView(nint Handle, int ProcessId, KugouClientState State, IAccessible? ModeButton);
+    private readonly record struct SliderTarget(int X, int Y, int Width, int ClientRight);
+    internal readonly record struct WindowCandidate(nint Window, int ProcessId, bool Visible, bool Minimized, long Area);
 
     internal static bool IsSource(string? sourceId)
     {
@@ -51,6 +60,180 @@ internal static partial class KugouClientControls
         finally
         {
             Access.Release();
+        }
+    }
+
+    internal static async Task<KugouClientState?> TrySeekAsync(
+        MediaSnapshot snapshot,
+        double positionSeconds,
+        Func<bool> stillSelected,
+        CancellationToken token)
+    {
+        if (!IsPlayable(snapshot) || !double.IsFinite(positionSeconds) || !stillSelected())
+            return null;
+
+        if (!await Access.WaitAsync(TimeSpan.FromMilliseconds(800), token).ConfigureAwait(false))
+            return null;
+
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                if (!stillSelected())
+                    return null;
+
+                var (hwnd, processId) = FindWindow(snapshot);
+                if (hwnd == 0 || processId <= 0)
+                    return null;
+
+                using var background = BackgroundPlayerWindow.TryOpen(hwnd, processId);
+                if (background is null && NativeMethods.IsIconic(hwnd))
+                    return null;
+                if (background?.NeedsLayout == true)
+                    await Task.Delay(95, token).ConfigureAwait(false);
+
+                if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) ||
+                    !MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+                    return null;
+
+                if (!TryReadPlayerAndSlider(hwnd, processId, snapshot, token, out var beforeState, out var slider) ||
+                    beforeState is not { Duration: > 0 })
+                    return null;
+
+                var duration = beforeState.Duration;
+                var target = Math.Clamp(positionSeconds, 0, duration);
+                if (Math.Abs(beforeState.Position - target) < 0.75)
+                    return beforeState with { UpdatedAt = DateTimeOffset.UtcNow };
+
+                var dispatchedAt = Stopwatch.GetTimestamp();
+                if (!await DispatchSliderClickAsync(hwnd, processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
+                    return null;
+
+                var retried = false;
+                for (var attempt = 0; attempt < 16; attempt++)
+                {
+                    await Task.Delay(attempt < 8 ? 50 : 90, token).ConfigureAwait(false);
+                    if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) ||
+                        !MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+                        return null;
+
+                    if (ReadPlayerForWindow(hwnd, processId, snapshot, token, keepModeButton: false) is { State.Duration: > 0 } after)
+                    {
+                        var elapsed = Stopwatch.GetElapsedTime(dispatchedAt);
+                        if (IsSeekClockConfirmed(beforeState.Position, target, after.State.Duration, snapshot.IsPlaying,
+                            elapsed, after.State.Position, slider.Width))
+                        {
+                            return after.State;
+                        }
+                    }
+
+                    // 若约 300ms 后酷狗原生时钟仍未移动，重新读取滑块坐标并静默补点一次，兜底布局刷新或首击落空。
+                    // If Kugou's footer clock hasn't moved by ~300ms, re-locate the slider and retry once cleanly.
+                    if (attempt == 5 && !retried)
+                    {
+                        retried = true;
+                        if (TryReadPlayerAndSlider(hwnd, processId, snapshot, token, out var freshState, out var freshSlider) &&
+                            freshState is { Duration: > 0 })
+                        {
+                            var elapsedSoFar = Stopwatch.GetElapsedTime(dispatchedAt);
+                            if (IsSeekClockConfirmed(beforeState.Position, target, freshState.Duration, snapshot.IsPlaying,
+                                elapsedSoFar, freshState.Position, freshSlider.Width))
+                                return freshState;
+
+                            slider = freshSlider;
+                            duration = freshState.Duration;
+                            target = Math.Clamp(positionSeconds, 0, duration);
+                            dispatchedAt = Stopwatch.GetTimestamp();
+                            if (!await DispatchSliderClickAsync(hwnd, processId, slider, target, duration, stillSelected, token).ConfigureAwait(false))
+                                return null;
+                        }
+                    }
+                }
+
+                return null;
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            Access.Release();
+        }
+    }
+
+    internal static bool IsSeekClockConfirmed(
+        double initialPosition,
+        double targetPosition,
+        double duration,
+        bool isPlaying,
+        TimeSpan elapsed,
+        double observedPosition,
+        int barWidth = 300)
+    {
+        if (!double.IsFinite(initialPosition) || !double.IsFinite(targetPosition) ||
+            !double.IsFinite(duration) || duration <= 0 || !double.IsFinite(observedPosition))
+        {
+            return false;
+        }
+
+        var clampedTarget = Math.Clamp(targetPosition, 0, duration);
+        var elapsedSeconds = Math.Max(0, elapsed.TotalSeconds);
+        var expected = Math.Clamp(clampedTarget + (isPlaying ? elapsedSeconds : 0), 0, duration);
+        // Kugou's footer clock has 1-second resolution; allow pixel-step + 1s quantization margin.
+        var tolerance = Math.Max(2.5, duration / Math.Max(80, barWidth) * 2.5 + 1.0);
+        if (Math.Abs(observedPosition - expected) > tolerance)
+            return false;
+
+        var requestedDelta = Math.Abs(clampedTarget - initialPosition);
+        if (requestedDelta <= tolerance)
+            return true;
+
+        var unseekedProjected = Math.Clamp(initialPosition + (isPlaying ? elapsedSeconds : 0), 0, duration);
+        return Math.Abs(observedPosition - unseekedProjected) >= Math.Min(1.5, requestedDelta * 0.4);
+    }
+
+    private static async Task<bool> DispatchSliderClickAsync(
+        nint hwnd,
+        int processId,
+        SliderTarget slider,
+        double targetSeconds,
+        double durationSeconds,
+        Func<bool> stillSelected,
+        CancellationToken token)
+    {
+        if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId) || slider.Width < 40 || durationSeconds <= 0)
+            return false;
+
+        var fraction = Math.Clamp(targetSeconds / durationSeconds, 0, 1);
+        var clickX = Math.Clamp(
+            slider.X + 1 + (int)Math.Round((slider.Width - 2) * fraction),
+            slider.X + 1,
+            Math.Min(slider.X + slider.Width, slider.ClientRight) - 1);
+
+        _ = SendPointerWithWindowDpi(hwnd, 0x200, 0, clickX, slider.Y);
+        await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
+        if (!stillSelected() || !BackgroundPlayerWindow.Owns(hwnd, processId))
+            return false;
+
+        var down = SendPointerWithWindowDpi(hwnd, 0x201, 1, clickX, slider.Y);
+        await Task.Delay(PointerSettleDelayMs, token).ConfigureAwait(false);
+        var up = SendPointerWithWindowDpi(hwnd, 0x202, 0, clickX, slider.Y);
+        return down && up;
+    }
+
+    private static bool SendPointerWithWindowDpi(nint window, uint message, nint buttons, int x, int y)
+    {
+        var previousDpi = BackgroundPlayerWindow.SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+        try
+        {
+            return BackgroundPlayerWindow.SendPointer(window, message, buttons, x, y);
+        }
+        finally
+        {
+            if (previousDpi != 0)
+                BackgroundPlayerWindow.SetThreadDpiAwarenessContext(previousDpi);
         }
     }
 
@@ -161,43 +344,41 @@ internal static partial class KugouClientControls
 
     private static PlayerView? ReadPlayer(MediaSnapshot snapshot, CancellationToken token, bool keepModeButton)
     {
+        var (hwnd, processId) = FindWindow(snapshot);
+        if (hwnd == 0)
+            return null;
+
+        return ReadPlayerForWindow(hwnd, processId, snapshot, token, keepModeButton);
+    }
+
+    private static PlayerView? ReadPlayerForWindow(
+        nint hwnd,
+        int processId,
+        MediaSnapshot snapshot,
+        CancellationToken token,
+        bool keepModeButton)
+    {
         var acquired = new List<IAccessible>();
         IAccessible? preserved = null;
         try
         {
-            var (hwnd, processId) = FindWindow(snapshot);
-            if (hwnd == 0 || OpenAccessibility(hwnd, acquired) is not { } root)
+            if (OpenAccessibility(hwnd, acquired) is not { } root)
                 return null;
 
-            var footer = FindFooter(root, 3, token, acquired);
+            var footer = FindFooter(root, FooterSearchDepth, token, acquired);
             if (footer is null)
                 return null;
 
-            var groups = Children(footer, acquired);
-            var modeButton = groups
-                .SelectMany(group => Children(group, acquired))
-                .Select(container => Children(container, acquired))
-                .Where(items => items.Any(item => Role(item) == SliderRole && Name(item) == "音量"))
-                .SelectMany(items => items)
-                .FirstOrDefault(item => Role(item) == ButtonRole && ReadMode(Name(item)) != MediaRepeatMode.Unavailable);
-            foreach (var group in groups)
+            var progressSlider = FindProgressSlider(footer, token, acquired);
+            var modeButton = FindModeButton(footer, token, acquired);
+            if (TryReadClockFromFooter(footer, snapshot, token, acquired, out var position, out var duration) &&
+                MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
             {
-                token.ThrowIfCancellationRequested();
-                // The title and clock share the same now-playing group. Other tracks in the open page are outside it.
-                var items = Children(group, acquired).SelectMany(child => Children(child, acquired)).ToArray();
-                if (!HasTrack(items, snapshot, acquired))
-                    continue;
-
-                foreach (var candidate in items.SelectMany(item => Children(item, acquired)))
-                {
-                    if (Role(candidate) == TextRole && TryReadClock(Name(candidate), out var position, out var duration) &&
-                        MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
-                    {
-                        preserved = keepModeButton ? modeButton : null;
-                        return new PlayerView(hwnd, processId, new KugouClientState(position, duration,
-                            DateTimeOffset.UtcNow, modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton))), preserved);
-                    }
-                }
+                preserved = keepModeButton ? modeButton : null;
+                return new PlayerView(hwnd, processId, new KugouClientState(position, duration,
+                    DateTimeOffset.UtcNow,
+                    modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
+                    CanSeek: progressSlider is not null), preserved);
             }
         }
         catch (Exception error) when (IsAccessibilityFailure(error))
@@ -209,6 +390,190 @@ internal static partial class KugouClientControls
             ReleaseAll(acquired, preserved);
         }
         return null;
+    }
+
+    private static bool TryReadPlayerAndSlider(
+        nint hwnd,
+        int processId,
+        MediaSnapshot snapshot,
+        CancellationToken token,
+        out KugouClientState? state,
+        out SliderTarget slider)
+    {
+        state = null;
+        slider = default;
+
+        var previousDpi = BackgroundPlayerWindow.SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
+        var acquired = new List<IAccessible>();
+        try
+        {
+            var origin = new Point();
+            if (!BackgroundPlayerWindow.Owns(hwnd, processId) ||
+                !ClientToScreen(hwnd, ref origin) ||
+                !BackgroundPlayerWindow.GetClientRect(hwnd, out var client) ||
+                client.Right <= 80 || client.Bottom <= 40 ||
+                OpenAccessibility(hwnd, acquired) is not { } root)
+            {
+                return false;
+            }
+
+            var footer = FindFooter(root, FooterSearchDepth, token, acquired);
+            if (footer is null)
+                return false;
+
+            var progressSlider = FindProgressSlider(footer, token, acquired);
+            if (progressSlider is null)
+                return false;
+
+            progressSlider.accLocation(out int barLeft, out int barTop, out int width, out int height, 0);
+            var x = barLeft - origin.X;
+            var y = barTop - origin.Y + height / 2;
+            if (width < 40 || height <= 0 || x < 0 || x + width > client.Right + 4 || y < 0 || y >= client.Bottom)
+                return false;
+
+            var modeButton = FindModeButton(footer, token, acquired);
+            if (!TryReadClockFromFooter(footer, snapshot, token, acquired, out var position, out var duration) ||
+                !MatchesCaption(ReadCaption(hwnd), snapshot.Title, snapshot.Artist))
+            {
+                return false;
+            }
+
+            slider = new SliderTarget(x, y, width, client.Right);
+            state = new KugouClientState(
+                position,
+                duration,
+                DateTimeOffset.UtcNow,
+                modeButton is null ? MediaRepeatMode.Unavailable : ReadMode(Name(modeButton)),
+                CanSeek: true);
+            return true;
+        }
+        catch (Exception error) when (IsAccessibilityFailure(error))
+        {
+            return false;
+        }
+        finally
+        {
+            ReleaseAll(acquired);
+            if (previousDpi != 0)
+                BackgroundPlayerWindow.SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
+
+    private static IAccessible? FindModeButton(IAccessible footer, CancellationToken token, ICollection<IAccessible> acquired)
+    {
+        var groups = Children(footer, acquired);
+        var volumeAdjacent = groups
+            .SelectMany(group => Children(group, acquired))
+            .Select(container => Children(container, acquired))
+            .Where(items => items.Any(item => Role(item) == SliderRole && Name(item) == "音量"))
+            .SelectMany(items => items)
+            .FirstOrDefault(item => Role(item) == ButtonRole && ReadMode(Name(item)) != MediaRepeatMode.Unavailable);
+        if (volumeAdjacent is not null)
+            return volumeAdjacent;
+
+        foreach (var node in Descendants(footer, 4, MaxFooterScanNodes, token, acquired))
+        {
+            if (Role(node) == ButtonRole && ReadMode(Name(node)) != MediaRepeatMode.Unavailable)
+                return node;
+        }
+
+        return null;
+    }
+
+    private static bool TryReadClockFromFooter(
+        IAccessible footer,
+        MediaSnapshot snapshot,
+        CancellationToken token,
+        ICollection<IAccessible> acquired,
+        out double position,
+        out double duration)
+    {
+        position = 0;
+        duration = 0;
+
+        var groups = Children(footer, acquired);
+        foreach (var group in groups)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Name(group) == "内嵌页")
+                continue;
+
+            var groupNodes = Descendants(group, 4, 120, token, acquired).ToArray();
+            if (!HasTrack(groupNodes, snapshot))
+                continue;
+
+            foreach (var candidate in groupNodes)
+            {
+                if (Role(candidate) == TextRole && TryReadClock(Name(candidate), out position, out duration))
+                    return true;
+            }
+        }
+
+        // 兜底：若当前窗口标题已严格匹配曲目与歌手，但新版酷狗/皮肤将曲目区与时间区拆分到不同分组，
+        // 只要底部控制栏中存在唯一有效的 MM:SS / MM:SS 时钟文本即可安全采用。
+        // Fallback: the owning window caption already matched the track, so if a skin separates the title and clock
+        // into sibling footer groups, accept the footer's clock when it is unique.
+        var matchedClockCount = 0;
+        double uniquePos = 0;
+        double uniqueDur = 0;
+        foreach (var candidate in Descendants(footer, 4, MaxFooterScanNodes, token, acquired))
+        {
+            if (Role(candidate) != TextRole || !TryReadClock(Name(candidate), out var pos, out var dur))
+                continue;
+
+            if (matchedClockCount == 0)
+            {
+                uniquePos = pos;
+                uniqueDur = dur;
+                matchedClockCount = 1;
+            }
+            else if (Math.Abs(uniquePos - pos) > 0.01 || Math.Abs(uniqueDur - dur) > 0.01)
+            {
+                return false;
+            }
+        }
+
+        if (matchedClockCount == 1)
+        {
+            position = uniquePos;
+            duration = uniqueDur;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<IAccessible> Descendants(
+        IAccessible root,
+        int maxDepth,
+        int maxNodes,
+        CancellationToken token,
+        ICollection<IAccessible> acquired)
+    {
+        var yielded = 0;
+        var queue = new Queue<(IAccessible Node, int Depth)>();
+        foreach (var child in Children(root, acquired))
+        {
+            if (Name(child) != "内嵌页")
+                queue.Enqueue((child, 1));
+        }
+
+        while (queue.Count > 0 && yielded < maxNodes)
+        {
+            token.ThrowIfCancellationRequested();
+            var (current, depth) = queue.Dequeue();
+            yield return current;
+            yielded++;
+
+            if (depth >= maxDepth || Role(current) is ButtonRole or LinkRole or SliderRole or TextRole)
+                continue;
+
+            foreach (var child in Children(current, acquired))
+            {
+                if (Name(child) != "内嵌页")
+                    queue.Enqueue((child, depth + 1));
+            }
+        }
     }
 
     private static bool IsAccessibilityFailure(Exception error) => error is COMException or InvalidComObjectException or
@@ -233,37 +598,76 @@ internal static partial class KugouClientControls
         @"\s*([,.:;!?/\\\-'" + "\"" + @"·•])\s*",
         RegexOptions.Compiled);
     private static readonly Regex CaptionSuffixRegex = new(
-        @"\s*[-–—]\s*酷狗音乐$",
+        @"\s*[-–—]\s*酷狗(?:音乐|概念版)(?:\s*\d+(?:\.\d+)*)?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex MarqueeSuffixRegex = new(
+        @"\s*[-–—]\s*酷狗(?:音乐|概念版)(?:\s*\d+(?:\.\d+)*)?[ ]*",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CaptionSeparatorRegex = new(
         @"\s+[-–—]\s+",
         RegexOptions.Compiled);
-    private static readonly char[] ArtistSeparators = ['/', '、', ',', '&', ';', '\\'];
+    private static readonly Regex CollaborationSeparatorRegex = new(
+        @"\s+(?:feat\.?|ft\.?|featuring)\s+",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly char[] ArtistSeparators = ['/', '、', ',', '&', ';', '\\', '×'];
 
-    private static bool HasTrack(IAccessible[] group, MediaSnapshot snapshot, ICollection<IAccessible> acquired)
+    private static bool HasTrack(IAccessible[] groupNodes, MediaSnapshot snapshot)
     {
-        var title = group.SelectMany(item => Children(item, acquired)).Any(item =>
-            Role(item) == LinkRole && TitlesMatchLoosely(Name(item), snapshot.Title));
-        if (!title)
+        var labelNodes = groupNodes
+            .Where(item => Role(item) is LinkRole or TextRole)
+            .Select(item => (Role: Role(item), Name: Name(item)))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Name))
+            .ToArray();
+
+        if (labelNodes.Any(entry => MatchesBody(entry.Name, snapshot.Title, snapshot.Artist)))
+            return true;
+
+        var titleMatched = labelNodes.Any(entry => TitlesMatchLoosely(entry.Name, snapshot.Title));
+        if (!titleMatched)
             return false;
 
         if (string.IsNullOrWhiteSpace(snapshot.Artist))
             return true;
 
-        var artistLinks = group
-            .Where(item => Role(item) == LinkRole)
-            .Select(Name)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
+        var artistCandidates = labelNodes
+            .Where(entry => !TryReadClock(entry.Name, out _, out _))
+            .Select(entry => entry.Name)
             .ToArray();
-        return artistLinks.Any(name => ArtistsMatchLoosely(name, snapshot.Artist)) ||
-            (artistLinks.Length > 1 && ArtistsMatchLoosely(string.Join("/", artistLinks), snapshot.Artist));
+        if (artistCandidates.Any(name => ArtistsMatchLoosely(name, snapshot.Artist)))
+            return true;
+
+        var artistLinks = labelNodes
+            .Where(entry => entry.Role == LinkRole && !TitlesMatchLoosely(entry.Name, snapshot.Title))
+            .Select(entry => entry.Name)
+            .ToArray();
+        return artistLinks.Length > 1 && ArtistsMatchLoosely(string.Join("/", artistLinks), snapshot.Artist);
+    }
+
+    private static bool IsProgressSlider(IAccessible node) =>
+        Role(node) == SliderRole && Name(node) is "进度" or "播放进度" or "进度条";
+
+    private static IAccessible? FindProgressSlider(IAccessible footer, CancellationToken token, ICollection<IAccessible> acquired)
+    {
+        foreach (var child in Children(footer, acquired))
+        {
+            if (IsProgressSlider(child))
+                return child;
+        }
+
+        foreach (var node in Descendants(footer, 2, 64, token, acquired))
+        {
+            if (IsProgressSlider(node))
+                return node;
+        }
+
+        return null;
     }
 
     private static IAccessible? FindFooter(IAccessible node, int depth, CancellationToken token, ICollection<IAccessible> acquired)
     {
         token.ThrowIfCancellationRequested();
         var children = Children(node, acquired);
-        if (children.Any(child => Role(child) == SliderRole && Name(child) == "进度"))
+        if (children.Any(IsProgressSlider))
             return node;
         if (depth == 0)
             return null;
@@ -328,8 +732,7 @@ internal static partial class KugouClientControls
 
     private static (nint Window, int ProcessId) FindWindow(MediaSnapshot snapshot)
     {
-        nint match = 0;
-        var processId = 0;
+        var candidates = new List<WindowCandidate>();
         NativeMethods.EnumWindows((hwnd, _) =>
         {
             var className = new StringBuilder(32);
@@ -350,16 +753,45 @@ internal static partial class KugouClientControls
             {
                 return true;
             }
-            if (match == 0)
-            {
-                match = hwnd;
-                processId = pid;
-                return true;
-            }
-            match = 0;
-            return false;
+
+            var visible = NativeMethods.IsWindowVisible(hwnd);
+            var minimized = NativeMethods.IsIconic(hwnd);
+            long area = BackgroundPlayerWindow.GetClientRect(hwnd, out var rect) && rect.Right > 0 && rect.Bottom > 0
+                ? (long)rect.Right * rect.Bottom
+                : 0;
+            candidates.Add(new WindowCandidate(hwnd, pid, visible, minimized, area));
+            return true;
         }, 0);
-        return (match, processId);
+        return SelectBestWindow(CollectionsMarshal.AsSpan(candidates));
+    }
+
+    internal static (nint Window, int ProcessId) SelectBestWindow(ReadOnlySpan<WindowCandidate> candidates)
+    {
+        if (candidates.IsEmpty)
+            return (0, 0);
+
+        var processId = candidates[0].ProcessId;
+        WindowCandidate best = candidates[0];
+        var bestScore = WindowScore(best);
+        for (var i = 1; i < candidates.Length; i++)
+        {
+            var current = candidates[i];
+            // Never mix windows from two distinct KuGou client processes.
+            if (current.ProcessId != processId)
+                return (0, 0);
+
+            var score = WindowScore(current);
+            if (score > bestScore || (score == bestScore && current.Area > best.Area))
+            {
+                best = current;
+                bestScore = score;
+            }
+        }
+
+        return (best.Window, best.ProcessId);
+
+        static int WindowScore(WindowCandidate candidate) =>
+            candidate.Visible && !candidate.Minimized ? 2 : (candidate.Visible ? 1 : 0);
     }
 
     private static nint FindModeMenu(int processId)
@@ -414,7 +846,15 @@ internal static partial class KugouClientControls
         if (string.IsNullOrWhiteSpace(caption) || string.IsNullOrWhiteSpace(title))
             return false;
 
-        if (!TryExtractCaptionBody(caption, out var body) || string.IsNullOrWhiteSpace(body))
+        if (TryExtractDirectCaptionBody(caption, out var directBody) && MatchesBody(directBody, title, artist))
+            return true;
+
+        return TryExtractRotatedCaptionBody(caption, out var rotatedBody) && MatchesBody(rotatedBody, title, artist);
+    }
+
+    private static bool MatchesBody(string body, string title, string artist)
+    {
+        if (string.IsNullOrWhiteSpace(body))
             return false;
 
         if (TitlesMatchLoosely(body, title))
@@ -499,33 +939,36 @@ internal static partial class KugouClientControls
                MatchesEllipsisPrefix(canonicalRight, canonicalLeft);
     }
 
-    private static bool TryExtractCaptionBody(string caption, out string body)
+    private static bool TryExtractDirectCaptionBody(string caption, out string body)
     {
         body = string.Empty;
         var trimmed = caption.Trim();
         var suffixMatch = CaptionSuffixRegex.Match(trimmed);
-        if (suffixMatch.Success)
-        {
-            body = trimmed[..suffixMatch.Index].Trim();
-            return true;
-        }
-
-        // KuGou scrolls its window caption one character at a time, including a separator
-        // space between repetitions. Unrotate a full cycle ending in " - 酷狗音乐 ".
-        const string marqueeSuffix = WindowSuffix + " ";
-        if (caption.Length <= marqueeSuffix.Length)
+        if (!suffixMatch.Success)
             return false;
 
+        body = trimmed[..suffixMatch.Index].Trim();
+        return body.Length > 0;
+    }
+
+    private static bool TryExtractRotatedCaptionBody(string caption, out string body)
+    {
+        body = string.Empty;
+        if (caption.Length < 8)
+            return false;
+
+        // KuGou scrolls its window caption one character at a time (with 0, 1, or 2 separator spaces
+        // and optional edition/version suffixes such as "酷狗音乐2024"). Unrotate a single full cycle.
         var doubled = string.Concat(caption, caption);
-        var suffixIndex = doubled.IndexOf(marqueeSuffix, StringComparison.OrdinalIgnoreCase);
-        if (suffixIndex < 0 || suffixIndex >= caption.Length)
+        var match = MarqueeSuffixRegex.Match(doubled);
+        if (!match.Success || match.Index >= caption.Length || caption.Length <= match.Length)
             return false;
 
-        var duplicateIndex = doubled.IndexOf(marqueeSuffix, suffixIndex + marqueeSuffix.Length, StringComparison.OrdinalIgnoreCase);
-        if (duplicateIndex >= 0 && duplicateIndex < suffixIndex + caption.Length)
+        var duplicate = match.NextMatch();
+        if (duplicate.Success && duplicate.Index < match.Index + caption.Length)
             return false;
 
-        body = doubled.Substring(suffixIndex + marqueeSuffix.Length, caption.Length - marqueeSuffix.Length).Trim();
+        body = doubled.Substring(match.Index + match.Length, caption.Length - match.Length).Trim();
         return body.Length > 0;
     }
 
@@ -566,7 +1009,8 @@ internal static partial class KugouClientControls
         PunctuationSpacingRegex.Replace(normalized, "$1");
 
     private static string[] SplitArtists(string normalized) =>
-        normalized.Split(ArtistSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        CollaborationSeparatorRegex.Replace(normalized, "/")
+            .Split(ArtistSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     private static string CanonicalizeArtistForEllipsis(string normalized)
     {
@@ -642,6 +1086,15 @@ internal static partial class KugouClientControls
         GetWindowText(hwnd, value, value.Capacity);
         return value.ToString();
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint window, ref Point point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindowDpiAwarenessContext(nint window);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint hwnd, StringBuilder output, int length);

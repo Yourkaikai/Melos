@@ -324,6 +324,13 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         return await NetEaseTransport.TrySendAsync(verb, _memoryPlayerId).ConfigureAwait(false) == true;
     }
 
+    internal void PrewarmSeekTarget()
+    {
+        var playerId = _memoryPlayerId;
+        if (playerId > 0)
+            NetEaseProgress.PrewarmBarCache(playerId);
+    }
+
     async Task<bool> IControllableMediaSourceProvider.TrySeekAsync(
         MediaSnapshot snapshot,
         double positionSeconds,

@@ -97,6 +97,23 @@ public sealed class NetEaseMediaProviderTests
             isPaused: true, elapsed: TimeSpan.FromMilliseconds(100), barWidth: 300));
     }
 
+    [TestMethod]
+    public void CachedBarMissRetryDetectsViewGeometryChangeOrUnmovedClock()
+    {
+        Assert.IsTrue(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 20.1,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: true));
+        Assert.IsTrue(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 20.15,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
+        Assert.IsFalse(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 120, duration: 240, observedPosition: 118.0,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
+        Assert.IsFalse(NetEaseProgress.ShouldRetryAfterCachedMiss(
+            initialPosition: 20, targetPosition: 20.5, duration: 240, observedPosition: 20.1,
+            isPaused: false, elapsed: TimeSpan.FromMilliseconds(120), barMoved: false));
+    }
+
     [STATestMethod]
     public void SongChangeAndPauseKeepEachLyricUpdateOnItsOwnPlaybackSample()
     {

@@ -89,4 +89,29 @@ public sealed class QQMusicSeekConfirmationTests
         Assert.IsFalse(interactions.Contains("ProgressSlider.ToolTip =", StringComparison.Ordinal),
             "ShowAudioFeedback must never overwrite ProgressSlider's XAML <ToolTip> element with a string (prevents WPF ToolTip parent exception).");
     }
+
+    [TestMethod]
+    public void ProjectNativeClockAdvancesPlayingElapsedTimeAndFreezesWhenPaused()
+    {
+        var observedAt = Dispatch.AddMilliseconds(220);
+        var nowUtc = Dispatch.AddMilliseconds(520);
+        Assert.AreEqual(92.8, QQMusicProgress.ProjectNativeClock(92, observedAt, nowUtc, paused: false, duration: 200), 1e-6);
+        Assert.AreEqual(92.0, QQMusicProgress.ProjectNativeClock(92, observedAt, nowUtc, paused: true, duration: 200), 1e-6);
+        Assert.AreEqual(200.0, QQMusicProgress.ProjectNativeClock(200, observedAt, nowUtc, paused: false, duration: 200), 1e-6);
+    }
+
+    [TestMethod]
+    public void DesktopCardSeekHandlersUseUnifiedCommitAndPrewarm()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string desktopCode = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Views", "Windows", "DesktopMusicCardWindow.xaml.cs"));
+        string desktopStyles = File.ReadAllText(Path.Combine(repoRoot, "src", "AFMediaBar", "Views", "Windows", "DesktopMusicCardWindow.Styles.cs"));
+
+        Assert.IsFalse(desktopCode.Contains("_mediaSessionService.SeekAsync(", StringComparison.Ordinal),
+            "DesktopMusicCardWindow lyric click handlers should route through CommitDesktopSeekAsync.");
+        Assert.IsFalse(desktopStyles.Contains("_mediaSessionService.SeekAsync(", StringComparison.Ordinal),
+            "DesktopMusicCardWindow hairline progress drag should route through CommitDesktopSeekAsync.");
+        Assert.IsTrue(desktopStyles.Contains("_mediaSessionService.PrewarmSeekTarget();", StringComparison.Ordinal),
+            "DesktopMusicCardWindow hairline progress press should prewarm native seek targets.");
+    }
 }

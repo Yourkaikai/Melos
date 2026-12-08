@@ -1724,13 +1724,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private async void PrevLyricButton_Click(object sender, RoutedEventArgs e)
     {
         if (_prevLyricSeekSeconds is { } target)
-            await _mediaSessionService.SeekAsync(target);
+            await CommitDesktopSeekAsync(target);
     }
 
     private async void NextLyricButton_Click(object sender, RoutedEventArgs e)
     {
         if (_nextLyricSeekSeconds is { } target)
-            await _mediaSessionService.SeekAsync(target);
+            await CommitDesktopSeekAsync(target);
     }
 
     private void ArtworkPlaybackButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

@@ -296,6 +296,7 @@ internal static class QQMusicProgress
             var pauseRestored = false;
             var retried = false;
             int? nativeClockConfirmed = null;
+            DateTimeOffset nativeClockObservedAt = default;
             int? lastNativeElapsed = null;
             double lastActual = double.NaN;
             DateTimeOffset lastUpdated = default;
@@ -367,6 +368,7 @@ internal static class QQMusicProgress
                             dispatchedAt, freshBar.Elapsed, nowUtc, bar.Width - 1))
                         {
                             nativeClockConfirmed = freshBar.Elapsed;
+                            nativeClockObservedAt = nowUtc;
                         }
                         else if (QQMusicSeekConfirmation.ShouldRetryNativeClick(nativePosition, target, duration, !paused,
                             dispatchedAt, freshBar.Elapsed, nowUtc) && CanSend())
@@ -383,20 +385,22 @@ internal static class QQMusicProgress
                 }
                 else if (attempt == 20 && currentStatus == playback && HasTrack())
                 {
-                    if (nativeClockConfirmed is null && FindBar(window, snapshot.Duration) is { } verifyBar)
+                    if ((nativeClockConfirmed is null || pauseRestored) && FindBar(window, snapshot.Duration) is { } verifyBar)
                     {
+                        var observedNow = DateTimeOffset.UtcNow;
                         lastNativeElapsed = verifyBar.Elapsed;
                         if (QQMusicSeekConfirmation.IsNativeClockConfirmed(nativePosition, target, duration, !paused,
-                            dispatchedAt, verifyBar.Elapsed, DateTimeOffset.UtcNow, bar.Width - 1))
+                            dispatchedAt, verifyBar.Elapsed, observedNow, bar.Width - 1))
                         {
                             nativeClockConfirmed = verifyBar.Elapsed;
+                            nativeClockObservedAt = observedNow;
                         }
                     }
 
                     if (nativeClockConfirmed is { } confirmedSeconds)
                     {
                         var nowUtc = DateTimeOffset.UtcNow;
-                        var projectedNative = Math.Clamp(confirmedSeconds + 0.5, 0, duration);
+                        var projectedNative = ProjectNativeClock(confirmedSeconds, nativeClockObservedAt, nowUtc, paused, duration);
                         onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
                         return true;
                     }
@@ -407,7 +411,8 @@ internal static class QQMusicProgress
                 activeSession.GetPlaybackInfo()?.PlaybackStatus == playback)
             {
                 var nowUtc = DateTimeOffset.UtcNow;
-                onConfirmed?.Invoke(new(Math.Clamp(finalNativeSeconds + 0.5, 0, duration), duration, nowUtc));
+                var projectedNative = ProjectNativeClock(finalNativeSeconds, nativeClockObservedAt, nowUtc, paused, duration);
+                onConfirmed?.Invoke(new(projectedNative, duration, nowUtc));
                 return true;
             }
 
@@ -420,6 +425,22 @@ internal static class QQMusicProgress
             // The click was already attempted, so repeating it through SMTC is unsafe.
             return Unconfirmed($"readback failed ({ex.GetType().Name})");
         }
+    }
+
+    internal static double ProjectNativeClock(
+        int confirmedSeconds,
+        DateTimeOffset observedAt,
+        DateTimeOffset nowUtc,
+        bool paused,
+        double duration)
+    {
+        if (paused)
+            return Math.Clamp(confirmedSeconds, 0, duration);
+
+        var elapsedSinceObserve = observedAt != default
+            ? Math.Max(0, (nowUtc - observedAt).TotalSeconds)
+            : 0;
+        return Math.Clamp(confirmedSeconds + 0.5 + elapsedSinceObserve, 0, duration);
     }
 
     private static (bool Pressed, bool Released) DispatchSliderClick(nint window, int point, int y)

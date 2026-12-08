@@ -1955,8 +1955,11 @@ public partial class DesktopMusicCardWindow
         if (sender is not FrameworkElement host || !_snapshot.IsConnected || !_snapshot.CanSeek || _snapshot.Duration <= 0.1 || host.ActualWidth <= 1)
             return;
 
+        _seekDispatchVersion++;
+        _seekConfirmation.Cancel();
         _activeHairlineProgressHost = host;
         _isSeeking = true;
+        _mediaSessionService.PrewarmSeekTarget();
         ApplyHairlineSeekPreview(host, e.GetPosition(host).X);
         host.CaptureMouse();
     }
@@ -1996,7 +1999,7 @@ public partial class DesktopMusicCardWindow
             return;
 
         double ratio = ApplyHairlineSeekPreview(host, e.GetPosition(host).X);
-        await _mediaSessionService.SeekAsync(ratio * _snapshot.Duration);
+        await CommitDesktopSeekAsync(ratio * _snapshot.Duration);
     }
 
     private void HairlineProgress_LostMouseCapture(object sender, MouseEventArgs e)

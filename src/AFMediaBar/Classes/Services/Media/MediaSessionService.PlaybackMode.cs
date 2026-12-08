@@ -104,7 +104,8 @@ public sealed partial class MediaSessionService
             }
             else if (KugouClientControls.IsSource(snapshot.SourceId))
             {
-                if (DateTimeOffset.UtcNow - _kugouReadAt >= TimeSpan.FromSeconds(1))
+                var minInterval = _kugouState is null ? TimeSpan.FromMilliseconds(450) : TimeSpan.FromSeconds(1);
+                if (DateTimeOffset.UtcNow - _kugouReadAt >= minInterval)
                     await ReadKugouStateAsync(snapshot);
             }
             else await ReadNativeModeAsync(snapshot.SourceId);
@@ -150,7 +151,7 @@ public sealed partial class MediaSessionService
             if (KugouClientControls.IsSource(displayedSource))
             {
                 if (displayed is null || !IsDisplayedRecording(displayed) ||
-                    !_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                    (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) && string.IsNullOrWhiteSpace(displayed.Title)) ||
                     !TryAcquireKugouToken(out _, out var token)) return;
                 try
                 {
@@ -184,7 +185,9 @@ public sealed partial class MediaSessionService
         if (!TryAcquireKugouToken(out var kugouContext, out var token)) return;
         try
         {
-            var state = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource)
+            var canReadKugou = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                               !string.IsNullOrWhiteSpace(snapshot.Title);
+            var state = canReadKugou
                 ? await KugouClientControls.ReadAsync(snapshot, token) : null;
             PublishDisplayResult result;
             lock (_publishGate)
@@ -192,9 +195,18 @@ public sealed partial class MediaSessionService
                 if (_isDisposed || token.IsCancellationRequested ||
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
                     return;
-                _kugouState = state;
                 _kugouReadAt = DateTimeOffset.UtcNow;
-                _nativeMode = state?.RepeatMode ?? MediaRepeatMode.Unavailable;
+                // Preserve the last verified Kugou clock on a single transient null read (e.g. tray hide or UI rebuild);
+                // track switches already clear _kugouState inside PreparePublishDisplayLocked.
+                if (state is not null)
+                {
+                    _kugouState = state;
+                    _nativeMode = state.RepeatMode;
+                }
+                else if (_kugouState is not null)
+                {
+                    return;
+                }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
 
@@ -219,11 +231,14 @@ public sealed partial class MediaSessionService
             lock (_publishGate)
             {
                 baseline = _lastResolvedSnapshot;
+                var minInterval = _foobarTimelineState is null
+                    ? TimeSpan.FromMilliseconds(450)
+                    : TimeSpan.FromMilliseconds(900);
                 if (_isDisposed ||
                     !baseline.IsConnected ||
                     !FoobarClientTimeline.IsSource(baseline.SourceId) ||
                     baseline.Duration > 0 ||
-                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < TimeSpan.FromMilliseconds(900)) ||
+                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < minInterval) ||
                     !TryAcquireTokenLocked(_foobarTimelineContext, out foobarContext, out token))
                 {
                     return;
@@ -242,8 +257,15 @@ public sealed partial class MediaSessionService
                     return;
                 }
 
-                _foobarTimelineState = state;
                 _foobarTimelineReadAt = DateTimeOffset.UtcNow;
+                if (state is not null)
+                {
+                    _foobarTimelineState = state;
+                }
+                else if (_foobarTimelineState is not null)
+                {
+                    return;
+                }
                 result = PreparePublishDisplayLocked(_lastResolvedSnapshot);
             }
 

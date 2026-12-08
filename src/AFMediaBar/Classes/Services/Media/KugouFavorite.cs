@@ -86,20 +86,19 @@ internal static partial class KugouClientControls
         {
             var (player, _) = FindWindow(track);
             if (player == 0 || OpenAccessibility(player, acquired) is not { } root ||
-                FindFooter(root, 3, token, acquired) is not { } footer)
+                FindFooter(root, FooterSearchDepth, token, acquired) is not { } footer)
                 return null;
 
             foreach (var group in Children(footer, acquired))
             {
                 token.ThrowIfCancellationRequested();
-                var items = Children(group, acquired).SelectMany(child => Children(child, acquired)).ToArray();
-                if (!HasTrack(items, track, acquired))
+                var groupNodes = Descendants(group, 4, 120, token, acquired).ToArray();
+                if (!HasTrack(groupNodes, track))
                     continue;
 
                 // This group contains the current track and clock. It excludes the lyric window,
                 // recommendation list and MV controls, each of which also exposes favorite buttons.
-                var buttons = items.SelectMany(item => Children(item, acquired))
-                    .SelectMany(item => Children(item, acquired))
+                var buttons = groupNodes
                     .Where(item => Role(item) == ButtonRole && FavoriteState(item).HasValue)
                     .Take(2).ToArray();
                 if (buttons.Length != 1 || FavoriteState(buttons[0]) is not { } liked ||
