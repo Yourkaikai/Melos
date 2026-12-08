@@ -260,6 +260,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _isClosing = true;
         _deferredOpenRefreshVersion++;
         long exitVersion = ++_panelExitVersion;
+        CleanupPanelResizeForClose();
         if (AudioFlyoutPopup is not null) AudioFlyoutPopup.IsOpen = false;
         CloseOwnedPanelPreferences();
         if (MelodyHoverHintButton?.ContextMenu?.IsOpen == true) MelodyHoverHintButton.ContextMenu.IsOpen = false;
@@ -393,10 +394,27 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ApplyPanelDensity();
             UpdateLayout();
         }
-        double stripExtraHeight = SourceFollowStrip is { Visibility: Visibility.Visible }
-            ? (SourceFollowStrip.ActualHeight > 0 ? SourceFollowStrip.ActualHeight : SourceFollowStrip.DesiredSize.Height) + 8
-            : 0;
+        double stripExtraHeight = GetSourceFollowStripExtraHeight();
         var height = (HeroDeck.Height + stripExtraHeight) * WorkAreaScale.ScaleY + PanelRoot.Margin.Top + PanelRoot.Margin.Bottom;
+        if (height > available.Height + 0.5 || Width > available.Width + 0.5)
+        {
+            var clampedLayout = FullPanelResizePolicy.ResolveLayout(
+                HeroDeck.Width,
+                HeroDeck.Height,
+                stripExtraHeight,
+                _activePanelScale,
+                available);
+            _effectivePanelScale = clampedLayout.EffectiveScale;
+            PanelRoot.Margin = new Thickness(
+                clampedLayout.MarginHorizontal,
+                clampedLayout.MarginTop,
+                clampedLayout.MarginHorizontal,
+                clampedLayout.MarginBottom);
+            WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = clampedLayout.EffectiveScale;
+            Width = clampedLayout.WindowWidth;
+            UpdateLayout();
+            height = clampedLayout.WindowHeight;
+        }
         var gap = _anchorEdge is TaskbarEdge.Left or TaskbarEdge.Right ? 8 * scaleX : 8 * scaleY;
         var origin = TaskbarPopupPlacement.CalculateOrigin(work, anchor,
             new Size(Math.Ceiling(Width * scaleX), Math.Ceiling(height * scaleY)), gap, alignRight: false, _anchorEdge);
@@ -1149,7 +1167,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (_isClosing || KeepsPanelOpen || _quickLaunchMenuOpen)
+        if (_isClosing || _isResizing || _isSpringResetting || KeepsPanelOpen || _quickLaunchMenuOpen)
             return;
 
         DeactivatingForClose?.Invoke(this, EventArgs.Empty);
@@ -1158,6 +1176,12 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_isResizing && e.Key == Key.Escape)
+        {
+            CancelActivePanelResize(restoreStartScale: true);
+            e.Handled = true;
+            return;
+        }
         try { await HandlePanelShortcutAsync(e); }
         catch (Exception exception)
         {
@@ -1191,6 +1215,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         DisposePanelLyrics();
         DisposePanelInteractions();
+        DisposePanelResize();
         DisposePanelPreferences();
         StopTrackPresentationTransitions();
         _deviceApplyVersion++;
@@ -1723,6 +1748,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         ApplyConnectionButtonContrast(ConnectionOpenMusicAppButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
         ApplyConnectionButtonContrast(ConnectionBackToPlayerButton, isPrimary: false, isActive: false, light, stageStrongInk, stageSoftInk);
         SourceFollowDismissButton.Foreground = stageSoftInk;
+        SyncPanelResizeBadgeSurface();
 
         foreach (var child in ConnectionChipsPanel.Children.OfType<System.Windows.Controls.Button>())
             ApplyConnectionButtonContrast(child, isPrimary: false, isActive: string.Equals(child.Tag as string, "Active", StringComparison.Ordinal), light, stageStrongInk, stageSoftInk);

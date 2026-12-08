@@ -23,7 +23,7 @@ public partial class TaskbarFullPanelWindow
 
     internal FullPanelPresentationSettings PanelPreferences => SettingsManager.Current.FullPanelPresentation;
     internal bool IsPanelPinned => PanelPreferences.StayOpen;
-    private bool KeepsPanelOpen => IsPanelPinned || ReferenceEquals(_panelPreferencesWindow?.Owner, this) ||
+    private bool KeepsPanelOpen => IsPanelPinned || _isResizing || _isSpringResetting || ReferenceEquals(_panelPreferencesWindow?.Owner, this) ||
         PanelMenuIsOpen || AudioFlyoutPopup?.IsOpen == true || DeviceCombo?.IsDropDownOpen == true;
     private bool PanelMenuIsOpen => MelodyHoverHintButton?.ContextMenu?.IsOpen == true;
     internal double PanelMotionStrength => PanelPreferences.MotionIntensityPercent / 100d;
@@ -53,7 +53,8 @@ public partial class TaskbarFullPanelWindow
             item.Click += MelodyStyleItem_Click;
             melodyMenu.Items.Add(item);
         }
-        _lastPanelPreferences = PanelPreferences;
+        _lastPanelPreferences = PanelPreferences.Normalize();
+        _activePanelScale = _lastPanelPreferences.PanelScale;
         SettingsManager.SettingsChanged += PanelPreferences_Changed;
         ApplicationThemeManager.Changed += PanelTheme_Changed;
         SystemParameters.StaticPropertyChanged += PanelSystemParameters_Changed;
@@ -93,6 +94,7 @@ public partial class TaskbarFullPanelWindow
             bool pinChanged = next.StayOpen != _lastPanelPreferences.StayOpen;
             bool densityChanged = next.Compact != _lastPanelPreferences.Compact ||
                 next.LyricsVisible != _lastPanelPreferences.LyricsVisible || next.SquareSleeve != _lastPanelPreferences.SquareSleeve;
+            bool scaleChanged = Math.Abs(next.PanelScale - _lastPanelPreferences.PanelScale) > 0.0005;
             bool motionChanged = next.MotionIntensityPercent != _lastPanelPreferences.MotionIntensityPercent;
             bool drumChanged = next.LyricDrumEnabled != _lastPanelPreferences.LyricDrumEnabled;
             bool themeChanged = next.VisualTheme != _lastPanelPreferences.VisualTheme;
@@ -103,6 +105,8 @@ public partial class TaskbarFullPanelWindow
             bool paletteChanged = themeChanged || focusPaletteChanged || material.FollowArtwork != oldMaterial.FollowArtwork ||
                 material.Color1 != oldMaterial.Color1 || material.Color2 != oldMaterial.Color2 || material.Color3 != oldMaterial.Color3;
             _lastPanelPreferences = next;
+            if (!_isResizing && !_isSpringResetting && (scaleChanged || e.PropertyName is null))
+                _activePanelScale = next.Normalize().PanelScale;
             if (themeChanged || materialChanged || focusPaletteChanged)
             {
                 if (themeChanged) StopPlaybackMotion();
@@ -127,7 +131,7 @@ public partial class TaskbarFullPanelWindow
                 SettlePanelLyricTransition();
                 ApplyRestingDrumGeometry();
             }
-            if (densityChanged || themeChanged)
+            if (densityChanged || themeChanged || (scaleChanged && !_isResizing && !_isSpringResetting))
             {
                 ApplyPanelDensity();
                 UpdateLayout();
@@ -149,9 +153,8 @@ public partial class TaskbarFullPanelWindow
         if (HeroDeck is null || MediaInfoSection is null || MediaControlsSection is null || LiveLyricsCard is null || CantileverDockHost is null)
             return;
 
-        var margin = PanelRoot.Margin;
         double preferredWidth = PanelPreferences.Compact ? 592 : 636;
-        double availableWidth = Math.Max(1, _panelWorkArea.Width - margin.Left - margin.Right);
+        double availableWidth = Math.Max(1, _panelWorkArea.Width - FullPanelResizePolicy.BaseShadowMarginHorizontal * 2.0);
         // Keep a readable two-column layout. Only exceptionally narrow displays scale its controls.
         double wideCardWidth = Math.Clamp(availableWidth, 568, preferredWidth);
         bool compact = PanelPreferences.Compact || wideCardWidth <= 592;
@@ -174,10 +177,17 @@ public partial class TaskbarFullPanelWindow
         if (!infoVisible && !controlsVisible)
             cardHeight = 76;
 
-        double availableHeight = Math.Max(1, _panelWorkArea.Height - margin.Top - margin.Bottom);
-        double fit = Math.Min(1, Math.Min(availableWidth / cardWidth, availableHeight / cardHeight));
-        WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = fit;
-        Width = cardWidth * fit + margin.Left + margin.Right;
+        var layout = FullPanelResizePolicy.ResolveLayout(
+            cardWidth,
+            cardHeight,
+            GetSourceFollowStripExtraHeight(),
+            _activePanelScale,
+            _panelWorkArea);
+        _activePanelScale = layout.RequestedScale;
+        _effectivePanelScale = layout.EffectiveScale;
+        PanelRoot.Margin = new Thickness(layout.MarginHorizontal, layout.MarginTop, layout.MarginHorizontal, layout.MarginBottom);
+        WorkAreaScale.ScaleX = WorkAreaScale.ScaleY = layout.EffectiveScale;
+        Width = layout.WindowWidth;
         HeroDeck.Width = cardWidth;
         HeroDeck.Height = cardHeight;
         if (SourceFollowStrip is not null)

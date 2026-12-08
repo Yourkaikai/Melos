@@ -46,6 +46,18 @@ public readonly record struct FullPanelPresentationSettings
     /// <summary>是否在展开卡片中启用 3D 光学柱面歌词滚轮特效（关闭时退回平面顺滑滚动）。 / Enables the 3D optical cylinder lyric drum effect on the expanded card (falls back to flat vertical glide when off).</summary>
     public bool LyricDrumEnabled { get; init; } = true;
 
+    /// <summary>任务栏展开卡片允许的最小自由缩放倍率。 / Minimum continuous drag-to-resize scale factor for the expanded taskbar panel.</summary>
+    public const double MinimumPanelScale = 0.80;
+
+    /// <summary>任务栏展开卡片允许的最大自由缩放倍率。 / Maximum continuous drag-to-resize scale factor for the expanded taskbar panel.</summary>
+    public const double MaximumPanelScale = 1.35;
+
+    /// <summary>任务栏展开卡片的默认原生缩放倍率（100%）。 / Default native scale factor (100%) for the expanded taskbar panel.</summary>
+    public const double DefaultPanelScale = 1.0;
+
+    /// <summary>任务栏展开卡片的自由拖拽缩放倍率（0.80–1.35，默认 1.00）。 / Continuous drag-to-resize scale factor for the expanded taskbar panel, clamped to [0.80, 1.35] (default 1.00).</summary>
+    public double PanelScale { get; init; } = DefaultPanelScale;
+
     public static FullPanelPresentationSettings Default { get; } = new();
 
     internal static int NormalizeIntensity(int percent) =>
@@ -62,7 +74,10 @@ public readonly record struct FullPanelPresentationSettings
         MelodyStyle = Enum.IsDefined(MelodyStyle) ? MelodyStyle : PanelMelodyStyle.Auto,
         CoverRevolutionSeconds = double.IsFinite(CoverRevolutionSeconds)
             ? Math.Clamp(Math.Round(CoverRevolutionSeconds), 12, 60) : Default.CoverRevolutionSeconds,
-        MotionIntensityPercent = NormalizeIntensity(MotionIntensityPercent)
+        MotionIntensityPercent = NormalizeIntensity(MotionIntensityPercent),
+        PanelScale = !double.IsFinite(PanelScale) || PanelScale <= 0
+            ? DefaultPanelScale
+            : Math.Round(Math.Clamp(PanelScale, MinimumPanelScale, MaximumPanelScale), 3)
     };
 }
 
