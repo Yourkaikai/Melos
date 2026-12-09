@@ -1,6 +1,7 @@
-#include "wire.hpp"
-#include <UIAutomationClient.h>
-#include <oleauto.h>
+#define NOMINMAX
+#include <windows.h>
+#include <ole2.h>
+#include <UIAutomation.h>
 #include <cwchar>
 
 namespace {
