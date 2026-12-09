@@ -507,7 +507,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (expectedPlaying is { } play)
         {
             intent = ++_playbackIntent;
-            if (!nativeReadback && !netEase) ArmPlaybackExpectation(displayed, play);
+            // AIMP's independent Remote provider wakes on our commands and publishes a real readback.
+            // Holding an optimistic pause here would hide a same-track resume done in AIMP
+            // before that pause was observed. Do not change the absolute Play/Pause commands.
+            if (!nativeReadback && !netEase && standaloneProvider is not AimpMediaProvider)
+                ArmPlaybackExpectation(displayed, play);
             else _playbackExpectation.Clear();
         }
         bool StillSelected() => !_isDisposed &&
