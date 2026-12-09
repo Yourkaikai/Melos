@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$BinaryRoot)
+param([Parameter(Mandatory=$true)][string]$BinaryRoot,[switch]$Candidate)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 Add-Type -TypeDefinition @'
@@ -63,7 +63,9 @@ function Summarize($case,$data,$ob,$secondary=$null){
  [PSCustomObject]@{case=$case;os=[Environment]::OSVersion.Version.ToString();processIs64=[Environment]::Is64BitProcess;host=$env:ImageOS;envelope=$ob;secondary=$secondary;appLog=(Test-Path $apath);crashLog=(Test-Path $cpath);crashSummary=$select}
 }
 $results=@()
-foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompletePE')){
+$cases=@('healthy','incompleteWpf','invalidHostConfig','incompletePE','invalidHostConfigBackground','invalidHostConfigLogBlocked')
+Write-Host ("Windows startup QA: os={0} ui={1} session={2} candidate={3}" -f [Environment]::OSVersion.Version,[Environment]::UserInteractive,[Diagnostics.Process]::GetCurrentProcess().SessionId,$Candidate)
+foreach($case in $cases){
  $data=Join-Path $root $case
  New-Item -ItemType Directory $data | Out-Null
  $modified=$null;$from=$null;$to=$null;$app=$null;$second=$null
@@ -83,7 +85,8 @@ foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompletePE')
       }
       $results+=Summarize $case $data $obs
       continue
-   } elseif($case -eq 'invalidHostConfig'){
+   } elseif($case.StartsWith('invalidHostConfig')){
+      if($case -eq 'invalidHostConfigLogBlocked'){[IO.File]::WriteAllText((Join-Path $data 'logs'),'QA only: block log directory')}
       $modified=Join-Path $payload 'appsettings.json'
       if(Test-Path $modified){throw 'Refusing to replace pre-existing config'}
       [IO.File]::WriteAllText($modified,'{ deliberate synthetic invalid QA document')
@@ -93,7 +96,7 @@ foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompletePE')
       if(!(Test-Path $from)){throw "Expected packaged file missing: $name"}
       [IO.File]::Move($from,$to)
    }
-   $app=Open-Melos $data
+   if($case -eq 'invalidHostConfigBackground'){$app=Open-Melos $data @('--startup')}else{$app=Open-Melos $data}
    if($case -eq 'healthy'){
      $ob=Observe $app 22000 $data -waitForStartup
      if(!$ob.exited){
@@ -110,3 +113,21 @@ foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompletePE')
 }
 foreach($result in $results) {Write-Host ('QA_RESULT '+ ($result | ConvertTo-Json -Depth 8 -Compress))}
 if($results[0].envelope.exited -or !$results[0].appLog -or $results[0].secondary.second.exitHex -ne '00000000' -or $results[0].secondary.originalAfterManualRelaunch.exited){throw 'Healthy-control or normal second-instance behavior not established'}
+
+if($Candidate){
+ foreach($name in @('incompleteWpf','invalidHostConfig','invalidHostConfigLogBlocked')){
+   $row=$results | Where-Object case -eq $name
+   $dialogs=@($row.envelope.windows | Where-Object {$_ -match '^#32770\|Melos could not start\|'})
+   if(!$row.envelope.exited -or $row.envelope.exitHex -eq '00000000' -or $dialogs.Count -ne 1){throw "Expected one manual failure dialog and original non-zero termination in $name"}
+   if($dialogs[0] -notmatch 'Error code: 0x[0-9A-F]{8}' -or $dialogs[0] -notmatch 'stopped during:'){throw "Missing stage or code in $name"}
+   if($name -eq 'incompleteWpf' -and $dialogs[0] -notmatch 'required library'){throw "Missing loader-specific advice"}
+   if($name -like 'invalidHostConfig*' -and $dialogs[0] -notmatch 'read as JSON'){throw "Missing configuration-specific description"}
+   if($name -eq 'invalidHostConfigLogBlocked'){
+      if($row.crashLog -or $dialogs[0] -notmatch 'could not be saved' -or $dialogs[0] -match 'Diagnostic saved'){throw "Falsely claimed to save log"}
+   }elseif(!$row.crashLog -or $dialogs[0] -notmatch 'crash\.log'){throw "No original crash evidence"}
+ }
+ $bg=$results | Where-Object case -eq 'invalidHostConfigBackground'
+ if(!$bg.crashLog -or !$bg.envelope.exited -or $bg.envelope.exitHex -eq '00000000' -or @($bg.envelope.windows | Where-Object {$_ -match 'Melos could not start'}).Length){throw "Background startup must stay quiet while preserving diagnostics"}
+ $pe=$results | Where-Object case -eq 'incompletePE'
+ if($pe.envelope.started -or $pe.crashLog -or $pe.appLog){throw "Loader-rejected executable should not enter Melos"}
+}

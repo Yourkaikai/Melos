@@ -23,3 +23,31 @@ jobs:
       - name: Compare untouched launch, legitimate re-open, and synthetic incomplete copies
         shell: pwsh
         run: ./qa/startup/start-diagnostics-smoke.ps1 -BinaryRoot (Join-Path $env:RUNNER_TEMP 'melos-official')
+
+  candidate:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: evidence
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 35bb84c0555bc9b253f968a4f3dd39d06a508f2b
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: product/global.json
+      - name: Build a disposable exact-product launchable artifact
+        shell: pwsh
+        working-directory: product
+        run: dotnet publish ./src/AFMediaBar/AFMediaBar.csproj -c Release -r win-x64 --self-contained true -p:ContinuousIntegrationBuild=true -o (Join-Path $env:RUNNER_TEMP 'melos-candidate')
+      - name: Test native manual and background launch using actual packaged executable
+        shell: pwsh
+        run: ./evidence/qa/startup/start-diagnostics-smoke.ps1 -BinaryRoot (Join-Path $env:RUNNER_TEMP 'melos-candidate') -Candidate
+      - name: Run existing product regression tests
+        shell: pwsh
+        working-directory: product
+        run: dotnet test ./tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj -c Release --nologo --verbosity quiet
