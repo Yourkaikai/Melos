@@ -1,0 +1,73 @@
+name: QA bordered native taskbar viewport and real WPF resize
+on:
+  push:
+    branches: [fix/taskbar-auto-hide-anchor-20261209]
+    paths:
+      - 'qa/taskbar-viewport/**'
+      - '.github/workflows/qa-taskbar-bordered-viewport.yml'
+permissions:
+  contents: read
+jobs:
+  client-viewport:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - name: Use the same native and WPF audit on prior and proposed product
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -ne 'refs/heads/fix/taskbar-auto-hide-anchor-20261209') { throw 'Disposable authorized branch/guest only' }
+          $old = '8e4bfb469fc4f9cee25caf712177a62261fe10f0'
+          $paths = @('src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs', 'src/AFMediaBar/Views/Windows/TaskbarWindow.NativePlacement.cs', 'src/AFMediaBar/Views/Windows/TaskbarWindow.CapsuleMotion.cs')
+          git merge-base --is-ancestor $old HEAD
+          if ($LASTEXITCODE) { throw 'Unexpected candidate ancestry' }
+          git rev-parse HEAD
+          git rev-parse 'HEAD:src'
+          git rev-parse "${old}:src"
+          $series = Join-Path $env:RUNNER_TEMP 'taskbar-viewport-evidence'
+          $red = Join-Path $env:RUNNER_TEMP 'taskbar-old-viewport'
+          $null = New-Item -ItemType Directory -Force $series
+          git worktree add --detach $red $old
+          if ($LASTEXITCODE) { throw 'Cannot check out the exact prior product' }
+          $test = 'qa/taskbar-viewport'
+          $null = New-Item -ItemType Directory -Force (Join-Path $red $test)
+          Copy-Item -LiteralPath "$test/Program.cs" -Destination (Join-Path $red "$test/Program.cs")
+          Copy-Item -LiteralPath "$test/MelosTaskbarViewportAudit.csproj" -Destination (Join-Path $red "$test/MelosTaskbarViewportAudit.csproj")
+          function Run([string]$repo,[string]$spec,[string]$marker) {
+            $target = Join-Path $env:RUNNER_TEMP "window-viewport-audit-$spec"
+            $profile = Join-Path $target 'test-profile-only'
+            $null = New-Item -ItemType Directory -Force $profile
+            $env:AFMEDIABAR_DATA_DIR = $profile
+            $project = Join-Path $repo 'qa/taskbar-viewport/MelosTaskbarViewportAudit.csproj'
+            dotnet build $project -c Release -o $target
+            if ($LASTEXITCODE) { throw "Build failed on $spec" }
+            $exe = Join-Path $target 'MelosTaskbarViewportAudit.exe'
+            $log = Join-Path $series "$spec.ndjson"
+            $rule = "Melos taskbar viewport QA offline " + [guid]::NewGuid()
+            try {
+              $null = New-NetFirewallRule -DisplayName $rule -Direction Outbound -Program $exe -Profile Any -Action Block
+              & $exe $spec 2>&1 | Tee-Object -FilePath $log
+              if ($LASTEXITCODE -or !(Select-String -Path $log -SimpleMatch $marker -Quiet)) {
+                throw "Real WPF and native audit did not observe the required behavior on $spec"
+              }
+            } finally {
+              Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
+            }
+          }
+          Run $red 'old' 'EXACT_OLD_VISIBLE_THEN_COLLAPSED'
+          Run (Get-Location).Path 'candidate' 'CANDIDATE_CLIENT_RESIZE_PASSES'
+      - name: Upload measurements only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-taskbar-viewport-${{ matrix.host }}
+          path: ${{ runner.temp }}/taskbar-viewport-evidence/
+          if-no-files-found: warn
+          retention-days: 14
