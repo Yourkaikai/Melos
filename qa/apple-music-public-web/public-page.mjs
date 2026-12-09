@@ -161,6 +161,13 @@ function findVisibleButton(s,what){
  });
  return matches.sort((a,b)=>a.y-b.y)[0]??null;
 }
+function directPublicPlay(s,previous){
+ if(!s?.heading?.some(x=>x==="Get Lucky")||stopGate(s))return null;
+ const match=(s.buttons??[]).filter(b=>b.actualHit&&!b.disabled&&b.x>0&&b.y>0&&
+     /^play(?: preview| get lucky|: get lucky)?$/i.test(b.label||b.text)&&
+     (b.owner!==previous.owner||b.label!==previous.label));
+ return match.length===1?match[0]:null;
+}
 function compress(s){return s?{heading:s.heading,geo:s.geo,signedOutControl:s.signedOutControl,gate:s.gate,scrub:s.scrub,media:s.media,session:s.session,clock:mediaClock(s),block:s.block,actualDocument:s.actualDocument,stockDecoder:s.stockDecoder,notice:s.visiblePlaybackNotice}:null;}
 
 try {
@@ -187,19 +194,27 @@ try {
       at:compress(first),visibleControls:first?.buttons,frame:await target.frame().catch(()=>null)}));}
    else{
      await target.click(btn);
+
      const samples=[];
-     let last=null,start=null;
-     for(let i=0;i<14;i++){
-       await delay(340);
+     let last=null,start=null,followup=null;
+     for(let i=0;i<36;i++){
+       await delay(345);
        last=await value(inspect); samples.push(compress(last));
        if(stopGate(last)||last?.block)break;
        const now=mediaClock(last);
        if(now&&start===null)start=now;
        if(now&&start&&mode!=="pause"&&!now.paused&&now.time-start.time>=0.7)break;
        if(now&&mode==="pause"&&now.paused)break;
+       if(i>=11&&i<=23&&mode==="start"&&!start&&!followup&&/^preview$/i.test(btn.label)){
+         // Some browsers enter Apple's real player shell without starting the teaser on the
+         // initial Preview navigation. Allow one ordinary visible Play action on that exact song.
+         const play=directPublicPlay(last,btn);
+         if(play){await target.click(play);followup=play;}
+       }
      }
      const end=mediaClock(last);
-     console.log(JSON.stringify({clicked:btn,prior:compress(first),samples,last:compress(last),
+     console.log(JSON.stringify({clicked:btn,followup,prior:compress(first),samples,last:compress(last),
+       visibleControls:(end&&start)?undefined:last?.buttons,
        advancing:mode!=="pause"&&!!start&&!!end&&!end.paused&&end.time-start.time>=0.7,
        delta:start&&end?end.time-start.time:null,
        block:stopGate(last)?"Public preview presented a user gate after a normal click; gate was not acted on":null}));
