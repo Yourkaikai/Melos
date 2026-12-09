@@ -1,4 +1,4 @@
-param([string]$Probe,[string]$Evidence)
+param([string]$Probe,[string]$Evidence,[switch]$Ui)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Use only isolated Github-hosted Windows runners'}
@@ -88,7 +88,14 @@ try {
     $null=New-NetFirewallRule -DisplayName $rule -Direction Outbound -Program $probeExe -Profile Any -Action Block
     $player=Start-Process -FilePath $exe -ArgumentList ('/ADD_PLAY "'+$wav+'"') -WorkingDirectory $dest -PassThru
     Start-Sleep -Seconds 2
-    & $probeExe $player.Id $exe $wav | Tee-Object -FilePath (Join-Path $Evidence 'samples.ndjson')
+    $modeArgs=@()
+    if($Ui){
+        $profile=Join-Path $work 'ui-profile'
+        New-Item -ItemType Directory -Path $profile | Out-Null
+        $env:AFMEDIABAR_DATA_DIR=$profile
+        $modeArgs+= '--ui'
+    }
+    & $probeExe $player.Id $exe $wav @modeArgs | Tee-Object -FilePath (Join-Path $Evidence 'samples.ndjson')
     $code=$LASTEXITCODE
     if($code -eq 4){throw 'Reproduced stale Melos presentation despite genuine AIMP provider publication'}
     if($code -ne 0){throw "Probe did not establish the required measurement ($code)"}

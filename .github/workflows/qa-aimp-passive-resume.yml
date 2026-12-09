@@ -4,6 +4,8 @@ on:
     branches: [fix/aimp-passive-resume-20261209]
     paths:
       - 'src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs'
+      - 'src/AFMediaBar/Components/TaskBarMediaControl.xaml.cs'
+      - 'src/AFMediaBar/Views/Windows/TaskbarFullPanelWindow*.cs'
       - 'qa/aimp-passive-resume/**'
       - '.github/workflows/qa-aimp-passive-resume.yml'
 permissions:
@@ -27,5 +29,26 @@ jobs:
         with:
           name: AIMP_passive_three_layer_trace
           path: ${{ runner.temp }}/aimp-passive-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  visible-controls:
+    runs-on: windows-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact branch production Windows controls
+        run: dotnet build qa/aimp-passive-resume/AimpPassiveProbe.csproj -c Release -o aimp-passive-bin
+      - name: Exercise real WPF buttons and lyric playback against the official AIMP client
+        shell: pwsh
+        run: qa/aimp-passive-resume/run.ps1 -Ui -Probe aimp-passive-bin/MelosAimpPassiveProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP 'aimp-ui-evidence')
+      - name: Attach only actual-control traces
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: AIMP_actual_controls_readback
+          path: ${{ runner.temp }}/aimp-ui-evidence/
           if-no-files-found: warn
           retention-days: 14

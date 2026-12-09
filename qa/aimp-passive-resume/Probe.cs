@@ -14,7 +14,7 @@ using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Windows.Media.Control;
 
-static class PassiveAimpProbe
+static partial class PassiveAimpProbe
 {
     const string Title = "MelosQA-Tone-Alpha";
     const uint Command=0x0400+0x75, Property=0x0400+0x77;
@@ -115,7 +115,7 @@ static class PassiveAimpProbe
         return passed;
     }
 
-    static async Task<int> Run(string[] a)
+    static void BindOwnedPlayer(string[] a)
     {
         Check(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted","Isolated hosted QA only");
@@ -126,6 +126,11 @@ static class PassiveAimpProbe
         Check(owner.SessionId==Process.GetCurrentProcess().SessionId && Same(owner.MainModule?.FileName??"",exe) &&
             Same(Path.GetFileName(exe),"AIMP.exe") && FileVersionInfo.GetVersionInfo(exe).FileVersion!.Contains("2731"),
             "AIMP is not the expected official same-session executable");
+    }
+
+    static async Task<int> Run(string[] a)
+    {
+        BindOwnedPlayer(a);
         SettingsManager.SetLyricsEnabled(false);
         var lyrics=new LyricsService();
         var catalog=new MediaSessionCatalog();
@@ -152,6 +157,7 @@ static class PassiveAimpProbe
     }
     [STAThread] static int Main(string[] args)
     {
+        if(args.Length==4&&args[3]=="--ui") return StartUi(args);
         if(args.Length!=3)return 2;
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Dispatcher.BeginInvoke(new Action(async()=>{
