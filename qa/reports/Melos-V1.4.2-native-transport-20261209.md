@@ -20,6 +20,18 @@
 
 ## 独立资源观察
 
-另以单首本地 WAV 循环、正式 Melos 开着桌面卡 10 分钟后真实按关闭、继续观察 10 分钟。它单独记录 Melos 私有内存/RSS、线程、总 CPU 秒和真实浏览器状态；不是五键顺序的替代测试。[独立 20 分钟测量运行](https://github.com/Yourkaikai/Melos/actions/runs/48252129407) 在记录本行时尚未给出结果；不从短测断定不存在性能问题。
+在同一 Server 2025 x64 上，用 Chrome 单首本地 WAV 循环播放，原版桌面卡保持可见 10 分钟，再实际按原关闭按钮并继续观察 10 分钟。卡片关闭后 Chrome 真时钟仍前进 +1.181 秒。Melos 数据每分钟采样；CPU 用每段首末常规样本的累计 CPU 秒除以同段秒数，**是单个逻辑核心的等效平均**，不是系统总 CPU 占用：
+
+| 状态 | 私有内存 | 工作集 | 线程 | 单核等效平均 CPU |
+|---|---:|---:|---:|---:|
+| 卡片可见（10 点） | 78.1–90.0 MiB | 81.2–117.7 MiB | 33–36 | 4.28% |
+| 卡片关闭，Chrome 继续播（10 点） | 82.8–85.5 MiB | 36.2–112.8 MiB | 33–37 | 0.23% |
+
+本次未见持续增长。未验物理扬声器、歌词/GPU/高刷新全量负载、消费版 Windows 11 x64 或单阶段超过 35 分钟，不能推成所有机器的长期性能结论。[原始日志](https://github.com/Yourkaikai/Melos/actions/runs/48252129407/job/148124843638)
 
 QQ 在两个单独原生文件入口后，原装播放器的试听列表实图显示 Alpha / Beta 共 2 首；x64 两首各自的底层时钟都前进。截图位于 [x64 原始 ZIP](https://github.com/Yourkaikai/Melos/actions/runs/48252744550/artifacts/16259222349)。**实图只证列表；完整五键的证据是上表清楚记录的各次原生时钟与换歌动作。** 两路径同时传入或仅 M3U8 时，QQ 试听列表实际曾只有 Alpha，不能把这种复现条件下的无换歌当成产品不支持。原厂在刚换歌或暂停时曾先发布旧时间、稍后才更新稳定值；保留日志里的所有读数，最终仅以稳定或持续推进的实际时钟判定。
+
+## 独立复跑
+
+- QQ 完整五键又连跑两轮，两种架构每台 10 次真实按键结果都由原厂独立时钟/标题逐个确认。方式仍是 [x64 鼠标](https://github.com/Yourkaikai/Melos/actions/runs/48254162138/job/148131626917) 与 [Win11 ARM 原版 UIA](https://github.com/Yourkaikai/Melos/actions/runs/48254162138/job/148131627222)。
+- Chrome 在初始确实存在一条 Windows Chrome 会话。无端点对照里五键实际走通，但 Previous 后 Chromium 本地页仍在 15.79 秒播放，同一 Windows 原生探针可见的 Chrome 会话由 1 变 0，Melos 窗仍在而按钮禁用；签名虚拟端点对照另一次五键与关闭均通过。只能确认本次断点在 Windows 会话输入，不从两台独立短测推断缺端点是普遍根因。[普通环境](https://github.com/Yourkaikai/Melos/actions/runs/48253947304/job/148130915609) · [签名虚拟端点](https://github.com/Yourkaikai/Melos/actions/runs/48253947304/job/148130915173)
