@@ -147,11 +147,18 @@ internal static class Program
         // this independently observes what happens to the already visible artwork bubble.
         var before = Cursor();
         var previousTip = (ToolTip)art.ToolTip;
+        var originalPopup = NativePopup(previousTip);
+        Check(originalPopup != 0 && originalPopup != handle, "Did not witness a separate native popup before live disable");
         await Flip(toggle, vm, false);
         Check(Cursor().Equals(before) && art.IsMouseOver, "Live flip moved out of the original artwork target");
         await Task.Delay(180);
-        Say("off-while-pointer-stays", new { native = NativeOpen(previousTip), previousTip.IsOpen, art.IsMouseOver });
-        if (!stock) Check(!previousTip.IsOpen && !NativeOpen(previousTip), "Open wheel bubble survived disabling");
+        Say("off-while-pointer-stays", new { native = NativeOpen(previousTip), originalPopupVisible = IsWindowVisible(originalPopup), previousTip.IsOpen, art.IsMouseOver });
+        if (!stock)
+        {
+            var limit = Stopwatch.StartNew();
+            while (IsWindowVisible(originalPopup) && limit.ElapsedMilliseconds < 250) await Task.Delay(20);
+            Check(!previousTip.IsOpen && !IsWindowVisible(originalPopup), "The native wheel popup survived disabling");
+        }
         await ExpectWheel(host, title, primary, stock, "taskbar-title-off");
         await ExpectWheel(host, art, primary, stock, "taskbar-art-off");
         persist.Flush();
@@ -161,6 +168,29 @@ internal static class Program
             Say("stock-reproduced", new { mode, positiveControl = "normal pointer hover opens despite the real toggle now off" });
             return;
         }
+
+        // A normal pointer enter schedules a 1,500 ms popup. Disable with the pointer still
+        // parked before that deadline; the real framework Opening event must be handled.
+        await Flip(toggle, vm, true);
+        await MoveAway(host);
+        var armClock = Stopwatch.StartNew();
+        var armedPoint = await Park(host, art);
+        Check(!((ToolTip)art.ToolTip).IsOpen && armClock.ElapsedMilliseconds < 1000, "Could not arm a pending native hover");
+        int nativeRequests = 0;
+        bool aborted = false;
+        void ObserveLateRequest(object _, ToolTipEventArgs e) { nativeRequests++; aborted |= e.Handled; }
+        var lateRequest = new ToolTipEventHandler(ObserveLateRequest);
+        art.AddHandler(ToolTipService.ToolTipOpeningEvent, lateRequest, handledEventsToo: true);
+        try
+        {
+            await Flip(toggle, vm, false);
+            Check(armClock.ElapsedMilliseconds < 1300 && Cursor().Equals(armedPoint), "The settings change missed the queued hover");
+            var waiting = await ObserveParked(art, "queued-native-hover-off", NegativeDwell);
+            Check(nativeRequests == 1 && aborted && waiting.OpenCount == 0 && !waiting.Native && waiting.RetainedHover,
+                "A tooltip queued by the real pointer escaped the late owner gate");
+            Say("queued-native-hover-cancelled", new { nativeRequests, aborted, dwellMs=waiting.ObservedMs });
+        }
+        finally { art.RemoveHandler(ToolTipService.ToolTipOpeningEvent, lateRequest); }
 
         await MoveAway(host);
         await Park(host, art);
@@ -389,8 +419,11 @@ internal static class Program
         finally { tip.Opened -= OnOpened; }
     }
 
-    private static bool NativeOpen(ToolTip tip) => tip.IsOpen &&
-        PresentationSource.FromVisual(tip) is HwndSource hwnd && hwnd.Handle != 0 && IsWindowVisible(hwnd.Handle);
+    private static nint NativePopup(ToolTip tip) =>
+        PresentationSource.FromVisual(tip) is HwndSource hwnd ? hwnd.Handle : 0;
+
+    private static bool NativeOpen(ToolTip tip) => tip.IsOpen && NativePopup(tip) is var hwnd &&
+        hwnd != 0 && IsWindowVisible(hwnd);
 
     private static async Task MoveAway(Window host)
     {

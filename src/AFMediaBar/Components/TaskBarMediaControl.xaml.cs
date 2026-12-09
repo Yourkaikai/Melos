@@ -159,6 +159,8 @@ namespace AFMediaBar.Components
             _wheelTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
             _artworkWheelTooltip = new ToolTip { Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
             SongInfoStackPanel.ToolTip = _wheelTooltip;
+            SongInfoStackPanel.ToolTipOpening += GuardTooltipOwnerOpening;
+            SongImageBorder.ToolTipOpening += GuardTooltipOwnerOpening;
             // 无媒体时的高频动作是"在音符上滚轮挑播放器"，因此音符另持一个自己的提示实例：只有实例固定，
             // 内容才能在不关闭气泡的情况下改写（见 SetQuickLaunchPreview）。
             // With no media the frequent action is "pick a player by wheeling over the note", so the note carries a tooltip instance of its own:
@@ -843,6 +845,14 @@ namespace AFMediaBar.Components
                 ToolTipService.SetIsEnabled(owner, enabled);
             if (!enabled && tooltip.IsOpen)
                 tooltip.IsOpen = false;
+        }
+
+        private static void GuardTooltipOwnerOpening(object sender, ToolTipEventArgs e)
+        {
+            // The WPF input service can queue a hover before the user switches it off, and does not
+            // re-read the attached owner flag when promoting the queued tooltip after its delay.
+            if (sender is DependencyObject owner && !ToolTipService.GetIsEnabled(owner))
+                e.Handled = true;
         }
 
         private void OnWheelHintSettingsChanged(object? sender, EventArgs e)
