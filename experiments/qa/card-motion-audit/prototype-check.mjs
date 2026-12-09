@@ -126,6 +126,10 @@ try {
   for(const mode of ["compact","wide","portrait","square","float","capsule","focus","expanded"]){
     await click("[data-mode-select="+mode+"]");
     assert(await geometry(),"viewport 320 rule failed "+mode+" "+JSON.stringify(await utility()));
+    if(["expanded","compact","wide"].includes(mode)){
+      assert(await evalJs(`(()=>{const lyric=document.querySelector(".sample .lyric").getBoundingClientRect(); const controls=document.querySelector(".sample .under").getBoundingClientRect();
+        return lyric.bottom+4<=controls.top;})()`),"mobile lyrics must not overlap controls "+mode);
+    }
   }
   assert.deepEqual(await utility(),["lyrics","compactMore"]);
   await click("#a-compactMore");
