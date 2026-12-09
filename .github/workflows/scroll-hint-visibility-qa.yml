@@ -1,0 +1,29 @@
+name: Native wheel hint visibility (isolated QA)
+on:
+  push:
+    branches: [fix/scroll-hint-visibility-20261209]
+permissions:
+  contents: read
+jobs:
+  real-hover:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Native pointer and real wheel-hint settings
+        shell: pwsh
+        run: |
+          $env:AFMEDIABAR_DATA_DIR = Join-Path $env:RUNNER_TEMP "melos-scroll-witness"
+          New-Item -ItemType Directory -Path $env:AFMEDIABAR_DATA_DIR -Force | Out-Null
+          dotnet build qa/scroll-hint-visibility/WheelHintWitness.csproj -c Release -o (Join-Path $env:RUNNER_TEMP "wheel-witness-bin")
+          if ($LASTEXITCODE) { throw "Build failed" }
+          $qa = Join-Path $env:RUNNER_TEMP "wheel-witness-bin/AFMediaBar.Layout.Tests.dll"
+          foreach ($mode in 'stock') {
+            & dotnet $qa $mode
+            if ($LASTEXITCODE) { throw "Native wheel-hint witness failed: $mode" }
+          }
