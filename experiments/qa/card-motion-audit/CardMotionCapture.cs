@@ -62,11 +62,13 @@ public sealed class CardMotionCapture
         Attempt("01-capsule-component-rest-and-hover", () =>
         {
             var ctl = new TaskBarMediaControl();
+            var plate = new Border { Width = 560, Height = 54, ClipToBounds = true,
+                Background = (Brush)new BrushConverter().ConvertFromString("#EEF1F4")!, Child = ctl };
             var host = new Window
             {
                 Width = 560, Height = 54, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = 36, Top = 56,
-                Background = (Brush)new BrushConverter().ConvertFromString("#171C24")!, Content = ctl,
+                Background = plate.Background, Content = plate,
             };
             try
             {
@@ -74,10 +76,12 @@ public sealed class CardMotionCapture
                 host.Show();
                 Pump(250);
                 ctl.UpdateSongInfo(track);
-                SaveWpf(host, "01-capsule-rest");
+                SaveWpf(plate, "01-capsule-rest");
                 typeof(TaskBarMediaControl).GetMethod("ShowTaskbarHoverLayer", Hidden)?.Invoke(ctl, null);
                 Pump(170);
-                SaveWpf(host, "02-capsule-hover");
+                SaveWpf(plate, "02-capsule-hover");
+                var layer = ctl.FindName("TaskbarHoverLayer") as FrameworkElement;
+                notes.Add($"02 component hover WPF visual property: {layer?.Visibility} opacity={layer?.Opacity:F2} (no Explorer).");
             }
             finally { host.Close(); }
         });
@@ -160,11 +164,11 @@ public sealed class CardMotionCapture
                 if (!(bool)typeof(FocusLyricsWindow).GetField("_ready", Hidden)!.GetValue(focus)!)
                     throw new InvalidOperationException("No ready message from the actual Focus page.");
                 SelectFixture();
-                typeof(FocusLyricsWindow).GetMethod("PublishState", Hidden)!.Invoke(focus, new object[] { true });
+                typeof(FocusLyricsWindow).GetMethod("PublishState", Hidden, null, new[] { typeof(bool) }, null)!.Invoke(focus, new object[] { true });
                 Await(core.ExecuteScriptAsync("""
                     (() => {
                       const el = document.querySelector('#bilingual-toggle');
-                      if (el) el.focus();
+                      if (el) el.focus({ preventScroll: true });
                       document.querySelector('#dock')?.dispatchEvent(new FocusEvent('focusin', {bubbles:true}));
                       return document.body.innerText.includes('潮声落在窗沿');
                     })()
