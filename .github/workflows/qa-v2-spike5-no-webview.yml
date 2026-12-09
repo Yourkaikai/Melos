@@ -1,0 +1,52 @@
+name: Melos V2 Spike 5 owned WebView dependency audit
+on:
+  push:
+    branches: ['qa/v2-spike5-no-webview-20261209']
+    paths:
+      - 'experiments/v2/no-webview-audit/**'
+      - '.github/workflows/qa-v2-spike5-no-webview.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: Owned dependency evidence / ${{ matrix.case }}
+    runs-on: windows-2025
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: spike2-native
+            pin: 532caab7dad55cd17b2d8ff1805a4ad04f674ddf
+          - case: spike4-settings
+            pin: c8638929e399b85e00c183ac12374593a810f636
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check out the exact independently tested prototype (separate source checkout)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.pin }}
+          path: prototype-source
+          persist-credentials: false
+      - name: Set up the pinned prototype SDK
+        if: matrix.case == 'spike2-native'
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: prototype-source/global.json
+      - name: Execute unchanged controls and audit actual load + process events
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./experiments/v2/no-webview-audit/RunHosted.ps1 -Case ${{ matrix.case }} -Pin ${{ matrix.pin }}
+      - name: Upload verified scoped text only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: spike5-owned-audit-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/melos-v2-spike5-evidence/result.json
+            ${{ runner.temp }}/melos-v2-spike5-evidence/summary.txt
+          if-no-files-found: warn
+          retention-days: 7
