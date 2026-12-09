@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$SettingsOnly)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference=$false
@@ -26,7 +26,7 @@ $fixture=Join-Path $work 'local-fixture'
 $sourceTree='c651bf332c6caf27c072a2297b4c29c8fcbf52e6'
 $sourceHead='2bee64e9292fae126e0264435edc2d659f71b4d9'
 $summary=[ordered]@{ source=$null; verifiedPackage=$null; operatingSystem=$null; video=$null; chrome=$null;
-    direct=$null; steps=@(); cases=[ordered]@{}; stoppedAt=$null; startedUtc=[DateTimeOffset]::UtcNow.ToString('o'); completedUtc=$null }
+    mode=$(if($SettingsOnly){'settings-only'}else{'complete'}); direct=$null; steps=@(); cases=[ordered]@{}; stoppedAt=$null; startedUtc=[DateTimeOffset]::UtcNow.ToString('o'); completedUtc=$null }
 function Say([string]$line) { Write-Host $line; Add-Content -LiteralPath (Join-Path $Evidence 'native-chrome.txt') -Value $line }
 function Quote([string]$value) { '"'+$value+'"' }
 function CheckHash([string]$file,[string]$want) {
@@ -165,8 +165,8 @@ function InvokeCase([string]$name,[scriptblock]$body) {
         $summary.cases[$name]=[ordered]@{ result='pass'; details=$data }
         Say "PASS $name"
     } catch {
-        $summary.cases[$name]=[ordered]@{ result='not-verified'; why=$_.Exception.Message }
-        Say ('NOT-VERIFIED '+$name+' '+$_.Exception.Message)
+        $summary.cases[$name]=[ordered]@{ result='not-verified'; why=$_.Exception.Message; witnessLine=$_.InvocationInfo.ScriptLineNumber }
+        Say ('NOT-VERIFIED '+$name+' witness line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)
     }
 }
 function BrowserSettled([bool]$paused,[string]$song) {
@@ -288,6 +288,7 @@ try {
     $original=$env:AFMEDIABAR_DATA_DIR
     try{$env:AFMEDIABAR_DATA_DIR=$conf;$melos=StartOwned $exe '--startup'}finally{$env:AFMEDIABAR_DATA_DIR=$original}
     $watch=[Diagnostics.Stopwatch]::StartNew()
+    if(!$SettingsOnly) {
     InvokeCase 'five-original-card-controls' {
         $null=FindCard $melos.Id $alpha
         Stat $melos 'card-visible-baseline'
@@ -313,11 +314,13 @@ try {
     
         return @($summary.steps|ForEach-Object { $_.step })
     }
+    }
 
     $cur=GetBrowser
     if($cur.paused){$null=GetBrowser start}
     $song=(GetBrowser).title
     InvokeCase 'native-settings-keys-and-local-lyrics-toggle' { RunSettings $melos $exe $conf }
+    if(!$SettingsOnly) {
     InvokeCase 'original-card-lyrics-offline' { RunCardLyrics $melos $song }
     InvokeCase 'real-focus-open-close' { RunFocus $melos $song }
     $null=CheckHash $exe $manifest.publishedExeSHA256
@@ -339,6 +342,7 @@ try {
         $null=GetBrowser pause
         SamplePhase $melos 'paused-card-closed' 10 $false $true $song
     }
+    }
     if($melos.HasExited){throw 'Candidate process did not survive the end of the resource observation.'}
     $null=CheckHash $exe $manifest.publishedExeSHA256
 } catch {
@@ -351,5 +355,6 @@ try {
     foreach($p in $script:children){try{if(!$p.HasExited){$null=$p.CloseMainWindow();if(!$p.WaitForExit(1200)){$p.Kill($true)}}}catch{}}
     foreach($r in $script:firewalls){Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue}
 }
-if($summary.stoppedAt -or $summary.cases.Count -ne 7 -or @($summary.cases.Values | Where-Object { $_.result -ne 'pass' }).Count){exit 1}
+$expected=if($SettingsOnly){1}else{7}
+if($summary.stoppedAt -or $summary.cases.Count -ne $expected -or @($summary.cases.Values | Where-Object { $_.result -ne 'pass' }).Count){exit 1}
 exit 0
