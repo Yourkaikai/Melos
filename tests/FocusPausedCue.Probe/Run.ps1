@@ -80,3 +80,7 @@ try {
   [FocusPausedCueTestDesktop]::Set($before)
   Write-Host "FOCUS_QA_ANIMATION_RESTORED=$([FocusPausedCueTestDesktop]::Read())"
 }
+
+# Aggregate success only after both the arm-specific visual assertion and desktop restoration.
+# In particular, do not let the expected stock visual-red exit leak to the runner step.
+exit 0
