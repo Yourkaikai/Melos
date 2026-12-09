@@ -57,7 +57,7 @@ internal static partial class NativeIdle
 
     private static BitmapSource QaCover(Color left, Color right)
     {
-        const int side=40;
+        const int side=36;
         byte[] data=new byte[side*side*4];
         for (int y=0;y<side;y++) for(int x=0;x<side;x++)
         {
@@ -162,7 +162,7 @@ internal static partial class NativeIdle
         var stockExpectedApply=typeof(TaskbarFullPanelWindow).GetMethod("RefreshCardPopupGlass",Hidden)!.CreateDelegate<Action>(panel);
         var colors = new[] {
             QaCover(Color.FromRgb(17,26,51),Color.FromRgb(49,85,170)),
-            QaCover(Color.FromRgb(255,245,231),Color.FromRgb(224,204,161)),
+            QaCover(Color.FromRgb(0xF4,0xF2,0xEE),Color.FromRgb(0xF4,0xF2,0xEE)),
             QaCover(Color.FromRgb(22,44,29),Color.FromRgb(79,135,92))
         };
         var modes = new[] {InterfaceLanguage.English,InterfaceLanguage.SimplifiedChinese,InterfaceLanguage.TraditionalChinese};
@@ -226,7 +226,8 @@ internal static partial class NativeIdle
             bool noLocalLanguageShadow = !rootDictionary.Keys.Cast<object>().OfType<string>()
                 .Any(k=>k.StartsWith("Loc.",StringComparison.Ordinal));
             Log("palette-live-language", new {
-                index=i, popupMenuLabel, expectedMenuLabel=Translations.Get("Panel.Melody.ChooseStyle"),
+                index=i, themeSetting=SettingsManager.Current.Appearance.ApplicationThemeMode.ToString(),
+                popupMenuLabel, expectedMenuLabel=Translations.Get("Panel.Melody.ChooseStyle"),
                 tooltip, playToolTip=play.ToolTip?.ToString(), expectedTooltip=Translations.Get("Common.Play"),
                 detachedMenuLabel=AutomationProperties.GetName(menu), noLocalLanguageShadow
             });
@@ -262,6 +263,8 @@ internal static partial class NativeIdle
         soundFlyout.IsOpen=false;
         apply(media.CurrentSnapshot ?? baseline);
         menu.IsOpen=true;
+        // This is a different popup from the sound flyout: let the standard opened/template hooks finish.
+        await Task.Delay(150);
         await panel.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
         var menuSource=PresentationSource.FromVisual(menu) as HwndSource;
         var firstItem=menu.Items.OfType<MenuItem>().First();
@@ -277,8 +280,10 @@ internal static partial class NativeIdle
              liveMenuLabel==Translations.Get("Panel.Melody.ChooseStyle") &&
              ReferenceEquals(menu.TryFindResource("ContextMenuBackground"),rootDictionary["AfSettingsPlayerMenuSurfaceBrush"]),
              "Actual native Melody context menu failed to resolve local palette and localized header while open");
+        var melodyPaint=CaptureQa(menu,"real-melody-menu");
         menu.IsOpen=false;
         Log("palette-contract-pass",new {
+            melodyPaint,
             threeLanguageSwitches=true, warmedRuntime=Environment.Version.ToString(),
             highContrastPolicy="ambient Windows setting only; did not change the system setting",
             liveMenuOwnerShared=true, liveAudioPopupRecolored=true,
