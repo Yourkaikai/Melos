@@ -74,8 +74,8 @@ jobs:
             }
             if ($now.NonLyricPixelsSha256 -ne $old.NonLyricPixelsSha256) { $differences += $old.Name }
           }
-          if ($differences.Count) { Write-Warning ('Native raster differences outside the toggle need inspection: ' + ($differences -join ', ')) }
-          else { Write-Host 'PASS native surrounding pixels identical in eight original-vs-candidate snapshots; only the lyric glyph neighbourhood may differ.' }
+          if ($differences.Count) { throw ('Native raster difference outside the toggle: ' + ($differences -join ', ')) }
+          Write-Host 'PASS native surrounding pixels identical in eight matched-preference original-vs-candidate snapshots; only the lyric glyph neighbourhood may differ.'
           Write-Host 'PASS native frame, clock, playback and auxiliary hit rectangles and exact original lyric paths identical for all matching states.'
       - uses: actions/upload-artifact@v4
         if: always()

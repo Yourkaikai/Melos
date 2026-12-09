@@ -87,23 +87,33 @@ public sealed class NativeCardLyricsProbe
                 try
                 {
                     Prepare(w, Apply);
-                    if (_candidate && scale == 1 &&
-                        Environment.GetEnvironmentVariable("MELOS_NATIVE_GLYPH_CI") == "true" &&
-                        initialSystemAnimations == false && !SystemParameters.ClientAreaAnimation)
-                    {
-                        // The disposable runner may default to reduced motion. Never bypass the actual Win32 policy.
-                        restoreRunnerAnimations = TrySetWin32AnimationPreference(true, "enable isolated animation capture");
-                    }
                     var t = Toggle(w, "PanelLyricsToggle");
                     var ids = new[] { "PreviousButton", "PlayButton", "NextButton", "PanelLyricsToggle", "PlaybackTimeHost", "AudioPopoverButton", "PanelMoreButton" };
                     StaticShots(w, t, ids, label, visible => SettingsManager.SetFullPanelPresentationSettings(
                         SettingsManager.Current.FullPanelPresentation with { LyricsVisible = visible }));
                     if (_candidate && scale == 1)
                     {
-                        Exercise(w, t, label, () => SettingsManager.Current.FullPanelPresentation.LyricsVisible,
-                            visible => SettingsManager.SetFullPanelPresentationSettings(
-                                SettingsManager.Current.FullPanelPresentation with { LyricsVisible = visible }));
-                        ExerciseReduced(w, t, prefs);
+                        // Keep all comparison captures at the same OS preference. Change it only inside the timed exercise.
+                        if (Environment.GetEnvironmentVariable("MELOS_NATIVE_GLYPH_CI") == "true" &&
+                            initialSystemAnimations == false && !SystemParameters.ClientAreaAnimation)
+                            restoreRunnerAnimations = TrySetWin32AnimationPreference(true, "enable isolated animation capture");
+                        try
+                        {
+                            Exercise(w, t, label, () => SettingsManager.Current.FullPanelPresentation.LyricsVisible,
+                                visible => SettingsManager.SetFullPanelPresentationSettings(
+                                    SettingsManager.Current.FullPanelPresentation with { LyricsVisible = visible }));
+                            ExerciseReduced(w, t, prefs);
+                        }
+                        finally
+                        {
+                            if (restoreRunnerAnimations && initialSystemAnimations.HasValue)
+                            {
+                                bool initial = initialSystemAnimations.Value;
+                                TrySetWin32AnimationPreference(initial, "restore runner animation preference before static comparisons");
+                                restoreRunnerAnimations = ReadWin32AnimationPreference() != initial || SystemParameters.ClientAreaAnimation != initial;
+                                Assert.IsFalse(restoreRunnerAnimations, "Must restore the matched static-capture animation preference.");
+                            }
+                        }
                     }
                 }
                 finally { w.Close(); Pump(55); }
@@ -282,12 +292,15 @@ public sealed class NativeCardLyricsProbe
                 // WPF's active-property flag need not be set before the first render tick. Observe real rendered values.
                 Assert.IsTrue(t.IsLoaded && t.IsVisible && systemMotion.UseTransitions && panelMotion.UseTransitions &&
                     inheritedStrength > 0, "The motion capture fixture did not reach the awake, enabled appearance.");
+                var frameSamples = new List<(double Ms, double Alpha)>();
                 bool captured = false;
-                for (int i = 0; i < 8 && !captured; i++)
+                for (int i = 0; i < 10 && !captured; i++)
                 {
                     Pump(10);
                     double current = path.Opacity;
-                    if (current < steady - 0.025 && current >= 0.04)
+                    frameSamples.Add((stopwatch.Elapsed.TotalMilliseconds, current));
+                    // Demand actual interpolation, not just the configured start alpha or a delayed step.
+                    if (current < steady - 0.04 && current > steady * 0.15)
                     {
                         Save(w, "native-confirmation-01-middle");
                         _observations.Add($"{label}: native frame at alpha={current:F3}, steady={steady:F3}");
@@ -295,8 +308,8 @@ public sealed class NativeCardLyricsProbe
                     }
                 }
                 _observations.Add($"{label}: glyphSamplesDueToNativeClock=" + string.Join(",", samples.Select(s => $"{s.Ms:F1}:{s.Alpha:F3}")));
-                Assert.IsTrue(captured && samples.Any(s => s.Alpha >= 0.04 && s.Alpha < steady - 0.025),
-                    "No intermediate native glyph opacity or frame was measured after a confirmed toggle.");
+                _observations.Add($"{label}: sampled animated opacity at dispatcher ticks=" + string.Join(",", frameSamples.Select(s => $"{s.Ms:F1}:{s.Alpha:F3}")));
+                Assert.IsTrue(captured, "No interpolated native glyph frame was measured after a confirmed toggle.");
             }
             else
             {
@@ -453,6 +466,7 @@ public sealed class NativeCardLyricsProbe
     private void Snapshot(Window w, CheckBox t, string[] ids, string name, bool backplate)
     {
         var bmp = Save(w, name);
+        _observations.Add($"{name}: stationary capture preference: win32={ReadWin32AnimationPreference()}, wpf={SystemParameters.ClientAreaAnimation}");
         var geometry = ids.Select(id => w.FindName(id) is FrameworkElement e && e.IsVisible
             ? Relative(w, e, id) : new Place(id, 0, 0, 0, 0)).ToArray();
         var slot = Relative(w, t, t.Name);
