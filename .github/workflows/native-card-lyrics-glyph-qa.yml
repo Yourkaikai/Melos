@@ -36,7 +36,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'native-card-glyph-proof'
           $probe = (Resolve-Path 'candidate/qa/native-card-lyrics-glyph/NativeCardLyricsProbe.cs').Path
           $env:MELOS_NATIVE_GLYPH_CI = 'true'
-          foreach ($pair in @(@{dir='stock';role='baseline'}, @{dir='candidate';role='candidate'})) {
+          foreach ($pair in @(@{dir='candidate';role='candidate'}, @{dir='stock';role='baseline'})) {
             $env:MELOS_NATIVE_GLYPH_ROLE = $pair.role
             $env:MELOS_NATIVE_GLYPH_DIR = Join-Path $out $pair.role
             Push-Location $pair.dir

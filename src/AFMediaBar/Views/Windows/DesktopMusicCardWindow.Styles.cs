@@ -799,36 +799,8 @@ public partial class DesktopMusicCardWindow
         }
     }
 
-    private void PopLyricsToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        bool next = !_lyricsVisible;
-        _updatingLyricsToggle = true;
-        try
-        {
-            LyricsToggleButton.IsChecked = next;
-            WideLyricsToggleButton.IsChecked = next;
-        }
-        finally
-        {
-            _updatingLyricsToggle = false;
-        }
-
-        ApplyStyleAndScaleGeometry(_activeStyle, _activeScale, next, _hideArtwork, reposition: false);
-        if (_isAutoSecondarySession)
-            PlaceForAutoSecondarySession(showWindow: false);
-        UpdateLyricsToggleTooltip(next);
-        UpdateTimingAndLyrics(forceLyricUpdate: true);
-
-        _settingsUpdateInFlight = true;
-        try
-        {
-            SettingsManager.SetDesktopCardSettings(SettingsManager.Current.DesktopCard with { LyricsVisible = next });
-        }
-        finally
-        {
-            _settingsUpdateInFlight = false;
-        }
-    }
+    private void PopLyricsToggleButton_Click(object sender, RoutedEventArgs e) =>
+        RequestDesktopLyricsVisibility(!SettingsManager.Current.DesktopCard.LyricsVisible);
 
     private void PopHideArtworkToggleButton_Click(object sender, RoutedEventArgs e)
     {

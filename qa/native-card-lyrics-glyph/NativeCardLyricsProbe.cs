@@ -136,6 +136,15 @@ public sealed class NativeCardLyricsProbe
                             "Desktop activation must confirm settings and synchronize the other style.");
                         Pump(250);
                         AssertGlyph(t, on: true);
+                        if (style == DesktopCardStyle.FlagshipWidescreen)
+                        {
+                            // Existing style-popup action routes into the same persisted state, not a second optimistic setter.
+                            var popupAction = (Button)w.FindName("PopLyricsToggleButton");
+                            typeof(ButtonBase).GetMethod("OnClick", Hidden)!.Invoke(popupAction, null);
+                            Assert.IsFalse(SettingsManager.Current.DesktopCard.LyricsVisible);
+                            Assert.IsTrue(t.IsChecked == false && sibling.IsChecked == false);
+                            _observations.Add(label + ": real style-popup command confirmed and synchronized both checkbox states");
+                        }
                         File.WriteAllText(System.IO.Path.Combine(_out, label + "-automation.txt"), $"{Peer(t).GetAutomationControlType()} {ReadToggle(t).ToggleState}");
                     }
                 }
