@@ -50,6 +50,12 @@ internal static partial class NativeIdle
         var settings = App.Services.GetRequiredService<SettingsPersistenceService>();
         settings.Initialize();
         SettingsManager.SetLyricsEnabled(false);
+        if (PaletteSemantics)
+        {
+            SettingsManager.SetFullPanelPresentationSettings(FullPanelPresentationSettings.Default with
+            { MotionIntensityPercent=0, StayOpen=true, Compact=false, LyricsVisible=true });
+            SettingsManager.SetAppearanceSettings(SettingsManager.Current.Appearance with { ApplicationThemeMode=ApplicationThemeMode.Automatic });
+        }
         MarkBoot("after-isolated-settings");
         prune = App.Services.GetRequiredService<MemoryPruneCoordinator>();
         media = App.Services.GetRequiredService<MediaSessionService>();
@@ -125,7 +131,7 @@ internal static partial class NativeIdle
             }
             await Browser(node, script, profile, uri, "state");
             RequireTrimOff();
-            Log("result", new { conditionCoverage = "complete", mode, actualOpenings = 3, productionSourcesUnchanged = true,
+            Log("result", new { conditionCoverage = "complete", mode, actualOpenings = 3, experimentArm = Environment.GetEnvironmentVariable("MELOS_QA_PALETTE_ARM"), QAWorktreeOnly=true,
                 scope = "target-verified Windows input or explicit own-queue control; read per-opening mode", noBackgroundWorkingSetTrim = true });
         }
         finally
@@ -344,6 +350,7 @@ internal static partial class NativeIdle
             });
             records!.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { stage="panel-input-clocks",mode,n,
                 frequency=Stopwatch.Frequency,points=marks.Values.OrderBy(x=>x.At), pulses=openQueue }));
+            if (PaletteSemantics && n==1) await CheckNativePalette(panel);
             var c0=Timestamp("before-stock-close-request");
             CloseMethod.CreateDelegate<Action>(panel)();
             var c1=Timestamp("after-stock-close-request");

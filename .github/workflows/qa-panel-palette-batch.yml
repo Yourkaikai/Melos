@@ -1,0 +1,29 @@
+name: QA in-place card popup palette transaction
+on:
+  push:
+    branches: [qa/panel-palette-batch-20261209]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equal-native-path-and-latency:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Same-runtime, actual WPF and strict independent palette equivalence
+        shell: pwsh
+        run: qa/panel-palette/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'panel-palette-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: panel-native-palette-counterfactual-only
+          path: ${{ runner.temp }}/panel-palette-evidence/
+          if-no-files-found: warn
+          retention-days: 14
