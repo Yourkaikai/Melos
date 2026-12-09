@@ -1,0 +1,72 @@
+name: QA QQ Music 22.22 exact Tencent package
+on:
+  push:
+    branches: [qa/melos-qqmusic-2222-20261209]
+    paths:
+      - 'qa/player-compat-qq-2222/**'
+      - '.github/workflows/qa-qq-music-2222.yml'
+permissions:
+  contents: read
+jobs:
+  x64:
+    name: Windows Server x64 / QQ Music exact origin and playback if verified
+    runs-on: windows-latest
+    timeout-minutes: 13
+    outputs:
+      verified: ${{ steps.trial.outputs.verified }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - name: Confirm tagged product is unmodified
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'QA is not based on the exact official V1.4.2 product' }
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Production source differs from the official V1.4.2 product' }
+      - name: Fetch exact official package before any build, validate, and test if eligible
+        id: trial
+        shell: pwsh
+        run: qa/player-compat-qq-2222/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'qq-music-2222-evidence')
+      - name: Upload QA results only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qq-music-2222-server-x64
+          path: ${{ runner.temp }}/qq-music-2222-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+  arm64:
+    name: Windows 11 ARM64 / QQ Music emulation if x64 origin independently verified
+    needs: x64
+    if: ${{ needs.x64.outputs.verified == 'true' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - name: Confirm tagged product is unmodified
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'QA is not based on the exact official V1.4.2 product' }
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Production source differs from the official V1.4.2 product' }
+      - name: Fetch exact official package before any build, validate, and test if eligible
+        id: trial
+        shell: pwsh
+        run: qa/player-compat-qq-2222/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'qq-music-2222-evidence')
+      - name: Upload QA results only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qq-music-2222-win11-arm64
+          path: ${{ runner.temp }}/qq-music-2222-evidence/
+          if-no-files-found: warn
+          retention-days: 14
