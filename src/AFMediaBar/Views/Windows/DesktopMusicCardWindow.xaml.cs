@@ -1600,6 +1600,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // A focused lyrics checkbox owns Space. Global playback shortcuts still work elsewhere.
+        if (e.Key == Key.Space && (LyricsToggleButton.IsKeyboardFocused || WideLyricsToggleButton.IsKeyboardFocused))
+            return;
+
         if (e.Key == Key.Space && _snapshot.IsConnected && _snapshot.CanPlayPause)
         {
             e.Handled = true;

@@ -73,16 +73,10 @@ public sealed class NativeCardLyricsProbe
         var current = typeof(MediaSessionService).GetProperty(nameof(MediaSessionService.CurrentSnapshot))!;
         void Seed() => current.SetValue(service, track);
         void Apply(Window w) => w.GetType().GetMethod("ApplySnapshot", Hidden)!.Invoke(w, new object[] { track });
-        bool initialSystemAnimations = SystemParameters.ClientAreaAnimation;
-        bool enabledRunnerAnimations = false;
+        bool? initialSystemAnimations = ReadWin32AnimationPreference();
+        bool restoreRunnerAnimations = false;
         try
         {
-            if (!initialSystemAnimations && Environment.GetEnvironmentVariable("MELOS_NATIVE_GLYPH_CI") == "true")
-            {
-                enabledRunnerAnimations = SetSystemAnimations(true);
-                Pump(150);
-            }
-
             foreach (var (scale, label) in new[] { (1.0, "expanded-normal"), (0.80, "expanded-080") })
             {
                 var prefs = FullPanelPresentationSettings.Default with
@@ -93,6 +87,13 @@ public sealed class NativeCardLyricsProbe
                 try
                 {
                     Prepare(w, Apply);
+                    if (_candidate && scale == 1 &&
+                        Environment.GetEnvironmentVariable("MELOS_NATIVE_GLYPH_CI") == "true" &&
+                        initialSystemAnimations == false && !SystemParameters.ClientAreaAnimation)
+                    {
+                        // The disposable runner may default to reduced motion. Never bypass the actual Win32 policy.
+                        restoreRunnerAnimations = TrySetWin32AnimationPreference(true, "enable isolated animation capture");
+                    }
                     var t = Toggle(w, "PanelLyricsToggle");
                     var ids = new[] { "PreviousButton", "PlayButton", "NextButton", "PanelLyricsToggle", "PlaybackTimeHost", "AudioPopoverButton", "PanelMoreButton" };
                     StaticShots(w, t, ids, label, visible => SettingsManager.SetFullPanelPresentationSettings(
@@ -127,13 +128,19 @@ public sealed class NativeCardLyricsProbe
                     var t = Toggle(w, name);
                     StaticShots(w, t, ids, label, visible => SettingsManager.SetDesktopCardSettings(
                         SettingsManager.Current.DesktopCard with { LyricsVisible = visible }));
+                    var sibling = (CheckBox)w.FindName(name == "LyricsToggleButton" ? "WideLyricsToggleButton" : "LyricsToggleButton");
+                    CheckDesktopSpace(w, t, sibling, label);
                     if (_candidate)
                     {
-                        // The real endpoint persists the global card setting and updates the sibling style without racing.
-                        var sibling = (CheckBox)w.FindName(name == "LyricsToggleButton" ? "WideLyricsToggleButton" : "LyricsToggleButton");
-                        Activate(w, t, label, viaKeyboard: style == DesktopCardStyle.FlagshipWidescreen);
-                        Assert.IsTrue(SettingsManager.Current.DesktopCard.LyricsVisible && t.IsChecked == true && sibling.IsChecked == true,
-                            "Desktop activation must confirm settings and synchronize the other style.");
+                        if (style == DesktopCardStyle.PortraitVinyl)
+                        {
+                            // The actual hit box remains a mouse route, after returning to a confirmed unchecked state.
+                            SettingsManager.SetDesktopCardSettings(SettingsManager.Current.DesktopCard with { LyricsVisible = false });
+                            Pump(235);
+                            Activate(w, t, label, viaKeyboard: false);
+                            Assert.IsTrue(SettingsManager.Current.DesktopCard.LyricsVisible && t.IsChecked == true && sibling.IsChecked == true,
+                                "Desktop click must confirm settings and synchronize the other style.");
+                        }
                         Pump(250);
                         AssertGlyph(t, on: true);
                         if (style == DesktopCardStyle.FlagshipWidescreen)
@@ -154,10 +161,36 @@ public sealed class NativeCardLyricsProbe
         finally
         {
             SettingsManager.Current = original;
-            if (enabledRunnerAnimations) SetSystemAnimations(initialSystemAnimations);
+            if (restoreRunnerAnimations && initialSystemAnimations.HasValue)
+                TrySetWin32AnimationPreference(initialSystemAnimations.Value, "restore runner animation preference");
             File.WriteAllText(System.IO.Path.Combine(_out, "rectangles-and-pixels.json"), JsonSerializer.Serialize(_shots));
             File.WriteAllLines(System.IO.Path.Combine(_out, "native-observations.txt"), _observations);
         }
+    }
+
+    private void CheckDesktopSpace(Window w, CheckBox t, CheckBox sibling, string label)
+    {
+        bool observed = false, consumedAtWindow = false;
+        KeyEventHandler inspect = (_, args) =>
+        {
+            if (args.Key != Key.Space) return;
+            observed = true;
+            consumedAtWindow = args.Handled;
+        };
+        w.AddHandler(Keyboard.PreviewKeyDownEvent, inspect, handledEventsToo: true);
+        try
+        {
+            Activate(w, t, label, viaKeyboard: true);
+            bool confirmed = SettingsManager.Current.DesktopCard.LyricsVisible;
+            _observations.Add($"{label}: Space preview reached={observed}, consumed by window={consumedAtWindow}, setting={confirmed}, checked={t.IsChecked}, sibling={sibling.IsChecked}");
+            Assert.IsTrue(observed);
+            Assert.AreEqual(!_candidate, consumedAtWindow, "V1.4.2 intercepted Space even when the lyrics checkbox had focus.");
+            Assert.AreEqual(_candidate, confirmed, "Only the candidate must allow a focused lyrics checkbox to confirm Space.");
+            AssertGlyph(t, on: confirmed);
+            Assert.AreEqual(confirmed, sibling.IsChecked == true);
+            Assert.AreSame(t, Keyboard.FocusedElement);
+        }
+        finally { w.RemoveHandler(Keyboard.PreviewKeyDownEvent, inspect); }
     }
 
     private static void Prepare(Window w, Action<Window> apply)
@@ -303,19 +336,28 @@ public sealed class NativeCardLyricsProbe
         {
             SettingsManager.SetFullPanelPresentationSettings(prefs with { LyricsVisible = false });
             Pump(170);
-            if (SetSystemAnimations(false))
+            if (TrySetWin32AnimationPreference(false, "exercise real Windows reduced motion"))
             {
                 try
                 {
-                    Pump(180);
                     Assert.IsFalse(SystemParameters.ClientAreaAnimation, "The disposable runner did not acknowledge the system setting.");
                     ReadToggle(t).Toggle();
                     AssertGlyph(t, on: true);
                     Assert.IsFalse(Animated(path), "Windows reduced motion must produce an instant stable glyph.");
                     _observations.Add("expanded-normal: Windows ClientAreaAnimation=false verified through real native toggle");
                 }
-                finally { SetSystemAnimations(true); Pump(140); }
+                finally { TrySetWin32AnimationPreference(true, "restore pre-check runner preference"); }
             }
+        }
+        else if (ReadWin32AnimationPreference() == false && !SystemParameters.ClientAreaAnimation)
+        {
+            // Even without permission to flip the policy, keep a real reduced-motion control test at normal app strength.
+            SettingsManager.SetFullPanelPresentationSettings(prefs with { MotionIntensityPercent = 100, LyricsVisible = false });
+            Pump(185);
+            ReadToggle(t).Toggle();
+            AssertGlyph(t, on: true);
+            Assert.IsFalse(Animated(path));
+            _observations.Add("expanded-normal: existing Win32 ClientAreaAnimation=false at app motion=100, no glyph clock");
         }
     }
 
@@ -378,9 +420,16 @@ public sealed class NativeCardLyricsProbe
     {
         w.Activate(); Keyboard.Focus(t);
         var source = PresentationSource.FromVisual(t) ?? throw new InvalidOperationException("Missing presentation source.");
-        foreach (RoutedEvent routed in new[] { Keyboard.KeyDownEvent, Keyboard.KeyUpEvent })
+        foreach (var (preview, routed) in new[]
         {
-            t.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = routed, Source = t });
+            (Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent), (Keyboard.PreviewKeyUpEvent, Keyboard.KeyUpEvent)
+        })
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = preview, Source = t };
+            t.RaiseEvent(args);
+            if (args.Handled) continue;
+            args.RoutedEvent = routed;
+            t.RaiseEvent(args);
         }
         Pump(90);
     }
@@ -450,9 +499,29 @@ public sealed class NativeCardLyricsProbe
         tick.Start(); Dispatcher.PushFrame(f);
     }
 
-    private static bool SetSystemAnimations(bool enabled) => SystemParametersInfo(0x1043, 0, new IntPtr(enabled ? 1 : 0), 2);
-    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SystemParametersInfo(uint action, uint data, IntPtr value, uint flags);
+    private static bool? ReadWin32AnimationPreference() =>
+        GetSystemPreference(0x1042, 0, out int value, 0) ? value != 0 : null;
+
+    private bool TrySetWin32AnimationPreference(bool enabled, string reason)
+    {
+        bool ok = SetSystemPreference(0x1043, 0, new IntPtr(enabled ? 1 : 0), 2);
+        int error = ok ? 0 : Marshal.GetLastWin32Error();
+        Pump(140);
+        bool? live = ReadWin32AnimationPreference();
+        if (live == enabled && SystemParameters.ClientAreaAnimation != enabled)
+        {
+            // A test host can miss a broadcast. Only refresh the cached native read; never forge it.
+            typeof(SystemParameters).GetMethod("InvalidateCache", BindingFlags.Static | BindingFlags.NonPublic, null,
+                new[] { typeof(int) }, null)?.Invoke(null, new object[] { 0x1043 });
+        }
+        _observations.Add($"Win32 motion {reason}: request={enabled}, returned={ok}, error={error}, read={live}, WPF={SystemParameters.ClientAreaAnimation}, highContrast={SystemParameters.HighContrast}");
+        return ok;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetSystemPreference(uint action, uint data, IntPtr value, uint flags);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemPreference(uint action, uint data, out int value, uint flags);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
