@@ -116,9 +116,13 @@ try {
  if(mode==="state")console.log(JSON.stringify(compress(await value(inspect))));
  else {
    let first,btn;
-   for(let i=0;i<30;i++){
-     first=await value(inspect);
-     if(first?.actualDocument?.ready==="loading"&&!first?.actualDocument?.error){await delay(460);continue;}
+   for(let i=0;i<51;i++){
+     try { first=await value(inspect); }
+     catch(e) { if(i<50){await delay(430);continue;} throw e; }
+     // Chromium publishes the requested URL before the first renderer document exists.
+     // A complete about:blank is a transitional context, not a site, login, or region block.
+     if(first?.actualDocument?.scheme==="about:" ||
+        (first?.actualDocument?.ready==="loading"&&!first?.actualDocument?.error)){await delay(430);continue;}
      if(!first||first.block||stopGate(first))break;
      btn=findVisibleButton(first,mode==="pause"?"pause":"play");
      if(btn)break;
@@ -127,7 +131,7 @@ try {
    if(!btn||stopGate(first)){console.log(JSON.stringify({block:stopGate(first)?
       "Public route gated; no account, region, privacy or legal confirmation was acted on":
       "No verified normal Preview / Play Preview or Pause button for the exact public song",
-      at:compress(first),visibleControls:first?.buttons}));}
+      at:compress(first),visibleControls:first?.buttons,frame:(await call("Page.getFrameTree").catch(()=>null))?.frameTree?.frame?.url?.split("?")[0]}));}
    else{
      await click(btn);
      const samples=[];
