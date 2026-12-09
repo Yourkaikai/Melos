@@ -16,7 +16,7 @@ $script:firewalls=[Collections.Generic.List[string]]::new()
 $script:qq=$null
 $summary=[ordered]@{os=[Environment]::OSVersion.VersionString;arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();
     session=(Get-Process -Id $PID).SessionId; endpoint=$verified.selectedRender; officialDownload=$null; install=$null;
-    direct=$null; loadedFiles=$null; queue=$null; releaseSha256=$null; scenarios=@(); complete=$false; blocker=$null}
+    direct=$null; loadedFiles=$null; queue=$null; secondTrackSeparately=$null; releaseSha256=$null; scenarios=@(); complete=$false; blocker=$null}
 function Say([string]$line){Write-Host $line;Add-Content -LiteralPath (Join-Path $Evidence 'real-qq.txt') -Value $line}
 function Quote([string]$value) { '"'+$value+'"' }
 function Download([uri]$uri,[string]$dest,[string[]]$allowed) {
@@ -316,27 +316,68 @@ function ObservePair([string]$track,[bool]$playing,[string]$label) {
     Record 'QQ_READBACK' $entry
     return $entry
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class QqQaWindowCapture
+{
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window,int flags);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
+}
+'@
 function CaptureOwnedQq([Diagnostics.Process]$owned,[string]$name) {
     try {
         Add-Type -AssemblyName System.Drawing.Common
-        $owned.Refresh()
-        $handle=$owned.MainWindowHandle
-        if($handle -eq [IntPtr]::Zero){return}
-        $el=[Windows.Automation.AutomationElement]::FromHandle($handle)
-        if($el.Current.ProcessId -ne $owned.Id){return}
-        $null=[MelosOwnedMouse]::SetForegroundWindow($handle)
-        Start-Sleep -Milliseconds 170
-        if([Pod]::GetForegroundWindow() -ne $handle){return}
+        $raw=@(OwnWindows $owned.Id | Where-Object{
+            ($_.Current.Name -match '(?i)QQ音乐|^MelosQA-Tone-') -and $_.Current.NativeWindowHandle -gt 0 -and $_.Current.BoundingRectangle.Height -ge 300
+        } | Sort-Object {$_.Current.BoundingRectangle.Width*$_.Current.BoundingRectangle.Height} -Descending)
+        if($raw.Count -eq 0){Say 'QQ_ONLY_CAPTURE no native full player window, not claiming a picture';return}
+        $el=$raw[0]
+        $handle=[IntPtr]$el.Current.NativeWindowHandle
+        [uint32]$pidCheck=0
+        $null=[QqQaWindowCapture]::GetWindowThreadProcessId($handle,[ref]$pidCheck)
+        if($pidCheck -ne $owned.Id){throw 'UIA candidate no longer belongs to verified QQ process'}
+        $null=[QqQaWindowCapture]::ShowWindow($handle,9)
+        Start-Sleep -Milliseconds 200
         $r=$el.Current.BoundingRectangle
-        if($r.IsEmpty -or $r.Width -lt 280 -or $r.Height -lt 145 -or $r.Width -gt 1500 -or $r.Height -gt 1000){return}
+        if($r.IsEmpty -or $r.Width -lt 280 -or $r.Height -lt 145 -or $r.Width -gt 1800 -or $r.Height -gt 1100){throw 'No exact reasonable owned window rectangle'}
         $bmp=[Drawing.Bitmap]::new([int]$r.Width,[int]$r.Height)
         try{
             $g=[Drawing.Graphics]::FromImage($bmp)
-            try {$g.CopyFromScreen([int]$r.X,[int]$r.Y,0,0,$bmp.Size)}finally{$g.Dispose()}
-            $bmp.Save((Join-Path $Evidence ("qq-only-"+$name+".png")),[Drawing.Imaging.ImageFormat]::Png)
+            try{
+                $dc=$g.GetHdc()
+                try {$ok=[QqQaWindowCapture]::PrintWindow($handle,$dc,2)} finally {$g.ReleaseHdc($dc)}
+            } finally {$g.Dispose()}
+            if(!$ok){throw 'Owned window PrintWindow failed'}
+            $jpeg=Join-Path $Evidence ("qq-only-"+$name+".jpg")
+            $bmp.Save($jpeg,[Drawing.Imaging.ImageFormat]::Jpeg)
+            $b=[Convert]::ToBase64String([IO.File]::ReadAllBytes($jpeg))
+            Say "QQ_ONLY_CAPTURE $name from native owned HWND client $($r.Width)x$($r.Height), inspect for blank before using."
+            if($b.Length -le 240000) {
+                for($i=0;$i -lt $b.Length;$i+=2800){
+                    Write-Host ('QQ_FRAME_'+$name+':'+$b.Substring($i,[Math]::Min(2800,$b.Length-$i)))
+                }
+            }
         }finally{$bmp.Dispose()}
-        Say "QQ_ONLY_CAPTURE $name exact official player foreground and bounding rectangle"
-    } catch {Say ('QQ scoping capture unavailable: '+$_.Exception.Message)}
+    } catch {Say ('QQ scope capture unavailable: '+$_.Exception.Message)}
+}
+function PressOriginalQqCard($card,[int]$owner,[string[]]$ids){
+    try{
+        $id=ClickCard $card $owner $ids
+        return @{id=$id; input='native mouse with HWND hit verification'}
+    }catch{
+        if($summary.arch -ne 'Arm64'){throw}
+        $ae=[Windows.Automation.AutomationElement]
+        foreach($id in $ids){
+            $button=FindUia $card ($ae::AutomationIdProperty) $id
+            if($button -and $button.Current.ProcessId -eq $owner -and !$button.Current.IsOffscreen -and (InvokeUia $button)){
+                Say "ARM_UIA_INVOKE $id original visible button; native pointer not achieved."
+                return @{id=$id; input='standard UI Automation Invoke on the same original owned button; not a mouse pass'}
+            }
+        }
+        throw
+    }
 }
 function AddTracksByNativeDialog([string[]]$paths){
     $ae=[Windows.Automation.AutomationElement]
@@ -483,7 +524,7 @@ try {
     }
     foreach($plan in $plans){
         $card=FindCard $melos.Id $plan.from
-        $pressed=ClickCard $card $melos.Id $plan.ids
+        $pressed=PressOriginalQqCard $card $melos.Id $plan.ids
         $r=ObservePair $plan.to $plan.playing ('official Melos '+$plan.name)
         $summary.scenarios+=@(@{step=$plan.name;nativeButton=$pressed;result=$r})
         if(!$r.independentlyProven){throw ('Could not verify '+$plan.name+' in the independently working QQ Music player/PCM.')}
@@ -491,6 +532,16 @@ try {
     $summary.complete=$summary.queue.twoTrack -and $summary.scenarios.Count -eq 5
     if($summary.complete){Say 'QQ_TRANSPORT_PASS actual official Melos original card Play → Pause → Resume → Next → Previous and real Tencent clock/PCM readback.'}
     else{Say 'QQ_THREE_CONTROLS_ONLY: Play/Pause/Resume verified. Ordered two-track transport unverified.'}
+    if(!$summary.queue.twoTrack){
+        # Separate-file test cannot establish the two-file queue or pass Next/Previous.
+        $null=StartOwned $script:qqExe (Quote $paths[1])
+        Start-Sleep -Milliseconds 850
+        $current=(OwnedCommand).sample
+        if($current -and $current.Song -ceq $b -and $current.State -ne 'Playing'){Record 'QQ_DIRECT_BETA_PLAY_CONTROL' (OwnedCommand play)}
+        $summary.secondTrackSeparately=ObservePair $b $true 'separate Beta file (not queue)'
+        if($summary.secondTrackSeparately.independentlyProven){Say 'QQ_SECOND_WAV_SEPARATELY_PASS: both exact local WAV files play separately; library playlist schedule remains unverified.'}
+        CaptureOwnedQq $script:qq 'second-file'
+    }
 } catch {
     $summary.blocker=$_.Exception.Message
     Say ('QQ_UNVERIFIED '+$summary.blocker)
