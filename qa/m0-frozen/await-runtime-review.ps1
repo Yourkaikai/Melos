@@ -17,7 +17,7 @@ if($LASTEXITCODE -ne 0 -or (& git rev-parse FETCH_HEAD).Trim() -cne $commit){thr
 $tree=@(& git ls-tree -r $commit -- qa/m0-runtime)
 if($LASTEXITCODE -ne 0 -or $tree.Count -lt 1 -or $tree.Count -gt 22){throw 'Unexpected QA helper file count.'}
 foreach($entry in $tree){
-  if($entry -cnotmatch '^100644 blob [0-9a-f]{40}\tqa/m0-runtime/[A-Za-z0-9_.-]+\.(ps1|js|html|py|md|json|cs|csproj)$'){throw 'QA helper contains an unapproved file type/tree shape.'}
+  if($entry -cnotmatch '^100644 blob [0-9a-f]{40}\tqa/m0-runtime/[A-Za-z0-9_.-]+\.(ps1|mjs|js|html|py|md|json|cs|csproj)$'){throw 'QA helper contains an unapproved file type/tree shape.'}
 }
 $zip=Join-Path $env:RUNNER_TEMP 'm0-runtime-reviewed-scripts.zip'
 $folder=Join-Path $env:RUNNER_TEMP 'm0-runtime-reviewed-scripts'

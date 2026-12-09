@@ -1,3 +1,4 @@
+# Pinned native UX helper includes its reviewed local ESM fixture.
 # Freeze the reviewed lock already checked in under qa/m0-vm.
 name: Melos M0 single-package Windows acceptance
 on:
