@@ -13,7 +13,7 @@ function VisibleOwned($p) {
 function WaitResult([string]$purpose,[scriptblock]$observation,[int]$seconds=12){
     $end=[DateTime]::UtcNow.AddSeconds($seconds)
     do{
-        try{$v=& $observation;if($v){return $v}}catch [Windows.Automation.ElementNotAvailableException]{}
+        try{$polledValue=& $observation;if($polledValue){return $polledValue}}catch [Windows.Automation.ElementNotAvailableException]{}
         Start-Sleep -Milliseconds 180
     }while([DateTime]::UtcNow -lt $end)
     throw "Did not observe $purpose in the original visible candidate UI."
@@ -79,12 +79,12 @@ function RunSettings($p,[string]$exe,[string]$conf){
             foreach($w in @(VisibleOwned $p)){ $box=ById $w 'SearchInput';if($box -and !$box.Current.IsOffscreen){return $w} }
         } 23
         Shot $win $p.Id 'settings-original-window'
-        $input=ById $win 'SearchInput'
+        $searchElement=ById $win 'SearchInput'
         NativeKeys $win $p.Id '^f'
         $f=WaitResult 'Ctrl+F keyboard focus on SearchInput' {$test=CurrentFocus $p.Id;if($test.id -ceq 'SearchInput'){return $test}} 4
         NativeKeys $win $p.Id 'lyrics'
-        $v=$input.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-        $null=WaitResult 'typed lyrics query' {if($v.Current.Value -ceq 'lyrics'){return 'typed'}} 4
+        $searchValuePattern=$searchElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        $null=WaitResult 'typed lyrics query' {if($searchValuePattern.Current.Value -ceq 'lyrics'){return 'typed'}} 4
         $during=CurrentFocus $p.Id
         if($during.id -cne 'SearchInput'){throw 'Typing lost focus before committing a suggestion.'}
         NativeKeys $win $p.Id '{ESC}'
@@ -93,7 +93,7 @@ function RunSettings($p,[string]$exe,[string]$conf){
         if($esc.id -ceq 'SearchInput'){throw 'Escape did not leave settings search.'}
         NativeKeys $win $p.Id '^f'
         NativeKeys $win $p.Id 'show lyrics'
-        $q=WaitResult 'second keyboard query' {if($v.Current.Value -ceq 'show lyrics'){return $v.Current.Value}} 4
+        $q=WaitResult 'second keyboard query' {if($searchValuePattern.Current.Value -ceq 'show lyrics'){return $searchValuePattern.Current.Value}} 4
         NativeKeys $win $p.Id '{ENTER}'
         $toggle=WaitResult 'Lyrics page content, not sidebar, after Enter' {
             $x=TryActions $win @('ShowLyricsToggle') @('Show lyrics');if($x){return $x}
@@ -115,7 +115,7 @@ function RunSettings($p,[string]$exe,[string]$conf){
 function RunCardLyrics($p,[string]$song){
     $card=FindCard $p.Id $song
     $null=[MelosOwnedMouse]::SetForegroundWindow((Hwnd $card))
-    $ids=@('LyricsButton','WideLyricsButton','SquareLyricsButton','BarLyricsButton','ToggleLyricsButton','PopLyricsButton')
+    $ids=@('LyricsToggleButton','WideLyricsToggleButton','LyricsButton','WideLyricsButton','SquareLyricsButton','BarLyricsButton','ToggleLyricsButton','PopLyricsButton')
     $li=TryActions $card $ids @('Show synced lyrics')
     if(!$li){throw 'No verified original card lyrics control available.'}
     $before=[string]$li.Current.Name
@@ -139,7 +139,7 @@ function RunFocus($p,[string]$song){
     $null=[MelosOwnedMouse]::SetForegroundWindow($cardHandle)
     $entered=$null
     $before=@(VisibleOwned $p|ForEach-Object{(Hwnd $_).ToInt64()})
-    $ids=@('FocusButton','FocusLaunchButton','WideFocusButton','SquareFocusButton','BarFocusButton','CoverFocusButton')
+    $ids=@('FocusModeButton','FocusButton','FocusLaunchButton','WideFocusButton','SquareFocusButton','BarFocusButton','CoverFocusButton')
     $moreIds=@('StyleButton','WideStyleButton','SquareStyleButton','BarStyleButton','MoreButton','WideMoreButton','SquareMoreButton','BarMoreButton')
     $choice=TryActions $card $ids @('Focus mode','Focus Mode','Open Focus mode')
     $route='direct-card'
