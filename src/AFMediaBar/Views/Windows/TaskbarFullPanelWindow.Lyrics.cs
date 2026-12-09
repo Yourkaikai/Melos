@@ -9,7 +9,6 @@ namespace AFMediaBar.Views.Windows;
 
 public partial class TaskbarFullPanelWindow
 {
-    private bool _updatingPanelLyricsToggle;
     private bool _panelLyricSweepIncomplete;
     private PanelLyricRows _panelLyricRows;
     private LyricsLanguageMode _panelLyricLanguageMode = LyricsLanguageMode.Bilingual;
@@ -29,9 +28,7 @@ public partial class TaskbarFullPanelWindow
     private void SyncPanelLyricsToggle()
     {
         if (PanelLyricsToggle is null) return;
-        _updatingPanelLyricsToggle = true;
-        try { PanelLyricsToggle.IsChecked = PanelPreferences.LyricsVisible; }
-        finally { _updatingPanelLyricsToggle = false; }
+        PanelLyricsToggle.ApplyConfirmed(PanelPreferences.LyricsVisible);
         UpdatePanelLyricsToggleLabel();
     }
 
@@ -40,12 +37,12 @@ public partial class TaskbarFullPanelWindow
             ? "Loc.Panel.FullPanel.LyricsHide"
             : "Loc.Panel.FullPanel.LyricsToggle");
 
-    private void PanelLyricsToggle_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_updatingPanelLyricsToggle || _isClosing) return;
+    private void PanelLyricsToggle_StateChanged(object sender, RoutedEventArgs e) =>
         UpdatePanelLyricsToggleLabel();
-        bool visible = PanelLyricsToggle.IsChecked == true;
-        if (visible != PanelPreferences.LyricsVisible)
+
+    private void RequestPanelLyricsVisibility(bool visible)
+    {
+        if (!_isClosing)
             SettingsManager.SetFullPanelPresentationSettings(PanelPreferences with { LyricsVisible = visible });
     }
 

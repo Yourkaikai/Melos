@@ -488,8 +488,6 @@
             <Border x:Name="Surface" CornerRadius="14" Background="Transparent" ClipToBounds="False" RenderTransformOrigin="0.5,0.5">
                 <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                 <Grid ClipToBounds="False">
-                    <Border x:Name="CheckedPill" Margin="1.5" CornerRadius="12" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
-                    <Border x:Name="HoverSheen" Margin="1" CornerRadius="13" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0" IsHitTestVisible="False" />
                     <Viewbox x:Name="LyricsIconHost" Width="13.5" Height="13.5" Margin="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                         <Canvas Width="24" Height="24">
                             <!-- Unchecked quiet outline state -->
@@ -513,7 +511,6 @@
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsChecked" Value="True">
-                    <Setter TargetName="CheckedPill" Property="Opacity" Value="0.46" />
                     <Setter TargetName="LyricsBubble" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="LyricsLines" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="LyricsFilledGlyph" Property="Visibility" Value="Visible" />

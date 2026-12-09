@@ -74,7 +74,6 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private Brush? _portraitLyricsCylinderFadeMask;
     private bool _isSeeking;
     private bool _updatingSlider;
-    private bool _updatingLyricsToggle;
     private bool _isClosing;
     private bool _settingsUpdateInFlight;
     private int _volumePillVersion;
@@ -140,6 +139,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         QQMusicFavoriteService qqMusicFavorite)
     {
         InitializeComponent();
+        LyricsToggleButton.ReadVisibility = WideLyricsToggleButton.ReadVisibility = () => SettingsManager.Current.DesktopCard.LyricsVisible;
+        LyricsToggleButton.WriteVisibility = WideLyricsToggleButton.WriteVisibility = RequestDesktopLyricsVisibility;
         FreezeStaticVisualBrushes();
 
         _mediaSessionService = mediaSessionService;
@@ -606,17 +607,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         Topmost = _isAutoSecondarySession || settings.Topmost;
         UpdatePinVisual(Topmost);
 
-        _updatingLyricsToggle = true;
-        try
-        {
-            LyricsToggleButton.IsChecked = settings.LyricsVisible;
-            WideLyricsToggleButton.IsChecked = settings.LyricsVisible;
-            UpdateLyricsToggleTooltip(settings.LyricsVisible);
-        }
-        finally
-        {
-            _updatingLyricsToggle = false;
-        }
+        SyncDesktopLyricsToggle(settings.LyricsVisible);
 
         bool shouldReposition = !_isAutoSecondarySession && (reposition || (settings.Left is null && settings.Top is null && _hasSavedPosition));
         _hasSavedPosition = settings.Left.HasValue && settings.Top.HasValue;
@@ -1733,35 +1724,35 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
     }
 
-    private void LyricsToggleButton_Changed(object sender, RoutedEventArgs e)
+    private void SyncDesktopLyricsToggle(bool visible)
     {
-        if (_updatingLyricsToggle || _isClosing) return;
-        bool visible = sender is ToggleButton tb && tb.IsChecked == true;
-        _updatingLyricsToggle = true;
-        try
-        {
-            LyricsToggleButton.IsChecked = visible;
-            WideLyricsToggleButton.IsChecked = visible;
-        }
-        finally
-        {
-            _updatingLyricsToggle = false;
-        }
-
-        ApplyStyleAndScaleGeometry(_activeStyle, _activeScale, visible, _hideArtwork, reposition: false);
-        if (_isAutoSecondarySession)
-            PlaceForAutoSecondarySession(showWindow: false);
+        LyricsToggleButton.ApplyConfirmed(visible);
+        WideLyricsToggleButton.ApplyConfirmed(visible);
         UpdateLyricsToggleTooltip(visible);
-        UpdateTimingAndLyrics(forceLyricUpdate: true);
+    }
 
+    private void RequestDesktopLyricsVisibility(bool visible)
+    {
+        if (_isClosing) return;
+        var original = SettingsManager.Current.DesktopCard;
         _settingsUpdateInFlight = true;
         try
         {
-            SettingsManager.SetDesktopCardSettings(SettingsManager.Current.DesktopCard with { LyricsVisible = visible });
+            SettingsManager.SetDesktopCardSettings(original with { LyricsVisible = visible });
         }
         finally
         {
             _settingsUpdateInFlight = false;
+            // An observer can fail after the setting was assigned. Read the live setting, not click intent.
+            bool confirmed = SettingsManager.Current.DesktopCard.LyricsVisible;
+            SyncDesktopLyricsToggle(confirmed);
+            if (confirmed != original.LyricsVisible)
+            {
+                ApplyStyleAndScaleGeometry(_activeStyle, _activeScale, confirmed, _hideArtwork, reposition: false);
+                if (_isAutoSecondarySession)
+                    PlaceForAutoSecondarySession(showWindow: false);
+                UpdateTimingAndLyrics(forceLyricUpdate: true);
+            }
         }
     }
 

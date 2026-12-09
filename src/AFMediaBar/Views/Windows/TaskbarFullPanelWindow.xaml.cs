@@ -96,6 +96,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _pruneCoordinator = pruneCoordinator;
         _displaySuspended = pruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff;
         InitializeComponent();
+        PanelLyricsToggle.ReadVisibility = () => PanelPreferences.LyricsVisible;
+        PanelLyricsToggle.WriteVisibility = RequestPanelLyricsVisibility;
+        PanelLyricsToggle.AllowConfirmAnimation = () => ResolvePanelMotion().UseTransitions;
         InitializePanelVisuals();
         _mediaSessionService = mediaSessionService;
         _audioInteractionService = audioInteractionService;

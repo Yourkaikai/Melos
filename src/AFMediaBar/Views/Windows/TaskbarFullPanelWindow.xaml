@@ -931,10 +931,10 @@
                                 </Grid>
                                 <Border x:Name="DockDivider" Width="0" Height="0" Margin="0" Visibility="Collapsed" />
 
-                                <CheckBox x:Name="PanelLyricsToggle" Width="28" Height="28" Margin="9,0,0,0"
+                                <components:CardLyricsCheckBox x:Name="PanelLyricsToggle" Width="28" Height="28" Margin="9,0,0,0"
                                           VerticalAlignment="Center" Style="{StaticResource HiFiLyricsToggle}"
                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                          Checked="PanelLyricsToggle_Changed" Unchecked="PanelLyricsToggle_Changed" />
+                                          Checked="PanelLyricsToggle_StateChanged" Unchecked="PanelLyricsToggle_StateChanged" />
 
                                 <!-- Quiet Whisper Audio Trigger (scroll wheel adjusts volume directly; click opens frosted Device + Volume popover) -->
                                 <Grid x:Name="AudioTriggerHost" Margin="2,0,0,0" VerticalAlignment="Center">

@@ -690,10 +690,9 @@
                                         <TextBlock Text="/" FontSize="9.5" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.34" Margin="4,0" VerticalAlignment="Center" />
                                         <TextBlock x:Name="WideDurationText" Text="00:00" FontSize="10.5"
                                                    Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.58" VerticalAlignment="Center" />
-                                        <CheckBox x:Name="WideLyricsToggleButton" Width="26" Height="26" Margin="8,0,0,0"
+                                        <components:CardLyricsCheckBox x:Name="WideLyricsToggleButton" Width="26" Height="26" Margin="8,0,0,0"
                                                   VerticalAlignment="Center" Style="{StaticResource HiFiLyricsToggle}"
-                                                  ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}"
-                                                  Checked="LyricsToggleButton_Changed" Unchecked="LyricsToggleButton_Changed" />
+                                                  ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -1194,16 +1193,14 @@
                                         Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
                                 </ui:Button>
 
-                                <CheckBox
+                                <components:CardLyricsCheckBox
                                     x:Name="LyricsToggleButton"
                                     Width="30"
                                     Height="30"
                                     VerticalAlignment="Center"
                                     Style="{StaticResource HiFiLyricsToggle}"
                                     ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                    Checked="LyricsToggleButton_Changed"
-                                    Unchecked="LyricsToggleButton_Changed" />
+                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
