@@ -291,18 +291,52 @@ function ObservePair([string]$track,[bool]$playing,[string]$label) {
         if($a -and $a.Song -ceq $track -and $a.State -ceq $(if($playing){'Playing'}else{'Paused'})) {break}
         Start-Sleep -Milliseconds 230
     }while([DateTime]::UtcNow -lt $until)
+    $initial=$a
+    $nativeTrail=@($a)
+    if(!$playing){Start-Sleep -Milliseconds 1850; $a=(OwnedCommand).sample; $nativeTrail+=@($a)}
     $pcm=ObserveOutput
     $b=(OwnedCommand).sample
+    $nativeTrail+=@($b)
+    if(!$playing -and $a -and $b -and $a.State -ceq 'Paused' -and $b.State -ceq 'Paused' -and
+       [Math]::Abs($b.RawPosition-$a.RawPosition) -gt 0.1){
+        # Preserve early jumps in the log; re-check one bounded settled pair after the source delivered its final update.
+        $a=$b
+        Start-Sleep -Milliseconds 1450
+        $b=(OwnedCommand).sample
+        $nativeTrail+=@($b)
+    }
     $clockDelta=if($a -and $b){[Math]::Round($b.RawPosition-$a.RawPosition,3)}else{$null}
     $same=$a -and $b -and $a.Song -ceq $track -and $b.Song -ceq $track -and
         ($a.State -ceq $(if($playing){'Playing'}else{'Paused'})) -and ($b.State -ceq $(if($playing){'Playing'}else{'Paused'}))
     $clock=if(!$same){$false}elseif($playing){$clockDelta -ge 0.30}else{[Math]::Abs($clockDelta) -lt 0.1}
     $expectedPcm=Typical $pcm $track $playing
     $got=$same -and $(if($verified.pcm){$expectedPcm}else{$clock -and ($playing -or $expectedPcm)})
-    $entry=@{ label=$label; title=$track; playbackExpected=$playing; before=$a; after=$b; nativeRawClockDelta=$clockDelta;
+    $entry=@{ label=$label; title=$track; playbackExpected=$playing; initial=$initial; before=$a; after=$b; nativeSamples=$nativeTrail; nativeRawClockDelta=$clockDelta;
         clockMovedOrHeld=$clock; realPcm=$pcm; pcmMatches=$expectedPcm; priorPcmVerified=$verified.pcm; independentlyProven=$got }
     Record 'QQ_READBACK' $entry
     return $entry
+}
+function CaptureOwnedQq([Diagnostics.Process]$owned,[string]$name) {
+    try {
+        Add-Type -AssemblyName System.Drawing.Common
+        $owned.Refresh()
+        $handle=$owned.MainWindowHandle
+        if($handle -eq [IntPtr]::Zero){return}
+        $el=[Windows.Automation.AutomationElement]::FromHandle($handle)
+        if($el.Current.ProcessId -ne $owned.Id){return}
+        $null=[MelosOwnedMouse]::SetForegroundWindow($handle)
+        Start-Sleep -Milliseconds 170
+        if([Pod]::GetForegroundWindow() -ne $handle){return}
+        $r=$el.Current.BoundingRectangle
+        if($r.IsEmpty -or $r.Width -lt 280 -or $r.Height -lt 145 -or $r.Width -gt 1500 -or $r.Height -gt 1000){return}
+        $bmp=[Drawing.Bitmap]::new([int]$r.Width,[int]$r.Height)
+        try{
+            $g=[Drawing.Graphics]::FromImage($bmp)
+            try {$g.CopyFromScreen([int]$r.X,[int]$r.Y,0,0,$bmp.Size)}finally{$g.Dispose()}
+            $bmp.Save((Join-Path $Evidence ("qq-only-"+$name+".png")),[Drawing.Imaging.ImageFormat]::Png)
+        }finally{$bmp.Dispose()}
+        Say "QQ_ONLY_CAPTURE $name exact official player foreground and bounding rectangle"
+    } catch {Say ('QQ scoping capture unavailable: '+$_.Exception.Message)}
 }
 function AddTracksByNativeDialog([string[]]$paths){
     $ae=[Windows.Automation.AutomationElement]
@@ -391,7 +425,9 @@ try {
         Start-Sleep -Milliseconds 1150
         if((OwnedCommand).sample.Song -cne $a){throw 'The actual first local track is not available; do not infer order.'}
     }
-    $null=AddTracksByNativeDialog $paths
+    CaptureOwnedQq $script:qq 'local-playing'
+    $chooser=AddTracksByNativeDialog $paths
+    $summary.loadedFiles.nativeFileChooser=$chooser
     $current=(OwnedCommand).sample
     if($current -and $current.Song -eq $a -and $current.CanNext){
         Record 'QQ_NATIVE_NEXT_ONLY' (OwnedCommand next)
@@ -400,6 +436,24 @@ try {
             Record 'QQ_NATIVE_PREVIOUS_ONLY' (OwnedCommand previous)
             $prior=ObservePair $a $true 'official QQ native Previous'
             $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior}
+        }
+    }
+    if(!$summary.queue -and !$chooser){
+        $localPlaylist=Join-Path $audio 'wav/play.m3u8'
+        if(Test-Path -LiteralPath $localPlaylist){
+            $null=StartOwned $script:qqExe (Quote $localPlaylist)
+            Start-Sleep -Milliseconds 1500
+            $candidate=(OwnedCommand).sample
+            Record 'QQ_OFFICIAL_LOCAL_M3U8_TRIAL' @{actual=$candidate; exactLocalPlaylist=$true}
+            if($candidate -and $candidate.Song -ceq $a -and $candidate.CanNext){
+                Record 'QQ_NATIVE_NEXT_PLAYLIST' (OwnedCommand next)
+                $paired=ObservePair $b $true 'native Next after local playlist argument'
+                if($paired.independentlyProven -and $paired.after.CanPrevious){
+                    Record 'QQ_NATIVE_PREVIOUS_PLAYLIST' (OwnedCommand previous)
+                    $prior=ObservePair $a $true 'native Previous after local playlist argument'
+                    $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior}
+                }
+            }
         }
     }
     if(!$summary.queue){$summary.queue=@{twoTrack=$false;note='No independently proven ordered two-song queue; skip not treated as Melos result'}}
@@ -412,6 +466,7 @@ try {
     $melos=StartRelease
     $null=FindCard $melos.Id $a
     $before=(OwnedCommand).sample
+    if(!$before){throw 'No attributed native source after preparing the unmodified card.'}
     if($before.State -eq 'Playing'){Record 'QQ_NATIVE_PAUSE_TO_PREPARE' (OwnedCommand pause)}
     $staging=ObservePair $a $false 'QQ direct pause staging'
     if(!$staging.independentlyProven){throw 'Cannot establish independent real paused staging without Melos; stop.'}
