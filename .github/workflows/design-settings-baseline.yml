@@ -1,0 +1,28 @@
+name: Settings design baseline (isolated)
+on:
+  push:
+    branches: ['qa/design-settings-audit-20261209']
+permissions:
+  contents: read
+jobs:
+  windows-ui:
+    name: Capture official Melos V1.4.2 settings on Windows
+    runs-on: windows-2025
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned public build and audit visible settings
+        shell: pwsh
+        run: .\tools\qa\Capture-SettingsDesignAudit.ps1
+      - name: Keep only captured settings screenshots and observation notes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-design-v142-baseline
+          path: |
+            ${{ runner.temp }}/settings-design-evidence/*.jpg
+            ${{ runner.temp }}/settings-design-evidence/*.txt
+          if-no-files-found: warn
+          retention-days: 14
