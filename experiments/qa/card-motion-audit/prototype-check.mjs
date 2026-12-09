@@ -56,7 +56,7 @@ try {
       for(const mode of ["expanded","compact","wide","portrait","square","float","capsule","focus"]){
         const entry=await evalJs(`(()=>{document.querySelector('[data-mode-select=${mode}]').click();
           const root=document.querySelector(".sample"), r=root.getBoundingClientRect(), round=x=>+x.toFixed(2);
-          const layout=e=>{const a=e.getBoundingClientRect();return [round(a.x-r.x),round(a.y-r.y),round(a.width),round(a.height)];};
+          const layout=e=>{const a=e.getBoundingClientRect();return a.width===0&&a.height===0?[0,0,0,0]:[round(a.x-r.x),round(a.y-r.y),round(a.width),round(a.height)];};
           return [root.dataset.mode,round(r.width),round(r.height),...Array.from(root.querySelectorAll(".trans button, .tools button, .clock, .time")).map(e=>[e.dataset.trans||e.dataset.which||e.className,...layout(e)])];
         })()`);
         entries.push([width,entry]);
