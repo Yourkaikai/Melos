@@ -16,7 +16,7 @@ Native.GetWindowThreadProcessId(tray,out uint trayPid);
 Native.GetWindowThreadProcessId(shell,out uint shellPid);
 using var explorer=Process.GetProcessById((int)trayPid);
 using var owner=Process.GetCurrentProcess();
-if (trayPid!=shellPid || explorer.SessionId!=owner.SessionId || explorer.ProcessName!="explorer")
+if (trayPid!=shellPid || explorer.SessionId!=owner.SessionId || !string.Equals(explorer.ProcessName,"explorer",StringComparison.OrdinalIgnoreCase))
 {
     Emit(new {variant,actualExplorer=false,block="Not a real owned-session Explorer taskbar",trayPid,shellPid,name=explorer.ProcessName}); return 0;
 }
@@ -174,18 +174,18 @@ record Frame(Box ParentBefore,Box ParentAfter,Box ParentClient,Pt ClientOrigin,B
     public int Height=>Bottom-Top;
 }
 enum Side {Bottom,Top,Left,Right}
-record Edge(Side Side)
+record Edge(Side Location)
 {
     public static Edge Resolve(Box rect,Box screen)=>rect.Width>=rect.Height?
         new(rect.Top<=screen.Top+screen.Height/2?Side.Top:Side.Bottom):
         new(rect.Left<=screen.Left+screen.Width/2?Side.Left:Side.Right);
-    public bool Horizontal=>Side is Side.Bottom or Side.Top;
+    public bool Horizontal=>Location is Side.Bottom or Side.Top;
     public int CrossSize(Box r)=>Horizontal?r.Height:r.Width;
     public int VisibleCross(Box t,Box s)=>Horizontal?
         Math.Max(0,Math.Min(t.Bottom,s.Bottom)-Math.Max(t.Top,s.Top)):
         Math.Max(0,Math.Min(t.Right,s.Right)-Math.Max(t.Left,s.Left));
     public Pt Away(Box s)=>new(s.Left+s.Width/2,s.Top+s.Height/2);
-    public Pt Trigger(Box s)=>Side switch {
+    public Pt Trigger(Box s)=>Location switch {
         Side.Top=>new(s.Left+s.Width/3,s.Top),
         Side.Bottom=>new(s.Left+s.Width/3,s.Bottom-1),
         Side.Left=>new(s.Left,s.Top+s.Height/3),
