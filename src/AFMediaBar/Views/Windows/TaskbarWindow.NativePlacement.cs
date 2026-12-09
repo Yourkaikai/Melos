@@ -94,6 +94,7 @@ public partial class TaskbarWindow
 
     private void RetryUnconfirmedTaskbarPlacement()
     {
+        _confirmedTaskbarViewport = null;
         SetSafePlacement(false);
         ApplyMediaBarVisibility();
         if (IsTaskbarPresentationSuspended || _taskbarPostRevealVerifyTimer.IsEnabled ||
