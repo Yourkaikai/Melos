@@ -126,7 +126,8 @@ internal static partial class NativeIdle
         var audioButton = (Button)panel.FindName("AudioPopoverButton");
         var soundFlyout = (Popup)panel.FindName("AudioFlyoutPopup");
         var surface = ((Grid)soundFlyout.Child).Children.OfType<Border>().Single(x=>x.Child is Border);
-        var menu = ((Button)panel.FindName("MelodyHoverHintButton")).ContextMenu;
+        var melodyOwner = (Button)panel.FindName("MelodyHoverHintButton");
+        var menu = melodyOwner.ContextMenu;
         var actualContextOwner = menu.Resources.MergedDictionaries.Single(x=>ReferenceEquals(x,rootDictionary));
         var appWindowHwnd = new WindowInteropHelper(panel).Handle;
         Need(Owns(appWindowHwnd) && IsWindowVisible(appWindowHwnd),"Palette only measures owned visible WPF window");
@@ -219,12 +220,21 @@ internal static partial class NativeIdle
                  ((FrameworkElement)panel.FindName("KineticLyricStage")).IsVisible,
                  "Actual native title/art or line/syllable lyric presentation was not updated");
             var tooltip=AutomationProperties.GetName(play);
-            var popupMenuLabel = AutomationProperties.GetName(menu);
+            // The unopened ContextMenu may not have a presentation tree; it is separately
+            // opened and checked below. This is the existing control on the actual panel.
+            var popupMenuLabel = AutomationProperties.GetName(melodyOwner);
+            bool noLocalLanguageShadow = !rootDictionary.Keys.Cast<object>().OfType<string>()
+                .Any(k=>k.StartsWith("Loc.",StringComparison.Ordinal));
+            Log("palette-live-language", new {
+                index=i, popupMenuLabel, expectedMenuLabel=Translations.Get("Panel.Melody.ChooseStyle"),
+                tooltip, playToolTip=play.ToolTip?.ToString(), expectedTooltip=Translations.Get("Common.Play"),
+                detachedMenuLabel=AutomationProperties.GetName(menu), noLocalLanguageShadow
+            });
             Need(tooltip==Translations.Get("Common.Play") &&
                  (string?)play.ToolTip == tooltip &&
                  popupMenuLabel == Translations.Get("Panel.Melody.ChooseStyle") &&
-                 priorLanguage != popupMenuLabel && !rootDictionary.Keys.Cast<object>().OfType<string>().Any(k=>k.StartsWith("Loc.",StringComparison.Ordinal)),
-                 "Localized text, original play automation label, or parent resource fallback changed");
+                 priorLanguage != popupMenuLabel && noLocalLanguageShadow,
+                 "Actual visible-tree localized text, original play automation label, or parent resource fallback changed");
             var paletteOnlyUs = Stopwatch.GetTimestamp();
             var noopAlloc = GC.GetAllocatedBytesForCurrentThread();
             for(int k=0;k<10;k++) stockExpectedApply();
@@ -251,6 +261,23 @@ internal static partial class NativeIdle
         Need(polarities.Distinct().Count()==2,"Fixture did not reach both stock popup polarities");
         soundFlyout.IsOpen=false;
         apply(media.CurrentSnapshot ?? baseline);
+        menu.IsOpen=true;
+        await panel.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        var menuSource=PresentationSource.FromVisual(menu) as HwndSource;
+        var firstItem=menu.Items.OfType<MenuItem>().First();
+        var liveMenuLabel=AutomationProperties.GetName(menu);
+        string? firstHeader=firstItem.Header?.ToString();
+        var firstHeaderExpected=Translations.Get("Panel.Preferences.MelodyStyle."+firstItem.Tag);
+        bool ownedMenu=menuSource is {Handle:not 0} && Owns(menuSource.Handle) && menuSource.Handle!=appWindowHwnd;
+        Log("palette-open-melody-menu", new {
+            actualWin32Popup=ownedMenu, liveMenuLabel, expectedMenuLabel=Translations.Get("Panel.Melody.ChooseStyle"),
+            firstHeader, firstHeaderExpected
+        });
+        Need(menu.IsOpen && ownedMenu && firstHeader==firstHeaderExpected &&
+             liveMenuLabel==Translations.Get("Panel.Melody.ChooseStyle") &&
+             ReferenceEquals(menu.TryFindResource("ContextMenuBackground"),rootDictionary["AfSettingsPlayerMenuSurfaceBrush"]),
+             "Actual native Melody context menu failed to resolve local palette and localized header while open");
+        menu.IsOpen=false;
         Log("palette-contract-pass",new {
             threeLanguageSwitches=true, warmedRuntime=Environment.Version.ToString(),
             highContrastPolicy="ambient Windows setting only; did not change the system setting",

@@ -41,9 +41,12 @@ try {
     }
     $results=[Collections.Generic.List[object]]::new()
     $k=0
-    foreach ($kind in @('stock','batch','batch','stock','stock','batch','batch','stock','stock','batch','stock','batch')) {
-        $k++
-        $semantic=($k -ge 11)
+    $semanticErrors=$false
+    foreach ($kind in @('semantic-stock','semantic-batch','stock','batch','batch','stock','stock','batch','batch','stock','stock','batch')) {
+        $semantic=$kind.StartsWith('semantic-')
+        if ($semantic) { $kind=$kind.Substring('semantic-'.Length) }
+        elseif ($semanticErrors) { break }
+        else { $k++ }
         $key=if($semantic){'semantic-'+$kind}else{'{0:D2}-{1}' -f $k,$kind}
         $dir=Join-Path $Evidence $key
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -60,6 +63,7 @@ try {
         try { & $one -Probe $probe -Evidence $dir -PanelStartup }
         catch {
             $result=$_.Exception.Message
+            if ($semantic) { $semanticErrors=$true }
             Write-Output "PALETTE_CASE $key inconclusive: $result"
         }
         $results.Add([ordered]@{key=$key;kind=$kind;semantics=$semantic;result=$result})
