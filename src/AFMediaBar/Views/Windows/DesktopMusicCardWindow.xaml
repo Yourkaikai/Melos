@@ -1117,8 +1117,7 @@
                                     Height="30"
                                     VerticalAlignment="Center"
                                     Style="{StaticResource HiFiLyricsToggle}"
-                                    ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+                                    ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}" />
                             </StackPanel>
 
                             <!-- Overlay the existing trailing free slot; do not re-centre the transport group. -->

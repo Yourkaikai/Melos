@@ -934,7 +934,6 @@
 
                                 <components:CardLyricsCheckBox x:Name="PanelLyricsToggle" Width="28" Height="28" Margin="9,0,0,0"
                                           VerticalAlignment="Center" Style="{StaticResource HiFiLyricsToggle}"
-                                          AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
                                           Checked="PanelLyricsToggle_StateChanged" Unchecked="PanelLyricsToggle_StateChanged" />
 
                                 <!-- Quiet Whisper Audio Trigger (scroll wheel adjusts volume directly; click opens frosted Device + Volume popover) -->
