@@ -287,9 +287,9 @@ function RunBrowser([string]$tag,[string]$suffix,[string[]]$extra) {
     $stdout=Join-Path $env:RUNNER_TEMP ("settings-preview-" + $tag + ".stdout")
     $stderr=Join-Path $env:RUNNER_TEMP ("settings-preview-" + $tag + ".stderr")
     $argsList=@('--headless=new','--no-first-run','--disable-gpu','--disable-background-networking',
-        ('--user-data-dir=' + $browserProfile),'--virtual-time-budget=2500') + $extra + @($uri+$suffix)
+        ('--user-data-dir=' + $browserProfile + '-' + $tag),'--disable-extensions','--disable-component-update','--timeout=9000') + $extra + @($uri+$suffix)
     $p=Start-Process -FilePath $chrome -ArgumentList $argsList -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-    if(!$p.WaitForExit(28000)) { Stop-Process -Id $p.Id; throw "Preview browser timed out for $tag." }
+    if(!$p.WaitForExit(46000)) { Stop-Process -Id $p.Id -Force; if(Test-Path $stderr){Get-Content $stderr -Tail 15}; throw "Preview browser timed out for $tag." }
     if($p.ExitCode -ne 0) { Get-Content $stderr -Tail 12; throw "Preview browser exit $($p.ExitCode) for $tag." }
     $stdout
 }

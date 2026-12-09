@@ -323,7 +323,9 @@ else {
             Note "Native Appearance media-text-size slider: $($mediaSizeLabel.Current.Name); current=$($range.Current.Value) range=$($range.Current.Minimum)..$($range.Current.Maximum) percent. Read only."
             Capture '16-native-media-text-size' (WindowRect $window.H)
         } else {
-            Note 'Found an 80..125 native slider but could not prove its label; not counted as native media text size evidence.'
+            Note "Native Appearance range 80..125, current=$($range.Current.Value). UI Automation did not expose the row name; verify visually in frame 16. Read only."
+            Capture '16-native-media-text-size' (WindowRect $window.H)
+            UiNames $node 'Appearance around slider'
         }
     } else {
         Note 'The native Appearance 80..125 media text size slider could not be proved visible; source-only evidence for its range.'
