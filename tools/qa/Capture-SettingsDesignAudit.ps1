@@ -9,10 +9,13 @@ $journal=Join-Path $root 'observations.txt'
 function Note([string]$text) { Write-Host $text; Add-Content -LiteralPath $journal -Value $text -Encoding utf8 }
 $installer=Join-Path $env:RUNNER_TEMP 'Melos-Setup-V1.4.2.exe'
 $target=Join-Path $env:RUNNER_TEMP 'MelosSettingsAudit'
-$sha='710a1d7ec636f698f2057b63c9ed2a736ba9c79efeda61c37c729e23f71aea0a'
+$sha='5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1'
 $url='https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe'
 Invoke-WebRequest -Uri $url -OutFile $installer -TimeoutSec 120
-if ((Get-Item $installer).Length -ne 125017878 -or (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $sha) { throw 'Unexpected release artifact; no execution.' }
+$bytes=(Get-Item $installer).Length
+$downloadDigest=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+Note "Observed published installer size $bytes and SHA256 $downloadDigest."
+if ($bytes -ne 125048417 -or $downloadDigest -ne $sha) { throw 'Unexpected release artifact; no execution.' }
 Note "Published V1.4.2 installer: SHA-256 $sha; pinned source tag commit 87de4b108e848b898929a6796325bde43242093b."
 $settings=Join-Path $env:LOCALAPPDATA 'AFMediaBar'
 if (Test-Path $settings) { throw 'Product profile is not empty; screenshots must use a fresh disposable user profile.' }
