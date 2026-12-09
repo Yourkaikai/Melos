@@ -14,9 +14,30 @@ public static class StartupQaWindows {
  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w,StringBuilder s,int n);
  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,StringBuilder s,int n);
  [DllImport("user32")] static extern bool EnumChildWindows(IntPtr w, Callback fn,IntPtr p);
- [DllImport("user32")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+ [DllImport("user32.dll",ExactSpelling=true)] static extern IntPtr GetDlgItem(IntPtr w, int item);
+ [DllImport("user32.dll",ExactSpelling=true, SetLastError=true)] static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+ [DllImport("user32.dll",ExactSpelling=true, SetLastError=true)] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, IntPtr b, uint flags, uint timeout, out UIntPtr result);
+ public static readonly Dictionary<IntPtr,string> ClickAudit=new Dictionary<IntPtr,string>();
+ public static void Reset(){ClickAudit.Clear();}
+ static void PushOwnButton(IntPtr w) {
+    var button=GetDlgItem(w,1); int tries=0;
+    if(ClickAudit.TryGetValue(w,out var last)) Int32.TryParse(last.Split(':')[0],out tries);
+    if(tries>=3)return;
+    string outcome;
+    if(tries==0 && button!=IntPtr.Zero) {
+        UIntPtr reply; var sent=SendMessageTimeoutW(button,0x00F5,IntPtr.Zero,IntPtr.Zero,0x0002|0x0001,1500,out reply); // BM_CLICK on exact OK child control
+        outcome="BM_CLICK="+(sent!=IntPtr.Zero)+" err="+(sent==IntPtr.Zero?Marshal.GetLastWin32Error():0);
+    } else if(tries==1 && button!=IntPtr.Zero) {
+        bool sent=PostMessageW(w,0x0111,new IntPtr(1),button); // WM_COMMAND/BN_CLICKED with source = exact OK control
+        outcome="BN_CLICKED="+sent+" err="+(sent?0:Marshal.GetLastWin32Error());
+    } else {
+        bool sent=PostMessageW(w,0x0010,IntPtr.Zero,IntPtr.Zero); // title-bar close, equivalent for OK-only native modal
+        outcome="WM_CLOSE="+sent+" err="+(sent?0:Marshal.GetLastWin32Error());
+    }
+    ClickAudit[w]=(tries+1)+": "+(last??"")+" "+outcome+" button="+button;
+ }
  public static string[] Visible(int pid, bool closeDiagnostic=false) {
-  var rows=new List<string>();
+  var rows=new List<string>();var owned=new List<IntPtr>();
   EnumWindows((w,p)=>{ uint owner; GetWindowThreadProcessId(w,out owner);
    if(owner!=(uint)pid || !IsWindowVisible(w)) return true;
    var t=new StringBuilder(512); GetWindowText(w,t,512);var c=new StringBuilder(256);GetClassName(w,c,256);
@@ -24,10 +45,10 @@ public static class StartupQaWindows {
    if(c.ToString()=="#32770") {
      EnumChildWindows(w,(v,y)=>{var n=new StringBuilder(128);GetClassName(v,n,128);
       if(n.ToString()=="Static"){var b=new StringBuilder(1600);GetWindowText(v,b,1600);line+="|"+b;}return true;},IntPtr.Zero);
-     if(closeDiagnostic && (t.ToString()=="Melos could not start"||t.ToString()=="Melos 无法启动"||t.ToString()=="Melos 無法啟動"))PostMessage(w,0x0111,new IntPtr(1),IntPtr.Zero);
+     if(closeDiagnostic && (t.ToString()=="Melos could not start"||t.ToString()=="Melos 无法启动"||t.ToString()=="Melos 無法啟動"))owned.Add(w);
    }
    rows.Add(line);return true;},IntPtr.Zero);
-  return rows.ToArray();
+  foreach(var w in owned)PushOwnButton(w); return rows.ToArray();
  }
 }
 '@
@@ -44,7 +65,7 @@ function Open-Melos([string]$data,[string[]]$arguments=@()){
  [Diagnostics.Process]::Start($pi)
 }
 function Observe($app,[int]$ms,[string]$data,[switch]$waitForStartup){
- $w=[Collections.Generic.HashSet[string]]::new();$stop=[Diagnostics.Stopwatch]::StartNew()
+ [StartupQaWindows]::Reset();$w=[Collections.Generic.HashSet[string]]::new();$stop=[Diagnostics.Stopwatch]::StartNew()
  do{
    $app.Refresh()
    if($app.HasExited){break}
@@ -53,7 +74,7 @@ function Observe($app,[int]$ms,[string]$data,[switch]$waitForStartup){
    Start-Sleep -Milliseconds 125
  }while($stop.ElapsedMilliseconds -lt $ms)
  $app.Refresh();$code=if($app.HasExited){$app.ExitCode.ToString('X8')}else{$null}
- [PSCustomObject]@{exited=$app.HasExited;exitHex=$code;windows=@($w);durationMs=$stop.ElapsedMilliseconds}
+ [PSCustomObject]@{exited=$app.HasExited;exitHex=$code;windows=@($w);finalWindows=if($app.HasExited){@()}else{@([StartupQaWindows]::Visible($app.Id,$false))};clickLog=@([StartupQaWindows]::ClickAudit.Values);durationMs=$stop.ElapsedMilliseconds}
 }
 function Stop-Own($app){if($null -eq $app){return}try{if(!$app.HasExited){$app.Kill($true);[void]$app.WaitForExit(5000)}}catch{ }finally{$app.Dispose()}}
 function Summarize($case,$data,$ob,$secondary=$null){
