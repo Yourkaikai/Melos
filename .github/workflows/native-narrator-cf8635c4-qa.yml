@@ -5,12 +5,13 @@ on:
     paths:
       - '.github/workflows/native-narrator-cf8635c4-qa.yml'
       - 'qa/native-narrator/**'
+      - 'qa/a11y-exact-candidate/**'
 permissions:
   contents: read
 jobs:
   real-windows-narrator:
     runs-on: windows-11-arm
-    timeout-minutes: 9
+    timeout-minutes: 20
     steps:
       - name: Load scoped QA wrapper only
         uses: actions/checkout@v4
@@ -26,4 +27,54 @@ jobs:
       - name: Require evolving Narrator spoken output before product tests
         shell: powershell
         run: |
-          & (Join-Path $env:GITHUB_WORKSPACE 'qa-tools/qa/native-narrator/Invoke-NarratorSmoke.ps1')
+          $ErrorActionPreference='Stop'
+          $smoke=@(& (Join-Path $env:GITHUB_WORKSPACE 'qa-tools/qa/native-narrator/Invoke-NarratorSmoke.ps1') 6>&1)
+          $smoke | ForEach-Object {Write-Host $_}
+          $line=$smoke | ForEach-Object {$_.ToString()} | Where-Object {$_ -match '^POSITIVE_CONTROL_PASS: real Narrator last spoken phrase clipboard'} | Select-Object -Last 1
+          if(!$line -or $line -notmatch 'Modifier VK=(45|20);'){throw 'This exact product probe requires the same VM to prove last-spoken clipboard before it runs.'}
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "MELOS_NARRATOR_KEY=$($Matches[1])" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'MELOS_NARRATOR_CONTROL_PASS=true' -Encoding utf8
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Build unchanged exact candidate and exercise only native Narrator surface probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:MELOS_NARRATOR_PRODUCT=(git -C candidate rev-parse HEAD).Trim()
+          if($LASTEXITCODE -or $env:MELOS_NARRATOR_PRODUCT -cne 'cf8635c4af7c91af17d9aa0e19b22feea1a1f254'){throw 'Incorrect exact candidate'}
+          $env:MELOS_NARRATOR_PROOF=Join-Path $env:RUNNER_TEMP 'melos-narrator-exact'
+          Copy-Item -LiteralPath 'qa-tools/qa/a11y-exact-candidate/NativeProductNarratorProbe.cs' 'candidate/tests/AFMediaBar.Layout.Tests/NativeProductNarratorProbe.cs'
+          Push-Location candidate
+          try{
+            if(git diff --name-only HEAD -- 'src'){throw 'Refusing to run with any checked-out product change.'}
+            $hostExe=(Get-Command dotnet).Source
+            $x64=Join-Path $env:ProgramFiles 'dotnet/x64/dotnet.exe'
+            $rid='win-arm64'
+            if(Test-Path -LiteralPath $x64){
+              $candidateSdk=@(& $x64 --list-sdks)
+              if($candidateSdk -match '^10\.0\.'){ $hostExe=$x64; $rid='win-x64' }
+            }
+            if($rid -eq 'win-arm64' -and (& $hostExe --info | Select-String 'Architecture:\s+x64')){$rid='win-x64'}
+            Write-Host "Use existing dotnet SDK for $rid; product $env:MELOS_NARRATOR_PRODUCT"
+            $project='tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj'
+            & $hostExe restore $project -r $rid
+            if($LASTEXITCODE){throw 'Restore existing Windows tests failed.'}
+            & $hostExe build $project -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+            if($LASTEXITCODE){throw 'Exact product and QA-only harness did not build.'}
+            $binary=Get-ChildItem -Path 'src/AFMediaBar/bin' -Filter AFMediaBar.dll -File -Recurse | Select-Object -First 1
+            if($binary){Write-Host "Exact product WPF assembly SHA-256: $((Get-FileHash -LiteralPath $binary.FullName).Hash)"}
+            & $hostExe test $project -c Release --no-build --no-restore --filter 'FullyQualifiedName~NativeProductNarratorProbe' --logger 'console;verbosity=detailed'
+            if($LASTEXITCODE){throw 'Product speech probe recorded at least one missing confirmation; inspect its exact observations.'}
+          }finally{
+            Pop-Location
+            $notes=Join-Path $env:MELOS_NARRATOR_PROOF 'native-narrator.txt'
+            if(Test-Path -LiteralPath $notes){Get-Content -LiteralPath $notes -Encoding utf8}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-native-narrator-observations
+          path: ${{ runner.temp }}/melos-narrator-exact/native-narrator.txt
+          if-no-files-found: warn
+          retention-days: 7
