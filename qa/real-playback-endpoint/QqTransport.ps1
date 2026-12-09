@@ -305,6 +305,14 @@ function ObservePair([string]$track,[bool]$playing,[string]$label) {
         $b=(OwnedCommand).sample
         $nativeTrail+=@($b)
     }
+    if($playing -and $a -and $b -and $a.Song -ceq $track -and $b.Song -ceq $track -and
+       $a.State -ceq 'Playing' -and $b.State -ceq 'Playing' -and $b.RawPosition-$a.RawPosition -lt .30){
+        # A newly published title can precede QQ's later genuine playback position. Retain both and sample again.
+        $a=$b
+        Start-Sleep -Milliseconds 1250
+        $b=(OwnedCommand).sample
+        $nativeTrail+=@($b)
+    }
     $clockDelta=if($a -and $b){[Math]::Round($b.RawPosition-$a.RawPosition,3)}else{$null}
     $same=$a -and $b -and $a.Song -ceq $track -and $b.Song -ceq $track -and
         ($a.State -ceq $(if($playing){'Playing'}else{'Paused'})) -and ($b.State -ceq $(if($playing){'Playing'}else{'Paused'}))
@@ -378,6 +386,28 @@ function PressOriginalQqCard($card,[int]$owner,[string[]]$ids){
         }
         throw
     }
+}
+function PlayVerifiedQqTrialList {
+    # Both actual x64 and ARM 22.22 launcher screenshots showed this exact UI, with two known local
+    # rows in the "试听列表" left section; the top Play is the playlist-level control, not the bottom per-track control.
+    $windows=@(OwnWindows $script:qq.Id | Where-Object {
+        $_.Current.Name -match '^MelosQA-Tone-(Alpha|Beta)' -and $_.Current.NativeWindowHandle -gt 0 -and
+        [Math]::Abs($_.Current.BoundingRectangle.Width-1049) -le 3 -and
+        [Math]::Abs($_.Current.BoundingRectangle.Height-600) -le 3
+    })
+    if($windows.Count -ne 1){Say 'QQ_LIST_ENTRY exact signed native trial-list window geometry did not qualify';return $false}
+    $win=$windows[0]
+    $hwnd=[IntPtr]$win.Current.NativeWindowHandle
+    $null=[QqQaWindowCapture]::ShowWindow($hwnd,9)
+    $null=[MelosOwnedMouse]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 240
+    $r=$win.Current.BoundingRectangle
+    if(![MelosOwnedMouse]::Click([int]($r.X+94),[int]($r.Y+398),$script:qq.Id)){return $false}
+    Start-Sleep -Milliseconds 245
+    CaptureOwnedQq $script:qq 'trial-list-before-play'
+    if(![MelosOwnedMouse]::Click([int]($r.X+316),[int]($r.Y+194),$script:qq.Id)){return $false}
+    Say 'QQ_TRIAL_LIST_PLAY real pointer at the previously observed original playlist-level Play button; await clock evidence.'
+    return $true
 }
 function AddTracksByNativeDialog([string[]]$paths){
     $ae=[Windows.Automation.AutomationElement]
@@ -489,6 +519,22 @@ try {
                 }
                 $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior }
             }else { $summary.queue=@{twoTrack=$false; nativeNext=$paired; note='native Next remained on the previous title'} }
+        }
+    }
+    if($summary.secondTrackSeparately.independentlyProven -and (!$summary.queue -or !$summary.queue.twoTrack) -and (PlayVerifiedQqTrialList)){
+        $row=(OwnedCommand).sample
+        if($row -and $row.Song -ceq $b -and $row.CanPrevious){
+            Record 'QQ_NATIVE_LIST_PREVIOUS' (OwnedCommand previous)
+        }
+        $alphaAgain=ObservePair $a $true 'official normal trial list Play'
+        if($alphaAgain.independentlyProven -and $alphaAgain.after.CanNext){
+            Record 'QQ_NATIVE_LIST_NEXT' (OwnedCommand next)
+            $paired=ObservePair $b $true 'official trial list Next Alpha to Beta'
+            if($paired.independentlyProven -and $paired.after.CanPrevious){
+                Record 'QQ_NATIVE_LIST_PREVIOUS' (OwnedCommand previous)
+                $prior=ObservePair $a $true 'official trial list Previous Beta to Alpha'
+                $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior; entry='original trial list Play' }
+            }
         }
     }
     if(!$summary.queue){$summary.queue=@{twoTrack=$false;note='No independently proven ordered two-song queue; do not count skips'}}
