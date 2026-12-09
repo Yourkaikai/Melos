@@ -61,9 +61,28 @@ try {
 
     Pick-By-Keyboard 'Floating Desktop Card'
     $null = Wait-For 'Desktop Card section after selecting its search hit' { By-Id $window 'DesktopCardOpenToggle' }
+    function Other-ModesExpander {
+        $byName = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty, 'Other display modes')
+        $patternId = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
+        foreach ($candidate in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $byName)) {
+            $expander = $null
+            if ($candidate.TryGetCurrentPattern($patternId, [ref]$expander)) { return $expander }
+        }
+    }
     $shortChinese = -join @(0x5176,0x4ed6,0x6a21,0x5f0f | ForEach-Object { [char]$_ })
     foreach ($query in @('other modes', $shortChinese)) {
+        # Clear any prior expansion before each query; merely keeping the old card visible is not a pass.
+        $expander = Wait-For 'matching Other display modes foldout' { Other-ModesExpander }
+        if ($expander.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+            $expander.Collapse()
+        }
+        $null = Wait-For 'Other display modes actually starts collapsed' {
+            (Other-ModesExpander).Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed
+        }
         Pick-By-Keyboard $query
+        $null = Wait-For "search expanded the named Other display modes foldout for '$query'" {
+            (Other-ModesExpander).Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded
+        }
         $null = Wait-For "Desktop Card still exposed after '$query'" { By-Id $window 'DesktopCardOpenToggle' }
         if (By-Id $window 'AutomaticWidthOption') { throw "Search switched the display context back to Taskbar: $query" }
         Write-Host "PASS Desktop Card context retained: $query"
