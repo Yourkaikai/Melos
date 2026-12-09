@@ -1,5 +1,5 @@
 """Windows PE provenance for publicly shipped files only; do not read process memory."""
-import json, struct, sys, uuid
+import hashlib, json, struct, sys, uuid
 from pathlib import Path
 f=Path(sys.argv[1]).read_bytes()
 u16=lambda n:struct.unpack_from("<H",f,n)[0]
@@ -17,7 +17,7 @@ for i in range(n):
     a=opt+sizopt+i*40
     size,va,rawsize,raw=struct.unpack_from("<IIII",f,a+8)
     flags=u32(a+36)
-    secs.append({"name":f[a:a+8].split(b"\0",1)[0].decode("ascii"),"rva":va,"vsize":size,"rawsize":rawsize,"raw":raw,"x":bool(flags&0x20000000)})
+    secs.append({"name":f[a:a+8].split(b"\0",1)[0].decode("ascii"),"rva":va,"vsize":size,"rawsize":rawsize,"raw":raw,"x":bool(flags&0x20000000),"sectionSHA256":hashlib.sha256(f[raw:raw+rawsize]).hexdigest() if flags&0x20000000 else None})
 def fo(va):
     for s in secs:
         if s["rva"]<=va<s["rva"]+s["rawsize"]:
