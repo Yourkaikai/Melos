@@ -70,14 +70,20 @@ try{
    }
    $test.stage='launch Microsoft Store Apple Music'
    $test.data.registration=@{name=$p.Name;version=$p.Version.ToString();architecture=$p.Architecture.ToString();publisher=$p.Publisher}
-   if($p.Publisher -notmatch '(?i)apple'){throw 'Unexpected Apple Music package publisher'}
+   if($p.PackageFamilyName -ne 'AppleInc.AppleMusicWin_nzyj5cx40ttqa' -or $p.Publisher -ne 'CN=5BD5593D-A41B-4F89-884E-B4F3E0FBAA75' -or $p.SignatureKind -ne 'Store'){throw "Unexpected Store identity: $($p.PackageFamilyName), $($p.SignatureKind)"}
+   $test.data.registration.signature=$p.SignatureKind.ToString()
    $app=(Get-AppxPackageManifest $p).Package.Applications.Application|Select-Object -First 1
    Start-Process explorer.exe ('shell:AppsFolder\'+$p.PackageFamilyName+'!'+$app.Id)
    Start-Sleep -Seconds 9
    $proc=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.StartsWith($p.InstallLocation+'\',[StringComparison]::OrdinalIgnoreCase)})
    $test.data.windows=@($proc|ForEach-Object {$_.MainWindowTitle})
    if(!$proc.Count){throw 'Official Apple Music package installed but no owned process observed after launch'}
-   $test.data.note='Startup observation only; import/playback and SMTC not claimed on this lane.'
+   $test.stage='official Apple Music desktop local WAV import and playback'
+   $pfx=Join-Path $work 'local-media'
+   & python (Join-Path $PSScriptRoot 'fixture.py') $pfx
+   if($LASTEXITCODE){throw 'Cannot generate the synthetic local WAVs'}
+   $wav=Join-Path $pfx 'MelosQA-Tone-Alpha.wav'
+   $test.data.localMedia=& (Join-Path $PSScriptRoot 'apple-local.ps1') -Apps $proc -Wav $wav -Evidence $Evidence
   }
   'youtube' {
    $test.stage='start stock signed Google Chrome with a new empty profile'
