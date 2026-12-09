@@ -1,0 +1,28 @@
+name: Inspect original NetEase setup before local playback QA
+on:
+  push:
+    branches: ['qa/melos-netease-native-20261209']
+    paths: ['.github/workflows/qa-netease-install-evidence.yml','qa/netease-native/InspectOriginalSetup.ps1']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['3.1.45.205680','2.10.11.201538','3.1.38.205386']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        name: Inspect original signed installer, no prompts accepted
+        run: ./qa/netease-native/InspectOriginalSetup.ps1 -Version "${{ matrix.version }}" -Evidence (Join-Path $env:RUNNER_TEMP "netease-evidence-${{ matrix.version }}")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-inspection-${{ matrix.version }}
+          path: ${{runner.temp}}/netease-evidence-${{ matrix.version }}
+          retention-days: 4
