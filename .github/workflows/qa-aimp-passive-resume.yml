@@ -1,0 +1,31 @@
+name: QA AIMP passive resume readback
+on:
+  push:
+    branches: [fix/aimp-passive-resume-20261209]
+    paths:
+      - 'src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs'
+      - 'qa/aimp-passive-resume/**'
+      - '.github/workflows/qa-aimp-passive-resume.yml'
+permissions:
+  contents: read
+jobs:
+  passive:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact branch media layer and test probe
+        run: dotnet build qa/aimp-passive-resume/AimpPassiveProbe.csproj -c Release -o aimp-passive-bin
+      - name: Observe active player, source provider and published snapshot independently
+        shell: pwsh
+        run: qa/aimp-passive-resume/run.ps1 -Probe aimp-passive-bin/MelosAimpPassiveProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP 'aimp-passive-evidence')
+      - name: Attach trace, not executables or source media
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: AIMP_passive_three_layer_trace
+          path: ${{ runner.temp }}/aimp-passive-evidence/
+          if-no-files-found: warn
+          retention-days: 14
