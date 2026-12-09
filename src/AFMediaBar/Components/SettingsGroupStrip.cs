@@ -255,7 +255,9 @@ public class SettingsGroupStrip : Control
     /// never be left sitting at an intermediate opacity.
     /// </summary>
     /// <param name="groupIndex">目标分组序号。/ Target group index.</param>
-    public void RevealGroup(int groupIndex)
+    public void RevealGroup(int groupIndex) => RevealGroup(groupIndex, null);
+
+    internal void RevealGroup(int groupIndex, Action<SettingsGroup>? afterReveal)
     {
         var groups = ResolveGroups();
         if (groupIndex < 0 || groupIndex >= groups.Count)
@@ -271,7 +273,15 @@ public class SettingsGroupStrip : Control
         }
 
         // The expander's template makes its body visible during rendering.
-        Dispatcher.InvokeAsync(() => JumpTo(groupIndex, animate: false), DispatcherPriority.Background);
+        Dispatcher.InvokeAsync(() =>
+        {
+            JumpTo(groupIndex, animate: false);
+            if (afterReveal is not null && group.IsLoaded && group.IsVisible)
+            {
+                Target?.UpdateLayout();
+                afterReveal(group);
+            }
+        }, DispatcherPriority.Background);
         var animation = new DoubleAnimationUsingKeyFrames
         {
             BeginTime = TimeSpan.Zero,

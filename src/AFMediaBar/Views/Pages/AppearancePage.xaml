@@ -207,6 +207,8 @@
                             Title="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}">
                             <StackPanel Orientation="Horizontal">
                                 <Slider
+                                    x:Name="MediaTextSizeSlider"
+                                    AutomationProperties.Name="{DynamicResource Loc.Appearance.Row.MediaFontSize.Title}"
                                     IsSnapToTickEnabled="True"
                                     Maximum="125"
                                     Minimum="80"

@@ -36,6 +36,19 @@ public enum SettingsGroupTint
 /// </summary>
 public class SettingsGroup : HeaderedContentControl
 {
+    /// <summary>The existing disclosure button, or the non-tab-stop caption for a plain group.</summary>
+    internal FrameworkElement? GetSearchHeading()
+    {
+        ApplyTemplate();
+        if (Template?.FindName("GroupExpander", this) is Expander expander)
+        {
+            expander.ApplyTemplate();
+            return expander.Template?.FindName("HeaderSite", expander) as FrameworkElement;
+        }
+
+        return Template?.FindName("GroupHeading", this) as FrameworkElement;
+    }
+
     /// <summary>分组标题左侧的图标。/ Icon shown to the left of the group header.</summary>
     public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
         nameof(Icon),

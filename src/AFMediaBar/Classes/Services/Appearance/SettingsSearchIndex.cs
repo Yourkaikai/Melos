@@ -97,14 +97,18 @@ public static class SettingsSearchIndex
         string titleKey,
         string descriptionKey,
         LocalizationLanguage language,
-        string[] keywords) =>
+        string[] keywords,
+        SettingsSearchTarget target = SettingsSearchTarget.GroupHeading) =>
         new(
             page,
             groupIndex,
             Translations.Get(PageTitleKey(page), language),
             Translations.Get(titleKey, language),
             Translations.Get(descriptionKey, language),
-            ComposeKeywords(titleKey, descriptionKey, keywords));
+            ComposeKeywords(titleKey, target == SettingsSearchTarget.GroupHeading ? descriptionKey : null, keywords))
+        {
+            Target = target,
+        };
 
     /// <summary>
     /// 关键词表：手工同义词在前，三种语言的分组标题与说明在后。
@@ -119,7 +123,7 @@ public static class SettingsSearchIndex
     /// search in a language other than the interface's own: typing <c>rest layer</c> under a Chinese interface, or
     /// 「静置层」 under an English one, has to reach the same group.
     /// </summary>
-    private static string[] ComposeKeywords(string titleKey, string descriptionKey, string[] synonyms)
+    private static string[] ComposeKeywords(string titleKey, string? descriptionKey, string[] synonyms)
     {
         // 空串永远不进入关键词表：搜索策略虽然会跳过空串，但索引自己也不该留下"一项什么都没有"的关键词。
         // An empty string never enters the list: the search policy skips empty keywords, but the index itself should
@@ -135,7 +139,7 @@ public static class SettingsSearchIndex
         foreach (var language in AllLanguages)
         {
             Add(Translations.Get(titleKey, language));
-            Add(Translations.Get(descriptionKey, language));
+            if (descriptionKey is not null) Add(Translations.Get(descriptionKey, language));
         }
 
         return keywords.ToArray();
@@ -202,7 +206,7 @@ public static class SettingsSearchIndex
             "Settings.Capsule.Content",
             "Search.DisplayModes.RestLayer.Description",
             language,
-            ["隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "去掉封面", "hide cover", "hide artwork", "lyrics only", "律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "字号", "字体大小", "文字大小", "font size", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
+            ["隐藏封面", "隱藏封面", "仅歌词", "僅歌詞", "去掉封面", "hide cover", "hide artwork", "lyrics only", "律动", "律動", "rhythm", "节拍", "低频", "声光剧场", "聲光劇場", "动感", "動感", "冲击波", "kinetic", "stage", "intensity", "边缘微光", "邊緣微光", "光晕", "rim light", "进度拖拽", "進度拖曳", "seek", "静置", "常驻", "rest", "间距", "spacing", "组件间距", "信息密度", "density", "精简", "均衡", "排列", "布局", "layout", "对齐", "标题", "歌手", "artist", "内容排列", "完整层入口", "横杆", "细杠", "进入完整层", "进度", "进度条", "播放进度", "progress", "顺序", "排序", "order", "组件", "component", "小组件", "widget", "设备按钮", "输出设备", "音量按钮", "没有媒体", "无媒体", "空闲", "idle", "隐藏", "保留组件", "小音符", "快速启动", "上移", "下移", "固定在最前"]),
         Create(
             SettingsPageKey.DisplayModes,
             3,
@@ -371,7 +375,16 @@ public static class SettingsSearchIndex
             "Common.Group.MediaBarText",
             "Search.Appearance.MediaBarText.Description",
             language,
-            ["文字颜色", "foreground", "文字", "颜色", "自动", "浅色文字", "深色文字", "对比", "可读", "播放器文字", "媒体文字大小", "字号", "文字大小", "font size", "缩放"]),
+            ["文字颜色", "foreground", "文字", "颜色", "自动", "浅色文字", "深色文字", "对比", "可读", "播放器文字"]),
+        // The capsule's font-size control moved to Appearance; point its old aliases at the actual slider.
+        Create(
+            SettingsPageKey.Appearance,
+            1,
+            "Appearance.Row.MediaFontSize.Title",
+            "Appearance.Row.MediaFontSize.Description",
+            language,
+            ["字号", "字號", "字级", "字級", "字体大小", "字體大小", "文字大小", "任务栏字号", "工作列字級", "font size", "text size", "缩放", "縮放"],
+            SettingsSearchTarget.MediaTextSize),
 
         Create(
             SettingsPageKey.Appearance,

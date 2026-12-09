@@ -59,6 +59,13 @@ public enum SettingsSearchMode
     FloatingBall,
 }
 
+/// <summary>A stable view-independent anchor for an individual setting, when the index has one.</summary>
+public enum SettingsSearchTarget
+{
+    GroupHeading,
+    MediaTextSize,
+}
+
 /// <summary>
 /// 搜索索引条目：一个分组在页面内的位置，以及可被搜索到的标题、说明和关键词。
 /// One search index entry: where a group lives and the title, description, and keywords it answers to.
@@ -79,6 +86,9 @@ public readonly record struct SettingsSearchEntry(
 {
     /// <summary>该分组所属的显示模式分区；只有显示模式页使用，其它页保持默认值。/ The display-mode section this group belongs to; only the display-mode page uses it and other pages keep the default.</summary>
     public SettingsSearchMode Mode { get; init; } = SettingsSearchMode.Taskbar;
+
+    /// <summary>Group headings are the default; only explicit control hits carry a different target.</summary>
+    public SettingsSearchTarget Target { get; init; }
 }
 
 /// <summary>
@@ -98,6 +108,9 @@ public readonly record struct SettingsSearchHit(
 {
     /// <summary>该命中所属的显示模式分区。/ The display-mode section this hit belongs to.</summary>
     public SettingsSearchMode Mode { get; init; } = SettingsSearchMode.Taskbar;
+
+    /// <summary>Group headings are the default; only explicit control hits carry a different target.</summary>
+    public SettingsSearchTarget Target { get; init; }
 }
 
 /// <summary>
@@ -152,6 +165,7 @@ public static class SettingsSearchPolicy
                     entry.Description)
                 {
                     Mode = entry.Mode,
+                    Target = entry.Target,
                 }));
             }
         }
@@ -191,12 +205,15 @@ public static class SettingsSearchPolicy
             return 2;
         }
 
-        if (entry.PageTitle.Contains(term, StringComparison.OrdinalIgnoreCase))
+        // Individual results appear for their own label or aliases, not for every search for the page.
+        if (entry.Target == SettingsSearchTarget.GroupHeading &&
+            entry.PageTitle.Contains(term, StringComparison.OrdinalIgnoreCase))
         {
             return 3;
         }
 
-        if (entry.Description.Contains(term, StringComparison.OrdinalIgnoreCase))
+        if (entry.Target == SettingsSearchTarget.GroupHeading &&
+            entry.Description.Contains(term, StringComparison.OrdinalIgnoreCase))
         {
             return 4;
         }
