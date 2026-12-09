@@ -181,23 +181,22 @@ function InstallPlayer {
         'brave' {
             $website='https://github.com/brave/brave-browser/releases/tag/v1.100.62'
             if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') {
-                $asset='BraveBrowserStandaloneSilentSetupArm64.exe'
-                $sha='ecd6cf53b3d778df133c853a2a9d4b767708b74118e0b0ed9d4fddc21240bd56'
+                $asset='brave-v1.100.62-win32-arm64.zip'
+                $sha='0cf6671e585fee7acb193fee1f2101888f5562c6445cad9842f616335cde3a9e'
             } else {
-                $asset='BraveBrowserStandaloneSilentSetup.exe'
-                $sha='0714ed0c3d0476a9eb5ebc46acde5b31c0bcec997d59d5a941af850712adf705'
+                $asset='brave-v1.100.62-win32-x64.zip'
+                $sha='5d7502e7497f2daeff4d33acd935ed9bd51aaca183acf95a2e185fde37191114'
             }
-            Download "https://github.com/brave/brave-browser/releases/download/v1.100.62/$asset" $pkg @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
-            $hash=CheckHash $pkg $sha
-            $signature=Sign $pkg
-            if($signature.status -ne 'Valid' -or $signature.publisher -notmatch 'Brave Software') {throw 'Official Brave installer publisher could not be verified'}
-            $setup=StartOwned $pkg '--do-not-launch-chrome'
-            AwaitResult $setup 150
-            $exe=ResolveProgram @("$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe","$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe","$ChromeProgramX86\BraveSoftware\Brave-Browser\Application\brave.exe")
-            if(!(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion.EndsWith('.62')) {throw 'Unexpected installed Brave version'}
-            $programSigner=Sign $exe
-            if($programSigner.status -ne 'Valid' -or $programSigner.publisher -notmatch 'Brave Software') {throw 'Installed Brave publisher could not be verified'}
-            $kind='publisher-signed pinned v1.100.62 official standalone installation with new local profile'
+            $zip=Join-Path $work 'brave-official.zip';$dest=Join-Path $work 'brave-official'
+            Download "https://github.com/brave/brave-browser/releases/download/v1.100.62/$asset" $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
+            $hash=CheckHash $zip $sha
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest
+            $matches=@(Get-ChildItem -LiteralPath $dest -Recurse -File -Filter 'brave.exe')
+            if($matches.Count -ne 1){throw 'Official archive must contain one Brave browser binary'}
+            $exe=$matches[0].FullName
+            $signature=Sign $exe
+            if($signature.status -ne 'Valid' -or $signature.publisher -notmatch 'Brave Software') {throw 'Archive browser publisher could not be verified'}
+            $kind='native browser from official pinned v1.100.62 Windows release archive, extracted not installed; new local profile'
         }
         'chrome' {
             $website='https://www.google.com/chrome/'
