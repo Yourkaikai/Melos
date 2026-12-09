@@ -13,6 +13,14 @@ public static class Spike4NativeUi {
     public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr target, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")]
+    public static extern uint WaitForSingleObject(IntPtr process, uint millis);
+    [DllImport("kernel32.dll")]
+    public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
 }
 '@
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -136,12 +144,30 @@ function Find-Status([int]$OwnerPid, [string]$Name) {
     }
 }
 
+function Open-OwnExitHandle($OwnUI) {
+    # Windows PowerShell 5.1 can return a blank Process.ExitCode for a GUI child with redirected output.
+    # Keep a real kernel handle while the exact fixture PID is still live; do not infer success from HasExited.
+    $processHandle = [Spike4NativeUi]::OpenProcess(0x00101000,$false,$OwnUI.Id)
+    if ($processHandle -eq [IntPtr]::Zero) { throw "Could not observe fixture process $($OwnUI.Id)." }
+    return $processHandle
+}
+function Wait-OwnNormalExit([IntPtr]$Handle, [uint32]$TimeoutMs) {
+    $state = [Spike4NativeUi]::WaitForSingleObject($Handle,$TimeoutMs)
+    if ($state -ne 0) { return $false }
+    [uint32]$exitCode = 259
+    if (![Spike4NativeUi]::GetExitCodeProcess($Handle,[ref]$exitCode)) { return $false }
+    Write-Host "UI_EXIT_KERNEL_CODE=$exitCode"
+    return $exitCode -eq 0
+}
+
 function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$UnicodeViaUia) {
     $previousHost = Snapshot-OwnProcess $fixtureHost
     $traceFile = Join-Path $work ("settings-$Ordinal.txt")
     $start = [Diagnostics.Stopwatch]::GetTimestamp()
     $ui = Start-Process -FilePath $settingsExe -ArgumentList @($nonce,$fixtureHost.Id,$start) -WorkingDirectory $work -RedirectStandardOutput $traceFile -PassThru
+    $exitHandle = [IntPtr]::Zero
     try {
+        $exitHandle = Open-OwnExitHandle $ui
         $null = Wait-For "native dialog enabled the actual EDIT after host GET for trial $Ordinal" {
             if ($ui.HasExited) { throw "Native settings returned $($ui.ExitCode) before EDIT loaded." }
             (Test-Path $traceFile) -and ((Get-Content -LiteralPath $traceFile -Raw) -match 'UI_READY .* enabled=1 visible=1')
@@ -188,11 +214,7 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
 
         $null = $shell.AppActivate($ui.Id)
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        $exited = $ui.WaitForExit(4500)
-        if ($exited) {
-            Write-Host "UI_EXIT trial=$Ordinal code=$($ui.ExitCode)"
-        }
-        Verify ($exited -and $ui.ExitCode -eq 0) "trial $Ordinal native Escape closed the settings process normally"
+        Verify (Wait-OwnNormalExit $exitHandle 4500) "trial $Ordinal native Escape closed the settings process normally"
         $trace = Get-Content -LiteralPath $traceFile -Raw
         Verify ($trace -match 'UI_READY startToUsableMs=([0-9]+\.[0-9]+) enabled=1 visible=1') "trial $Ordinal native usable milestone observed"
         $time = [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
@@ -212,6 +234,7 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
         throw
     } finally {
         if (!$ui.HasExited) { $ui.Kill(); $ui.WaitForExit() }
+        if ($exitHandle -ne [IntPtr]::Zero) { $null = [Spike4NativeUi]::CloseHandle($exitHandle) }
     }
 }
 
@@ -285,7 +308,9 @@ try {
         }
         $pendingLaunch = [Diagnostics.Stopwatch]::GetTimestamp()
         $pendingUi = Start-Process -FilePath $settingsExe -ArgumentList @($stallName,$stallHost.Id,$pendingLaunch) -WorkingDirectory $work -RedirectStandardOutput (Join-Path $work 'settings-pending.txt') -PassThru
+        $pendingExit = [IntPtr]::Zero
         try {
+            $pendingExit = Open-OwnExitHandle $pendingUi
             $pendingHwnd = Wait-For 'real GET arrived and the native UI is still open' {
                 $pendingUi.Refresh()
                 if (!$pendingUi.HasExited -and $pendingUi.MainWindowHandle -ne [IntPtr]::Zero -and
@@ -295,7 +320,7 @@ try {
             }
             $closeStart = [Diagnostics.Stopwatch]::GetTimestamp()
             Verify ([Spike4NativeUi]::PostMessage($pendingHwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)) 'sent normal WM_CLOSE while the actual settings client waits on a host reply'
-            Verify ($pendingUi.WaitForExit(600) -and $pendingUi.ExitCode -eq 0) 'closing during the pending read exited normally, without waiting for a host reply'
+            Verify (Wait-OwnNormalExit $pendingExit 600) 'closing during the pending read exited normally, without waiting for a host reply'
             $closedAt = [Diagnostics.Stopwatch]::GetTimestamp()
             $exitAfterLaunchMs = 1000.0*($closedAt - $pendingLaunch)/[Diagnostics.Stopwatch]::Frequency
             $closeMs = 1000.0*($closedAt - $closeStart)/[Diagnostics.Stopwatch]::Frequency
@@ -303,6 +328,7 @@ try {
             Write-Host "PENDING_CLOSE_MS=$closeMs from_launch_ms=$exitAfterLaunchMs"
         } finally {
             if (!$pendingUi.HasExited) { $pendingUi.Kill(); $pendingUi.WaitForExit() }
+            if ($pendingExit -ne [IntPtr]::Zero) { $null = [Spike4NativeUi]::CloseHandle($pendingExit) }
         }
     } finally {
         if (!$stallHost.HasExited) { $stallHost.Kill(); $stallHost.WaitForExit() }
