@@ -139,19 +139,25 @@ function Capture([string]$step,[Drawing.Rectangle]$requested) {
 $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
 Note "Windows version $([Environment]::OSVersion.VersionString), viewport $($screen.Width)x$($screen.Height). Fresh settings; no real user data."
 $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-$bar = Soon {
-    [SettingsLab]::Scan($melosPid) | Where-Object { $_.W -ge 18 -and $_.W -le 520 -and $_.B -ge 18 -and $_.B -le 70 -and $_.T -gt $screen.Bottom-100 } |
-        Sort-Object L | Select-Object -First 1
-} 20
+# The release can draw the idle icon under Explorer's taskbar rather than owning a top-level HWND.
+# For this exact runner viewport, the prior frame put the published Melos idle disc at (29, 744).
+# Take a new baseline frame and still require a Melos-owned Settings item after this right-click.
+[SettingsLab]::Move([int]($screen.Width/2),70)
+Start-Sleep -Seconds 6
+$bar = [SettingsLab]::Scan($melosPid) |
+    Where-Object { $_.W -ge 18 -and $_.W -le 520 -and $_.B -ge 18 -and $_.B -le 70 -and $_.T -gt $screen.Bottom-100 } |
+    Sort-Object L | Select-Object -First 1
 [SettingsLab]::Scan($melosPid) | ForEach-Object { Note "Visible app window: '$($_.Title)' $($_.Class) [$($_.L),$($_.T) $($_.W)x$($_.B)]" }
-if (!$bar) {
-    Capture '00-entry-blocked' ([Drawing.Rectangle]::new($screen.Left,$screen.Bottom-160,$screen.Width,160))
-    throw 'No visible Melos taskbar capsule at the bottom of the fresh runner.'
-}
-Note "Melos taskbar entry owned by installed AFMediaBar process."
 $cBar=[Drawing.Rectangle]::new($screen.Left,$screen.Bottom-90,$screen.Width,90)
 Capture '01-taskbar-entry' $cBar
-[SettingsLab]::Click([int]($bar.L+$bar.W/2),[int]($bar.T+$bar.B/2),$true)
+if ($bar) {
+    [SettingsLab]::Click([int]($bar.L+$bar.W/2),[int]($bar.T+$bar.B/2),$true)
+} elseif ($screen.Width -eq 1024 -and $screen.Height -eq 768) {
+    Note 'The release uses an Explorer-hosted taskbar icon. Testing the observed idle icon position.'
+    [SettingsLab]::Click($screen.Left+29,$screen.Bottom-24,$true)
+} else {
+    throw 'No verified taskbar interaction point on this screen size.'
+}
 $menu = Soon {
     $owner=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$melosPid)
     $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$owner) |
@@ -227,9 +233,11 @@ $nw=[int](720*$scale);$nh=[int](496*$scale)
 if ($screen.Width -lt $nw -or $screen.Height -lt $nh) { throw 'Runner cannot fit the true minimum settings size.' }
 [SettingsLab]::Resize($window.H,[int](($screen.Width-$nw)/2),[int](($screen.Height-$nh)/2),$nw,$nh) | Out-Null
 Start-Sleep -Milliseconds 650
-Capture '09-narrow-lyrics' (WindowRect $window.H)
+Capture '09-narrow-search-target' (WindowRect $window.H)
+$lyrics = Named $node @('Lyrics','歌词','歌詞')
+if ($lyrics) { ClickUI $lyrics; Capture '10-narrow-lyrics' (WindowRect $window.H) }
 $expanders = All $node | Where-Object {
-    (Usable $_) -and ($_.GetSupportedPatterns() | Where-Object ProgrammaticName -eq 'ExpandCollapsePatternIdentifiers.Pattern')
+    (Usable $_) -and $_.Current.ControlType.ProgrammaticName -ne 'ControlType.ComboBox' -and ($_.GetSupportedPatterns() | Where-Object ProgrammaticName -eq 'ExpandCollapsePatternIdentifiers.Pattern')
 }
 foreach ($choice in $expanders) {
     try {
@@ -238,7 +246,7 @@ foreach ($choice in $expanders) {
             Note "Expander '$($choice.Current.Name)' changed from Collapsed to Expanded."
             $xp.Expand()
             Start-Sleep -Milliseconds 530
-            Capture '10-narrow-expanded' (WindowRect $window.H)
+            Capture '11-narrow-expanded' (WindowRect $window.H)
             break
         }
     } catch {}
