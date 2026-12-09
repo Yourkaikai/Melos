@@ -116,6 +116,8 @@ internal static partial class NativeIdle
                 wpfTier = RenderCapability.Tier >> 16, dpi = VisualTreeHelper.GetDpi(host).PixelsPerInchX,
                 phases = Relative(Boots[0], Boots), deviceCache = "process-cold, not fresh OS boot" });
 
+            if (Environment.GetEnvironmentVariable("MELOS_QA_R2R_CONTROLS") == "true")
+                ReadMemoryCounters("before-first-open",0);
             for (var n = 1; n <= 3; n++)
             {
                 await PressAndMeasure(n, mode, launch, target.WorkArea, target.DeviceId);
@@ -344,6 +346,18 @@ internal static partial class NativeIdle
             });
             records!.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { stage="panel-input-clocks",mode,n,
                 frequency=Stopwatch.Frequency,points=marks.Values.OrderBy(x=>x.At), pulses=openQueue }));
+            if (Environment.GetEnvironmentVariable("MELOS_QA_R2R_CONTROLS") == "true")
+            {
+                var controls = new string[] { "PreviousButton","PlayButton","NextButton","ProgressSlider","PanelLyricsToggle","AudioPopoverButton","PanelMoreButton" };
+                Log("first-screen-controls", new { n, items=controls.Select(name =>
+                {
+                    if (panel.FindName(name) is not FrameworkElement control) throw new Inconclusive("missing stock control " + name);
+                    var box=control.TransformToAncestor(panel).TransformBounds(new Rect(new Point(0,0),control.RenderSize));
+                    return new { name, control.IsEnabled, control.IsHitTestVisible, control.IsVisible,
+                        box=new[] { Math.Round(box.X,2),Math.Round(box.Y,2),Math.Round(box.Width,2),Math.Round(box.Height,2) } };
+                }).ToArray() });
+                ReadMemoryCounters("panel-open",n);
+            }
             var c0=Timestamp("before-stock-close-request");
             CloseMethod.CreateDelegate<Action>(panel)();
             var c1=Timestamp("after-stock-close-request");
@@ -360,6 +374,12 @@ internal static partial class NativeIdle
             host.Topmost = false;
             if (panel is { IsVisible:true }) panel.Close();
         }
+    }
+
+    private static void ReadMemoryCounters(string label,int n)
+    {
+        using var p=Process.GetCurrentProcess();
+        Log("probe-memory",new {label,n,privateBytes=p.PrivateMemorySize64,workingSet=p.WorkingSet64});
     }
 
     [StructLayout(LayoutKind.Sequential)]

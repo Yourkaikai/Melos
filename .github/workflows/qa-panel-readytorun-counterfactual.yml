@@ -1,0 +1,29 @@
+name: QA Melos ReadyToRun cold-panel counterfactual
+on:
+  push:
+    branches: [qa/panel-readytorun-counterfactual-20261209]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare-build-only:
+    runs-on: windows-2025
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Paired exact-source builds and real paused Edge WPF fixture
+        shell: pwsh
+        run: qa/panel-r2r/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'panel-r2r-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: panel-readytorun-qa-results-only
+          path: ${{ runner.temp }}/panel-r2r-evidence/
+          if-no-files-found: warn
+          retention-days: 14
