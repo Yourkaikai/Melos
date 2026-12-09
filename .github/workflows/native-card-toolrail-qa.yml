@@ -1,0 +1,82 @@
+name: Native V1.4.2 card tool rail (isolated)
+on:
+  push:
+    branches: [qa/native-card-toolrail-v142-20261209]
+permissions:
+  contents: read
+jobs:
+  actual-rail:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - name: New tool rail only
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Known native glyph baseline, before any layout change
+        uses: actions/checkout@v4
+        with:
+          ref: 82213558c0add6b7374bf99c47ef022b4eb1df14
+          path: stock
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Verify actual Windows geometry, buttons, and original routes
+        shell: pwsh
+        run: |
+          $proof = Join-Path $env:RUNNER_TEMP 'card-toolrail-proof'
+          $probe = (Resolve-Path 'candidate/qa/native-card-toolrail/NativeCardToolRailProbe.cs').Path
+          foreach ($pair in @(@{dir='candidate';role='candidate'}, @{dir='stock';role='baseline'})) {
+            $env:MELOS_NATIVE_TOOLRAIL_ROLE = $pair.role
+            $env:MELOS_NATIVE_TOOLRAIL_DIR = Join-Path $proof $pair.role
+            Push-Location $pair.dir
+            try {
+              $sha = git rev-parse HEAD
+              Write-Host "Actual rail fixture $($pair.role), exact SHA $sha."
+              if ($pair.role -eq 'baseline' -and $sha -cne '82213558c0add6b7374bf99c47ef022b4eb1df14') { throw 'Wrong untouched WPF reference' }
+              Copy-Item -LiteralPath $probe '.\tests\AFMediaBar.Layout.Tests\NativeCardToolRailProbe.cs'
+              dotnet restore .\src\AFMediaBar.slnx -r win-x64
+              if ($LASTEXITCODE) { throw "Restore failed ($($pair.role))" }
+              dotnet build .\src\AFMediaBar.slnx -c Release -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false --no-restore
+              if ($LASTEXITCODE) { throw "Build failed ($($pair.role))" }
+              dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~NativeCardToolRailProbe' --logger 'console;verbosity=detailed'
+              if ($LASTEXITCODE) { throw "WPF tool rail witness failed ($($pair.role))" }
+            } finally {
+              Pop-Location
+              $notes = Join-Path $env:MELOS_NATIVE_TOOLRAIL_DIR 'toolrail-observations.txt'
+              if (Test-Path -LiteralPath $notes) { Get-Content -LiteralPath $notes }
+            }
+          }
+          $a = Get-Content -Raw (Join-Path $proof 'baseline/toolrail-geometry.json') | ConvertFrom-Json
+          $b = Get-Content -Raw (Join-Path $proof 'candidate/toolrail-geometry.json') | ConvertFrom-Json
+          if ($a.Count -ne 9 -or $b.Count -ne 9) { throw 'Missing paired card states' }
+          for ($i=0; $i -lt $a.Count; $i++) {
+            $old=$a[$i]; $new=$b[$i]
+            if ($old.Name -cne $new.Name -or $old.Width -ne $new.Width -or $old.Height -ne $new.Height -or $old.Dpi -ne $new.Dpi) {
+              throw "Frame changed at $($old.Name)"
+            }
+            if (($old.Preserve | ConvertTo-Json -Depth 10 -Compress) -cne ($new.Preserve | ConvertTo-Json -Depth 10 -Compress)) {
+              Write-Host "Baseline protected bounds $($old.Preserve | ConvertTo-Json -Depth 10 -Compress)"
+              Write-Host "Candidate protected bounds $($new.Preserve | ConvertTo-Json -Depth 10 -Compress)"
+              throw "Primary transport, timeline or primary content moved for $($old.Name)"
+            }
+            Write-Host "$($new.Name): protected rectangles are identical."
+          }
+          Write-Host 'PASS all nine real WPF states keep their original frame, timing and transport placement.'
+      - name: Existing WPF project regression suite, separate process
+        shell: pwsh
+        run: |
+          Push-Location candidate
+          try {
+            dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName!~NativeCardToolRailProbe' --logger 'console;verbosity=normal'
+            if ($LASTEXITCODE) { throw 'Existing regression suite failed' }
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-card-toolrail-proof
+          path: ${{ runner.temp }}/card-toolrail-proof
+          if-no-files-found: warn
+          retention-days: 7
