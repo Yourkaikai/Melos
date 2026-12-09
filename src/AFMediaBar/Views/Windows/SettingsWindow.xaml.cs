@@ -252,14 +252,49 @@ namespace AFMediaBar.Views.Windows
 
         #region Search
 
+        // A queued reveal must not take focus back after the user leaves or begins another search.
+        private int _searchFocusRequest;
+        private bool _searchEnterHeld;
+
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            // Focus may already have landed on a disclosure button while Return is still down.
+            // Consume only the repeats from that search press; a new press remains native.
+            if (_searchEnterHeld && e.Key == Key.Enter)
+            {
+                if (e.IsRepeat)
+                    e.Handled = true;
+                else
+                    _searchEnterHeld = false;
+            }
+
+            base.OnPreviewKeyDown(e);
+        }
+
+        protected override void OnPreviewKeyUp(KeyEventArgs e)
+        {
+            if (_searchEnterHeld && e.Key == Key.Enter)
+            {
+                _searchEnterHeld = false;
+                e.Handled = true;
+            }
+
+            base.OnPreviewKeyUp(e);
+        }
+
         private void FocusSearch(object sender, ExecutedRoutedEventArgs e)
         {
+            _searchFocusRequest++;
             SearchInput.Focus();
             SearchInput.SelectAll();
             e.Handled = true;
         }
 
-        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => RefreshSearchResults();
+        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            _searchFocusRequest++;
+            RefreshSearchResults();
+        }
 
         private void RefreshSearchResults()
         {
@@ -272,20 +307,30 @@ namespace AFMediaBar.Views.Windows
 
         private void OnSearchGotFocus(object sender, KeyboardFocusChangedEventArgs e) => RefreshSearchResults();
 
-        private void OnSearchLostFocus(object sender, KeyboardFocusChangedEventArgs e) => SearchPopup.IsOpen = false;
+        private void OnSearchLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _searchFocusRequest++;
+            SearchPopup.IsOpen = false;
+        }
 
         private void OnSearchKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape)
             {
+                _searchFocusRequest++;
                 SearchPopup.IsOpen = false;
                 RootNavigation.Focus();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Enter && SearchResults.SelectedItem is SettingsSearchSuggestion selected)
+            else if (e.Key == Key.Enter && SearchPopup.IsOpen &&
+                SearchResults.SelectedItem is SettingsSearchSuggestion selected)
             {
-                ChooseSearchResult(selected);
                 e.Handled = true;
+                if (!e.IsRepeat)
+                {
+                    _searchEnterHeld = selected.Hit.Page != SettingsPageKey.PanelPreferences;
+                    ChooseSearchResult(selected, transferFocus: true);
+                }
             }
             else if (e.Key is Key.Up or Key.Down && SearchResults.Items.Count > 0)
             {
@@ -303,18 +348,18 @@ namespace AFMediaBar.Views.Windows
                 ItemsControl.ContainerFromElement(SearchResults, origin) is System.Windows.Controls.ListBoxItem { Content: SettingsSearchSuggestion selected })
             {
                 e.Handled = true;
-                ChooseSearchResult(selected);
+                ChooseSearchResult(selected, transferFocus: false);
             }
         }
 
-        private void ChooseSearchResult(SettingsSearchSuggestion selected)
+        private void ChooseSearchResult(SettingsSearchSuggestion selected, bool transferFocus)
         {
             SearchPopup.IsOpen = false;
             SearchInput.Clear();
-            OpenSearchHit(selected.Hit);
+            OpenSearchHit(selected.Hit, transferFocus ? _searchFocusRequest : null);
         }
 
-        private void OpenSearchHit(SettingsSearchHit hit)
+        private void OpenSearchHit(SettingsSearchHit hit, int? focusRequest)
         {
             if (hit.Page == SettingsPageKey.PanelPreferences)
             {
@@ -345,7 +390,24 @@ namespace AFMediaBar.Views.Windows
 
                     var strip = FindDescendant<SettingsGroupStrip>(RootNavigation);
                     strip?.Target?.UpdateLayout();
-                    strip?.RevealGroup(hit.GroupIndex);
+                    strip?.RevealGroup(hit.GroupIndex, focusRequest is null ? null : group =>
+                    {
+                        if (_closed || !IsActive || !SearchInput.IsKeyboardFocused ||
+                            focusRequest != _searchFocusRequest || RootNavigation.SelectedItem?.TargetPageType != pageType)
+                            return;
+
+                        var target = hit.Target switch
+                        {
+                            SettingsSearchTarget.MediaTextSize => FindDescendant<AppearancePage>(RootNavigation)?.FindName("MediaTextSizeSlider") as FrameworkElement,
+                            _ => null,
+                        };
+                        target ??= group.GetSearchHeading();
+                        if (target is { IsVisible: true, IsEnabled: true, Focusable: true } &&
+                            ReferenceEquals(Keyboard.Focus(target), target))
+                        {
+                            target.BringIntoView();
+                        }
+                    });
                 }));
         }
 

@@ -442,7 +442,11 @@
                         <Border Style="{StaticResource AfSettingsSurfaceCardStyle}">
                             <StackPanel>
                                 <TextBlock
+                                    x:Name="GroupHeading"
                                     Margin="0,0,0,10"
+                                    AutomationProperties.HeadingLevel="Level2"
+                                    Focusable="True"
+                                    KeyboardNavigation.IsTabStop="False"
                                     Style="{StaticResource AfSettingsSectionTitleStyle}"
                                     Text="{TemplateBinding Header}" />
                                 <ContentPresenter />
@@ -826,6 +830,10 @@
                                             Style="{StaticResource AfSettingsChipNeutralStyle}"
                                             Content="{TemplateBinding StatusText}" />
                                         <TextBlock
+                                            x:Name="GroupHeading"
+                                            AutomationProperties.HeadingLevel="Level2"
+                                            Focusable="True"
+                                            KeyboardNavigation.IsTabStop="False"
                                             Style="{StaticResource AfSettingsSectionTitleStyle}"
                                             Text="{TemplateBinding Header}"
                                             TextWrapping="Wrap" />
