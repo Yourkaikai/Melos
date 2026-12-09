@@ -123,7 +123,7 @@ function UiNames($node,[string]$step) {
 function Capture([string]$step,[Drawing.Rectangle]$requested) {
     $screen=[Windows.Forms.SystemInformation]::VirtualScreen
     $r=[Drawing.Rectangle]::Intersect($requested,$screen)
-    if ($r.Width -lt 80 -or $r.Height -lt 60) { throw "Unusable $step capture rect $r" }
+    if ($r.Width -lt 80 -or $r.Height -lt $(if ($step -eq '01-taskbar-entry') { 36 } else { 60 })) { throw "Unusable $step capture rect $r" }
     $b=[Drawing.Bitmap]::new($r.Width,$r.Height)
     $g=[Drawing.Graphics]::FromImage($b)
     $path=Join-Path $root "$step.jpg"
