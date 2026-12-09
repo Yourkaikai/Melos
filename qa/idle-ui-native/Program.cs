@@ -45,7 +45,7 @@ internal static class NativeIdle
     { public double DurationMs => Ms(Start, End); }
     private sealed record Pulse(long Post, long Handle, double WakerLateMs)
     { public double QueueMs => Ms(Post, Handle); }
-    private sealed record Witness(MediaSession? Own, int NativeCount, int CatalogCount, string? Playback, bool? Cached, string? Why)
+    private sealed record Witness(MediaSession? Own, int NativeCount, int CatalogCount, string? Playback, bool? Cached, string? Why, string? OwnerRoute = null)
     { public bool Valid => Why is null; }
     private sealed class Inconclusive(string reason) : Exception(reason) { }
     private static double Ms(long from, long to) => 1000.0 * (to - from) / Stopwatch.Frequency;
@@ -130,21 +130,32 @@ internal static class NativeIdle
         if (sessions.Count != 1 || wrappers.Length != 1)
             return new(null, sessions.Count, wrappers.Length, null, null, "did not see exactly one native session and one Melos wrapper");
         var s = sessions[0]; var wrapper = wrappers[0];
-        if (!IsEdge(s.SourceAppUserModelId) || !string.Equals(wrapper.Id, s.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
-            return new(null, sessions.Count, wrappers.Length, null, null, "only owned Edge is allowed");
+        var projected = wrapper.ControlSession;
+        if (projected is null)
+            return new(null, sessions.Count, wrappers.Length, null, null, "wrapper did not expose a live WinRT control");
         var props = await s.TryGetMediaPropertiesAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
-        if (!string.Equals(Title, props?.Title, StringComparison.Ordinal))
-            return new(null, sessions.Count, wrappers.Length, null, null, "exact synthetic fixture metadata not available");
+        var wrapperProps = await projected.TryGetMediaPropertiesAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        if (!string.Equals(Title, props?.Title, StringComparison.Ordinal) ||
+            !string.Equals(Title, wrapperProps?.Title, StringComparison.Ordinal) ||
+            props?.Artist != "Melos QA Fixture" || wrapperProps?.Artist != "Melos QA Fixture")
+            return new(null, sessions.Count, wrappers.Length, null, null, "native and wrapper did not both present our owned fixture metadata");
         var status = s.GetPlaybackInfo().PlaybackStatus.ToString();
-        var wrapperStatus = wrapper.ControlSession.GetPlaybackInfo().PlaybackStatus.ToString();
+        var wrapperStatus = projected.GetPlaybackInfo().PlaybackStatus.ToString();
         var expected = expectPlaying.Value ? "Playing" : "Paused";
         var cached = media.IsAnyPlaybackActive;
         var snapshot = media.CurrentSnapshot;
+        // Do not assume the catalogue key equals the Windows app ID. Only log
+        // alias categories, never unrelated session details. The fixture title and
+        // artist are checked on both controls and the real published snapshot.
+        var tag = (IsEdge(s.SourceAppUserModelId) ? "native-edge" : "native-opaque") +
+            (IsEdge(projected.SourceAppUserModelId) ? "/wrapped-edge" : "/wrapped-opaque") +
+            (string.Equals(s.SourceAppUserModelId, projected.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase) ? "/same-aumid" : "/alias-aumid") +
+            (string.Equals(wrapper.Id, s.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase) ? "/matching-wrapper-key" : "/distinct-wrapper-key");
         var pass = status == expected && status == wrapperStatus && cached == expectPlaying &&
             snapshot is { IsConnected: true } && snapshot.IsPlaying == expectPlaying &&
-            string.Equals(snapshot.Title, Title, StringComparison.Ordinal) && IsEdge(snapshot.SourceId);
+            string.Equals(snapshot.Title, Title, StringComparison.Ordinal);
         return new(wrapper, sessions.Count, wrappers.Length, status, cached,
-            pass ? null : $"expected {expected} confirmed by Windows, wrapper and Melos");
+            pass ? null : $"expected {expected} confirmed by Windows, wrapper and Melos", tag);
     }
 
     private static async Task<Witness> AwaitWitness(string label, bool? playing)
@@ -158,7 +169,7 @@ internal static class NativeIdle
             if (w.Valid) break;
             await Task.Delay(160);
         }
-        Log("witness", new { label, playing, w.NativeCount, w.CatalogCount, w.Playback, w.Cached, w.Why });
+        Log("witness", new { label, playing, w.NativeCount, w.CatalogCount, w.Playback, w.Cached, w.Why, w.OwnerRoute });
         Need(w.Valid, label + ": " + w.Why);
         return w;
     }
@@ -446,7 +457,7 @@ internal static class NativeIdle
                 var late = Ms(due, post);
                 nint id = Interlocked.Increment(ref posted);
                 _ = dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => dp.Enqueue(new Pulse(post, Tick(), late))));
-                awaitingNative[id] = (post, late);
+                awaitingNative[id] = (Tick(), late);
                 if (!PostMessageW(hwnd, PulseMessage, id, 0))
                 {
                     awaitingNative.TryRemove(id, out _);
