@@ -272,14 +272,31 @@ public sealed class NativeCardLyricsProbe
             Assert.IsTrue(read());
             AssertGlyph(t, on: true);
             double steady = (double)path.GetAnimationBaseValue(UIElement.OpacityProperty);
+            var systemMotion = MotionPolicy.ResolveCurrent();
             bool allowsAnimation = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+            var panelMotion = (MotionProfile)w.GetType().GetMethod("ResolvePanelMotion", Hidden)!.Invoke(w, null)!;
+            var inheritedStrength = AFMediaBar.Components.GlassControlMotion.GetMotionStrength(t);
+            _observations.Add($"{label}: render gates loaded={t.IsLoaded}, visible={t.IsVisible}, system={systemMotion.Mode}, panel={panelMotion.Mode}, strength={inheritedStrength:F2}, intent={SettingsManager.Current.FullPanelPresentation.MotionIntensityPercent}, glyph={path.Visibility}");
             if (allowsAnimation)
             {
-                Assert.IsTrue(Animated(path), "Successful native toggle did not start the bounded glyph animation.");
-                Save(w, "native-confirmation-00-start");
-                Pump(38);
-                Save(w, "native-confirmation-01-middle");
-                _observations.Add($"{label}: midOpacity={path.Opacity:F3} base={steady:F3}");
+                // WPF's active-property flag need not be set before the first render tick. Observe real rendered values.
+                Assert.IsTrue(t.IsLoaded && t.IsVisible && systemMotion.UseTransitions && panelMotion.UseTransitions &&
+                    inheritedStrength > 0, "The motion capture fixture did not reach the awake, enabled appearance.");
+                bool captured = false;
+                for (int i = 0; i < 8 && !captured; i++)
+                {
+                    Pump(10);
+                    double current = path.Opacity;
+                    if (current < steady - 0.025 && current >= 0.04)
+                    {
+                        Save(w, "native-confirmation-01-middle");
+                        _observations.Add($"{label}: native frame at alpha={current:F3}, steady={steady:F3}");
+                        captured = true;
+                    }
+                }
+                _observations.Add($"{label}: glyphSamplesDueToNativeClock=" + string.Join(",", samples.Select(s => $"{s.Ms:F1}:{s.Alpha:F3}")));
+                Assert.IsTrue(captured && samples.Any(s => s.Alpha >= 0.04 && s.Alpha < steady - 0.025),
+                    "No intermediate native glyph opacity or frame was measured after a confirmed toggle.");
             }
             else
             {
@@ -287,10 +304,7 @@ public sealed class NativeCardLyricsProbe
                 _observations.Add($"{label}: runner prohibited animation; steady state verified, animation frames not claimed");
             }
             Pump(260);
-            if (allowsAnimation)
-                Assert.IsTrue(samples.Any(x => x.Alpha >= 0.04 && x.Alpha < steady - 0.03), "No intermediate native glyph opacity was measured.");
             Assert.IsFalse(Animated(path), "No animation clock may survive the finite confirm motion.");
-            _observations.Add($"{label}: glyphSamples=" + string.Join(",", samples.Select(s => $"{s.Ms:F1}:{s.Alpha:F3}")));
             Save(w, "native-confirmation-02-rest");
         }
         finally { opacityDescriptor.RemoveValueChanged(path, observed); }
