@@ -19,6 +19,6 @@ jobs:
           command -v pdftotext || sudo -n apt-get install -y --no-install-recommends poppler-utils
           curl --proto '=https' --tlsv1.2 --fail --show-error --location --max-time 60 "$pdf" -o "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.pdf"
           pdftotext -layout "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.pdf" "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.txt"
-          grep -Ei 'Enterprise|English|en-us' "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.txt" | head -55
+          grep -Ei -A18 -B4 'Enterprise 22H2 Eval EN-US DVD9' "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.txt"
           curl --proto '=https' --tlsv1.2 --fail --show-error --location --max-time 40 --head "$iso" |
             grep -Ei '^HTTP|^content-length|^content-type|^last-modified'
