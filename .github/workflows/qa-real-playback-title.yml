@@ -1,0 +1,29 @@
+name: Independent browser, Windows SMTC and official card title comparison
+on:
+  push:
+    branches: [qa/real-playback-endpoint-20261209]
+    paths: ['qa/playback-title-trace/ChromeNativeTitle.ps1','qa/playback-title-trace/NativeBrowserSnapshot/**','.github/workflows/qa-real-playback-title.yml']
+permissions:
+  contents: read
+jobs:
+  chrome-title-witness:
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [one, two]
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Observe three independent surfaces after actual visible controls
+        shell: pwsh
+        run: qa/playback-title-trace/ChromeNativeTitle.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-title-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: browser-and-windows-and-card-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/real-chrome-title-evidence/
+          if-no-files-found: warn
+          retention-days: 14
