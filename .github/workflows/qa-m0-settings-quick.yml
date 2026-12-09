@@ -1,0 +1,47 @@
+name: Frozen M0 source independent native Settings witness
+on:
+  push:
+    branches: [qa/m0-settings-quick-20261209]
+    paths: ['.github/workflows/qa-m0-settings-quick.yml']
+permissions:
+  contents: read
+jobs:
+  settings-only:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse and verify dedicated QA scripts first
+        shell: pwsh
+        run: |
+          foreach($f in (Get-ChildItem -LiteralPath qa/m0-runtime -Filter '*.ps1' -File)){
+            $t=$null;$errs=$null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$t,[ref]$errs)
+            if($errs.Count){throw ($f.Name+': '+($errs|ForEach-Object Message|Out-String))}
+          }
+      - name: Restore original locked source only, no merge or publish
+        id: source
+        shell: pwsh
+        run: ./qa/m0-runtime/Assemble-SettingsOnly.ps1 -Lane fast-gates
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: ${{ steps.source.outputs.global_json }}
+      - name: Independently package only the portable runtime for Settings and match the exact core
+        shell: pwsh
+        run: ./qa/m0-runtime/Build-SettingsOnly.ps1
+      - name: Actual native keyboard Settings and global lyrics only
+        shell: pwsh
+        run: pwsh -NoProfile -File ./qa/m0-runtime/Run-ExactPackage.ps1 -SettingsOnly -PortableOnly
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m0-settings-only-proof-not-installer
+          path: |
+            ${{ runner.temp }}/melos-m0-evidence/settings-only-identity.json
+            ${{ runner.temp }}/melos-m0-evidence/settings-only-results/native-chrome.json
+            ${{ runner.temp }}/melos-m0-evidence/settings-only-results/native-chrome.txt
+            ${{ runner.temp }}/melos-m0-evidence/settings-only-results/settings-*.png
+          if-no-files-found: warn
+          retention-days: 7

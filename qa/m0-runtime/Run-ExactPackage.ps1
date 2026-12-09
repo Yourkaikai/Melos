@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$SettingsOnly)
+param([switch]$SettingsOnly,[switch]$PortableOnly)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference=$false
@@ -8,6 +8,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     $env:GITHUB_REPOSITORY -cne 'Yourkaikai/Melos' -or $env:RUNNER_OS -ne 'Windows' -or
     !$env:GITHUB_REF.StartsWith('refs/heads/qa/') -or ![Environment]::UserInteractive -or
     (Get-Process -Id $PID).SessionId -eq 0) { throw 'Interactive Yourkaikai/Melos disposable hosted Windows QA only.' }
+if($PortableOnly -and (!$SettingsOnly -or $env:GITHUB_REF -cne 'refs/heads/qa/m0-settings-quick-20261209')){throw 'Portable-only reproduction is never whole-package acceptance and is restricted to the named short QA branch.'}
 $root=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
 function InGuestTemp([string]$p) {
     if (!$p -or ![IO.Path]::GetFullPath($p).StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) {
@@ -232,14 +233,15 @@ function SamplePhase([Diagnostics.Process]$finger,[string]$name,[int]$minutes,[b
 try {
     $manifest=Get-Content -LiteralPath (InGuestTemp $env:MELOS_M0_FROZEN_MANIFEST) -Raw | ConvertFrom-Json
     if($manifest.sourceTree -cne $sourceTree -or $manifest.candidateHead -cne $sourceHead){throw 'Build manifest is not the original frozen M0 source/tree.'}
-    foreach($key in @('setupSHA256','portableSHA256','publishedExeSHA256')){
+    $keys=@('portableSHA256','publishedExeSHA256');if(!$PortableOnly){$keys+=@('setupSHA256')}
+    foreach($key in $keys){
         if($manifest.$key -inotmatch '^[0-9a-f]{64}$'){throw "Missing exact binary identity: $key"}
     }
     $summary.source=@{head=$manifest.candidateHead;tree=$manifest.sourceTree;runId=$env:GITHUB_RUN_ID;qaRef=$env:GITHUB_REF}
-    $setup=InGuestTemp $env:MELOS_M0_FROZEN_INSTALLER
     $zip=InGuestTemp $env:MELOS_M0_FROZEN_PORTABLE
     $dist=Join-Path $work 'frozen-portable'
-    $setupHash=CheckHash $setup $manifest.setupSHA256
+    $setupHash=$null
+    if(!$PortableOnly){$setupHash=CheckHash (InGuestTemp $env:MELOS_M0_FROZEN_INSTALLER) $manifest.setupSHA256}
     $zipHash=CheckHash $zip $manifest.portableSHA256
     Expand-Archive -LiteralPath $zip -DestinationPath $dist
     $a=@(Get-ChildItem -LiteralPath $dist -Recurse -File -Filter 'AFMediaBar.exe')
@@ -248,7 +250,7 @@ try {
     $exeHash=CheckHash $exe $manifest.publishedExeSHA256
     $summary.verifiedPackage=@{setupSHA256=$setupHash;portableSHA256=$zipHash;exeSHA256=$exeHash;
         peVersion=$a[0].VersionInfo.FileVersion;productVersion=$a[0].VersionInfo.ProductVersion;
-        packageKind='exact portable from same setup/publish candidate'; appAuthenticode=(Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()}
+        packageKind=$(if($PortableOnly){'independent settings-only same-source portable; no installer tested'}else{'exact portable from same setup/publish candidate'}); appAuthenticode=(Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()}
     Say ('FROZEN_BYTE_IDENTITY '+($summary.verifiedPackage|ConvertTo-Json -Compress))
     $os=Get-CimInstance Win32_OperatingSystem | Select-Object -First 1
     $summary.operatingSystem=@{name=$os.Caption;version=$os.Version;build=$os.BuildNumber;
