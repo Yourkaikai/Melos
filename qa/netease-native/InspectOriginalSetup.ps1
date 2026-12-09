@@ -89,6 +89,21 @@ public static class NebulaInstallerEvidence {
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32")] public static extern bool IsWindow(IntPtr w);
   [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+  [DllImport("user32")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+  [DllImport("user32")] public static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32")] [return:MarshalAs(UnmanagedType.Bool)] public static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32")] public static extern void mouse_event(uint flags,int x,int y,uint data,UIntPtr extra);
+  public static bool InspectOwnSafeControl(int x,int y,int owner,int expected) {
+    // The only actions allowed are opening the visibly labeled Custom Settings disclosure, or unchecking agreement from a known checked state.
+    if(expected!=1206&&expected!=1200) return false;
+    var hwnd=WindowFromPoint(new Point{X=x,Y=y});
+    if(hwnd==IntPtr.Zero|| GetDlgCtrlID(hwnd)!=expected) return false;
+    GetWindowThreadProcessId(hwnd,out var pid);
+    if(pid!=(uint)owner||!SetCursorPos(x,y))return false;
+    mouse_event(0x0002,0,0,0,UIntPtr.Zero); mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    return true;
+  }
 }
 '@
     [void][NebulaInstallerEvidence]::SetProcessDpiAwarenessContext([IntPtr](-4))
@@ -127,36 +142,75 @@ public static class NebulaInstallerEvidence {
         @{title=$current.Name;hwnd=$current.NativeWindowHandle;class=$current.ClassName;bounds=(RectObj $current.BoundingRectangle);elements=$desc}
     })
     foreach($win in $evidenceRun.roots){Record 'SETUP_WINDOW' $win}
-    if($evidenceRun.roots.Count -gt 0) {
-        $win=$evidenceRun.roots|Sort-Object {$_.bounds.w*$_.bounds.h} -Descending|Select-Object -First 1
-        $hwnd=[IntPtr]$win.hwnd
-        [void][NebulaInstallerEvidence]::SetForegroundWindow($hwnd)
-        Start-Sleep -Milliseconds 700
+    function Snapshot([string]$label){
+        $foreground=[NebulaInstallerEvidence]::GetForegroundWindow()
         [uint32]$actualOwner=0
-        $fg=[NebulaInstallerEvidence]::GetForegroundWindow()
-        [void][NebulaInstallerEvidence]::GetWindowThreadProcessId($fg,[ref]$actualOwner)
-        $r=$win.bounds
-        if($actualOwner -eq $setup.Id -and $r.w -le 1500 -and $r.h -le 1500 -and $r.x -ge 0 -and $r.y -ge 0){
-            $bitmap=[Drawing.Bitmap]::new([int]$r.w,[int]$r.h)
-            try {
-                $graphics=[Drawing.Graphics]::FromImage($bitmap)
-                try {$graphics.CopyFromScreen([int]$r.x,[int]$r.y,0,0,$bitmap.Size)}finally{$graphics.Dispose()}
-                $name=Join-Path $Evidence 'original-setup-crop.png'
-                $bitmap.Save($name,[Drawing.Imaging.ImageFormat]::Png)
-                Record 'SCREENSHOT_RECORDED' @{width=$r.w;height=$r.h;name=(Split-Path $name -Leaf)}
-                # Only the isolated first installer surface clipped by its own window; no desktop/profile context.
-                $b64=[Convert]::ToBase64String([IO.File]::ReadAllBytes($name))
-                if($b64.Length -le 950000) {
-                  Write-Host 'START_SETUP_CROP'
-                  for($n=0;$n -lt $b64.Length;$n+=3900){
-                    Write-Host ('SETUP_CROP_DATA '+$b64.Substring($n,[Math]::Min(3900,$b64.Length-$n)))
-                  }
-                  Write-Host 'END_SETUP_CROP'
-                }
-            }finally{$bitmap.Dispose()}
-        }
+        [void][NebulaInstallerEvidence]::GetWindowThreadProcessId($foreground,[ref]$actualOwner)
+        if($actualOwner -ne $setup.Id){throw 'Not the verified original setup window.'}
+        $element=[Windows.Automation.AutomationElement]::FromHandle($foreground)
+        $r=RectObj $element.Current.BoundingRectangle
+        if($r.w -gt 1500 -or $r.h -gt 1500 -or $r.x -lt 0 -or $r.y -lt 0){throw 'Unexpected window geometry.'}
+        $bitmap=[Drawing.Bitmap]::new([int]$r.w,[int]$r.h)
+        try {
+            $graphics=[Drawing.Graphics]::FromImage($bitmap)
+            try {$graphics.CopyFromScreen([int]$r.x,[int]$r.y,0,0,$bitmap.Size)}finally{$graphics.Dispose()}
+            $name=Join-Path $Evidence ($label+'.png')
+            $bitmap.Save($name,[Drawing.Imaging.ImageFormat]::Png)
+            $b64=[Convert]::ToBase64String([IO.File]::ReadAllBytes($name))
+            Write-Host ('OPTION_CROP_START '+$label)
+            if($b64.Length -le 950000) {
+                for($n=0;$n -lt $b64.Length;$n+=3900){Write-Host ('OPTION_CROP_DATA '+$b64.Substring($n,[Math]::Min(3900,$b64.Length-$n)))}
+            }
+            Write-Host ('OPTION_CROP_END '+$label)
+            $desc=$element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+            $review=@{install=$null;terms=$null;custom=$null;size=$r}
+            foreach($item in $desc){
+                try{
+                    $m=$item.Current
+                    if($m.ProcessId -ne $setup.Id -or $m.AutomationId -notin @('1200','1205','1206')){continue}
+                    $rect=RectObj $m.BoundingRectangle
+                    $valid=-not [double]::IsNaN($rect.x) -and -not [double]::IsNaN($rect.w) -and -not [double]::IsInfinity($rect.w)
+                    if(!$valid){continue}
+                    $xx=[int]($rect.x-$r.x)
+                    $yy=[int]($rect.y-$r.y)
+                    if($xx -lt 0 -or $yy -lt 0 -or $xx+$rect.w -gt $r.w -or $yy+$rect.h -gt $r.h){continue}
+                    $red=0
+                    for($dy=0;$dy -lt $rect.h;$dy++){
+                        for($dx=0;$dx -lt $rect.w;$dx++){
+                            $px=$bitmap.GetPixel($xx+$dx,$yy+$dy)
+                            if($px.R -gt 220 -and $px.G -lt 115 -and $px.B -lt 165){$red++}
+                        }
+                    }
+                    $key=@{'1200'='terms';'1205'='install';'1206'='custom'}[$m.AutomationId]
+                    $review[$key]=@{id=[int]$m.AutomationId;enabled=$m.IsEnabled;offscreen=$m.IsOffscreen;red=$red;bounds=$rect}
+                }catch{}
+            }
+            Record 'OPTION_STATE' @{label=$label;ui=$review}
+            return $review
+        }finally{$bitmap.Dispose()}
     }
-    $evidenceRun.blocker='Inspection only: requires a verified visible permitted branch before invoking any install or guest/local action.'
+    function Click-Mapped([int]$cx,[int]$cy,[int]$id){
+        if(![NebulaInstallerEvidence]::InspectOwnSafeControl($cx,$cy,$setup.Id,$id)){throw "The exact original expected safe control $id was not hit. Nothing else was clicked."}
+        Start-Sleep -Milliseconds 750
+    }
+    $win=$evidenceRun.roots|Sort-Object {$_.bounds.w*$_.bounds.h} -Descending|Select-Object -First 1
+    [void][NebulaInstallerEvidence]::SetForegroundWindow([IntPtr]$win.hwnd)
+    Start-Sleep -Milliseconds 700
+    $initial=Snapshot '1-initial'
+    if(!$initial.terms -or !$initial.custom -or $initial.size.w -ne 574 -or $initial.size.h -ne 358 -or $initial.terms.red -lt 40){throw 'Unexpected geometry or no clear match to previously inspected already-selected agreement icon; no click.'}
+    $row=$initial.custom.bounds
+    Click-Mapped ([int]($row.x+$row.w/2)) ([int]($row.y+$row.h/2)) 1206
+    $custom=Snapshot '2-custom-options'
+    if($custom.terms -and $custom.terms.red -ge 40){
+         $c=$custom.terms.bounds
+         # The previously read UI is a checked red circle at the left; only clear it.
+         Click-Mapped ([int]($c.x+7)) ([int]($c.y+$c.h/2)) 1200
+         $declined=Snapshot '3-agreement-unchecked'
+         if($declined.terms -and $declined.terms.red -ge 40){throw 'The original agreement still appears selected; no install attempted.'}
+         $evidenceRun.blocker='Agreement box cleared; no accept, install, login or purchase action. Inspect remaining install state and custom options.'
+    }else{
+         $evidenceRun.blocker='Custom settings inspected; after resize checkbox not safely identified, no additional click performed.'
+    }
 }catch{
     $evidenceRun.blocker=$_.Exception.Message
     Record 'OBSERVATION_STOPPED' @{message=$evidenceRun.blocker;detail=$_.ScriptStackTrace}

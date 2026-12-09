@@ -1,4 +1,4 @@
-name: Inspect original NetEase setup before local playback QA
+name: Inspect optional NetEase custom setup without acceptance
 on:
   push:
     branches: ['qa/melos-netease-native-20261209']
@@ -12,13 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['2.10.11.201538']
+        version: ['3.1.45.205680']
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - shell: pwsh
-        name: Inspect original signed installer, no prompts accepted
+        name: Inspect signed installer options, never invoke install
         run: ./qa/netease-native/InspectOriginalSetup.ps1 -Version "${{ matrix.version }}" -Evidence (Join-Path $env:RUNNER_TEMP "netease-evidence-${{ matrix.version }}")
       - uses: actions/upload-artifact@v4
         if: always()
