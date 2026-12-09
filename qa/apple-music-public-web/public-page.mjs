@@ -1,11 +1,13 @@
 // Observe the real, public signed-out Apple song route. Never write MusicKit/HTMLMediaElement state.
 import {existsSync,readFileSync} from "node:fs";
 import {join} from "node:path";
-const [profile,mode] = process.argv.slice(2);
+const [profile,mode,kind='chrome'] = process.argv.slice(2);
 if(process.env.GITHUB_ACTIONS!=="true" || process.env.RUNNER_ENVIRONMENT!=="github-hosted") process.exit(2);
 const expected=x=>x.hostname==="music.apple.com" &&
   /^\/us\/song\/(?:get-lucky\/)?617154366\/?$/.test(x.pathname);
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function chromeTarget(){
 const path=join(profile,"DevToolsActivePort");
 let port,page,lastUrl=null;
 for(let i=0;i<70&&!page;i++){
@@ -20,7 +22,7 @@ for(let i=0;i<70&&!page;i++){
   }
   if(!page)await delay(300);
 }
-if(!page){console.log(JSON.stringify({block:"Exact public Apple page not available in the clean signed-out Chrome profile",lastUrl}));process.exit(0);}
+if(!page)throw Error('Exact public Apple page not available in the clean signed-out Chrome profile: '+JSON.stringify(lastUrl));
 const url=new URL(page.webSocketDebuggerUrl);
 if(url.protocol!=="ws:"||url.hostname!=="127.0.0.1"||Number(url.port)!==port)throw Error("unexpected non-local browser debug endpoint");
 const ws=new WebSocket(url);
@@ -49,6 +51,47 @@ async function value(expression){
  return r.result.value;
 }
 
+
+  return {
+    value,
+    async click(btn){
+      await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:btn.x,y:btn.y});
+      await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:btn.x,y:btn.y});
+      await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:btn.x,y:btn.y});
+    },
+    async frame(){return (await call("Page.getFrameTree"))?.frameTree?.frame?.url?.split("?")[0];},
+    close(){ws.close();}
+  };
+}
+async function firefoxTarget(){
+  const {port,session}=JSON.parse(readFileSync(join(profile,"firefox-observer.json"),"utf8"));
+  if(!(Number.isInteger(port)&&port>=1024&&port<=65535)||!/^[a-f0-9-]{36}$/i.test(session))
+    throw Error("Unverified local Firefox driver session");
+  const base="http://127.0.0.1:"+port+"/session/"+session;
+  async function webdriver(path,params){
+    const r=await fetch(base+path,params===undefined?{signal:AbortSignal.timeout(4500)}:{
+      method:"POST",body:JSON.stringify(params),headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(4500)
+    });
+    const x=await r.json();if(!r.ok)throw Error("Firefox WebDriver: "+(x.value?.error||r.status));
+    return x.value;
+  }
+  return {
+    value(expression){return webdriver("/execute/sync",{script:"return ("+expression+");",args:[]});},
+    async click(btn){
+      await webdriver("/actions",{actions:[{id:"applePreviewMouse",type:"pointer",parameters:{pointerType:"mouse"},actions:[
+        {type:"pointerMove",duration:140,origin:"viewport",x:Math.round(btn.x),y:Math.round(btn.y)},
+        {type:"pointerDown",button:0},{type:"pointerUp",button:0}
+      ]}]});
+    },
+    async frame(){const s=await webdriver("/url");return typeof s==="string"?s.split("?")[0]:null;},
+    close(){}
+  };
+}
+let target;
+try { target=await(kind==="firefox"?firefoxTarget():chromeTarget()); }
+catch(e){console.log(JSON.stringify({block:e.message}));process.exit(0);}
+const value=expression=>target.value(expression);
+
 const inspect=String.raw`(()=>{
  const page=new URL(location.href);
  if(page.hostname!=="music.apple.com"||!/^\/us\/song\/(?:get-lucky\/)?617154366\/?$/.test(page.pathname))
@@ -63,11 +106,17 @@ const inspect=String.raw`(()=>{
  const label=e=>(e.getAttribute("aria-label")||e.getAttribute("title")||e.innerText||"").trim().replace(/\s+/g," ").slice(0,92);
  const visible=e=>{const b=e.getBoundingClientRect(),s=getComputedStyle(e);
     return b.width>0&&b.height>0&&b.bottom>0&&b.right>0&&b.top<innerHeight&&b.left<innerWidth&&s.display!=="none"&&s.visibility!=="hidden";};
+ const ownsPoint=(e,x,y)=>{
+   let node=(e.getRootNode()?.elementFromPoint?.(x,y)??document.elementFromPoint(x,y));
+   for(let i=0;node&&i<12;i++){if(node===e)return true;node=node.parentElement||node.getRootNode()?.host;}
+   return false;
+ };
  const buttons=q("button,[role=button]").filter(visible).map(e=>{
     const b=e.getBoundingClientRect();
     return {label:label(e),text:(e.innerText||"").trim().replace(/\s+/g," ").slice(0,54),owner:e.getAttribute("data-testid"),
       tag:e.localName,className:String(e.className||"").slice(0,100),
-      disabled:e.disabled===true||e.getAttribute("aria-disabled")==="true", x:b.x+b.width/2,y:b.y+b.height/2};});
+      disabled:e.disabled===true||e.getAttribute("aria-disabled")==="true",
+      actualHit:ownsPoint(e,b.x+b.width/2,b.y+b.height/2),x:b.x+b.width/2,y:b.y+b.height/2};});
  const gate=q("dialog[open],[role=dialog],[aria-modal=true]").filter(visible).map(e=>{
    const txt=(e.innerText||"").replace(/\s+/g," ").trim();
    return {name:label(e),kind:/license|terms|legal|agreement/i.test(txt)?"legal":
@@ -94,11 +143,11 @@ function mediaClock(s){
  return {source:"Apple page HTMLMediaElement",time:m.time,paused:m.paused,duration:m.duration,
    error:m.error,muted:m.muted,volume:m.volume};
 }
-function stopGate(s){return (s?.gate??[]).find(x=>x.kind!=="other");}
+function stopGate(s){return (s?.gate??[])[0];}
 function findVisibleButton(s,what){
  if(!s?.heading?.some(x=>x==="Get Lucky"))return null;
  const matches=s.buttons.filter(b=>{
-   if(b.disabled||b.x<=0||b.y<=0)return false;
+   if(b.disabled||!b.actualHit||b.x<=0||b.y<=0)return false;
    const l=b.label, t=b.text;
    if(what==="pause")return /^pause(?: preview|: get lucky| get lucky)?$/i.test(l)||/^pause$/i.test(t);
    return /^preview(?: get lucky)?$/i.test(l)||/^preview$/i.test(t)||
@@ -107,13 +156,11 @@ function findVisibleButton(s,what){
  return matches.sort((a,b)=>a.y-b.y)[0]??null;
 }
 function compress(s){return s?{heading:s.heading,geo:s.geo,signedOutControl:s.signedOutControl,gate:s.gate,scrub:s.scrub,media:s.media,session:s.session,clock:mediaClock(s),block:s.block,actualDocument:s.actualDocument}:null;}
-async function click(btn){
- await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:btn.x,y:btn.y});
- await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:btn.x,y:btn.y});
- await call("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:btn.x,y:btn.y});
-}
+
 try {
- if(mode==="state")console.log(JSON.stringify(compress(await value(inspect))));
+ if(mode==="state"||mode==="inventory"){
+   const s=await value(inspect);console.log(JSON.stringify(mode==="inventory"?{...(compress(s)??{}),visibleControls:s?.buttons}:compress(s)));
+ }
  else {
    let first,btn;
    for(let i=0;i<51;i++){
@@ -131,9 +178,9 @@ try {
    if(!btn||stopGate(first)){console.log(JSON.stringify({block:stopGate(first)?
       "Public route gated; no account, region, privacy or legal confirmation was acted on":
       "No verified normal Preview / Play Preview or Pause button for the exact public song",
-      at:compress(first),visibleControls:first?.buttons,frame:(await call("Page.getFrameTree").catch(()=>null))?.frameTree?.frame?.url?.split("?")[0]}));}
+      at:compress(first),visibleControls:first?.buttons,frame:await target.frame().catch(()=>null)}));}
    else{
-     await click(btn);
+     await target.click(btn);
      const samples=[];
      let last=null,start=null;
      for(let i=0;i<14;i++){
@@ -152,4 +199,4 @@ try {
        block:stopGate(last)?"Public preview presented a user gate after a normal click; gate was not acted on":null}));
    }
  }
-} finally {ws.close();}
+} finally {target.close();}
