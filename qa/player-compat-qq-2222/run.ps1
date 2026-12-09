@@ -357,6 +357,9 @@ try {
     Record 'HOST' @{os=$summary.os;build=$summary.build;architecture=$arch;interactive=$summary.interactive;session=$summary.session}
     foreach($id in @('AudioEndpointBuilder','Audiosrv')){try {Start-Service $id}catch {Say ('Audio service blocked: '+$_.Exception.Message)}}
     $summary.audioDevices=@(Get-CimInstance Win32_SoundDevice | Select-Object -ExpandProperty Name)
+    $present=@(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Select-Object FriendlyName, Status)
+    Record 'AUDIO_DEVICES' @{ win32SoundDevice=$summary.audioDevices; pnpEndpoint=$present }
+
     $fx=Join-Path $work 'fixture'
     & python (Join-Path $PSScriptRoot '../player-compat/fixture.py') $fx
     if($LASTEXITCODE){throw 'Fixture generation failed'}
@@ -390,6 +393,20 @@ try {
             $restartMedia=StartOwned $bin (Quote $a)
             $baseline=RunProbe 'pre-release-smtc-enabled' $true
         }
+    }
+    # A command-line file argument may only load a track. One official Windows Play control
+    # on the exact owned QQ session is an independent positive control before judging Melos.
+    if($baseline.nativeFixture -and !$baseline.windowsPlaying -and
+        $baseline.last.Id -ieq 'QQMusic.exe' -and $baseline.last.Play) {
+        $nativeDir=Join-Path $work 'qa-native-readback'
+        dotnet build qa/qq-native-play-control/NativePlay.csproj -c Release -o $nativeDir
+        if($LASTEXITCODE){throw 'Independent Windows native Play control failed to build'}
+        $nativeExe=Join-Path $nativeDir 'MelosQqNativeQa.exe'
+        $raw=& $nativeExe "$($p.Id)" $bin
+        if($LASTEXITCODE -ne 0){throw 'Independent native control rejected the owned source or returned no valid result'}
+        $summary.localInput.nativePlay=($raw|ConvertFrom-Json -AsHashtable)
+        Record 'INDEPENDENT_NATIVE_PLAY' $summary.localInput.nativePlay
+        $baseline=RunProbe 'post-native-play' $true
     }
     if($baseline.engineFixture -or $baseline.nativeFixture){ $summary.release=ReleaseCheck }
     else {$summary.release=@{started=$false;note='Source fixture not detected; not counted as a packaged Melos failure without verified source input'}}
