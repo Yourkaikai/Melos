@@ -54,6 +54,9 @@ internal static class Program
         var pref=getIsolatedPath("AFMEDIABAR_DATA_DIR","focus-fixture-profile-");
         var webProfile=getIsolatedPath("WEBVIEW2_USER_DATA_FOLDER","focus-fixture-web-");
         Directory.CreateDirectory(pref);
+        var originalDefault=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AFMediaBar","FocusWebView2");
+        // This fallback is the *exact* stock profile in a newly-created disposable job, never an existing user profile.
+        Require(!Directory.Exists(originalDefault),"the disposable runner already had an original Focus browser profile");
         Require(Environment.GetEnvironmentVariable("MELOS_FOCUS_ENTRY_COMPARE") is null,"stock Focus entry only");
 
         var app=new App();
@@ -65,14 +68,14 @@ internal static class Program
         app.Startup+=async (_,_) =>
         {
             int result=1;
-            try { await Capture(app,output,webProfile); result=0; }
+            try { await Capture(app,output,webProfile,originalDefault); result=0; }
             catch(Exception e) { Console.Error.WriteLine(e); }
             finally { FocusLyricsWindow.CloseCurrent(); app.Shutdown(result); }
         };
         return app.Run();
     }
 
-    private static async Task Capture(App app, string output, string webProfile)
+    private static async Task Capture(App app,string output,string webProfile,string originalDefault)
     {
         using var localize=new LocalizationService();
         localize.Apply(InterfaceLanguage.SimplifiedChinese);
@@ -129,11 +132,18 @@ internal static class Program
                 await Bool(v,"location.pathname==='/focus.html' && document.visibilityState==='visible' && !!document.querySelector('.stage-tile[data-stage-id=\"gold\"]')"),"real Focus local page");
             var view=(WebView2)focus.Content;
             var actualProfile=Path.GetFullPath(view.CoreWebView2.Environment.UserDataFolder);
-            var relProfile=Path.GetRelativePath(webProfile,actualProfile);
-            Console.WriteLine($"V2_PROFILE runner={Path.GetFileName(Path.TrimEndingDirectorySeparator(webProfile))}; relative={relProfile}; " +
+            bool UnderNew(string root)
+            {
+                var rel=Path.GetRelativePath(root,actualProfile);
+                return rel=="." || rel.Equals("EBWebView",StringComparison.OrdinalIgnoreCase);
+            }
+            bool explicitProfile=UnderNew(webProfile), originalFresh=UnderNew(originalDefault);
+            bool preassignedNowExists=Directory.Exists(webProfile), defaultNowExists=Directory.Exists(originalDefault);
+            Console.WriteLine($"V2_PROFILE explicitReported={explicitProfile}; originalFreshReported={originalFresh}; " +
+                    $"privateOverrideOnDisk={preassignedNowExists}; privateOriginalOnDisk={defaultNowExists}; " +
                     $"browserPid={view.CoreWebView2.BrowserProcessId}; webRuntime={view.CoreWebView2.Environment.BrowserVersionString}");
-            Require(relProfile=="." || relProfile.Equals("EBWebView",StringComparison.OrdinalIgnoreCase),
-                "unexpected WebView2 profile; not an isolated process group");
+            Require((explicitProfile||originalFresh) && (preassignedNowExists!=defaultNowExists),
+                "no unique fresh WebView2 profile; not an isolated browser process group");
             var focusHwnd=new WindowInteropHelper(focus).Handle;
             var rect=Desktop.Geometry(focusHwnd);
             var browser=await Eval(view,"[innerWidth,innerHeight,devicePixelRatio,document.querySelector('#lyric-canvas').width,document.querySelector('#lyric-canvas').height]");
