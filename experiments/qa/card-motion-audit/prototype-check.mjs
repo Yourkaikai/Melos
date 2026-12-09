@@ -170,7 +170,7 @@ try {
     await click("[data-mode-select=expanded]");
     await choose("wait");
     if(await pressed("lyrics")==="true"){await click("#a-lyrics");await click("#resolve");}
-    await evalJs("document.body.dataset.reduce='false';window.scrollTo(0,0)");
+    await evalJs("document.body.dataset.reduce='false';document.querySelector('#reduce').setAttribute('aria-pressed','false');window.scrollTo(0,0)");
     const clip=await evalJs(`(()=>{const a=document.querySelector('.views').getBoundingClientRect(),b=document.querySelector('.lab').getBoundingClientRect();
       return {x:Math.round(a.x),y:Math.round(a.y),width:Math.floor(a.width),height:Math.ceil(b.bottom-a.y),scale:1}})()`);
     const frame=async dt=>{
@@ -192,7 +192,7 @@ try {
     await frame(.55);
     await click("#resolve");assert.equal(await pressed("lyrics"),"true");await frame(1.12);
     await choose("fail");await click("#a-lyrics");await delay(735);assert(await checkStatus("未收到相符状态"));await frame(1.12);
-    await choose("wait");await click("#reduce");await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");await frame(.92);
+    await choose("wait");await click("#reduce");assert(await evalJs("document.body.dataset.reduce===\x27true\x27"));await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");await frame(.92);
     let manifest=cuts.map(([n,dt])=>"file '"+n+"'\nduration "+dt+"\n").join("")+"file '"+cuts.at(-1)[0]+"'\n";
     const list=join(film,"frames.txt");writeFileSync(list,manifest);
     const args=["-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",list,"-vf","fps=30,scale=960:-2,format=yuv420p","-c:v","libx264","-preset","fast","-crf","24","-movflags","+faststart",join(out,"Melos-卡片局部动效-慢放对照.mp4")];
