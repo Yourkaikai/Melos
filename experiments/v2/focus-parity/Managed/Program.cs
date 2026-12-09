@@ -43,12 +43,18 @@ internal static class Program
                 StringComparison.OrdinalIgnoreCase) || Directory.Exists(output))
             return 65;
         Directory.CreateDirectory(output);
-        var pref=Path.Combine(root,"focus-fixture-profile-"+Guid.NewGuid().ToString("N"));
-        var webProfile=Path.Combine(root,"focus-fixture-web-"+Guid.NewGuid().ToString("N"));
+        string getIsolatedPath(string name,string prefix)
+        {
+            var v=Environment.GetEnvironmentVariable(name);
+            var absolute=string.IsNullOrWhiteSpace(v)?"":Path.GetFullPath(v);
+            if(!absolute.StartsWith(Path.Combine(root,prefix),StringComparison.OrdinalIgnoreCase)||Directory.Exists(absolute))
+                throw new ArgumentException("Unexpected already existing or nonisolated fixture profile variable: "+name);
+            return absolute;
+        }
+        var pref=getIsolatedPath("AFMEDIABAR_DATA_DIR","focus-fixture-profile-");
+        var webProfile=getIsolatedPath("WEBVIEW2_USER_DATA_FOLDER","focus-fixture-web-");
         Directory.CreateDirectory(pref);
-        Environment.SetEnvironmentVariable("AFMEDIABAR_DATA_DIR",pref);
-        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",webProfile);
-        Environment.SetEnvironmentVariable("MELOS_FOCUS_ENTRY_COMPARE", null);
+        Require(Environment.GetEnvironmentVariable("MELOS_FOCUS_ENTRY_COMPARE") is null,"stock Focus entry only");
 
         var app=new App();
         app.InitializeComponent();
@@ -122,8 +128,12 @@ internal static class Program
             await Until(async ()=>focus.Content is WebView2 { CoreWebView2:not null } v &&
                 await Bool(v,"location.pathname==='/focus.html' && document.visibilityState==='visible' && !!document.querySelector('.stage-tile[data-stage-id=\"gold\"]')"),"real Focus local page");
             var view=(WebView2)focus.Content;
-            Require(string.Equals(Path.GetFullPath(view.CoreWebView2.Environment.UserDataFolder),webProfile,
-              StringComparison.OrdinalIgnoreCase),"unexpected WebView2 profile; not an isolated process group");
+            var actualProfile=Path.GetFullPath(view.CoreWebView2.Environment.UserDataFolder);
+            var relProfile=Path.GetRelativePath(webProfile,actualProfile);
+            Console.WriteLine($"V2_PROFILE runner={Path.GetFileName(Path.TrimEndingDirectorySeparator(webProfile))}; relative={relProfile}; " +
+                    $"browserPid={view.CoreWebView2.BrowserProcessId}; webRuntime={view.CoreWebView2.Environment.BrowserVersionString}");
+            Require(relProfile=="." || relProfile.Equals("EBWebView",StringComparison.OrdinalIgnoreCase),
+                "unexpected WebView2 profile; not an isolated process group");
             var focusHwnd=new WindowInteropHelper(focus).Handle;
             var rect=Desktop.Geometry(focusHwnd);
             var browser=await Eval(view,"[innerWidth,innerHeight,devicePixelRatio,document.querySelector('#lyric-canvas').width,document.querySelector('#lyric-canvas').height]");
@@ -200,20 +210,24 @@ internal static class Program
             var data=await State(view);
             return data.GetProperty("visible").GetBoolean() && data.GetProperty("ink").GetBoolean() &&
                 data.GetProperty("live").GetString()?.Contains(line,StringComparison.Ordinal)==true &&
-                data.GetProperty("translation").GetString()==translation && !data.GetProperty("translationHidden").GetBoolean() &&
+                data.GetProperty("translation").GetString()==translation && data.GetProperty("translationVisible").GetBoolean() &&
                 data.GetProperty("playLabel").GetString()==(playing?"暂停播放":"播放");
         },"original readable lyric + visible bilingual + matching transport: "+line);
 
     private static Task<JsonElement> State(WebView2 view) => Eval(view,"""
         (()=>{const lyric=document.querySelector('#lyric-canvas'), current=document.querySelector('#focus-bilingual'),
+              trans=document.querySelector('#focus-bilingual-text'),
               c=document.createElement('canvas');c.width=128;c.height=96;
               const x=c.getContext('2d');x.drawImage(lyric,0,0,128,96);
               const data=x.getImageData(0,0,128,96).data;
               let count=0;for(let i=3;i<data.length;i+=4) if(data[i]>20) count++;
+              const b=trans.getBoundingClientRect(), alpha=Number(getComputedStyle(trans).opacity);
+              const translationVisible=!current.hidden&&trans.checkVisibility({opacityProperty:true,visibilityProperty:true})&&
+                  alpha>=0.6&&b.width>10&&b.height>8&&b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1;
               return {visible:document.visibilityState==='visible'&&lyric.checkVisibility()&&
                     document.querySelector('.stage-tile[data-stage-id="gold"]').getAttribute('aria-pressed')==='true',
                 ink:count>3, live:document.querySelector('#lyric').textContent.trim(),
-                translation:document.querySelector('#focus-bilingual-text').textContent.trim(),
+                translation:trans.textContent.trim(),translationVisible,translationOpacity:alpha,translationBounds:[b.left,b.top,b.width,b.height],
                 translationHidden:current.hidden, playLabel:document.querySelector('#pause-btn').getAttribute('aria-label'),
                 tier:document.body.dataset.perfTier, performanceNow:performance.now()};})()
         """);
@@ -229,6 +243,8 @@ internal static class Program
     {
         var state=await State(view);
         Require(state.GetProperty("visible").GetBoolean() && state.GetProperty("ink").GetBoolean(),"state is not actual visible stage ink in "+name);
+        Require(name == "gold_translation_off" ? state.GetProperty("translationHidden").GetBoolean() : state.GetProperty("translationVisible").GetBoolean(),
+            "fully-visible or intentionally hidden translation not confirmed for "+name);
         var raster=Desktop.Capture(hwnd,geometry);
         Require(raster.Distinct().Count()>45,"flat/blank screenshot "+name);
         File.WriteAllBytes(Path.Combine(outDir,name+".bgra"),raster);

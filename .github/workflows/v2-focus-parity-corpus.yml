@@ -60,6 +60,10 @@ jobs:
           $dir=Join-Path $env:RUNNER_TEMP 'focus-parity-evidence'
           $dll=Join-Path $env:RUNNER_TEMP 'focus-parity-build/managed/FocusParityCapture.dll'
           $log=Join-Path $env:RUNNER_TEMP 'focus-parity-original.log'
+          $env:AFMEDIABAR_DATA_DIR=Join-Path $env:RUNNER_TEMP ('focus-fixture-profile-'+[guid]::NewGuid().ToString('N'))
+          $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP ('focus-fixture-web-'+[guid]::NewGuid().ToString('N'))
+          Remove-Item Env:MELOS_FOCUS_ENTRY_COMPARE -ErrorAction SilentlyContinue
+          # The UI runtime resolves this at native loader startup, not after managed code starts.
           & dotnet $dll $dir 2>&1 | Tee-Object -FilePath $log
           $code=$LASTEXITCODE
           if(Test-Path $dir){Copy-Item -LiteralPath $log (Join-Path $dir 'original.log')}
