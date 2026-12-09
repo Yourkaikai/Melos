@@ -1,0 +1,19 @@
+# Melos V1.4.2: QQ Music 22.22 compatibility supplement
+
+This report supersedes the **QQ Music row only** in the [expanded player matrix](https://github.com/Yourkaikai/Melos/blob/df8be2f01a3d643d23f781d9125f17fdf375adb2/qa/reports/Melos-V1.4.2-player-compat-20261209.md). It does not override results for other apps or claim that QQ transport passes.
+
+## Publisher and release provenance
+
+- [Microsoft community WinGet manifest for Tencent.QQMusic 22.22](https://github.com/microsoft/winget-pkgs/blob/master/manifests/t/Tencent/QQMusic/22.22/Tencent.QQMusic.installer.yaml) declares the exact publisher-hosted install URL and SHA-256 `FB0EF24D347AFF281722E68139727DAE548804907040AC0B17B17C562F2599F1`. The tested path is Tencent HTTPS `c.y.qq.com` (302) → `dldir.y.qq.com` (200), 98,311,720 bytes. The downloaded file matched SHA-256 **and** the installer and unpacked-by-installer `QQMusic.exe` both had valid Authenticode from Tencent Technology (Shenzhen) Company Limited, on both systems. The installed executable is PE x86, despite the manifest offering the package to x64 as well.
+- The Melos source probe references the untouched V1.4.2 product files at `87de4b108e848b898929a6796325bde43242093b`. The separate real desktop card is the original [public V1.4.2 x64 portable release](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2), ZIP SHA-256 `61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2`, not a rebuilt or instrumented release.
+
+## Results
+
+| Guest / real process | Vendor install and real window | Tagged local WAV → Windows media session → Melos | Independent standard Windows Play (before judging Melos controls) |
+| --- | --- | --- | --- |
+| Windows Server 2025 Datacenter x64, build 26100; QQ x86/WOW64 and Melos x64 | Signed normal install with the published unattended flags, exit 0; `QQ音乐` real window | `QQMusic.exe` SMTC and exact tagged Melos source both report `MelosQA-Tone-Alpha`; original V1.4.2 desktop card visibly shows the title | Command acknowledged; all 22 samples over about 5.2 s were **Stopped / 0 s / duration 0**. No registered sound device or PnP audio endpoint was enumerated. [Exact job](https://github.com/Yourkaikai/Melos/actions/runs/48209895857/job/147983135753) |
+| Windows 11 Enterprise ARM64, build 26200; QQ x86 emulation and Melos x64 emulation | Same signed normal install and real `QQ音乐` window; PE/IsWow64Process2 observed, not native ARM QQ | Same source/title shown through SMTC, tagged source and original packaged desktop card | Same command acknowledged and all 22 samples **Stopped / 0 s / duration 0**; both audio device lists empty. [Exact job](https://github.com/Yourkaikai/Melos/actions/runs/48209895857/job/147984699076) |
+
+The original command-line-only scenario reproduced the install and recognition on [Server x64](https://github.com/Yourkaikai/Melos/actions/runs/48209260740/job/147981004486) and [Win11 ARM64](https://github.com/Yourkaikai/Melos/actions/runs/48209260740/job/147982348242). The supplemental native control only sent Play to the unique same-app session with the exact synthetic track and a verified process; acknowledgement alone is **not** playback. The packaged Play button could be found, but no pause/resume, skip or seek result was claimed because the player itself never supplied a valid playing baseline. Empty endpoint inventory limits interpretation; it does not prove the cause or imply QQ is unsupported. Tests did not use accounts, online song catalogs, paid features, favorites, or user devices. No software was released.
+
+For desktop acceptance, first confirm the local test track plays and advances with a real audio endpoint using stock QQ Music; only then test the unmodified Melos card's pause/resume, skip/previous with a two-track queue, and seek. Ordinary Windows 10 or 11 x64 physical-device behavior is still unverified.
