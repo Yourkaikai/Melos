@@ -29,8 +29,8 @@ internal static class Program
 
         try
         {
-            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            app.InitializeComponent(); // Resources only: no product App.Run or startup path.
+            var app = new ResourceOnlyApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent(); // Load real styles, but never start the application-level host, update check or shell tray.
             VerifyFramelessControl();
             VerifyBordered(args[0] == "old");
             VerifyAvoidIconsDisabled(args[0] == "old");
@@ -42,6 +42,14 @@ internal static class Program
             Console.Error.WriteLine(ex);
             return 1;
         }
+    }
+
+    private sealed class ResourceOnlyApp : App
+    {
+        // WPF may dispatch Startup before Application.Run when our positive control pumps the dispatcher.
+        // Do not raise the inherited Startup/Exit events; they run the product-wide shell host and can re-load fixture settings.
+        protected override void OnStartup(StartupEventArgs e) { }
+        protected override void OnExit(ExitEventArgs e) { }
     }
 
     private static void VerifyFramelessControl()
@@ -179,20 +187,32 @@ internal static class Program
                 SourceName = "Melos isolated fixture", Title = "Native visible test session",
                 Artist = "Generated QA metadata"
             });
-            Flush();
-            if (avoidIcons)
+            var readyBy = DateTime.UtcNow.AddSeconds(4);
+            int padding = Math.Max(6, (int)Math.Round(6 * Math.Max(1, Dpi)));
+            bool cacheReady;
+            do
             {
-                int padding = Math.Max(6, (int)Math.Round(6 * Math.Max(1, Dpi)));
-                for (int attempt=0; attempt<2; attempt++)
+                Flush();
+                if (avoidIcons)
                 {
                     occupied.GetSafePrimaryRanges(Parent.Handle, Client, LayoutOrientation.Horizontal, Dpi, padding);
                     occupied.GetSafePrimaryRanges(Parent.Handle, Outer, LayoutOrientation.Horizontal, Dpi, padding);
                 }
-                Check(occupied.GetSafePrimaryRanges(Parent.Handle, Client, LayoutOrientation.Horizontal, Dpi, padding).Count == 1 &&
-                    occupied.GetSafePrimaryRanges(Parent.Handle, Outer, LayoutOrientation.Horizontal, Dpi, padding).Count == 1,
-                    "Could not warm both probe keys for exact A/B");
-            }
-            Invoke(Window, "CalculateAndSetPosition", Parent.Handle, Child);
+                cacheReady = !avoidIcons ||
+                    occupied.GetSafePrimaryRanges(Parent.Handle, Client, LayoutOrientation.Horizontal, Dpi, padding).Count == 1 &&
+                    occupied.GetSafePrimaryRanges(Parent.Handle, Outer, LayoutOrientation.Horizontal, Dpi, padding).Count == 1;
+                Invoke(Window, "CalculateAndSetPosition", Parent.Handle, Child);
+                if (cacheReady && Window.Visibility == Visibility.Visible && User32Visible(Child) &&
+                    ReadRegion(Child, out _) >= 2)
+                    break;
+                Thread.Sleep(55);
+            } while (DateTime.UtcNow < readyBy);
+            Print(new { mode="fixture", bordered, avoidIcons, outer=Bounds(Outer), client=Bounds(Client), dpi=Dpi,
+                safe=(bool)Field(Window, "_hasSafePlacement")!, confirmed=Field(Window, "_confirmedTaskbarViewport") is not null,
+                state=Field(Window, "_taskbarMotionState")?.ToString(), span=(DateTime)Field(Window, "_skipOccupiedAreaProbeUntilUtc")!,
+                policyHide=((AFMediaBar.Components.TaskBarMediaControl)Window.FindName("MediaControl")).ShouldHideTaskbarWindow,
+                actualProbeStarts=Probe.Started, cacheReady, visible=Window.Visibility.ToString(), nativeVisible=User32Visible(Child) });
+            Check(cacheReady, "Could not warm both probe keys for exact A/B");
             Check(ChildRect().Equals(Client), "Independently read real child rect does not match parent client");
             VisibleRegion("initial setup");
         }
@@ -264,6 +284,8 @@ internal static class Program
         public void RequestTaskbarHostReload() { }
     }
 
+    private static object? Field(TaskbarWindow target, string name) =>
+        typeof(TaskbarWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
     private static object? Invoke(TaskbarWindow target, string method, params object[] args) =>
         typeof(TaskbarWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, args);
     private static T Invoke<T>(TaskbarWindow target, string method, params object[] args) => (T)Invoke(target, method, args)!;

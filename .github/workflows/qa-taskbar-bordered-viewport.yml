@@ -25,7 +25,6 @@ jobs:
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -ne 'refs/heads/fix/taskbar-auto-hide-anchor-20261209') { throw 'Disposable authorized branch/guest only' }
           $old = '8e4bfb469fc4f9cee25caf712177a62261fe10f0'
-          $paths = @('src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs', 'src/AFMediaBar/Views/Windows/TaskbarWindow.NativePlacement.cs', 'src/AFMediaBar/Views/Windows/TaskbarWindow.CapsuleMotion.cs')
           git merge-base --is-ancestor $old HEAD
           if ($LASTEXITCODE) { throw 'Unexpected candidate ancestry' }
           git rev-parse HEAD
@@ -61,8 +60,10 @@ jobs:
               Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
             }
           }
-          Run $red 'old' 'EXACT_OLD_VISIBLE_THEN_COLLAPSED'
-          Run (Get-Location).Path 'candidate' 'CANDIDATE_CLIENT_RESIZE_PASSES'
+          $failures = @()
+          try { Run $red 'old' 'EXACT_OLD_VISIBLE_THEN_COLLAPSED' } catch { $failures += $_.Exception.Message }
+          try { Run (Get-Location).Path 'candidate' 'CANDIDATE_CLIENT_RESIZE_PASSES' } catch { $failures += $_.Exception.Message }
+          if ($failures.Count) { throw ($failures -join '; ') }
       - name: Upload measurements only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
