@@ -31,12 +31,29 @@ groups = {
 }
 labels = {name: re.compile(pattern, re.I) for name, pattern in groups.items()}
 acc = defaultdict(lambda: {"samples": 0, "weight": 0.0, "groups": Counter(), "named_frames": Counter(), "leaves": Counter(), "threads": Counter()})
+def observed_stack_segments(prof):
+    # Current official Microsoft PerfView export writes evented profiles. Earlier
+    # Speedscope producers may already give sampled stacks. Both originate from
+    # runtime sampling and represent estimated stack incidence, not method timers.
+    if prof.get("type") == "sampled":
+        yield from zip(prof["samples"], prof.get("weights", [1] * len(prof["samples"])))
+    elif prof.get("type") == "evented":
+        active=[]
+        previous=float(prof["startValue"])
+        for ev in prof["events"]:
+            at=float(ev["at"])
+            if active and at>previous:
+                yield list(active), at-previous
+            if ev["type"]=="O":
+                active.append(ev["frame"])
+            elif ev["type"]=="C":
+                if not active or active.pop()!=ev["frame"]:
+                    raise ValueError("malformed nested frame close in diagnostic export")
+            previous=at
+
 sampled = 0
 for prof in report["profiles"]:
-    if prof.get("type") != "sampled":
-        continue
-    unit = prof.get("unit", "none")
-    for ids, weight in zip(prof["samples"], prof.get("weights", [1] * len(prof["samples"]))):
+    for ids, weight in observed_stack_segments(prof):
         fs = [symbols[int(i)] for i in ids]
         if not any(panel.search(f) or click.search(f) for f in fs):
             continue
@@ -53,6 +70,7 @@ for prof in report["profiles"]:
         a["samples"] += 1
         a["weight"] += float(weight)
         a["threads"][prof.get("name", "unknown")] += 1
+        a["sourceProfileFlavor"] = prof.get("type","unknown")
         for label, rx in labels.items():
             if any(rx.search(f) for f in fs):
                 a["groups"][label] += 1
@@ -62,14 +80,14 @@ for prof in report["profiles"]:
         if fs: a["leaves"][fs[-1][:450]] += 1
 
 if sampled < 25 or not {"panel-construction", "panel-show-work-area"}.issubset(acc):
-    raise SystemExit("Managed symbol coverage too weak; do not infer exclusive hotspots.")
+    raise SystemExit(f"Managed symbol coverage too weak: profiles={len(report['profiles'])}, named panel frames={sum(bool(panel.search(x)) for x in symbols)}, phase sample spans={dict((k,v['samples']) for k,v in acc.items())}.")
 for stage, a in acc.items():
     a["named_frames"] = a["named_frames"].most_common(45)
     a["leaves"] = a["leaves"].most_common(12)
     a["threads"] = a["threads"].most_common(5)
 result = {"instrumentation": "pinned Microsoft dotnet-trace EventPipe, managed sampled wall-time stack incidence",
           "do_not_use_for": "exclusive duration, untraced performance comparison or native/GPU attribution",
-          "counts_overlap": True, "panel_associated_managed_samples": sampled, "phases": acc}
+          "counts_overlap": True, "panel_associated_managed_sample_segments": sampled, "phases": acc}
 with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(result, f, ensure_ascii=False, indent=2)
 print(json.dumps({stage: {"samples": data["samples"], "groups": dict(data["groups"])}
