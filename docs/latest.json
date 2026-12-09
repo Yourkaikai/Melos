@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "mandatory": false,
-  "title": "Melos V1.4.2",
+  "title": "Melos V1.4.3",
   "changelog": [
-    "展开面板与桌面卡片纯色模式恢复默认「跟随封面取色」，并新增 8 组预设色块与 RGB 自由调色微调。",
-    "四大播放器真机全链路根治：消除 QQ 音乐拖进度卡顿与白条残留；修好网易云 3.1.44 跨屏拖动、后台/最小化播控与「相似歌曲」切歌 8 秒延迟。",
-    "酷狗音乐 20.1+ 破案修复「限时免费听」导致下一首没进度/歌词不动、最小化与托盘静默拖动、歌词写真卡顿及跑马灯失配。",
-    "酷我音乐 9.6 全面升级：接入只读共享内存实现实时毫秒进度、在线逐字歌词与高清封面，并修复 175% DPI 识别、最小化播控、红心与 KwService 音频绑定。"
+    "胶囊与来源列表只显示明确支持的音乐来源，夸克等非音乐来源不会抢占或接收切歌指令。",
+    "改进 QQ 音乐切歌后的信息刷新与 Apple Music 状态同步。",
+    "修复任务栏自动隐藏下的胶囊定位、滚轮提示开关和双屏桌面音乐卡片定位。",
+    "修复星尘专注模式暂停跳句时可能只显示译文。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3",
   "packages": [
     {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe",
-      "size": 125048417,
-      "sha256": "5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe",
+      "size": 125095672,
+      "sha256": "06e7e46478d47a21cb956e721ec4a6fa30c244b0658bd3f3822eaa4edd33f6e1"
     }
   ]
 }

@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe"><b>Direct Installer (V1.4.2)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe"><b>Direct Installer (V1.4.3)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -40,16 +40,15 @@
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.2.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe) (119.3 MiB) | Per-user installer, no UAC required, in-app one-click updates |
-| **Portable ZIP** | [Download `Melos-V1.4.2-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip) (143.0 MiB) | Extract and run `AFMediaBar.exe` (keep the adjacent `Assets` folder) |
-| **China High-Speed Mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) → pick **`Melos-Setup-V1.4.2.exe`** | Fast domestic download in Mainland China |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V1.4.3.exe`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe) (119.3 MiB) | Per-user installer, no UAC required, in-app one-click updates |
+| **Portable ZIP** | [Download `Melos-V1.4.3-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-win-x64.zip) (143.1 MiB) | Extract and run `AFMediaBar.exe` (keep the adjacent `Assets` folder) |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
 > **Do not click the green `Code -> Download ZIP` button or download `Source code` archives** — those contain developer source code, not a runnable Windows installer.
 
 > [!TIP]
-> **Already on V1.2 / V1.3 / V1.4 / V1.4.1?** Open **Settings -> About & updates -> Check for updates** inside Melos to upgrade seamlessly to **V1.4.2** while keeping all preferences and logins.
+> **Already on V1.2 / V1.3 / V1.4 / V1.4.1 / V1.4.2?** Open **Settings -> About & updates -> Check for updates** inside Melos to upgrade seamlessly to **V1.4.3** while keeping all preferences and logins.
 
 ---
 
@@ -82,7 +81,7 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V1.4.2.exe`** (per-user install by default, no UAC prompt; bundles the self-contained .NET 10 runtime).
+1. **Install**: Run **`Melos-Setup-V1.4.3.exe`** (per-user install by default, no UAC prompt; bundles the self-contained .NET 10 runtime).
 2. **Play a track**: While idle, Melos rests as a quiet vinyl mark. Start playing in any music app and the capsule wakes automatically.
 3. **Track not showing? Click the idle mark**: Clicking the idle icon (or tray **Can't find track?**) opens the built-in diagnostic guide that detects your active player, shows exact setup steps, and reconnects on click.
 
@@ -95,11 +94,11 @@ Melos is an independent open-source app undergoing community code-signing review
 - **Windows SmartScreen blue dialog**: Click **More info -> Run anyway**.
 - **Windows 11 Smart App Control gray dialog**: Right-click the installer -> **Properties** -> check **Unblock** at the bottom; if Smart App Control is enforced system-wide and still blocks unsigned open-source apps, disable it under **Windows Security -> App & browser control -> Smart App Control**.
 
-Verify against `SHA256SUMS.txt` on the [V1.4.2 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2):
+Verify against `SHA256SUMS.txt` on the [V1.4.3 Release page](https://github.com/Yourkaikai/Melos/releases/tag/V1.4.3):
 
 ```powershell
-Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
-# Expected (GitHub Releases V1.4.2): 5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1
+Get-FileHash .\Melos-Setup-V1.4.3.exe -Algorithm SHA256
+# Expected (GitHub Releases V1.4.3): 06e7e46478d47a21cb956e721ec4a6fa30c244b0658bd3f3822eaa4edd33f6e1
 ```
 
 </details>
