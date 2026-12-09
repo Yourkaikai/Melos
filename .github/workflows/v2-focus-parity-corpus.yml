@@ -1,0 +1,100 @@
+name: V2 Focus original frame equivalence gate
+on:
+  push:
+    branches: ["qa/v2-focus-parity-corpus-20261209"]
+    paths:
+      - "experiments/v2/focus-parity/**"
+      - ".github/workflows/v2-focus-parity-corpus.yml"
+permissions:
+  contents: read
+jobs:
+  real-compositor:
+    runs-on: windows-2025
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Pin exact unchanged original production sources
+        shell: pwsh
+        run: |
+          $base='1c2a1b4689dc63c4f9fde5924b20c535921fc425'
+          git diff --quiet $base HEAD -- src tests installer
+          if($LASTEXITCODE){throw 'Original production source and tests must be unchanged'}
+          if((git rev-parse HEAD) -ne $env:GITHUB_SHA){throw 'Unexpected checkout'}
+          $tree=(git rev-parse "HEAD:src/AFMediaBar/Assets/Focus")
+          $os=Get-CimInstance Win32_OperatingSystem
+          "original commit=$base asset tree=$tree os=$($os.Caption) build=$($os.BuildNumber) arch=$($os.OSArchitecture)"
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Compile actual WPF Focus alongside separately built native x64 receiver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'focus-parity-build'
+          $null=New-Item -ItemType Directory -Path $root -Force
+          dotnet build 'experiments/v2/focus-parity/Managed/Managed.csproj' -c Release -o (Join-Path $root 'managed') -p:BuildInParallel=false
+          if($LASTEXITCODE){throw 'Managed original probe build failed'}
+          $sdkPath=Join-Path "${env:ProgramFiles(x86)}" 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs=& $sdkPath -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if(!$vs){throw 'MSVC x64 tools unavailable'}
+          $native=Join-Path $env:GITHUB_WORKSPACE 'experiments/v2/focus-parity/NativeReplay.cpp'
+          Set-Location $root
+          @"
+          @echo off
+          call "$vs\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /std:c++20 /EHsc /W4 /O2 /DUNICODE /D_UNICODE "$native" /Fe:NativeReplay.exe /link d3d11.lib d2d1.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib ole32.lib psapi.lib
+          if errorlevel 1 exit /b 1
+          dumpbin.exe /headers NativeReplay.exe | findstr /i "8664"
+          "@ | Set-Content build.cmd -Encoding ascii
+          & cmd.exe /d /c .\build.cmd
+          if($LASTEXITCODE -or !(Test-Path -LiteralPath 'NativeReplay.exe')){throw 'Native x64 build failed'}
+      - name: Real owned original card and Focus input capture; no replacement browser
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $dir=Join-Path $env:RUNNER_TEMP 'focus-parity-evidence'
+          $dll=Join-Path $env:RUNNER_TEMP 'focus-parity-build/managed/FocusParityCapture.dll'
+          $log=Join-Path $env:RUNNER_TEMP 'focus-parity-original.log'
+          & dotnet $dll $dir 2>&1 | Tee-Object -FilePath $log
+          $code=$LASTEXITCODE
+          if(Test-Path $dir){Copy-Item -LiteralPath $log (Join-Path $dir 'original.log')}
+          if($code){throw "Original proof failed with $code; do not run a replacement or offscreen fallback"}
+      - name: Verify isolation, then independent visible native DComp byte equality and negative pixel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $dir=Join-Path $env:RUNNER_TEMP 'focus-parity-evidence'
+          $seen=@(Get-Content -LiteralPath (Join-Path $dir 'original-resources.ndjson') | ForEach-Object {($_|ConvertFrom-Json).processes} | Sort-Object id -Unique)
+          if($seen.Count -lt 3){throw 'Original resource records did not include the actual render group'}
+          $until=[DateTime]::UtcNow.AddSeconds(15)
+          do{
+            $live=@($seen | Where-Object {
+              $proc=Get-Process -Id $_.id -ErrorAction SilentlyContinue
+              $proc -and [Math]::Abs(($proc.StartTime.ToUniversalTime()-([DateTime]$_.startedUtc).ToUniversalTime()).TotalSeconds) -lt 0.1
+            })
+            if($live.Count){Start-Sleep -Milliseconds 250}
+          }while($live.Count -and [DateTime]::UtcNow -lt $until)
+          "same original processes still alive before native receiver: $($live.Count)" | Set-Content -LiteralPath (Join-Path $dir 'phase-isolation.txt')
+          if($live.Count){throw 'Original process group still alive; no co-resident incomparable replay'}
+          $exe=Join-Path $env:RUNNER_TEMP 'focus-parity-build/NativeReplay.exe'
+          & $exe $dir 2>&1 | Tee-Object -FilePath (Join-Path $dir 'native.log')
+          if($LASTEXITCODE){throw 'Native visible exact pixel transport or negative control verification failed'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: v2-focus-original-and-native-visible-proof
+          path: |
+            ${{ runner.temp }}/focus-parity-evidence/*.bmp
+            ${{ runner.temp }}/focus-parity-evidence/*.json
+            ${{ runner.temp }}/focus-parity-evidence/*.ndjson
+            ${{ runner.temp }}/focus-parity-evidence/*.txt
+            ${{ runner.temp }}/focus-parity-evidence/*.log
+            ${{ runner.temp }}/focus-parity-original.log
+          if-no-files-found: warn
+          retention-days: 14
