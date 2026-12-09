@@ -62,6 +62,7 @@ public static class SettingsLab {
   [DllImport("user32.dll")] static extern bool SetWindowPos(nint h,nint after,int x,int y,int w,int t,uint flags);
   public static bool Resize(nint h,int x,int y,int w,int t) { return SetWindowPos(h,0,x,y,w,t,4); }
   public static void Move(int x,int y) { SetCursorPos(x,y); }
+  public static void Wheel(int x,int y,int delta) { SetCursorPos(x,y); mouse_event(0x800,0,0,unchecked((uint)delta),0); }
   public static void Click(int x,int y,bool right=false) {
     if (!SetCursorPos(x,y)) throw new InvalidOperationException("Pointer move was blocked.");
     mouse_event(right ? 8u:2u,0,0,0,0); mouse_event(right ? 16u:4u,0,0,0,0);
@@ -229,9 +230,8 @@ ClickUI $lyrics
 Capture '05-lyrics' (WindowRect $window.H)
 UiNames $node 'lyrics'
 $search=All $node | Where-Object {
-    (Usable $_) -and (
+    (Usable $_) -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and (
         $_.Current.AutomationId -eq 'SearchInput' -or $_.Current.Name -in @('搜索设置','搜尋設定','Search settings','搜索設定'))
-    -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit'
 } | Select-Object -First 1
 if (!$search) { throw 'Search field not visible or does not expose an Edit automation element.' }
 $search.SetFocus()
@@ -259,19 +259,24 @@ Start-Sleep -Milliseconds 650
 Capture '09-narrow-search-target' (WindowRect $window.H)
 $lyrics = Named $node @('Lyrics','歌词','歌詞')
 if ($lyrics) { ClickUI $lyrics; Capture '10-narrow-lyrics' (WindowRect $window.H) }
-$expanders = All $node | Where-Object {
-    (Usable $_) -and $_.Current.ControlType.ProgrammaticName -ne 'ControlType.ComboBox' -and ($_.GetSupportedPatterns() | Where-Object ProgrammaticName -eq 'ExpandCollapsePatternIdentifiers.Pattern')
+$area=WindowRect $window.H
+$advanced=$null
+for ($scroll=0;$scroll -lt 6;$scroll++) {
+    $advanced=Named $node @('更多歌词选项','更多歌詞選項','More lyric options','More lyrics options','More lyrics settings','Additional lyric options')
+    if ($advanced) {
+        $r=$advanced.Current.BoundingRectangle
+        if ($r.Top -ge $area.Top+70 -and $r.Bottom -le $area.Bottom-16) { break }
+        $advanced=$null
+    }
+    [SettingsLab]::Wheel($area.Right-120,$area.Top+245,-270)
+    Start-Sleep -Milliseconds 500
 }
-foreach ($choice in $expanders) {
-    try {
-        $xp=$choice.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-        if ($xp.Current.ExpandCollapseState -eq 'Collapsed' -and $choice.Current.Name -notmatch 'Combo|语言|Language') {
-            Note "Expander '$($choice.Current.Name)' changed from Collapsed to Expanded."
-            $xp.Expand()
-            Start-Sleep -Milliseconds 530
-            Capture '11-narrow-expanded' (WindowRect $window.H)
-            break
-        }
-    } catch {}
+if ($advanced) {
+    Capture '11-narrow-collapsed-group' (WindowRect $window.H)
+    ClickUI $advanced
+    Capture '12-narrow-toggled-group' (WindowRect $window.H)
+    UiNames $node 'narrow, toggled group'
+} else {
+    Note 'The More lyric options group header could not be proved visible in the narrow flow.'
 }
 Note 'This capture does not establish keyboard traversal, screen-reader narration, high DPI scaling, or 100% task completion.'
