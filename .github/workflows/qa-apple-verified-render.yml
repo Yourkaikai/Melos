@@ -1,0 +1,44 @@
+name: QA Apple browser with previously verified signed virtual render
+on:
+  push:
+    branches: [qa/melos-apple-public-web-20261209]
+    paths: ['.github/workflows/qa-apple-verified-render.yml']
+permissions:
+  contents: read
+jobs:
+  endpoint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: windows-latest, engine: Firefox }
+          - { host: windows-11-arm, engine: Firefox }
+          - { host: windows-11-arm, engine: Chrome }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - name: Verify real render with two known pure tones using stock or exact signed endpoint
+        id: render
+        shell: pwsh
+        run: qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'apple-render-receipt')
+      - name: Re-run same public Apple route and original Melos only when the independent endpoint is ready
+        if: ${{ steps.render.outputs.ready == 'true' }}
+        shell: pwsh
+        run: |
+          $receipt=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'apple-render-receipt/verified-render.json') -Raw | ConvertFrom-Json
+          if(!$receipt.clock -and !$receipt.pcm){throw 'The known independent fixture did not witness a clock or PCM; do not test playback on this receipt'}
+          qa/apple-music-public-web/run.ps1 -Engine '${{ matrix.engine }}' -Evidence (Join-Path $env:RUNNER_TEMP 'apple-preview-evidence')
+      - name: Upload receipts, not music, setup payloads or profiles
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-verified-render-${{ matrix.engine }}-${{ matrix.host }}
+          path: |
+            ${{ runner.temp }}/apple-render-receipt/
+            ${{ runner.temp }}/apple-preview-evidence/
+          retention-days: 14
+          if-no-files-found: warn
