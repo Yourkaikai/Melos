@@ -10,7 +10,7 @@ using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using Windows.Media.Control;
 
-static class PlayerProbe
+static partial class PlayerProbe
 {
     const string TrackA = "MelosQA-Tone-Alpha", TrackB = "MelosQA-Tone-Beta";
     static string Key = "";
@@ -147,12 +147,22 @@ static class PlayerProbe
 
     [STAThread] static int Main(string[] args)
     {
+        if(args.Length==5 && args[0]=="--aimp-ab")
+        {
+            Key="aimp";
+            return RunWpf(()=>RunAimpAb(args[1..]));
+        }
         if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome" or "musicplayer2")) return 2;
         Key=args[0];
+        return RunWpf(Run);
+    }
+
+    static int RunWpf(Func<Task> operation)
+    {
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Dispatcher.BeginInvoke(new Action(async () =>
         {
-            try { await Run(); app.Shutdown(0); }
+            try { await operation(); app.Shutdown(0); }
             catch(Exception e) { Log(new { stage="probe-error",error=e.ToString() }); app.Shutdown(3); }
         }),DispatcherPriority.Normal);
         return app.Run();

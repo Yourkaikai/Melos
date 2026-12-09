@@ -17,6 +17,7 @@ jobs:
       matrix:
         include:
           - { player: aimp, image: windows-latest }
+          - { player: aimp-ab, image: windows-latest }
           - { player: musicplayer2, image: windows-latest }
           - { player: musicplayer2, image: windows-11-arm }
           - { player: foobar, image: windows-latest }

@@ -1,10 +1,11 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('aimp','foobar','vlc','edge','chrome','musicplayer2')][string]$Player,
+    [Parameter(Mandatory)][ValidateSet('aimp','aimp-ab','foobar','vlc','edge','chrome','musicplayer2')][string]$Player,
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Evidence
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+$productKey=if($Player -eq 'aimp-ab'){'aimp'}else{$Player}
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
     throw 'Run this harness only on an isolated GitHub-hosted Windows VM.'
 }
@@ -20,7 +21,7 @@ $summary=[ordered]@{
     os=$os.Caption; osBuild=$os.BuildNumber; cpuArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     shellArchitecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
     userInteractive=[Environment]::UserInteractive; session=(Get-Process -Id $PID).SessionId
-    install=$null; launch=$null; fixture=$null; sourceProbe=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; musicPlayer2Initial=$null; musicPlayer2HostEvidence=$null; error=$null
+    install=$null; launch=$null; fixture=$null; sourceProbe=$null; aimpComparison=$null; releaseStartup=$null; foobarNullOutputTrial=$null; musicPlayer2Favorite=$null; musicPlayer2Initial=$null; musicPlayer2HostEvidence=$null; error=$null
 }
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
 $script:firewalls=[Collections.Generic.List[string]]::new()
@@ -96,7 +97,7 @@ function InstallPlayer {
     $ChromeProgramX86=[Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
     $pkg=Join-Path $work "$Player-setup.exe"
     $dest=Join-Path $work "$Player-app"
-    switch ($Player) {
+    switch ($productKey) {
         'foobar' {
             $website='https://www.foobar2000.org/windows'
             Download 'https://www.foobar2000.org/files/foobar2000-x64_v2.26.3.exe' $pkg @('www.foobar2000.org','foobar2000.org')
@@ -320,6 +321,46 @@ function RunSourceProbe([string]$caseName) {
     if($result.Count -ne 1) { throw 'Probe did not emit one final result' }
     return $result[0]
 }
+function RunAimpComparison([int]$ownedId,[string]$exe,[string]$fixtureA,[string]$fixtureB) {
+    $zip=Join-Path $work 'official-aimp-sdk-5.40.zip'
+    Download 'https://aimp.ru/?do=download.file&id=15' $zip @('aimp.ru','www.aimp.ru')
+    $sha=CheckHash $zip '5ecf7225f522a4c2de45b7b958d0edb4363b218caccfd141289bd5e675bb50d1'
+    $sdk=Join-Path $work 'aimp-sdk'
+    Expand-Archive -LiteralPath $zip -DestinationPath $sdk
+    $head=@(Get-ChildItem -LiteralPath $sdk -Recurse -File -Include *.h,*.hpp,*.pas |
+        Select-String -Pattern 'AIMP_RA_CMD_' | Select-Object -First 180)
+    if($head.Count -eq 0) { throw 'Could not find the AIMP 5.40 SDK remote-command header in the publisher-pinned package' }
+    $all=($head | ForEach-Object {$_.Line.Trim()}) -join [Environment]::NewLine
+    $snippet=@($head|ForEach-Object{[ordered]@{header=[IO.Path]::GetFileName($_.Path); line=$_.LineNumber; text=$_.Line.Trim()}})
+    $snippet|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $Evidence 'official-remote-sdk-evidence.json') -Encoding utf8
+    $publishedExpectations=[ordered]@{
+        'PLAY'='(?:13|0[xX]0*[dD])'; 'PLAY_?PAUSE'='(?:14|0[xX]0*[eE])'; 'PAUSE'='(?:15|0[xX]0*[fF])'
+        'NEXT'='(?:17|0[xX]0*11)'; 'PREV(?:IOUS)?'='(?:18|0[xX]0*12)'
+    }
+    foreach($entry in $publishedExpectations.GetEnumerator()) {
+        if($all -notmatch ('\bAIMP_RA_CMD_'+$entry.Key+'\s*(?:[:=]\s*)?'+$entry.Value+'\b')) {
+            throw "Published SDK does not match the probe command definition for $($entry.Key); refusing to call an unverified control."
+        }
+    }
+    $resume=@($snippet|Where-Object {$_.text -match '\bAIMP_RA_CMD_\w*RESUME\b'})
+    if($resume.Count -gt 0) { throw 'Found a separately named official Remote Resume command; inspect that header before testing more.' }
+    Say 'Independent header validation passed: separate Remote Play and PlayPause; no dedicated Remote Resume command published.'
+    $probeExe=(Resolve-Path -LiteralPath $Probe).Path
+    $out=Join-Path $Evidence 'aimp-ab-independent-sdk.ndjson'
+    $err=Join-Path $Evidence 'aimp-ab-errors.txt'
+    $argsList=@('--aimp-ab',[string]$ownedId,(Quote $exe),(Quote $fixtureA),(Quote $fixtureB)) -join ' '
+    $f=Start-Process -FilePath $probeExe -ArgumentList $argsList -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $script:children.Add($f)
+    if(!$f.WaitForExit(145000) -or $f.ExitCode -ne 0) {
+        if(Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out | Write-Host }
+        throw 'AIMP independent transport verification did not complete successfully'
+    }
+    Get-Content -LiteralPath $out | ForEach-Object { Write-Host $_ }
+    $steps=@(Get-Content -LiteralPath $out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_|ConvertFrom-Json -AsHashtable })
+    $verdict=@($steps|Where-Object { $_.stage -eq 'aimp-ab-result' })
+    if($verdict.Count -ne 1) { throw 'AIMP A/B emitted no unique final result' }
+    return @{ sdkSha256=$sha; resumeRemoteCommandPresent=$false; actualWindowsSession=@($steps|Where-Object {$_.stage -eq 'aimp-real-smtc'}); trials=$verdict[0] }
+}
 function GetBrowserState([string]$profile,[string]$uri) {
     $raw= & node (Join-Path $PSScriptRoot 'edge-fixture.mjs') $profile $uri 'state'
     if($LASTEXITCODE) { throw 'The local browser playback state could not be observed' }
@@ -538,7 +579,7 @@ try {
     $profile=$null; $uri=$null
     $binary=InstallPlayer
     $proc=$null
-    switch ($Player) {
+    switch ($productKey) {
         'foobar' {
             BlockExternal $binary
             $proc=StartOwned $binary ('/immediate '+(Quote $fixtureA)+' '+(Quote $fixtureB))
@@ -590,6 +631,9 @@ try {
     Say ('LAUNCHED '+($summary.launch|ConvertTo-Json -Compress -Depth 5))
     $probeExe=(Resolve-Path -LiteralPath $Probe).Path
     BlockExternal $probeExe
+    if($Player -eq 'aimp-ab'){
+        $summary.aimpComparison=RunAimpComparison ($summary.launch.matchingProcessPids[0]) $binary $fixtureA $fixtureB
+    } else {
     $result=RunSourceProbe 'tagged-adapter'
     if($Player -eq 'musicplayer2' -and $result.nativeFixture -and !$result.nativePlaying -and !$result.melosPlaying) {
         $summary.musicPlayer2Initial=$result
@@ -619,6 +663,7 @@ try {
         $summary.musicPlayer2HostEvidence=MusicPlayer2HostEvidence ($summary.launch.matchingProcessPids[0])
     }
     if($Player -in @('aimp','edge','musicplayer2')) { $summary.releaseStartup=ReleaseSmoke $profile $uri $binary $fixtureA }
+    }
 
 } catch {
     $summary.error=$_.Exception.Message
