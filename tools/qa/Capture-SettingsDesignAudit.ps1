@@ -257,6 +257,15 @@ if ($screen.Width -lt $nw -or $screen.Height -lt $nh) { throw 'Runner cannot fit
 [SettingsLab]::Resize($window.H,[int](($screen.Width-$nw)/2),[int](($screen.Height-$nh)/2),$nw,$nh) | Out-Null
 Start-Sleep -Milliseconds 650
 Capture '09-narrow-search-target' (WindowRect $window.H)
+$fold = Named $node @('胶囊内容','膠囊內容','Capsule content')
+if ($fold) {
+    $bounds = $fold.Current.BoundingRectangle
+    $real = WindowRect $window.H
+    if ($bounds.Top -ge $real.Top+60 -and $bounds.Bottom -lt $real.Bottom-8) {
+        ClickUI $fold
+        Capture '09b-narrow-capsule-collapsed' (WindowRect $window.H)
+    }
+}
 $lyrics = Named $node @('Lyrics','歌词','歌詞')
 if ($lyrics) { ClickUI $lyrics; Capture '10-narrow-lyrics' (WindowRect $window.H) }
 $area=WindowRect $window.H

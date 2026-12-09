@@ -16,7 +16,10 @@ jobs:
       - name: Install pinned public build and audit visible settings
         shell: pwsh
         run: .\tools\qa\Capture-SettingsDesignAudit.ps1
-      - name: Keep only captured settings screenshots and observation notes
+      - name: Render and test the offline settings review after native capture
+        shell: pwsh
+        run: .\tools\qa\Render-SettingsDesignReview.ps1
+      - name: Keep screenshots and text-only review files (no runnable app package)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -24,5 +27,6 @@ jobs:
           path: |
             ${{ runner.temp }}/settings-design-evidence/*.jpg
             ${{ runner.temp }}/settings-design-evidence/*.txt
+            ${{ runner.temp }}/settings-design-evidence/*.html
           if-no-files-found: warn
           retention-days: 14
