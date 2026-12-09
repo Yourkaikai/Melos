@@ -86,6 +86,10 @@ public sealed class FreezeProbeTests
             }
 
             trace.Poll(Post); // queue one actual WPF acknowledgement behind the test-owned gate
+            clock.At(1100);
+            trace.Poll(Post);
+            clock.At(2100);
+            trace.Poll(Post);
             clock.At(2599);
             trace.Poll(Post);
             Assert.IsNull(trace.TakeFirstEvidence());
@@ -103,7 +107,7 @@ public sealed class FreezeProbeTests
             Assert.AreEqual(Stage.DockSetParent, first.LastCompletedStage);
             Assert.AreEqual(45L, first.LastCompletedDurationMs);
             Console.WriteLine($"Synthetic freeze: own_pid={first.OwnPid}, own_ui_managed_tid={first.OwnUiManagedThread}, own_sampler_managed_tid={first.OwnSamplerManagedThread}, unanswered_ms={first.UnansweredForMs}, active={first.ActiveStage}, active_ms={first.ActiveForMs}, previous={first.LastCompletedStage}, previous_ms={first.LastCompletedDurationMs}");
-            clock.At(6000);
+            clock.At(3500);
             trace.Poll(Post);
             Assert.IsNull(trace.TakeFirstEvidence(), "One first report per held pulse, not one per tick.");
             release.Set();
@@ -111,7 +115,7 @@ public sealed class FreezeProbeTests
             dispatch.InvokeAsync(() => { }, DispatcherPriority.Normal).Task.WaitAsync(Timeout).GetAwaiter().GetResult();
             trace.Poll(Post);
             dispatch.InvokeAsync(() => { }, DispatcherPriority.Normal).Task.WaitAsync(Timeout).GetAwaiter().GetResult();
-            clock.At(9000);
+            clock.At(4500);
             trace.Poll(Post);
             Assert.IsNull(trace.TakeFirstEvidence(), "A responsive queue does not produce a stale warning.");
         }
@@ -129,22 +133,26 @@ public sealed class FreezeProbeTests
         var clock = new Clock();
         using var trace = FreezeProbe.Create("1", Environment.CurrentManagedThreadId, clock.Read)!;
         trace.Poll(_ => false);
-        clock.At(3000);
+        clock.At(1000);
         trace.Poll(_ => throw new InvalidOperationException("Synthetic closed queue."));
-        clock.At(6000);
+        clock.At(2000);
         var pulses = new Queue<Action>();
         bool Queue(Action pulse) { pulses.Enqueue(pulse); return true; }
         trace.Poll(Queue);
         Assert.IsNull(trace.TakeFirstEvidence());
-        clock.At(22000);
+        clock.At(7000); // the driver went silent for five seconds
         trace.Poll(Queue);
         Assert.AreEqual(1, pulses.Count);
         Assert.IsNull(trace.TakeFirstEvidence(), "A long gap in the driver does not prove the UI was blocked.");
-        clock.At(22500);
+        clock.At(7500);
         trace.Poll(Queue);
         Assert.AreEqual(2, pulses.Count);
         pulses.Dequeue().Invoke(); // abandoned ticket cannot acknowledge the newer one
-        clock.At(25000);
+        clock.At(8500);
+        trace.Poll(Queue);
+        clock.At(9500);
+        trace.Poll(Queue);
+        clock.At(10000);
         trace.Poll(Queue);
         Assert.AreEqual(2500L, trace.TakeFirstEvidence()?.UnansweredForMs);
         pulses.Dequeue().Invoke();
@@ -166,6 +174,10 @@ public sealed class FreezeProbeTests
         using (trace.Begin(Stage.AppBarQuery))
             clock.At(30); // nested callback returns to the dock stage
         trace.Poll(Queue);
+        clock.At(1030);
+        trace.Poll(Queue);
+        clock.At(2030);
+        trace.Poll(Queue);
         clock.At(2530);
         trace.Poll(Queue);
         pulses.Dequeue().Invoke();
@@ -173,6 +185,10 @@ public sealed class FreezeProbeTests
         using (trace.Begin(Stage.RegionCommit))
         {
             clock.At(2550);
+            trace.Poll(Queue);
+            clock.At(3550);
+            trace.Poll(Queue);
+            clock.At(4550);
             trace.Poll(Queue);
             clock.At(5050);
             trace.Poll(Queue);
@@ -185,6 +201,36 @@ public sealed class FreezeProbeTests
         Assert.AreEqual(Stage.AppBarQuery, first.LastCompletedStage);
         Assert.AreEqual(25L, first.LastCompletedDurationMs);
         Assert.IsNull(trace.TakeFirstEvidence(), "One bounded first record, not an unbounded log.");
+    }
+
+    [TestMethod]
+    public void StopCannotTurnAnAlreadyInFlightPostIntoNewEvidence()
+    {
+        var clock = new Clock();
+        using var trace = FreezeProbe.Create("1", Environment.CurrentManagedThreadId, clock.Read)!;
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource<Action>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task inFlight = Task.Run(() => trace.Poll(ack =>
+        {
+            started.SetResult(ack);
+            return release.Wait(MaximumGateWait); // a test-only race, not an implementation of Post
+        }));
+        try
+        {
+            Action late = started.Task.WaitAsync(Timeout).GetAwaiter().GetResult();
+            trace.Dispose();
+            release.Set();
+            inFlight.WaitAsync(Timeout).GetAwaiter().GetResult();
+            late();
+            clock.At(5000);
+            trace.Poll(_ => throw new AssertFailedException("A new poll after disposal must not post."));
+            Assert.IsNull(trace.TakeFirstEvidence());
+        }
+        finally
+        {
+            release.Set();
+            inFlight.WaitAsync(Timeout).GetAwaiter().GetResult();
+        }
     }
 
     private sealed class Clock

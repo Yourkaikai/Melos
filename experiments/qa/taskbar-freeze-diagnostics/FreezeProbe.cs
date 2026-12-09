@@ -29,7 +29,10 @@ internal sealed class FreezeProbe : IDisposable
 {
     internal const string OptInVariable = "MELOS_TASKBAR_FREEZE_DIAG";
     private const long StallAfterMilliseconds = 2500;
-    private const long DiscardGapOverMilliseconds = 15000;
+    // Assumes an independent driver's target cadence of 500 ms. If it missed more
+    // than four slots, skip the entire observation rather than attributing a stalled
+    // scheduler/system to the UI. This favors a missed warning over a false claim.
+    private const long DiscardGapOverMilliseconds = 2000;
     private static readonly long StartTimestamp = Stopwatch.GetTimestamp();
     private static readonly object Stopped = new();
     private readonly Func<long> _milliseconds;
@@ -138,6 +141,8 @@ internal sealed class FreezeProbe : IDisposable
                 Acknowledge(next);
                 return;
             }
+            // Stop prevents publication atomically. A concurrent Poll already in this
+            // call may still enqueue one harmless acknowledgement before it returns.
             try
             {
                 if (!post(() => Acknowledge(next)))
