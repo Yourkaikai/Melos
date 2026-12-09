@@ -161,6 +161,44 @@ try {
     const ff=spawnSync("ffmpeg",["-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",list,"-vf","fps=30,scale=960:-2,format=yuv420p","-c:v","libx264","-preset","fast","-crf","25","-movflags","+faststart",join(out,"Melos-卡片局部动效对照.mp4")],{encoding:"utf8"});
     notes.push(ff.status===0?"PASS Chromium recorded the actual clickable prototype motion ("+frames.length+" screencast frames), not the WPF build.":"Motion preview encoder unavailable; HTML and stills remain usable.");
   }
+
+  // Keep the interactive test unchanged. This separate visual witness slows down actual
+  // captured CSS animation frames, not a still-photo fade or a WPF rendering claim.
+  try{
+    const film=join(out,"motion-frames");mkdirSync(film,{recursive:true});
+    const cuts=[];
+    await click("[data-mode-select=expanded]");
+    await choose("wait");
+    if(await pressed("lyrics")==="true"){await click("#a-lyrics");await click("#resolve");}
+    await evalJs("document.body.dataset.reduce='false';window.scrollTo(0,0)");
+    const clip=await evalJs(`(()=>{const a=document.querySelector('.views').getBoundingClientRect(),b=document.querySelector('.lab').getBoundingClientRect();
+      return {x:Math.round(a.x),y:Math.round(a.y),width:Math.floor(a.width),height:Math.ceil(b.bottom-a.y),scale:1}})()`);
+    const frame=async dt=>{
+      await evalJs("window.scrollTo(0,0)");
+      await delay(46);
+      const forced=await cdp("Page.captureScreenshot",{format:"jpeg",quality:90,fromSurface:true,captureBeyondViewport:false,clip});
+      const n="step"+String(cuts.length).padStart(3,"0")+".jpg";writeFileSync(join(film,n),Buffer.from(forced.data,"base64"));
+      cuts.push([n,dt]);
+    };
+    await frame(.85);
+    const frozen=await evalJs(`(()=>{const b=document.querySelector('#a-lyrics');b.click();getComputedStyle(b,'::before').animationName;
+      const a=document.getAnimations().find(a=>a.animationName==='ink-on');
+      if(!a)return false;window.__qaLocalInk=a;a.pause();a.currentTime=0;return true;})()`);
+    assert(frozen,"active CSS pseudo-element must be recorded, never synthesized");
+    for(const ms of [0,17,34,51,68,85,102,119,136]){
+      await evalJs("window.__qaLocalInk.currentTime="+ms);
+      await frame(.051);
+    }
+    await frame(.55);
+    await click("#resolve");assert.equal(await pressed("lyrics"),"true");await frame(1.12);
+    await choose("fail");await click("#a-lyrics");await delay(735);assert(await checkStatus("未收到相符状态"));await frame(1.12);
+    await choose("wait");await click("#reduce");await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");await frame(.92);
+    let manifest=cuts.map(([n,dt])=>"file '"+n+"'\nduration "+dt+"\n").join("")+"file '"+cuts.at(-1)[0]+"'\n";
+    const list=join(film,"frames.txt");writeFileSync(list,manifest);
+    const args=["-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",list,"-vf","fps=30,scale=960:-2,format=yuv420p","-c:v","libx264","-preset","fast","-crf","24","-movflags","+faststart",join(out,"Melos-卡片局部动效-慢放对照.mp4")];
+    const movie=spawnSync("ffmpeg",args,{encoding:"utf8"});
+    notes.push(movie.status===0?"PASS 14 locally timed Chrome image frames captured from the original CSS animation and encoded at 3× slow speed for the fill phase.":"PASS actual CSS animation viewport frames captured; encoding can be completed separately from the included frame manifest.");
+  } catch(error) {notes.push("Motion witness unavailable: "+error.message);}
   notes.push("Evidence scope: HTML prototype only; installed Windows Melos production code, Explorer embedding, Windows Narrator and performance not tested by this workflow.");
   writeFileSync(join(out,"prototype-check.txt"),notes.join("\n"));
   console.log(notes.join("\n"));
