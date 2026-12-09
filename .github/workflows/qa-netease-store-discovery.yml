@@ -1,0 +1,37 @@
+name: Read official Store discovery for NetEase without accepting agreements
+on:
+  push:
+    branches: ['qa/melos-netease-native-20261209']
+    paths: ['.github/workflows/qa-netease-store-discovery.yml']
+permissions:
+  contents: read
+jobs:
+  store:
+    runs-on: windows-11-arm
+    timeout-minutes: 6
+    steps:
+      - name: Check a second authentic Windows desktop distribution route
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/qa/melos-netease-native-20261209') { throw 'Only disposable QA.' }
+          $ErrorActionPreference = 'Continue'
+          $store = @(Get-AppxPackage -Name Microsoft.WindowsStore | Select-Object Name, Version, SignatureKind)
+          $winget = Get-Command winget -ErrorAction SilentlyContinue
+          Write-Host ('STORE_COMPONENTS '+(@{os=[Environment]::OSVersion.VersionString;arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();microsoftStore=$store;wingetAvailable=[bool]$winget}|ConvertTo-Json -Depth 5 -Compress))
+          if ($winget) {
+            # Only public product metadata, no source terms accepted, no install, no authentication.
+            & $winget.Source show --source msstore --id 9NBLGGH6G0JF --exact --disable-interactivity
+            Write-Host ('STORE_CATALOG_EXIT '+$LASTEXITCODE)
+          }
+          try {
+            $uri = 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/9NBLGGH6G0JF?market=US&locale=en-US&deviceFamily=Windows.Desktop'
+            $meta = Invoke-RestMethod -Uri $uri -TimeoutSec 18 -ErrorAction Stop
+            $receipt = @(foreach($p in $meta.Payload.Products) {
+              $publishes = @(foreach($sku in $p.DisplaySkuAvailabilities) {foreach($package in $sku.Sku.Properties.Packages){[ordered]@{packageId=$package.PackageId;architectures=$package.Architectures;platform=$package.Platforms}}})
+              @{title=@($p.LocalizedProperties.ProductTitle);publisher=@($p.LocalizedProperties.PublisherName);packages=$publishes}
+            })
+            Write-Host ('STORE_PUBLIC_LISTING '+($receipt|ConvertTo-Json -Depth 7 -Compress))
+          } catch {
+            Write-Host ('STORE_PUBLIC_LISTING_UNAVAILABLE '+$_.Exception.Message)
+          }
+          exit 0
