@@ -1,0 +1,26 @@
+name: V2 native settings boundary probe (draft)
+
+on:
+  pull_request:
+    paths:
+      - 'qa/v2-spike4-settings/**'
+      - '.github/workflows/v2-spike4-settings-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  settings-boundary:
+    if: github.head_ref == 'qa/v2-spike4-settings-boundary-20261209' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build and exercise the two native x64 Windows fixtures
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: .\qa\v2-spike4-settings\TestHosted.ps1

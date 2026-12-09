@@ -1,0 +1,14 @@
+#include <windows.h>
+#include "resource.h"
+
+IDD_SETTINGS DIALOGEX 0, 0, 240, 83
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Settings boundary probe"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT         "&Memo", -1, 8, 12, 38, 13
+    EDITTEXT      IDC_MEMO, 48, 9, 183, 15, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT         "Loading...", IDC_STATUS, 8, 32, 218, 14
+    DEFPUSHBUTTON "&Apply", IDOK, 112, 56, 55, 14
+    PUSHBUTTON    "Close", IDCANCEL, 176, 56, 55, 14
+END

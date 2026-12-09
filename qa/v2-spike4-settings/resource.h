@@ -1,0 +1,3 @@
+#define IDD_SETTINGS 101
+#define IDC_MEMO 1001
+#define IDC_STATUS 1002
