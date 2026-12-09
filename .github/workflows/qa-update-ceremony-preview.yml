@@ -1,0 +1,24 @@
+name: Exact Windows V1.4.2 built-in update ceremony capture
+on:
+  push:
+    branches: ['qa/update-ceremony-native-v142-20261209']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Capture actual offline native preview, not an update
+        shell: pwsh
+        run: ./qa/update-ceremony/CapturePreview.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'melos-ceremony-screens')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Melos-V1.4.2-native-update-preview
+          path: ${{runner.temp}}/melos-ceremony-screens
+          if-no-files-found: ignore
+          retention-days: 7
