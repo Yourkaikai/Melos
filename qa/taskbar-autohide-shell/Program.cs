@@ -79,8 +79,34 @@ try
         }
         return frames;
     }
-    void Away() { var p=edge.Away(screen); if(!Native.SetCursorPos(p.X,p.Y))throw new InvalidOperationException("No interactive pointer"); }
-    void Reveal() { var p=edge.Trigger(screen); if(!Native.SetCursorPos(p.X,p.Y))throw new InvalidOperationException("No interactive pointer"); }
+    int mouseEvents=0, keyEvents=0;
+    bool keyboardUsed=false;
+    void Away()
+    {
+        if(keyboardUsed){keyEvents+=Native.Escape();_ = Native.SetForegroundWindow(shell);keyboardUsed=false;}
+        var p=edge.Away(screen);
+        mouseEvents+=Native.Move(p);
+        if(!Native.GetCursorPos(out _))throw new InvalidOperationException("No interactive pointer");
+    }
+    void Reveal()
+    {
+        mouseEvents+=Native.Move(edge.Trigger(screen,12));
+        Thread.Sleep(55);
+        mouseEvents+=Native.Move(edge.Trigger(screen,0));
+        Thread.Sleep(55);
+        var edgePoint=edge.Trigger(screen,0);
+        mouseEvents+=Native.Move(edge.Horizontal?edgePoint with {X=edgePoint.X+14}:edgePoint with {Y=edgePoint.Y+14});
+    }
+    (List<Frame> Frames,string Method) RevealAutoHidden(Process proc)
+    {
+        Reveal();
+        var first=Capture(proc,970);
+        if(first.Any(f => f.ShellVisibleCross>4))return (first,"pointer");
+        // Separately verify whether actual keyboard focus (not a synthetic Explorer message) can reveal the host.
+        keyEvents+=Native.TaskbarFocus();keyboardUsed=true;
+        first.AddRange(Capture(proc,1250));
+        return (first,"pointer-then-Win+T");
+    }
     nint ObserveApp(Process proc)
     {
         var sw=Stopwatch.StartNew();
@@ -95,7 +121,7 @@ try
         if(!proc.HasExited)throw new InvalidOperationException("Owned disposable Melos did not close");
         Thread.Sleep(400);
     }
-    object Summarize(string phase,int cycle,List<Frame> away,List<Frame> reveal)
+    object Summarize(string phase,int cycle,List<Frame> away,List<Frame> reveal,string trigger="pointer")
     {
         bool fullyVisible(Frame f)=>f.ParentBefore==f.ParentAfter &&
             f.ShellVisibleCross>=Math.Min(edge.CrossSize(f.ParentAfter),edge.CrossSize(screen))-2;
@@ -107,7 +133,7 @@ try
         var clippedTop=stable.Select(x=>x.Child.Top+x.Region.Top-x.ParentAfter.Top).ToArray();
         var stablePairs=stable.Select(f=>new {parent=f.ParentAfter,client=f.ParentClient,clientOrigin=f.ClientOrigin,child=f.Child,region=f.Region, dpi=f.ChildDpi})
             .Distinct().Take(14).ToArray();
-        var row=new { stage="cycle",variant,phase,cycle,hideSamples=hidden.Length,hideChildVisible=hidden.Count(rendered),
+        var row=new { stage="cycle",variant,phase,cycle,trigger,mouseEvents,keyEvents,hideSamples=hidden.Length,hideChildVisible=hidden.Count(rendered),
             revealSamples=reveal.Count,visibleShell=stableShell.Length,visibleCapsule=stable.Length,
             parentFrames=away.Concat(reveal).Select(f=>f.ParentAfter).Distinct().Count(),
             minimumChildOffsetY=offsets.Length==0?(int?)null:offsets.Min(),maximumChildOffsetY=offsets.Length==0?(int?)null:offsets.Max(),
@@ -126,7 +152,7 @@ try
     for(int k=0;k<count;k++)
     {
         Away();var away=Capture(app,1400);
-        Reveal();result.Add(Summarize("auto-hide-on",k+1,away,Capture(app,950)));
+        var (frames,trigger)=RevealAutoHidden(app);result.Add(Summarize("auto-hide-on",k+1,away,frames,trigger));
     }
 
     var originalPid=app.Id;
@@ -139,11 +165,11 @@ try
     for(int k=0;k<3;k++)
     {
         Away();var away=Capture(app,1400);
-        Reveal();result.Add(Summarize("auto-hide-on-after-reopen",k+1,away,Capture(app,950)));
+        var (frames,trigger)=RevealAutoHidden(app);result.Add(Summarize("auto-hide-on-after-reopen",k+1,away,frames,trigger));
     }
     Away();
     _=SetAutoHide(false);
-    result.Add(Summarize("auto-hide-off-after-reopen",1,Capture(app,450),Capture(app,750)));
+    result.Add(Summarize("auto-hide-off-after-reopen",1,Capture(app,700),Capture(app,2300)));
     Emit(new {stage="completed",variant,actualExplorer=true,cycles=result.Count});
     return 0;
 }
@@ -185,11 +211,11 @@ record Edge(Side Location)
         Math.Max(0,Math.Min(t.Bottom,s.Bottom)-Math.Max(t.Top,s.Top)):
         Math.Max(0,Math.Min(t.Right,s.Right)-Math.Max(t.Left,s.Left));
     public Pt Away(Box s)=>new(s.Left+s.Width/2,s.Top+s.Height/2);
-    public Pt Trigger(Box s)=>Location switch {
-        Side.Top=>new(s.Left+s.Width/3,s.Top),
-        Side.Bottom=>new(s.Left+s.Width/3,s.Bottom-1),
-        Side.Left=>new(s.Left,s.Top+s.Height/3),
-        _=>new(s.Right-1,s.Top+s.Height/3)};
+    public Pt Trigger(Box s,int inset=0)=>Location switch {
+        Side.Top=>new(s.Left+s.Width/3,s.Top+inset),
+        Side.Bottom=>new(s.Left+s.Width/3,s.Bottom-1-inset),
+        Side.Left=>new(s.Left+inset,s.Top+s.Height/3),
+        _=>new(s.Right-1-inset,s.Top+s.Height/3)};
 }
 static class Native
 {
@@ -209,6 +235,26 @@ static class Native
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pt p);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint hwnd);
+    [StructLayout(LayoutKind.Sequential)] struct NativeInput { public uint Kind; public InputPayload Payload; }
+    [StructLayout(LayoutKind.Explicit)] struct InputPayload {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyInput Keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int X,Y;public uint Data,Flags,Time;public nuint Info; }
+    [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort Key,Scan;public uint Flags,Time;public nuint Info; }
+    [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,NativeInput[] inputs,int size);
+    public static int Move(Pt p)
+    {
+        int left=GetSystemMetrics(76),top=GetSystemMetrics(77),width=GetSystemMetrics(78),height=GetSystemMetrics(79);
+        if(width<2||height<2)return 0;
+        var mouse=new MouseInput{X=(int)((long)(p.X-left)*65535/(width-1)),Y=(int)((long)(p.Y-top)*65535/(height-1)),
+            Flags=0x8000 | 0x4000 | 1};
+        return (int) SendInput(1,[new NativeInput{Kind=0,Payload=new InputPayload{Mouse=mouse}}],Marshal.SizeOf<NativeInput>());
+    }
+    static NativeInput Key(ushort key,bool up=false)=>new(){Kind=1,Payload=new InputPayload{Keyboard=new KeyInput{Key=key,Flags=up?2u:0u}}};
+    public static int TaskbarFocus()=>(int)SendInput(4,[Key(0x5b),Key(0x54),Key(0x54,true),Key(0x5b,true)],Marshal.SizeOf<NativeInput>());
+    public static int Escape()=>(int)SendInput(2,[Key(0x1b),Key(0x1b,true)],Marshal.SizeOf<NativeInput>());
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint hwnd,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(nint monitor,ref Monitor result);
