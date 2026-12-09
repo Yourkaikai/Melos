@@ -5,11 +5,14 @@ on:
     paths:
       - '.github/workflows/qa-idle-ui-native.yml'
       - 'qa/idle-ui-native/**'
+      - '!qa/idle-ui-native/PanelStartup.cs'
+      - '!qa/idle-ui-native/PANEL.md'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native-idle:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[panel-only]')
     strategy:
       fail-fast: false
       matrix:

@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Probe,
-    [Parameter(Mandatory)][string]$Evidence
+    [Parameter(Mandatory)][string]$Evidence,
+    [switch]$PanelStartup
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
@@ -45,10 +46,29 @@ try {
     New-NetFirewallRule -DisplayName $netRule -Direction Outbound -Program $probePath -Profile Any -Action Block | Out-Null
     $ruleMade=$true
     $node=(Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    & $probePath $edge $node (Join-Path $PSScriptRoot 'edge-fixture.mjs') $root (Join-Path $Evidence 'measurement.ndjson') |
-        Tee-Object -FilePath (Join-Path $Evidence 'summary.ndjson')
-    $code=$LASTEXITCODE
-    if ($code -ne 0) { throw "Native idle probe did not finish (exit=$code); check measurement scope and log, not a performance pass." }
+    $scriptFile=Join-Path $PSScriptRoot 'edge-fixture.mjs'
+    if (!$PanelStartup) {
+        & $probePath $edge $node $scriptFile $root (Join-Path $Evidence 'measurement.ndjson') |
+            Tee-Object -FilePath (Join-Path $Evidence 'summary.ndjson')
+        $code=$LASTEXITCODE
+        if ($code -ne 0) { throw "Native idle probe did not finish (exit=$code); check the measurement scope and log, not a performance pass." }
+    } else {
+        # Alternate process-cold variants on the same image, tempering OS/file-cache order.
+        $k=0
+        $outcomes=[Collections.Generic.List[object]]::new()
+        foreach ($kind in @('cold','template-warm','template-warm','cold','cold','template-warm')) {
+            $k++
+            $key='{0:D2}-{1}' -f $k,$kind
+            $env:AFMEDIABAR_DATA_DIR=Join-Path $root ('settings-'+$key)
+            $at=[Diagnostics.Stopwatch]::StartNew()
+            & $probePath $edge $node $scriptFile $root (Join-Path $Evidence ($key+'.ndjson')) $kind
+            $exit=$LASTEXITCODE
+            $outcomes.Add(@{key=$key;kind=$kind;exit=$exit;supervisorElapsedMs=$at.Elapsed.TotalMilliseconds})
+            if ($exit -ne 0) { Write-Output "Panel experiment $key inconclusive or failed with exit $exit; proceed with independent runs." }
+        }
+        $outcomes | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Evidence 'outcomes.json') -Encoding utf8NoBOM
+        if (@($outcomes|Where-Object {$_.exit -ne 0}).Count -gt 0) { throw 'Some individual panel runs failed; analyze complete runs only.' }
+    }
 } finally {
     if ($ruleMade) { Remove-NetFirewallRule -DisplayName $netRule -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

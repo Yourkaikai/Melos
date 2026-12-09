@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Windows.Media.Control;
 using static WindowsMediaController.MediaManager;
 
-internal static class NativeIdle
+internal static partial class NativeIdle
 {
     private const string Title = "MelosQA-Tone-Alpha";
     private const int Rounds = 24;
@@ -387,21 +387,29 @@ internal static class NativeIdle
     [STAThread]
     private static int Main(string[] a)
     {
-        if (a.Length != 5 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+        if ((a.Length != 5 && (a.Length != 6 || a[5] is not ("cold" or "template-warm"))) || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AFMEDIABAR_DATA_DIR")))
             return 2;
         using var output = new StreamWriter(a[4], append: false) { AutoFlush = true };
         records = output;
+        var panelMode = a.Length == 6 ? a[5] : null;
+        if (panelMode is not null) MarkBoot("managed-entry");
         var app = new App();
+        if (panelMode is not null) MarkBoot("app-constructor-return");
         app.InitializeComponent();
+        if (panelMode is not null) MarkBoot("app-xaml-resources-ready");
         app.Startup -= typeof(App).GetMethod("OnStartup", Hidden)!.CreateDelegate<StartupEventHandler>(app);
         app.Exit -= typeof(App).GetMethod("OnExit", Hidden)!.CreateDelegate<ExitEventHandler>(app);
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         app.Dispatcher.BeginInvoke(new Action(async () =>
         {
             var code = 0;
-            try { await Run(a[0], a[1], a[2], a[3]); }
+            try
+            {
+                if (panelMode is null) await Run(a[0], a[1], a[2], a[3]);
+                else await RunPanel(a[0], a[1], a[2], a[3], panelMode);
+            }
             catch (Inconclusive e) { Log("result", new { conditionCoverage = "partial/inconclusive", reason = e.Message }); code = 3; }
             catch (Exception e) { Log("error", new { type = e.GetType().FullName, e.HResult, e.Message }); code = 4; }
             finally
