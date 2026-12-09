@@ -67,7 +67,7 @@ try {
    $confirm=$seen|Where-Object {$_.Current.Name -eq 'Install' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $_.Current.IsEnabled}|Select-Object -First 1
    $dialog=$seen|Where-Object {$_.Current.Name -eq 'Install app' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window'}|Select-Object -First 1
    if($dialog){
-     $identity=@($dialog.FindAll($desc,$truth)|Where-Object {$_.Current.Name -in @('YouTube Music','music.youtube.com')}|ForEach-Object {$_.Current.Name})
+     $identity=@($dialog.FindAll($desc,$tree)|Where-Object {$_.Current.Name -in @('YouTube Music','music.youtube.com')}|ForEach-Object {$_.Current.Name})
      $dButtons=@($dialog.FindAll($desc,[Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty,[Windows.Automation.ControlType]::Button)) | Where-Object {$_.Current.IsEnabled} )
      $ret.dialogButtons=@($dButtons|ForEach-Object {@{name=$_.Current.Name;offscreen=$_.Current.IsOffscreen}})
      if(($identity -contains 'music.youtube.com') -and ($identity -contains 'YouTube Music')){
