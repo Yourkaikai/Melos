@@ -119,16 +119,7 @@ try {
        loadedNearApp=($null -ne $actual -and $actual.FileName -ieq (Join-Path (Split-Path $binary) 'coreclr.dll'));
        loadedFileVersion=if($actual){$actual.FileVersionInfo.FileVersion}else{$null};
        loadedImageSize=if($actual){$actual.ModuleMemorySize}else{$null};
-       actualNativeModules=if(!$app.HasExited){@($app.Modules | Where-Object {$_.ModuleName -match '^(AFMediaBar\.exe|coreclr\.dll|clrjit\.dll|clrgc\.dll|hostfxr\.dll|hostpolicy\.dll)
-       appLog=(Test-Path (Join-Path $profile 'logs\app.log'));crashLog=(Test-Path (Join-Path $profile 'logs\crash.log'))}
-      if(!$app.HasExited){$app.Kill($true);[void]$app.WaitForExit(3500)}
-    }
-}catch{Record 'PROBE_INCONCLUSIVE' $_.Exception.Message;throw}
-finally {
-    foreach($p in $children){if($p){try {if(!$p.HasExited){$p.Kill($true);[void]$p.WaitForExit(1500)}}catch{}finally{$p.Dispose()}}}
-    foreach($r in $rules){Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue}
-}
-} |
+       actualNativeModules=if(!$app.HasExited){@($app.Modules | Where-Object {$_.ModuleName -match '^(AFMediaBar\.exe|coreclr\.dll|clrjit\.dll|clrgc\.dll|hostfxr\.dll|hostpolicy\.dll)$'} |
          ForEach-Object {@{name=$_.ModuleName;version=$_.FileVersionInfo.FileVersion;besideOwnExecutable=((Split-Path $_.FileName -Parent) -ieq (Split-Path $binary));inWindowsSystem=$_.FileName.StartsWith($env:windir,[StringComparison]::OrdinalIgnoreCase)}})}else{@()};
        appLog=(Test-Path (Join-Path $profile 'logs\app.log'));crashLog=(Test-Path (Join-Path $profile 'logs\crash.log'))}
       if(!$app.HasExited){$app.Kill($true);[void]$app.WaitForExit(3500)}

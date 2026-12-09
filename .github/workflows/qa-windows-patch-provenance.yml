@@ -3,6 +3,9 @@ on:
   push:
     branches: ['qa/melos-release-runtime-fingerprint-20261209']
     paths: ['.github/workflows/qa-windows-patch-provenance.yml','qa/window-patch-provenance/**']
+concurrency:
+  group: melos-exact-win10-patch-qa
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -13,6 +16,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Parse QA scripts before provisioning a guest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in @('qa/window-patch-provenance/Patch.ps1','qa/window-patch-provenance/Guest.ps1','qa/runtime-provenance/ReleaseFingerprint.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file),[ref]$tokens,[ref]$errors)
+            if($errors){$errors|Format-List|Out-String|Write-Host;throw "Syntax gate failed: $file"}
+          }
       - name: Stock disconnected 22H2, Microsoft signed update, official application only
         run: bash qa/window-patch-provenance/boot-win10.sh "$RUNNER_TEMP/patch-evidence"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
