@@ -65,6 +65,28 @@ try {
    $ret.promptEntries=@($seen|ForEach-Object {@{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;enabled=$_.Current.IsEnabled}}|Select-Object -First 30)
    $title=$seen|Where-Object {$_.Current.Name -match '^Install (app|YouTube Music)(\?|$)'}|Select-Object -First 1
    $confirm=$seen|Where-Object {$_.Current.Name -eq 'Install' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $_.Current.IsEnabled}|Select-Object -First 1
+   $dialog=$seen|Where-Object {$_.Current.Name -eq 'Install app' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window'}|Select-Object -First 1
+   if($dialog){
+     $identity=@($dialog.FindAll($desc,$truth)|Where-Object {$_.Current.Name -in @('YouTube Music','music.youtube.com')}|ForEach-Object {$_.Current.Name})
+     $dButtons=@($dialog.FindAll($desc,[Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty,[Windows.Automation.ControlType]::Button)) | Where-Object {$_.Current.IsEnabled} )
+     $ret.dialogButtons=@($dButtons|ForEach-Object {@{name=$_.Current.Name;offscreen=$_.Current.IsOffscreen}})
+     if(($identity -contains 'music.youtube.com') -and ($identity -contains 'YouTube Music')){
+       $ret.installPrompt=$true
+       $confirm=$dButtons|Where-Object {$_.Current.Name -match '^(Install|Install YouTube Music|Add)
+ }while([DateTime]::UtcNow -lt $deadline -and (!$title -or !$confirm))
+ if(!$title -or !$confirm){throw 'Chrome did not expose an exact owned install prompt and enabled Install button'}
+ $ret.installPrompt=$true
+ $ret.confirmed=UseMenuItem $confirm
+ if(!$ret.confirmed){throw 'Chrome install confirmation did not expose invoke'}
+ Start-Sleep -Seconds 3
+ $windows=@(& $roots|ForEach-Object {$_.Current.Name})
+ $ret.windowTitles=$windows
+ $ret.appWindow=@($windows|Where-Object {$_ -eq 'YouTube Music'}).Count -gt 0
+} catch { $ret.block=$_.Exception.Message }
+return $ret
+}|Select-Object -First 1
+     }
+   }
    if(!$title -or !$confirm){Start-Sleep -Milliseconds 420}
  }while([DateTime]::UtcNow -lt $deadline -and (!$title -or !$confirm))
  if(!$title -or !$confirm){throw 'Chrome did not expose an exact owned install prompt and enabled Install button'}
