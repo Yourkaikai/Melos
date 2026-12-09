@@ -7,6 +7,8 @@ namespace AFMediaBar.Classes.Services;
 // None is also the state after a healthy launch: later crashes must not look like startup errors.
 internal enum StartupPhase { None, CheckingInstance, LoadingInterface, StartingServices, OpeningHost }
 
+internal enum StartupFailureKind { Unknown, MissingNativeLibrary, InvalidJson }
+
 internal static class StartupFailureFeedback
 {
     private static int _phase;
@@ -36,7 +38,7 @@ internal static class StartupFailureFeedback
             var inner = exception.GetBaseException();
             if (inner is OutOfMemoryException or AccessViolationException or StackOverflowException)
                 return;
-            var (caption, body) = Describe(phase, inner.HResult, reportSaved,
+            var (caption, body) = Describe(phase, Classify(exception), inner.HResult, reportSaved,
                 !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SettingsPersistenceService.DataDirectoryEnvironmentVariable)),
                 CultureInfo.CurrentUICulture);
             _ = MessageBoxW(IntPtr.Zero, body, caption, 0x10u | 0x00010000u); // OK, error icon, foreground
@@ -47,7 +49,25 @@ internal static class StartupFailureFeedback
         }
     }
 
-    internal static (string Caption, string Body) Describe(StartupPhase phase, int code, bool saved, bool customData, CultureInfo culture)
+    private static StartupFailureKind Classify(Exception exception)
+    {
+        var invalidData = false;
+        for (int i = 0; i < 12; i++)
+        {
+            if (exception is DllNotFoundException)
+                return StartupFailureKind.MissingNativeLibrary;
+            if (exception is System.IO.InvalidDataException)
+                invalidData = true;
+            if (invalidData && exception is System.Text.Json.JsonException)
+                return StartupFailureKind.InvalidJson;
+            if (exception.InnerException is not { } inner)
+                break;
+            exception = inner;
+        }
+        return StartupFailureKind.Unknown;
+    }
+
+    internal static (string Caption, string Body) Describe(StartupPhase phase, StartupFailureKind kind, int code, bool saved, bool customData, CultureInfo culture)
     {
         var cn = culture.TwoLetterISOLanguageName == "zh";
         var tw = cn && (culture.Name.Contains("Hant", StringComparison.OrdinalIgnoreCase)
@@ -67,6 +87,16 @@ internal static class StartupFailureFeedback
             ? saved ? (customData ? $"Diagnostic saved in the Melos data folder: {location}" : $"Diagnostic saved to: {location}") : "A diagnostic file could not be saved."
             : tw ? (saved ? $"診斷記錄：{location}" : "無法儲存診斷記錄。")
                  : (saved ? $"诊断记录：{location}" : "未能保存诊断记录。");
+        var hint = kind switch
+        {
+            StartupFailureKind.MissingNativeLibrary => !cn ? "A required library could not be loaded. Reinstall the complete Melos package." :
+                tw ? "無法載入必要元件。請重新安裝完整的 Melos。" : "无法加载必需组件，请重新安装完整的 Melos。",
+            StartupFailureKind.InvalidJson => !cn ? "A configuration file could not be read as JSON." :
+                tw ? "無法讀取設定檔中的 JSON。" : "配置文件的 JSON 格式无法读取。",
+            _ => string.Empty,
+        };
+        if (hint.Length != 0)
+            evidence = hint + "\n" + evidence;
         var caption = !cn ? "Melos could not start" : tw ? "Melos 無法啟動" : "Melos 无法启动";
         var body = !cn ? $"Melos stopped during: {stage}.\nError code: 0x{code:X8}\n\n{evidence}\nIf you report this, include the stage and code."
             : tw ? $"Melos 在「{stage}」時停止。\n錯誤碼：0x{code:X8}\n\n{evidence}\n反映問題時，請附上這個階段和錯誤碼。"

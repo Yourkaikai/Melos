@@ -298,6 +298,7 @@ namespace AFMediaBar
             _updates = Services.GetRequiredService<UpdateService>();
             if (await _updates.TryLaunchPendingInstallOnStartupAsync())
             {
+                StartupFailureFeedback.Complete(); // A normal installer handoff is not a startup failure.
                 Shutdown();
                 return;
             }
