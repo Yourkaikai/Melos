@@ -1,0 +1,34 @@
+name: Separate official Chrome and Melos resource observation
+
+on:
+  push:
+    branches: [qa/real-playback-endpoint-20261209]
+    paths: ['qa/real-playback-observation/**','.github/workflows/qa-real-playback-observation.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  playback-and-after-close:
+    runs-on: windows-2025
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - name: Verify this ref has no original product edits
+        shell: pwsh
+        run: |
+          git diff --quiet 87de4b108e848b898929a6796325bde43242093b HEAD -- src/
+          if($LASTEXITCODE){throw 'Original product tree must remain untouched'}
+      - name: Real playback for ten minutes with card, close original card, then measure for ten more
+        shell: pwsh
+        run: qa/real-playback-observation/SingleTrackSoak.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-soak-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: playing-browser-card-resource-samples
+          path: ${{ runner.temp }}/real-chrome-soak-evidence/
+          if-no-files-found: warn
+          retention-days: 14
