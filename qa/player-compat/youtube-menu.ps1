@@ -49,11 +49,25 @@ try {
  $item=@(Items)|Where-Object {$_.Current.Name -match '^Install YouTube Music(?:[.…]|$)'}|Select-Object -First 1
  if(!$item){throw 'Official install menu not visible through Windows UI Automation'}
  if(!(UseMenuItem $item)){throw 'Official install menu did not expose an invoke action'}
- Start-Sleep -Milliseconds 600
- $all=@(Items)
- $title=$all|Where-Object {$_.Current.Name -match '^Install (app|YouTube Music)(\?|$)'}|Select-Object -First 1
- $confirm=$all|Where-Object {$_.Current.Name -eq 'Install' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'}|Select-Object -First 1
- if(!$title -or !$confirm){throw 'Chrome did not expose an exact owned install prompt and Install button'}
+ $title=$null;$confirm=$null
+ $known=@('Install','Install app','Install app?','Install YouTube Music','Install YouTube Music?','YouTube Music','music.youtube.com')
+ $deadline=[DateTime]::UtcNow.AddSeconds(12)
+ do {
+   $seen=[Collections.Generic.List[object]]::new()
+   foreach($win in @(& $roots)){
+      foreach($n in $known){
+        $testCond=[Windows.Automation.PropertyCondition]::new($ae::NameProperty,$n)
+        foreach($item in @($win.FindAll($desc,$testCond))){
+           if(!$item.Current.IsOffscreen){$seen.Add($item)}
+        }
+      }
+   }
+   $ret.promptEntries=@($seen|ForEach-Object {@{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;enabled=$_.Current.IsEnabled}}|Select-Object -First 30)
+   $title=$seen|Where-Object {$_.Current.Name -match '^Install (app|YouTube Music)(\?|$)'}|Select-Object -First 1
+   $confirm=$seen|Where-Object {$_.Current.Name -eq 'Install' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $_.Current.IsEnabled}|Select-Object -First 1
+   if(!$title -or !$confirm){Start-Sleep -Milliseconds 420}
+ }while([DateTime]::UtcNow -lt $deadline -and (!$title -or !$confirm))
+ if(!$title -or !$confirm){throw 'Chrome did not expose an exact owned install prompt and enabled Install button'}
  $ret.installPrompt=$true
  $ret.confirmed=UseMenuItem $confirm
  if(!$ret.confirmed){throw 'Chrome install confirmation did not expose invoke'}
