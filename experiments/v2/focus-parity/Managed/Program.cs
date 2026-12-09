@@ -186,8 +186,9 @@ internal static class Program
             await See(view,Primary,FirstTranslation,true);
             await Task.Delay(650); // transition settles while the supplied 12-second real line still has time to progress
             await See(view,Primary,FirstTranslation,true);
+            Observation.Tree("original active visual stage before raster allocations",view,output);
             var a=await Frame(view,focusHwnd,rect,output,"gold_play_1");
-            long firstImageMs=entryClock.ElapsedMilliseconds;
+            long corpusFirstCaptureMs=entryClock.ElapsedMilliseconds;
             await Task.Delay(475);
             await See(view,Primary,FirstTranslation,true);
             var b=await Frame(view,focusHwnd,rect,output,"gold_play_2");
@@ -207,8 +208,37 @@ internal static class Program
             Require(!source.Current.IsPlaying && source.Current.Position==stopped,"fixture source moved after pause");
             await OriginalKey(view,focus,focusHwnd,0x27);
             await Until(()=>Task.FromResult(source.Seeks.Count==1 && Math.Abs(source.Current.Position-12)<.05),"real right arrow → original browser seeks to second line");
-            await See(view,Second,SecondTranslation,false);
+            // Read the original paused-boundary rendering separately. Never promote a translation-only crop
+            // to the accepted complete bilingual corpus, even if native transport could copy its pixels.
+            await Until(async()=>{
+                var s=await State(view);
+                return s.GetProperty("visible").GetBoolean() && s.GetProperty("translationVisible").GetBoolean() &&
+                    s.GetProperty("translation").GetString()==SecondTranslation &&
+                    s.GetProperty("live").GetString()?.Contains(Second,StringComparison.Ordinal)==true &&
+                    s.GetProperty("playLabel").GetString()=="播放";},
+                "new original paused cue, exact translated line and stopped native playback");
+            await Task.Delay(900);
+            Require(!source.Current.IsPlaying && Math.Abs(source.Current.Position-12)<.05,"paused cue changed during original baseline observation");
+            var boundary=await State(view);
+            var boundaryAlpha=await Eval(view,"""
+                (()=>{const c=document.querySelector('#lyric-canvas'), x=c.getContext('2d');
+                    const px=x.getImageData(0,0,c.width,c.height).data;
+                    let max=0,n=0,n20=0;for(let i=3;i<px.length;i+=4){if(px[i])n++;if(px[i]>20)n20++;if(px[i]>max)max=px[i];}
+                    return {maxAlpha:max,anyAlphaPixels:n,above20AlphaPixels:n20,width:c.width,height:c.height};})()
+                """);
+            var boundaryRaster=Desktop.Capture(focusHwnd,rect);
+            Desktop.WriteBmp(Path.Combine(output,"original-paused-seek-boundary.bmp"),rect.Width,rect.Height,boundaryRaster);
+            var boundaryInfo=JsonSerializer.Serialize(new { providerPaused=true, position=source.Current.Position, boundary, boundaryAlpha },Json);
+            File.WriteAllText(Path.Combine(output,"original-paused-seek-boundary.json"),boundaryInfo);
+            Console.WriteLine("V2_ORIGINAL_PAUSED_SEEK_BOUNDARY_ONLY "+boundaryInfo);
+            await OriginalKey(view,focus,focusHwnd,0x20);
+            await Until(()=>Task.FromResult(source.PlayCount==1 && source.Current.IsPlaying),"real Space advances original second cue naturally");
+            await See(view,Second,SecondTranslation,true);
             await Frame(view,focusHwnd,rect,output,"gold_seek_next");
+            await Task.Delay(525); // pause the already painted second line, not the known exact-zero-age boundary
+            await OriginalKey(view,focus,focusHwnd,0x20);
+            await Until(()=>Task.FromResult(source.PauseCount==2 && !source.Current.IsPlaying),"real second pause holds painted lyric before translation tests");
+            await See(view,Second,SecondTranslation,false);
             await OriginalKey(view,focus,focusHwnd,0x54);
             await Until(async()=>!SettingsManager.Current.FullPanelPresentation.FocusBilingualEnabled &&
                  await Bool(view,"document.querySelector('#focus-bilingual').hidden"),"real T hides translation through original settings bridge");
@@ -217,11 +247,10 @@ internal static class Program
             await Until(()=>Task.FromResult(SettingsManager.Current.FullPanelPresentation.FocusBilingualEnabled),"real T restores original setting");
             await See(view,Second,SecondTranslation,false);
             await Frame(view,focusHwnd,rect,output,"gold_translation_restore");
-            await OriginalKey(view,focus,focusHwnd,0x25);
-            await Until(()=>Task.FromResult(source.Seeks.Count==2 && source.Current.Position<.05),"real left arrow seeks backwards");
-            await See(view,Primary,FirstTranslation,false);
             await OriginalKey(view,focus,focusHwnd,0x20);
-            await Until(()=>Task.FromResult(source.PlayCount==1 && source.Current.IsPlaying),"real Space resumes");
+            await Until(()=>Task.FromResult(source.PlayCount==2 && source.Current.IsPlaying),"real Space resumes rendered second cue");
+            await OriginalKey(view,focus,focusHwnd,0x25);
+            await Until(()=>Task.FromResult(source.Seeks.Count==2 && source.Current.Position<.05),"real left arrow seeks backwards on the active timeline");
             await See(view,Primary,FirstTranslation,true);
             await Frame(view,focusHwnd,rect,output,"gold_resumed");
             var preClose=Observation.Tree("original before real Esc close",view,output);
@@ -230,7 +259,7 @@ internal static class Program
             await Task.Delay(2500);
             Observation.Tree("original card live; after close",null,output,preClose.Processes);
             File.WriteAllLines(Path.Combine(output,"frames.txt"),Images);
-            var report=new { realPointerEntry=clicked, sawFlight, routedFocusClicks=routed, hwndMs, firstImageMs, geometry=rect, raster=dim,
+            var report=new { realPointerEntry=clicked, sawFlight, routedFocusClicks=routed, hwndMs, corpusFirstCaptureMs, geometry=rect, raster=dim,
                 sameLineTopQuarterRgbChanges=motion, pause=source.PauseCount, seek=source.Seeks, resume=source.PlayCount,
                 sameCardAfterClose=card.IsVisible, frames=Images,
                 limit="original WebView2 active rendering with synthetic media; captured poses for native transport only" };
