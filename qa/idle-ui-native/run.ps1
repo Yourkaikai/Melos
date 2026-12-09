@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Evidence,
-    [switch]$PanelStartup
+    [switch]$PanelStartup,
+    [switch]$PanelProfile
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
@@ -47,7 +48,22 @@ try {
     $ruleMade=$true
     $node=(Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $scriptFile=Join-Path $PSScriptRoot 'edge-fixture.mjs'
-    if (!$PanelStartup) {
+    if ($PanelProfile) {
+        $toolFolder=Join-Path $root 'trace-tool'
+        dotnet tool install dotnet-trace --tool-path $toolFolder --version 10.0.750501 --source https://api.nuget.org/v3/index.json
+        if ($LASTEXITCODE) { throw 'Could not install the pinned Microsoft dotnet-trace' }
+        $tracer=Join-Path $toolFolder 'dotnet-trace.exe'
+        $path=Join-Path $root 'open.nettrace'
+        $stats=Join-Path $Evidence 'traced-process.ndjson'
+        & $tracer collect --profile 'dotnet-sampled-thread-time,dotnet-common' --format Speedscope --output $path             --show-child-io -- $probePath $edge $node $scriptFile $root $stats cold
+        if ($LASTEXITCODE) { throw 'QA-only stack recorder did not complete' }
+        $s=Get-ChildItem -LiteralPath $root -File -Filter '*.speedscope.json'
+        if (@($s).Count -ne 1) { throw 'Expected exactly one resolved managed stack export' }
+        $last=Get-Content -LiteralPath $stats -Tail 1 | ConvertFrom-Json
+        if ($last.stage -ne 'result' -or $last.data.conditionCoverage -ne 'complete') { throw 'Traced child did not verify complete native panel path' }
+        & python (Join-Path $PSScriptRoot '../panel-open-attribution/analyze_stacks.py') $s.FullName (Join-Path $Evidence 'stack-attribution.json')
+        if ($LASTEXITCODE) { throw 'Trace did not contain enough usable named panel frames' }
+    } elseif (!$PanelStartup) {
         & $probePath $edge $node $scriptFile $root (Join-Path $Evidence 'measurement.ndjson') |
             Tee-Object -FilePath (Join-Path $Evidence 'summary.ndjson')
         $code=$LASTEXITCODE

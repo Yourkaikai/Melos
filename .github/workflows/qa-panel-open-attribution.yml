@@ -1,0 +1,43 @@
+name: QA Melos cold-panel managed stack attribution
+on:
+  push:
+    branches: [qa/panel-open-attribution-20261209]
+    paths:
+      - '.github/workflows/qa-panel-open-attribution.yml'
+      - 'qa/idle-ui-native/run.ps1'
+      - 'qa/panel-open-attribution/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stack-attribution:
+    runs-on: windows-2025
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Compile product inputs at pristine published source revision
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git diff --exit-code 87de4b108e848b898929a6796325bde43242093b HEAD -- src tests installer
+          if ($LASTEXITCODE) { throw 'Instrumented build is not allowed for the managed profiler run' }
+          dotnet build qa/idle-ui-native/NativeIdle.csproj -c Release -o native-idle-bin
+          if ($LASTEXITCODE) { throw 'Native probe build failed' }
+      - name: Sample dotnet managed WPF stacks during a real panel lifetime
+        shell: pwsh
+        run: qa/idle-ui-native/run.ps1 -Probe ./native-idle-bin/NativeIdle.exe -Evidence (Join-Path $env:RUNNER_TEMP 'panel-stack-evidence') -PanelProfile
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: panel-stack-attribution-no-raw-trace
+          path: ${{ runner.temp }}/panel-stack-evidence/
+          if-no-files-found: warn
+          retention-days: 14
