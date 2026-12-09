@@ -2,6 +2,7 @@
 #include <Aclapi.h>
 #include <sddl.h>
 #include <cstdio>
+#include <cwchar>
 #include <vector>
 
 using namespace spike4;
@@ -48,7 +49,7 @@ bool InspectOwnDacl(HANDLE pipe, PSID user) {
     return rule->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && IsValidSid(sid) && EqualSid(sid, user);
 }
 
-void Exchange(HANDLE pipe, HANDLE stop, std::wstring& memo) {
+void Exchange(HANDLE pipe, HANDLE stop, std::wstring& memo, bool& holdFirstGet) {
     const auto deadline = GetTickCount64() + kExchangeMs;
     Frame sent{}, received{};
     const auto read = Receive(pipe, stop, received, deadline);
@@ -56,8 +57,17 @@ void Exchange(HANDLE pipe, HANDLE stop, std::wstring& memo) {
     sent.size = 1;
     sent.bytes[0] = kInvalid;
     if (read == ReadResult::Ok) {
-        if (received.bytes[0] == kGet && received.size == 1)
+        if (received.bytes[0] == kGet && received.size == 1) {
+            if (holdFirstGet) {
+                holdFirstGet = false;
+                // Only the disposable host's fault-injection mode; no change to the normal boundary.
+                std::fputs("HOST_TEST_RECEIVED_GET_NO_REPLY\n", stdout);
+                std::fflush(stdout);
+                WaitForSingleObject(stop, 5000);
+                return;
+            }
             BuildMemoFrame(kOk, memo, sent);
+        }
         else if (received.bytes[0] == kSet) {
             std::wstring candidate;
             if (DecodeMemo(received, candidate) && BuildMemoFrame(kOk, candidate, sent))
@@ -72,7 +82,9 @@ void Exchange(HANDLE pipe, HANDLE stop, std::wstring& memo) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2) return 64;
+    if (argc != 2 && argc != 3) return 64;
+    bool holdFirstGet = argc == 3 && std::wcscmp(argv[2], L"--hold-first-get") == 0;
+    if (argc == 3 && !holdFirstGet) return 64;
     const auto path = PipePath(argv[1]);
     if (path.empty()) return 64;
     HANDLE token = nullptr;
@@ -115,7 +127,7 @@ int wmain(int argc, wchar_t** argv) {
     std::fflush(stdout);
     std::wstring memo = L"Seed memo";
     while (Connect(pipe.value, stop.value)) {
-        Exchange(pipe.value, stop.value, memo);
+        Exchange(pipe.value, stop.value, memo, holdFirstGet);
         DisconnectNamedPipe(pipe.value);
     }
     SetConsoleCtrlHandler(OnConsoleControl, FALSE);

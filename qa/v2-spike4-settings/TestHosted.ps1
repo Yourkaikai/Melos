@@ -11,6 +11,8 @@ using System.Runtime.InteropServices;
 public static class Spike4NativeUi {
     [DllImport("user32.dll")]
     public static extern IntPtr GetDlgItem(IntPtr parent, int id);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr target, uint message, IntPtr wparam, IntPtr lparam);
 }
 '@
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -23,6 +25,17 @@ $env:MELOS_SPIKE4_BUILD = $work
 $env:MELOS_SPIKE4_VSROOT = $vsRoot
 & (Join-Path $PSScriptRoot 'Build.cmd')
 if ($LASTEXITCODE -ne 0) { throw 'Native fixture build failed.' }
+$helperPath = Join-Path $work 'Spike4UiaProbe.dll'
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class Spike4UiaBridge {
+    [DllImport(@"$helperPath", CharSet=CharSet.Unicode)]
+    public static extern int ProbeEdit(IntPtr handle, StringBuilder text, uint capacity,
+        string optionalValue, out int controlType);
+}
+"@
 
 function Verify([bool]$Ok, [string]$What) {
     if (!$Ok) { throw "Not verified: $What" }
@@ -46,7 +59,6 @@ $shell = New-Object -ComObject WScript.Shell
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $a = [System.Windows.Automation.AutomationElement]
 $editRule = New-Object System.Windows.Automation.PropertyCondition ($a::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
-$valueId = [System.Windows.Automation.ValuePattern]::Pattern
 $utf8 = New-Object System.Text.UTF8Encoding ($false,$true)
 $timings = [System.Collections.Generic.List[object]]::new()
 
@@ -130,21 +142,45 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
     $start = [Diagnostics.Stopwatch]::GetTimestamp()
     $ui = Start-Process -FilePath $settingsExe -ArgumentList @($nonce,$fixtureHost.Id,$start) -WorkingDirectory $work -RedirectStandardOutput $traceFile -PassThru
     try {
+        $null = Wait-For "native dialog enabled the actual EDIT after host GET for trial $Ordinal" {
+            if ($ui.HasExited) { throw "Native settings returned $($ui.ExitCode) before EDIT loaded." }
+            (Test-Path $traceFile) -and ((Get-Content -LiteralPath $traceFile -Raw) -match 'UI_READY .* enabled=1 visible=1')
+        }
         $edit = Wait-For "enabled visible native Edit for trial $Ordinal" {
             $e = Find-Edit $ui
             if ($e -and $e.Current.IsEnabled) { return $e }
         }
         $uiaMs = 1000.0 * ([Diagnostics.Stopwatch]::GetTimestamp() - $start) / [Diagnostics.Stopwatch]::Frequency
-        $vp = $edit.GetCurrentPattern($valueId)
-        Verify (!$vp.Current.IsReadOnly -and $vp.Current.Value -ceq $Previous) "trial $Ordinal EDIT is reachable via UIA and read the previous host value"
+        $editHandle = [Spike4NativeUi]::GetDlgItem($ui.MainWindowHandle, 1001)
+        function Probe-Edit([bool]$Set = $false, [string]$NewValue = '') {
+            $buffer = New-Object System.Text.StringBuilder 128
+            [int]$type = 0
+            $textToSet = if ($Set) { $NewValue } else { $null }
+            $mode = [Spike4UiaBridge]::ProbeEdit($editHandle,$buffer,128,$textToSet,[ref]$type)
+            if (!$mode) { throw "Native UIA did not return an EDIT value (control type $type)." }
+            return @{ Value=$buffer.ToString(); Pattern=$mode; ControlType=$type }
+        }
+        $witness = Probe-Edit
+        Verify ($witness.Value -ceq $Previous -and $witness.ControlType -eq 50004) "trial $Ordinal native UIA Edit (pattern $($witness.Pattern)) reads the previous host value"
         $uiBefore = Snapshot-OwnProcess $ui
         $null = $shell.AppActivate($ui.Id)
         $edit.SetFocus()
         $null = Wait-For 'native EDIT keyboard focus' { $edit.Current.HasKeyboardFocus }
 
-        if ($UnicodeViaUia) { $vp.SetValue($Next) }
-        else { [System.Windows.Forms.SendKeys]::SendWait('^a' + $Next) }
-        $null = Wait-For 'typed synthetic input actually appears in EDIT' { $vp.Current.Value -ceq $Next }
+        $firstKeyFromStartMs = $null
+        $firstKeyRoundTripMs = $null
+        if ($UnicodeViaUia) { $null = Probe-Edit $true $Next }
+        else {
+            $keyStarted = [Diagnostics.Stopwatch]::GetTimestamp()
+            $first = $Next.Substring(0,1)
+            [System.Windows.Forms.SendKeys]::SendWait('{HOME}+{END}' + $first)
+            $null = Wait-For 'first keyboard character is observable via native UIA' { (Probe-Edit).Value -ceq $first }
+            $keySeen = [Diagnostics.Stopwatch]::GetTimestamp()
+            $firstKeyFromStartMs = [Math]::Round(1000.0 * ($keySeen - $start) / [Diagnostics.Stopwatch]::Frequency,3)
+            $firstKeyRoundTripMs = [Math]::Round(1000.0 * ($keySeen - $keyStarted) / [Diagnostics.Stopwatch]::Frequency,3)
+            [System.Windows.Forms.SendKeys]::SendWait($Next.Substring(1))
+        }
+        $null = Wait-For 'typed synthetic input actually appears in EDIT' { (Probe-Edit).Value -ceq $Next }
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $null = Wait-For 'keyboard Apply acknowledged' { Find-Status $ui.Id 'Saved' }
         Verify ((Read-SyntheticMemo) -ceq $Next) "trial $Ordinal Enter updated the other process; Unicode via UIA=$UnicodeViaUia"
@@ -158,6 +194,7 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
         $after = Snapshot-OwnProcess $fixtureHost
         $sample = [ordered]@{
             trial = $Ordinal; nativeUsableMs = $time; observedByUiaMs = [Math]::Round($uiaMs,3);
+            keyboardFirstFromLaunchMs = $firstKeyFromStartMs; keyboardInputToReadbackMs = $firstKeyRoundTripMs;
             client = $uiBefore; hostBefore = $previousHost; hostAfter = $after;
             settingsExited = $true; unicodeViaUIA = $UnicodeViaUia
         }
@@ -204,15 +241,67 @@ try {
         Verify ($reply.Length -eq 1 -and $reply[0] -eq 1) "rejects $($case.Name)"
         Verify ((Read-SyntheticMemo) -ceq $next) "rejection of $($case.Name) preserves the last acknowledged value"
     }
+    $eof = Open-Client
+    try {
+        $eof.Write([BitConverter]::GetBytes([uint32]20),0,4)
+        $eof.WriteByte(2)
+    } finally { $eof.Dispose() }
+    $eofTimer = [Diagnostics.Stopwatch]::StartNew()
+    Verify ((Read-SyntheticMemo) -ceq $next -and $eofTimer.ElapsedMilliseconds -lt 1000) 'actual truncated EOF detaches promptly without applying'
+    Write-Host "TRUNCATED_EOF_RECOVERY_MS=$($eofTimer.ElapsedMilliseconds)"
+
     $stall = Open-Client
     try {
         $header = [BitConverter]::GetBytes([uint32]20)
         $stall.Write($header,0,4)
         $stall.WriteByte(2)
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        Verify ((Read-SyntheticMemo) -ceq $next -and $clock.ElapsedMilliseconds -lt 4000) 'truncated connection recovers without changing the memo'
-        Write-Host "RECOVERY_MS=$($clock.ElapsedMilliseconds)"
+        $still = Read-SyntheticMemo
+        Verify ($still -ceq $next -and $clock.ElapsedMilliseconds -ge 650 -and $clock.ElapsedMilliseconds -lt 4000) 'incomplete but still-connected peer hits bounded timeout without applying'
+        Write-Host "OPEN_STALL_TIMEOUT_RECOVERY_MS=$($clock.ElapsedMilliseconds)"
     } finally { $stall.Dispose() }
+
+    $unread = Open-Client
+    try {
+        $intentionallyUnacknowledged = 'committed without reading reply'
+        $raw = [byte[]](@(2) + $utf8.GetBytes($intentionallyUnacknowledged))
+        $unread.Write([BitConverter]::GetBytes([uint32]$raw.Length),0,4)
+        $unread.Write($raw,0,$raw.Length)
+        Start-Sleep -Milliseconds 400
+        Verify ((Read-SyntheticMemo) -ceq $intentionallyUnacknowledged) 'host commit may occur even when the client never reads the acknowledgement'
+    } finally { $unread.Dispose() }
+
+    $stallName = [Guid]::NewGuid().ToString('N')
+    $stallFile = Join-Path $work 'host-held-reply.txt'
+    $stallHost = Start-Process -FilePath (Join-Path $work 'Spike4Host.exe') -ArgumentList @($stallName,'--hold-first-get') -WorkingDirectory $work -WindowStyle Hidden -RedirectStandardOutput $stallFile -PassThru
+    try {
+        $null = Wait-For 'separate native host deliberately holding the GET reply' {
+            (Test-Path $stallFile) -and ((Get-Content $stallFile -Raw) -match 'HOST_READY')
+        }
+        $pendingLaunch = [Diagnostics.Stopwatch]::GetTimestamp()
+        $pendingUi = Start-Process -FilePath $settingsExe -ArgumentList @($stallName,$stallHost.Id,$pendingLaunch) -WorkingDirectory $work -RedirectStandardOutput (Join-Path $work 'settings-pending.txt') -PassThru
+        try {
+            $pendingHwnd = Wait-For 'real GET arrived and the native UI is still open' {
+                $pendingUi.Refresh()
+                if (!$pendingUi.HasExited -and $pendingUi.MainWindowHandle -ne [IntPtr]::Zero -and
+                    ((Get-Content $stallFile -Raw) -match 'HOST_TEST_RECEIVED_GET_NO_REPLY')) {
+                    $pendingUi.MainWindowHandle
+                }
+            }
+            $closeStart = [Diagnostics.Stopwatch]::GetTimestamp()
+            Verify ([Spike4NativeUi]::PostMessage($pendingHwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)) 'sent normal WM_CLOSE while the actual settings client waits on a host reply'
+            Verify ($pendingUi.WaitForExit(600) -and $pendingUi.ExitCode -eq 0) 'closing during the pending read exited normally, without waiting for a host reply'
+            $closedAt = [Diagnostics.Stopwatch]::GetTimestamp()
+            $exitAfterLaunchMs = 1000.0*($closedAt - $pendingLaunch)/[Diagnostics.Stopwatch]::Frequency
+            $closeMs = 1000.0*($closedAt - $closeStart)/[Diagnostics.Stopwatch]::Frequency
+            Verify ($exitAfterLaunchMs -lt 1200) 'pending window exit finished before the original transport deadline'
+            Write-Host "PENDING_CLOSE_MS=$closeMs from_launch_ms=$exitAfterLaunchMs"
+        } finally {
+            if (!$pendingUi.HasExited) { $pendingUi.Kill(); $pendingUi.WaitForExit() }
+        }
+    } finally {
+        if (!$stallHost.HasExited) { $stallHost.Kill(); $stallHost.WaitForExit() }
+    }
 
     $steadyFirst = $timings[0].hostAfter
     $steadyLast = Snapshot-OwnProcess $fixtureHost
