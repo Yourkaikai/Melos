@@ -1,0 +1,132 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+
+internal static unsafe partial class Program
+{
+    private const string Shim = "MelosV2Native.dll";
+    private const int InvalidArgument = unchecked((int)0x80070057);
+    private const int Aborted = unchecked((int)0x80004004);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Media
+    {
+        internal uint Abi;
+        internal int Status;
+        internal uint Sessions, Current;
+        internal int Playback;
+        internal uint MetadataRead, TitlePresent;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Capsule
+    {
+        internal uint Abi, OwnsHwnd, WithoutActivation, RoundedRegion, Painted, Pixel, Dpi, Clicks, Destroyed;
+    }
+    private struct CallbackState
+    {
+        internal uint ProcessId, ThreadId, Count, Last, RejectAt, Rejected, Failure;
+    }
+
+    [LibraryImport(Shim, EntryPoint = "melos_spike2_abi")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial uint Abi();
+
+    [LibraryImport(Shim, EntryPoint = "melos_spike2_read_media")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int ReadMedia(Media* result, uint bytes);
+
+    [LibraryImport(Shim, EntryPoint = "melos_spike2_capsule")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int RunCapsule(
+        Capsule* result, uint bytes, uint hasMedia,
+        delegate* unmanaged[Cdecl]<void*, uint, uint, uint, int> sink, void* context);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetCurrentThreadId();
+
+    // Blittable stack state has exactly the lifetime of the synchronous C ABI call. No delegate marshalling,
+    // retained pointers, asynchronous completions, or object/exception propagation across the native boundary.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int OnEvent(void* context, uint kind, uint pid, uint tid)
+    {
+        if (context == null) return -1;
+        var s = (CallbackState*)context;
+        try
+        {
+            if (kind != s->Last + 1 || pid != s->ProcessId || tid != s->ThreadId || GetCurrentThreadId() != tid)
+            {
+                s->Failure = 1;
+                return -1;
+            }
+            s->Last = kind;
+            s->Count++;
+            if (kind == s->RejectAt)
+            {
+                s->Rejected = 1;
+                return -1;
+            }
+            return 0;
+        }
+        catch
+        {
+            s->Failure = 1;
+            return -1;
+        }
+    }
+
+    private static void Check(bool value, string message)
+    {
+        if (!value) throw new InvalidOperationException(message);
+        Console.WriteLine("PASS " + message);
+    }
+
+    private static int Main()
+    {
+        try
+        {
+            Check(OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64,
+                "entry=Program.Main; runtime Windows x64");
+            Check(!RuntimeFeature.IsDynamicCodeSupported && !RuntimeFeature.IsDynamicCodeCompiled,
+                "dynamic code unsupported/uncompiled (NativeAOT runtime check)");
+            Check(Abi() == 1 && sizeof(Media) == 28 && sizeof(Capsule) == 36, "C ABI 1 exact blittable struct bytes 28/36");
+
+            Media movie = default;
+            movie.Abi = 123;
+            Check(ReadMedia(&movie, 1) == InvalidArgument && movie.Abi == 123,
+                "malformed size fails before touching the caller's memory");
+            var hr = ReadMedia(&movie, (uint)sizeof(Media));
+            Console.WriteLine($"SDK GSMTC RequestAsync/GetSessions/GetCurrentSession: hr=0x{hr:X8} sessions={movie.Sessions} current={movie.Current} status={movie.Playback} props={movie.MetadataRead} nonemptyTitle={movie.TitlePresent}");
+            Check(hr == 0 && movie.Status == 0 && movie.Abi == 1, "native Windows SDK GSMTC read actually succeeded");
+            if (movie.Sessions == 0) Console.WriteLine("GSMTC scope: no published player session; positive metadata/control/change events not exercised.");
+
+            var state = new CallbackState { ProcessId = (uint)Environment.ProcessId, ThreadId = GetCurrentThreadId() };
+            Capsule shape = default;
+            Check(RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, null, &state) == InvalidArgument,
+                "missing callback is rejected");
+            var launched = RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, &OnEvent, &state);
+            Console.WriteLine($"Native capsule: hr=0x{launched:X8} ownHWND={shape.OwnsHwnd} noActivate={shape.WithoutActivation} roundRegion={shape.RoundedRegion} WM_PAINT={shape.Painted} ownDibPixels={shape.Pixel} dpi={shape.Dpi} syntheticClick={shape.Clicks} destroyed={shape.Destroyed}");
+            Check(launched == 0 && shape.Abi == 1 && shape.OwnsHwnd == 1 && shape.WithoutActivation == 1
+                && shape.RoundedRegion == 1 && shape.Painted > 0 && shape.Pixel == 1 && shape.Dpi > 0 && shape.Clicks == 1
+                && shape.Destroyed == 1, "real own HWND renders, handles an isolated click, and destroys cleanly");
+            Check(state.Count == 3 && state.Last == 3 && state.Failure == 0,
+                "three ordered synchronous callbacks arrived on owning native/.NET thread");
+
+            var cancelState = new CallbackState
+            {
+                ProcessId = (uint)Environment.ProcessId, ThreadId = GetCurrentThreadId(), RejectAt = 2
+            };
+            var canceled = RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, &OnEvent, &cancelState);
+            Check(canceled == Aborted && shape.Destroyed == 1 && cancelState.Count == 2 && cancelState.Last == 2
+                && cancelState.Rejected == 1 && cancelState.Failure == 0,
+                "callback rejection stays inside the ABI and still destroys the HWND, no later callback");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"FAIL {e.GetType().Name}: {e.Message}");
+            return 1;
+        }
+    }
+}
