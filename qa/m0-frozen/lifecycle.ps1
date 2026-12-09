@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference=$false
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:MELOS_QA_TREE -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing disposable runner and source provenance.' }
 $work=$env:MELOS_QA_WORK;$logs=$env:MELOS_QA_EVIDENCE
+. (Join-Path $PSScriptRoot 'read-shortcut-unicode.ps1')
 $publish=Join-Path $work 'publish-private'
 $proof=Get-Content -LiteralPath (Join-Path $logs 'package-provenance.json') -Raw | ConvertFrom-Json
 $candidate=Join-Path (Join-Path $work 'package-private') ([IO.Path]::GetFileName($proof.setupName))
@@ -98,11 +99,13 @@ function RealShortcut([string]$exe,[string]$phase){
   })
   $grouped=@(foreach($root in $roots){Get-ChildItem -LiteralPath $root -Recurse -Filter 'Melos.lnk' -File -ErrorAction SilentlyContinue | ForEach-Object FullName})
   $paths=@(@($grouped)+@($fromLog|ForEach-Object link)| Where-Object {$_ -and (Test-Path -LiteralPath $_ -PathType Leaf)}|Sort-Object -Unique)
-  $reader=New-Object -ComObject WScript.Shell
   $probe=@(foreach($file in $paths){
-    $item=$reader.CreateShortcut($file)
-    [pscustomobject]@{leaf=[IO.Path]::GetFileName($file);folder=[IO.Path]::GetFileName((Split-Path $file -Parent));
-      fullLink=$file;target=(Normalize-ExistingPath $item.TargetPath);args=[string]$item.Arguments}
+    try{
+      $item=[MelosUnicodeShortcut]::Read($file)
+      [pscustomobject]@{leaf=[IO.Path]::GetFileName($file);folder=[IO.Path]::GetFileName((Split-Path $file -Parent));
+        fullLink=$file;target=(Normalize-ExistingPath $item.Target);args=[string]$item.Arguments;
+        inspector='native IShellLinkW read-only';readError=$null}
+    }catch{[pscustomobject]@{fullLink=$file;target='';args='';inspector='native IShellLinkW read-only';readError=$_.Exception.GetType().Name}}
   })
   $expected=Normalize-ExistingPath $exe
   $matches=@($probe|Where-Object { [string]::Equals($_.target,$expected,[StringComparison]::OrdinalIgnoreCase) -and [string]::IsNullOrWhiteSpace($_.args) })
@@ -120,8 +123,13 @@ function RealShortcut([string]$exe,[string]$phase){
 function Remove-OwnedInstall([string]$inst){
   $exe=FileFor $inst
   $before=@(foreach($d in (ProgramRoots)){Get-ChildItem -LiteralPath $d -Recurse -Filter 'Melos.lnk' -File -ErrorAction SilentlyContinue})
-  $reader=New-Object -ComObject WScript.Shell
-  $known=@($before|Where-Object {$reader.CreateShortcut($_.FullName).TargetPath -eq $exe}|ForEach-Object FullName)
+  $normalizedExe=Normalize-ExistingPath $exe
+  $known=@(foreach($existing in $before){
+    try{
+      $prior=[MelosUnicodeShortcut]::Read($existing.FullName)
+      if([string]::Equals((Normalize-ExistingPath $prior.Target),$normalizedExe,[StringComparison]::OrdinalIgnoreCase)){$existing.FullName}
+    }catch{}
+  })
   CleanUninstall $inst
   $uninstallRoot='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
   $entries=@(Get-ChildItem -LiteralPath $uninstallRoot -ErrorAction SilentlyContinue | ForEach-Object {Get-ItemProperty $_.PSPath} | Where-Object DisplayName -eq 'Melos')
@@ -140,12 +148,12 @@ function WaitOriginalRelaunch([string]$appExe,[int]$oldPid){
 }
 function ShowSettings($p,[string]$appExe,[string]$phase){
   Alive $p $phase
-  Check ($p.Path -eq $appExe) "$phase process runs from the verified candidate path"
+  Check ($p.Path -eq $appExe) "$phase process runs from the verified expected installation path"
   $link=RealShortcut $appExe ('relaunch-'+$phase)
   if(!$link){$link=$appExe}
   $duplicate=Start-Process -FilePath $link -WorkingDirectory (Split-Path $appExe) -PassThru
   Check ($duplicate.WaitForExit(20000) -and $duplicate.ExitCode -eq 0 -and !$p.HasExited) "$phase ordinary second launch exits and activates the existing instance"
-  & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '..\m0-vm\uia-settings.ps1') -AppPid $p.Id -Phase $phase -Evidence $logs
+  & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'uia-settings.ps1') -AppPid $p.Id -Phase $phase -Evidence $logs
   Check ($LASTEXITCODE -eq 0) "$phase Settings opening and search text entry confirmed via Windows UI Automation"
 }
 function CleanUninstall([string]$inst){

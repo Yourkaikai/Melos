@@ -15,6 +15,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Preflight local inputs and exact runtime tool before any build
+        shell: pwsh
+        run: ./qa/m0-frozen/validate-inputs.ps1
       - name: Reconstitute original locked M0 tree and synthetic commit
         id: source
         shell: pwsh
