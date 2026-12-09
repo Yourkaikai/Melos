@@ -279,31 +279,34 @@
                                 </StackPanel>
                             </components:SettingsRow>
                             <components:SettingsRow
-                                Description="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}"
                                 Icon="{ui:SymbolIcon Color24}"
                                 Title="{DynamicResource Loc.DisplayModes.CapsuleBackground.Title}">
                                 <Border VerticalAlignment="Center" Style="{StaticResource AfSettingsSegmentTrackStyle}">
                                     <UniformGrid Columns="4" MinWidth="320">
                                         <RadioButton
                                             x:Name="CapsuleBackgroundTransparentOption"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Transparent}"
                                             Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.Transparent}"
                                             GroupName="CapsuleBackgroundMode"
                                             IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=Transparent}"
                                             Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                         <RadioButton
                                             x:Name="CapsuleBackgroundFrostedOption"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Frosted}"
                                             Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.FrostedGlass}"
                                             GroupName="CapsuleBackgroundMode"
                                             IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=FrostedGlass}"
                                             Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                         <RadioButton
                                             x:Name="CapsuleBackgroundAlbumColorOption"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Album}"
                                             Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.AlbumColor}"
                                             GroupName="CapsuleBackgroundMode"
                                             IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=AlbumColor}"
                                             Style="{StaticResource AfSettingsCompactOptionStyle}" />
                                         <RadioButton
                                             x:Name="CapsuleBackgroundSolidColorOption"
+                                            AutomationProperties.HelpText="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Solid}"
                                             Content="{DynamicResource Loc.DisplayModes.CapsuleBackground.SolidColor}"
                                             GroupName="CapsuleBackgroundMode"
                                             IsChecked="{Binding ViewModel.CapsuleBackgroundMode, Mode=TwoWay, Converter={StaticResource AfSettingsEnumChoiceConverter}, ConverterParameter=SolidColor}"
@@ -311,6 +314,30 @@
                                     </UniformGrid>
                                 </Border>
                             </components:SettingsRow>
+
+                            <TextBlock
+                                Margin="0,1,0,5"
+                                AutomationProperties.AutomationId="CapsuleMaterialHint">
+                                <TextBlock.Style>
+                                    <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource AfSettingsRowDescriptionStyle}">
+                                        <Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.CapsuleBackground.Description}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ViewModel.CapsuleBackgroundMode}" Value="{x:Static settings:CapsuleBackgroundMode.Transparent}">
+                                                <Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Transparent}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ViewModel.CapsuleBackgroundMode}" Value="{x:Static settings:CapsuleBackgroundMode.FrostedGlass}">
+                                                <Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Frosted}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ViewModel.CapsuleBackgroundMode}" Value="{x:Static settings:CapsuleBackgroundMode.AlbumColor}">
+                                                <Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Album}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ViewModel.CapsuleBackgroundMode}" Value="{x:Static settings:CapsuleBackgroundMode.SolidColor}">
+                                                <Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.CapsuleBackground.Help.Solid}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
 
                             <!-- 哑光磨砂胶囊精调条：15–90% 磨砂浓度滑杆 -->
                             <Border
@@ -477,7 +504,7 @@
                                 Description="{DynamicResource Loc.Search.DisplayModes.ScreenAndPlacement.Description}"
                                 Header="{DynamicResource Loc.Common.Group.ScreenAndPlacement}"
                                 Icon="{ui:SymbolIcon Desktop24}"
-                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                Style="{StaticResource AfSettingsJoinedUnruledFoldoutStyle}">
                                 <StackPanel>
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Placement.Row.Lock.Description}"
@@ -799,7 +826,7 @@
                                 Description="{DynamicResource Loc.Search.DisplayModes.RestLayer.Description}"
                                 Header="{DynamicResource Loc.Settings.Capsule.Content}"
                                 Icon="{ui:SymbolIcon Layer24}"
-                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                Style="{StaticResource AfSettingsJoinedUnruledFoldoutStyle}">
                                 <StackPanel>
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Description}"
@@ -1075,7 +1102,7 @@
                                 Description="{DynamicResource Loc.Search.DisplayModes.HoverLayer.Description}"
                                 Header="{DynamicResource Loc.Common.HoverLayer}"
                                 Icon="{ui:SymbolIcon HandDraw24}"
-                                Style="{StaticResource AfSettingsJoinedFoldoutStyle}">
+                                Style="{StaticResource AfSettingsJoinedUnruledFoldoutStyle}">
                                 <StackPanel>
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Hover.Row.Enable.Description}"
@@ -1123,7 +1150,7 @@
                                 Description="{DynamicResource Loc.Search.DisplayModes.FullLayer.Description}"
                                 Header="{DynamicResource Loc.Common.FullLayer}"
                                 Icon="{ui:SymbolIcon ProjectionScreen24}"
-                                Style="{StaticResource AfSettingsJoinedFoldoutLastStyle}">
+                                Style="{StaticResource AfSettingsJoinedUnruledFoldoutStyle}">
                                 <StackPanel>
                                     <components:SettingsRow
                                         Description="{DynamicResource Loc.DisplayModes.Full.Row.Enable.Description}"

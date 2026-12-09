@@ -1,0 +1,45 @@
+name: Native settings layout QA (isolated)
+on:
+  push:
+    branches: ['qa/settings-melos-wpf-20261209']
+permissions:
+  contents: read
+jobs:
+  settings-wpf:
+    name: Build and exercise candidate through the native Melos settings UI
+    runs-on: windows-2025
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Restore and build original Windows project
+        shell: pwsh
+        run: |
+          dotnet restore .\src\AFMediaBar.slnx -r win-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Existing layout and settings tests
+        run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
+      - name: Build local disposable candidate, not an installer or GitHub release
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP 'melos-wpf-candidate'
+          dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false -o $out
+          if ($LASTEXITCODE -ne 0) { throw 'Local publish failed' }
+      - name: Verify real native setup window, themes, keyboard and original switches
+        shell: pwsh
+        run: .\tools\qa\Verify-SettingsWpfCandidate.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-wpf-candidate-screenshots-and-log
+          path: |
+            ${{ runner.temp }}/settings-wpf-candidate-evidence/*.jpg
+            ${{ runner.temp }}/settings-wpf-candidate-evidence/*.txt
+          if-no-files-found: warn
+          retention-days: 14
