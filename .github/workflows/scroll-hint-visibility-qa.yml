@@ -1,7 +1,7 @@
-name: Native wheel hint visibility (isolated QA)
+name: Native tray wheel hint overflow (isolated QA)
 on:
   push:
-    branches: [fix/scroll-hint-visibility-20261209]
+    branches: [qa/scroll-hint-tray-native-20261209]
 permissions:
   contents: read
 jobs:
@@ -12,18 +12,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Native pointer and real wheel-hint settings
         shell: pwsh
         run: |
+          git diff --exit-code cd89e1935e1ae0e371dec2736d3ef301e5f60e74 HEAD -- src tests installer
+          if ($LASTEXITCODE) { throw "Only QA may differ from the pinned wheel-hint candidate" }
           $env:AFMEDIABAR_DATA_DIR = Join-Path $env:RUNNER_TEMP "melos-scroll-witness"
           New-Item -ItemType Directory -Path $env:AFMEDIABAR_DATA_DIR -Force | Out-Null
           dotnet build qa/scroll-hint-visibility/WheelHintWitness.csproj -c Release -o (Join-Path $env:RUNNER_TEMP "wheel-witness-bin")
           if ($LASTEXITCODE) { throw "Build failed" }
           $qa = Join-Path $env:RUNNER_TEMP "wheel-witness-bin/AFMediaBar.Layout.Tests.dll"
-          foreach ($mode in 'live', 'restart-off', 'restart-on', 'tray') {
+          foreach ($mode in 'tray') {
             & dotnet $qa $mode
             if ($LASTEXITCODE) { throw "Native wheel-hint witness failed: $mode" }
           }

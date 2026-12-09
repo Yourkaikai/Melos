@@ -264,6 +264,87 @@ internal static class Program
         Say("candidate-pass", new { mode, noDesktopShellHosting = true, physicalInput = "OS cursor hit tests and real native popup HWND" });
     }
 
+    private static async Task OpenOwnTrayOverflow(nint shell, XY nativeBoundsCenter)
+    {
+        XY? overflow = null;
+        string[] witness=[];
+        try
+        {
+            (overflow, witness) = await Task.Run(() => FindOverflow(shell, nativeBoundsCenter)).WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception e) when (e is TimeoutException or COMException or ElementNotAvailableException)
+        {
+            Say("tray-overflow", new { openedAttempt=false, reason=e.GetType().Name });
+        }
+
+        if (overflow is not XY button)
+        {
+            Say("tray-overflow", new { openedAttempt=false, uia=witness });
+            return;
+        }
+        _ = GetWindowThreadProcessId(shell, out uint wantPid);
+        _ = GetWindowThreadProcessId(WindowFromPoint(button), out uint atPoint);
+        if (wantPid == 0 || atPoint != wantPid || !SetCursorPos(button.X, button.Y) || !Cursor().Equals(button))
+        {
+            Say("tray-overflow", new { openedAttempt=false, uia=witness, reason="The actual Explorer button was not the native cursor target" });
+            return;
+        }
+        var clicks = new []
+        {
+            new NativeInput { Type=0, U=new() { Mouse=new() { Flags=2 } } },
+            new NativeInput { Type=0, U=new() { Mouse=new() { Flags=4 } } },
+        };
+        Check(SendInput(2, clicks, Marshal.SizeOf<NativeInput>()) == 2, "Could not click Explorer's verified hidden-icons button");
+        await Task.Delay(520);
+        Say("tray-overflow", new { openedAttempt=true, uia=witness, point=button });
+    }
+
+    private static (XY? Target, string[] Witness) FindOverflow(nint shell, XY initial)
+    {
+        string[] names = ["Show hidden icons", "Show hidden notification icons", "Hidden icons", "显示隐藏的图标", "顯示隱藏的圖示"];
+        var under = AutomationElement.FromPoint(new Point(initial.X, initial.Y));
+        var glimpse = new List<string>();
+        for (int i=0; under is not null && i<4; i++)
+        {
+            var n = under.Current;
+            glimpse.Add(n.Name + "|" + n.AutomationId + "|" + n.ClassName);
+            if (names.Any(name=>string.Equals(n.Name,name,StringComparison.OrdinalIgnoreCase)) && !n.BoundingRectangle.IsEmpty)
+                return (Midpoint(n.BoundingRectangle),glimpse.ToArray());
+            under = TreeWalker.ControlViewWalker.GetParent(under);
+        }
+
+        // Only choose the stock activation control by known accessibility labels, never by a
+        // guessed tray coordinate or an unrelated icon that happens to share the hit region.
+        var root = AutomationElement.FromHandle(shell);
+        if (root is null) return (null,glimpse.ToArray());
+        var query = new OrCondition(names.Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
+        var exact = root.FindFirst(TreeScope.Descendants,query);
+        if (exact is null || exact.Current.IsOffscreen || exact.Current.BoundingRectangle.IsEmpty) return (null,glimpse.ToArray());
+        glimpse.Add(exact.Current.Name + "|" + exact.Current.ClassName);
+        return (Midpoint(exact.Current.BoundingRectangle),glimpse.ToArray());
+    }
+
+    private static XY Midpoint(Rect rect) => new((int)Math.Round(rect.Left+rect.Width/2),(int)Math.Round(rect.Top+rect.Height/2));
+
+    private static XY? ReadExactTrayIcon(uint pid, string registered)
+    {
+        var root = AutomationElement.RootElement;
+        var process = new PropertyCondition(AutomationElement.ProcessIdProperty,(int)pid);
+        var names = new PropertyCondition(AutomationElement.NameProperty, registered);
+        var kinds = new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem),
+            new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.MenuItem));
+        var filter = new AndCondition(process,names,kinds);
+        var found = root.FindAll(TreeScope.Children,process).Cast<AutomationElement>()
+            .Select(w => w.FindFirst(TreeScope.Descendants,filter))
+            .Where(x=>x is not null && !x.Current.IsOffscreen && !x.Current.BoundingRectangle.IsEmpty)
+            .Select(x=>x!.Current.BoundingRectangle)
+            .Where(r=>r.Width<=100 && r.Height<=100)
+            .Distinct().ToArray();
+        return found.Length==1 ? Midpoint(found[0]) : null;
+    }
+
     private static async Task CheckTray(Window settingsWindow, ToggleButton toggle, InteractionViewModel vm)
     {
         using var tray = App.Services.GetRequiredService<ShellTrayIconService>();
@@ -289,7 +370,15 @@ internal static class Program
                 Say("tray-tooltip-limit", new { label, registeredText=Registered(), reason="Explorer did not expose physical bounds for the notification icon" });
                 return;
             }
-            var xy = new XY((b.Left+b.Right)/2,(b.Top+b.Bottom)/2);
+            var fromShell = new XY((b.Left+b.Right)/2,(b.Top+b.Bottom)/2);
+            XY? exactIcon = null;
+            if (shellPid != 0)
+            {
+                var registered = Registered() ?? expected;
+                try { exactIcon = await Task.Run(() => ReadExactTrayIcon(shellPid, registered)).WaitAsync(TimeSpan.FromSeconds(3)); }
+                catch (Exception e) when (e is TimeoutException or COMException or ElementNotAvailableException) { }
+            }
+            var xy = exactIcon ?? fromShell;
             int prev = seen;
             var under = WindowFromPoint(xy);
             _ = GetWindowThreadProcessId(under, out uint pid);
@@ -308,8 +397,13 @@ internal static class Program
             bool native = seen > prev;
             bool visibleText = native && observed.Any(n => n.StartsWith(expected, StringComparison.Ordinal));
             Say("tray-tooltip", new { label, registeredText=Registered(), nativeShellOpenCallback=native, renderTextWitnessed=visibleText,
-                trayShellTooltipNames=observed, shellHit=true, bounds=b });
+                trayShellTooltipNames=observed, shellHit=true, exactAccessibleIcon=exactIcon.HasValue, bounds=b, exactPoint=xy });
         }
+        var safeShellCenter = tray.TryGetBounds(out var initialBounds)
+            ? new XY((initialBounds.Left+initialBounds.Right)/2,(initialBounds.Top+initialBounds.Bottom)/2)
+            : Cursor();
+        if (shell != 0 && tray.TryGetBounds(out _))
+            await OpenOwnTrayOverflow(shell, safeShellCenter);
         await Sample("tray-on", true);
         await Flip(toggle, vm, false);
         await Sample("tray-off", false);
