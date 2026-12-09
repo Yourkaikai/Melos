@@ -54,4 +54,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-package-lock --no-audit --no-fund
-      - run: npm run build
+      - name: Type-check and bundle updated website copy (no release assets or deployment)
+        run: |
+          npm exec -- tsc -b
+          npm exec -- vite build
