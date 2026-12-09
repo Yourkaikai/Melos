@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Evidence,[switch]$Soak)
+param([Parameter(Mandatory)][string]$Evidence,[switch]$Soak,[switch]$SwitchBrowser)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -13,7 +13,7 @@ $script:stats=[Collections.Generic.List[object]]::new()
 $profile=Join-Path $work 'chrome-profile'
 $fixture=Join-Path $work 'local-fixture'
 $summary=[ordered]@{ melosReleaseSha256=$null; operatingSystem=[Environment]::OSVersion.VersionString;chrome=$null;
-    direct=$null; steps=@(); afterClosing=$null; soak=$null; stoppedAt=$null; complete=$false }
+    direct=$null; steps=@(); afterClosing=$null; sourceSwitch=$null; soak=$null; stoppedAt=$null; complete=$false }
 function Say([string]$line) { Write-Host $line; Add-Content -LiteralPath (Join-Path $Evidence 'native-chrome.txt') -Value $line }
 function Quote([string]$value) { '"'+$value+'"' }
 function Download([uri]$uri,[string]$dest,[string[]]$allowed) {
@@ -117,8 +117,8 @@ public static class MelosOwnedMouse {
     }
 }
 '@
-function GetBrowser([string]$mode='state') {
-    $raw = & node (Join-Path $PSScriptRoot 'chrome-local.mjs') $profile $script:uri $mode
+function GetBrowser([string]$mode='state',[string]$browserProfile=$profile,[string]$browserUri=$script:uri) {
+    $raw = & node (Join-Path $PSScriptRoot 'chrome-local.mjs') $browserProfile $browserUri $mode
     if($LASTEXITCODE){throw 'Owned Chrome fixture readback failed.'}
     return ($raw|ConvertFrom-Json)
 }
@@ -178,6 +178,62 @@ function Stat([Diagnostics.Process]$p,[string]$stage) {
     $script:stats.Add($s)
     if($stage -ne 'soak-sample'){Say ('MEM '+($s|ConvertTo-Json -Compress))}
 }
+function TestSourceSwitch([Diagnostics.Process]$m,[string]$chromeTitle){
+    $edgePaths=@((Join-Path $env:ProgramFiles 'Microsoft/Edge/Application/msedge.exe'))
+    $x86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    if($x86){$edgePaths+=@(Join-Path $x86 'Microsoft/Edge/Application/msedge.exe')}
+    $edge=$edgePaths|Where-Object{Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
+    if(!$edge){throw 'Official Edge unavailable for independent source handoff'}
+    $sig=Sign $edge
+    if($sig.status -ne 'Valid' -or $sig.publisher -notmatch '(?i)CN=Microsoft Corporation(?:,|$)'){throw 'Official Edge publisher signature missing'}
+    $dir=Join-Path $work 'edge-local-fixture'
+    $p=Join-Path $work 'clean-edge-profile'
+    & python 'qa/player-compat/fixture.py' $dir
+    if($LASTEXITCODE){throw 'Cannot generate the independent Edge tracks'}
+    $file=Join-Path $dir 'player.html'
+    (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'chrome-fixture.html') -Raw).Replace('title: titles[index]', 'title: visibleTitles[index]').Replace(
+        'title: titles[selected]', 'title: visibleTitles[selected]').Replace('const actions = [];','const actions = []; const visibleTitles = ["MelosQA-Edge-Alpha","MelosQA-Edge-Beta"];') |
+      Set-Content -LiteralPath $file -Encoding utf8
+    $url=[Uri]::new($file).AbsoluteUri
+    BlockExternal $edge
+    $edgeProcess=StartOwned $edge ('--user-data-dir='+(Quote $p)+' --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-background-networking --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --window-size=805,618 --window-position=11,11 --new-window '+(Quote $url))
+    $version=(Get-Item $edge).VersionInfo.ProductVersion
+    $null=Pair $chromeTitle $false
+    $null=GetBrowser pause
+    $chPaused=Pair $chromeTitle $true
+    $edgeFirst=GetBrowser start $p $url
+    Start-Sleep -Milliseconds 950
+    $edgeThen=GetBrowser state $p $url
+    if($edgeThen.title -cne 'MelosQA-Edge-Alpha' -or $edgeThen.paused -or $edgeThen.error -or $edgeThen.time-$edgeFirst.time -lt 0.60){
+        throw 'Edge did not independently produce moving own local clock before source handoff'
+    }
+    $edgeCard=FindCard $m.Id 'MelosQA-Edge-Alpha'
+    $button=ClickCard $edgeCard $m.Id @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')
+    Start-Sleep -Milliseconds 490
+    $edgeAfter=GetBrowser state $p $url
+    $chAfter=GetBrowser
+    Start-Sleep -Milliseconds 950
+    $edgeStable=GetBrowser state $p $url
+    if(!$edgeStable.paused -or !$edgeAfter.paused -or $edgeStable.eventCount -ne $edgeThen.eventCount+1 -or
+       $edgeStable.lastAction -ne 'pause' -or [Math]::Abs($edgeStable.time-$edgeAfter.time) -gt .06 -or
+       !$chAfter.paused -or $chAfter.eventCount -ne $chPaused.after.eventCount -or [Math]::Abs($chAfter.time-$chPaused.after.time) -gt .06){
+        throw 'Original Melos card pause did not target Edge exclusively; not a source-switch pass'
+    }
+    $null=GetBrowser start
+    $chResumed=Pair $chromeTitle $false
+    $chromeCard=FindCard $m.Id $chromeTitle
+    $null=ClickCard $chromeCard $m.Id @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')
+    $chA=Pair $chromeTitle $true 'pause' $chResumed.after.eventCount
+    $edgeUnaffected=GetBrowser state $p $url
+    if(!$edgeUnaffected.paused -or $edgeUnaffected.eventCount -ne $edgeStable.eventCount -or
+        [Math]::Abs($edgeUnaffected.time-$edgeStable.time) -gt .06){throw 'Chrome card pause affected the previously playing Edge source'}
+    $null=GetBrowser start
+    $null=Pair $chromeTitle $false
+    $res=@{ edgeVersion=$version; edgesOnActualClock=@($edgeFirst,$edgeThen,$edgeStable); chromePaused=$chPaused;
+        chromeResumed=$chResumed; chromeCardPaused=$chA; edgeUnaffected=$edgeUnaffected; oneRealMelosPid=$m.Id; edgeCardControl=$button }
+    Say ('CHROME_EDGE_EXCLUSIVE_SOURCE_HANDOFF '+($res|ConvertTo-Json -Depth 10 -Compress))
+    return $res
+}
 try {
     $chromePaths=@((Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'))
     $x86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
@@ -234,6 +290,7 @@ try {
     }
     $summary.complete=$true
     Say 'CHROME_TRANSPORT_PASS: official Melos pointer Play, Pause, Resume, Next, Previous; independent actual HTML audio clock and Chrome action event.'
+    if($SwitchBrowser){$summary.sourceSwitch=TestSourceSwitch $melos $alpha}
     if($Soak) {
         # Two bounded 10-minute periods: visible playing card; then same playback with card closed.
         $half=10
@@ -261,5 +318,5 @@ finally {
     foreach($p in $script:children){try{if(!$p.HasExited){$null=$p.CloseMainWindow();if(!$p.WaitForExit(1200)){$p.Kill($true)}}}catch{}}
     foreach($r in $script:firewalls){Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue}
 }
-if(!$summary.complete -or !$summary.afterClosing -or ($Soak -and !$summary.soak)){exit 1}
+if(!$summary.complete -or !$summary.afterClosing -or ($Soak -and !$summary.soak) -or ($SwitchBrowser -and !$summary.sourceSwitch)){exit 1}
 exit 0

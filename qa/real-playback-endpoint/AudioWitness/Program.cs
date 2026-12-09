@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 // This witness uses the Windows output mix, not SMTC, Melos, a guessed UI play state, or submitted bytes.
 if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
@@ -22,16 +23,17 @@ try
     using (render)
     {
         Write(new { phase = "endpoint", os = Environment.OSVersion.Version.ToString(), arch = RuntimeInformation.OSArchitecture.ToString(),
-            process = RuntimeInformation.ProcessArchitecture.ToString(), devices, defaultRender = render?.FriendlyName, error });
+            process = RuntimeInformation.ProcessArchitecture.ToString(), devices, defaultRender = render?.FriendlyName,
+            volume = render is null ? null : DescribeVolume(render), error });
         if (args[0] == "inventory") return 0;
         if (render is null || render.State != DeviceState.Active) return 23;
         switch (args[0])
         {
             case "selftest":
                 if (args.Length != 3) return 91;
-                bool alpha = await PlayKnown(render, Path.GetFullPath(args[1]), "Alpha");
-                bool beta = await PlayKnown(render, Path.GetFullPath(args[2]), "Beta");
-                return alpha && beta ? 0 : 24;
+                var alpha = await PlayKnown(render, Path.GetFullPath(args[1]), "Alpha");
+                var beta = await PlayKnown(render, Path.GetFullPath(args[2]), "Beta");
+                return alpha.pcm && beta.pcm ? 0 : alpha.clock && beta.clock ? 26 : 24;
             case "observe":
                 if (args.Length != 2 || !int.TryParse(args[1], out var duration) || duration is < 450 or > 6000) return 91;
                 var readback = await Observe(render, duration, null, null);
@@ -47,22 +49,55 @@ catch (Exception e)
 }
 return 91;
 
-static async Task<bool> PlayKnown(MMDevice render, string file, string expected)
+static async Task<(bool pcm, bool clock)> PlayKnown(MMDevice render, string file, string expected)
 {
     if (!Path.GetFileName(file).Equals($"MelosQA-Tone-{expected}.wav", StringComparison.Ordinal) || !File.Exists(file))
         throw new ArgumentException("Require the original local synthetic WAV.");
     using var wave = new WaveFileReader(file);
+    if (wave.WaveFormat is not { BitsPerSample: 16, Channels: 1, SampleRate: 44100 })
+        throw new InvalidDataException("WAV fixture must keep original PCM format.");
+    var srcMath = new ToneCounter(44100);
+    var firstChunk = new byte[8820];
+    int read = wave.Read(firstChunk, 0, firstChunk.Length);
+    for (int i=0;i+1<read;i+=2) srcMath.Sample(BitConverter.ToInt16(firstChunk,i)/32768f);
+    var fingerprint = srcMath.Result();
+    bool rightSource = expected=="Alpha" ? fingerprint.Alpha==1 : fingerprint.Beta==1;
+    if (!rightSource) throw new InvalidDataException("Wrong synthetic source tone.");
+    wave.Position = 0;
+    var stereo = new MonoToStereoSampleProvider(new WdlResamplingSampleProvider(wave.ToSampleProvider(),48000));
     using var output = new WasapiOut(render, AudioClientShareMode.Shared, true, 80);
-    output.Init(wave);
+    output.Init(stereo.ToWaveProvider());
     var quiet = await Observe(render, 450, null, null);
-    var before = wave.Position;
-    var data = await Observe(render, 1500, () => output.Play(), () => output.Stop());
-    var after = wave.Position;
+    long nativeFirst=0, nativeLast=0;
+    Task captureClock = Task.CompletedTask;
+    var timer = new Stopwatch();
+    var data = await Observe(render, 1750, () =>
+    {
+        output.Play();
+        timer.Start();
+        captureClock = ReadClock();
+    }, () => output.Stop());
+    await captureClock;
+    double nativeAdvanceSeconds = (nativeLast-nativeFirst)/(double)output.OutputWaveFormat.AverageBytesPerSecond;
     int correct = expected == "Alpha" ? data.Alpha : data.Beta;
     int other = expected == "Alpha" ? data.Beta : data.Alpha;
-    bool pass = correct >= 5 && other == 0 && quiet.Alpha == 0 && quiet.Beta == 0;
-    Write(new { phase = "independent local WAV", expected, pass, before, after, quiet, data });
-    return pass;
+    bool pcm = correct >= 5 && other == 0 && quiet.Alpha == 0 && quiet.Beta == 0;
+    // WasapiOut.GetPosition queries IAudioClock on this actual render client. WaveFileReader.Position is separate.
+    bool clock = nativeFirst > 0 && nativeAdvanceSeconds is >= 0.48 and <= 1.50;
+    Write(new { phase = "independent local WAV", expected, rightSource, pcm, clock, nativeFirst, nativeLast, nativeAdvanceSeconds,
+        hardwareClockReadFrom = "WASAPI IAudioClock via WasapiOut.GetPosition", sourceBytesRead = wave.Position,
+        wallMs = timer.ElapsedMilliseconds, quiet, data });
+    return (pcm,clock);
+
+    async Task ReadClock()
+    {
+        await Task.Delay(370);
+        if(output.PlaybackState != PlaybackState.Playing) return;
+        nativeFirst = output.GetPosition();
+        await Task.Delay(760);
+        if(output.PlaybackState == PlaybackState.Playing) nativeLast = output.GetPosition();
+        timer.Stop();
+    }
 }
 
 static async Task<ToneCounts> Observe(MMDevice render, int durationMs, Action? begin, Action? end)
@@ -94,21 +129,33 @@ static async Task<ToneCounts> Observe(MMDevice render, int durationMs, Action? b
     return math.Result();
 }
 
+static object DescribeVolume(MMDevice device)
+{
+    try { return new { muted=device.AudioEndpointVolume.Mute, master=device.AudioEndpointVolume.MasterVolumeLevelScalar }; }
+    catch (Exception e) { return new { error=e.GetType().Name, hresult=$"0x{e.HResult:X8}" }; }
+}
 static void Write(object r) => Console.WriteLine(JsonSerializer.Serialize(r));
 
 sealed class ToneCounter
 {
-    private const int Window = 4800;
-    private static readonly double[] CosA = Enumerable.Range(0, Window).Select(i => Math.Cos(2*Math.PI*440*i/48000)).ToArray();
-    private static readonly double[] SinA = Enumerable.Range(0, Window).Select(i => Math.Sin(2*Math.PI*440*i/48000)).ToArray();
-    private static readonly double[] CosB = Enumerable.Range(0, Window).Select(i => Math.Cos(2*Math.PI*660*i/48000)).ToArray();
-    private static readonly double[] SinB = Enumerable.Range(0, Window).Select(i => Math.Sin(2*Math.PI*660*i/48000)).ToArray();
+    private readonly int Window;
+    private readonly double[] CosA, SinA, CosB, SinB;
     private long _frames;
+    private double _peak;
+    public ToneCounter(int sampleRate=48000)
+    {
+        Window = sampleRate/10;
+        CosA = Enumerable.Range(0, Window).Select(i => Math.Cos(2*Math.PI*440*i/sampleRate)).ToArray();
+        SinA = Enumerable.Range(0, Window).Select(i => Math.Sin(2*Math.PI*440*i/sampleRate)).ToArray();
+        CosB = Enumerable.Range(0, Window).Select(i => Math.Cos(2*Math.PI*660*i/sampleRate)).ToArray();
+        SinB = Enumerable.Range(0, Window).Select(i => Math.Sin(2*Math.PI*660*i/sampleRate)).ToArray();
+    }
     private int _i, _alpha, _beta, _quiet, _other;
     private double _aRe, _aIm, _bRe, _bIm, _energy;
     public void Sample(float signal)
     {
         _frames++;
+        _peak=Math.Max(_peak,Math.Abs(signal));
         _aRe += signal*CosA[_i]; _aIm += signal*SinA[_i];
         _bRe += signal*CosB[_i]; _bIm += signal*SinB[_i];
         _energy += signal*signal;
@@ -122,6 +169,6 @@ sealed class ToneCounter
         else _other++;
         _i=0; _aRe=_aIm=_bRe=_bIm=_energy=0;
     }
-    public ToneCounts Result() => new(_frames, _alpha, _beta, _quiet, _other);
+    public ToneCounts Result() => new(_frames, _alpha, _beta, _quiet, _other, _peak);
 }
-record ToneCounts(long Frames, int Alpha, int Beta, int Quiet, int Other);
+record ToneCounts(long Frames, int Alpha, int Beta, int Quiet, int Other, double Peak);

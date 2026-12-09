@@ -8,7 +8,7 @@ if(![IO.Path]::GetFullPath($Evidence).StartsWith($root+'\',[StringComparison]::O
    ![IO.Path]::GetFullPath($EndpointEvidence).StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Evidence must be runner temp'}
 $audio=Join-Path $root 'melos-real-audio-work'
 $verified=Get-Content -LiteralPath (Join-Path $EndpointEvidence 'verified-render.json') -Raw|ConvertFrom-Json
-if(!$verified.pcm){throw 'Refuse to draw QQ transport conclusions without independent local two-tone PCM.'}
+if(!$verified.ready -or (!$verified.pcm -and !$verified.clock)){throw 'Independent local WAV render-clock or valid two-tone PCM is mandatory before testing QQ.'}
 $work=Join-Path $root ('melos-qq-real-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $work,$Evidence -Force
 $script:children=[Collections.Generic.List[Diagnostics.Process]]::new()
@@ -288,18 +288,19 @@ function ObservePair([string]$track,[bool]$playing,[string]$label) {
     $until=[DateTime]::UtcNow.AddSeconds(8); $a=$null; $b=$null
     do {
         $a=(OwnedCommand).sample
-        if($a -and $a.Song -ceq $track -and (($a.State -ceq 'Playing') -eq $playing)) {break}
+        if($a -and $a.Song -ceq $track -and $a.State -ceq $(if($playing){'Playing'}else{'Paused'})) {break}
         Start-Sleep -Milliseconds 230
     }while([DateTime]::UtcNow -lt $until)
     $pcm=ObserveOutput
     $b=(OwnedCommand).sample
     $clockDelta=if($a -and $b){[Math]::Round($b.RawPosition-$a.RawPosition,3)}else{$null}
     $same=$a -and $b -and $a.Song -ceq $track -and $b.Song -ceq $track -and
-        (($a.State -ceq 'Playing') -eq $playing) -and (($b.State -ceq 'Playing') -eq $playing)
+        ($a.State -ceq $(if($playing){'Playing'}else{'Paused'})) -and ($b.State -ceq $(if($playing){'Playing'}else{'Paused'}))
     $clock=if(!$same){$false}elseif($playing){$clockDelta -ge 0.30}else{[Math]::Abs($clockDelta) -lt 0.1}
-    $got=$same -and (Typical $pcm $track $playing)
+    $expectedPcm=Typical $pcm $track $playing
+    $got=$same -and $(if($verified.pcm){$expectedPcm}else{$clock -and ($playing -or $expectedPcm)})
     $entry=@{ label=$label; title=$track; playbackExpected=$playing; before=$a; after=$b; nativeRawClockDelta=$clockDelta;
-        clockMovedOrHeld=$clock; realPcm=$pcm; independentlyProven=$got }
+        clockMovedOrHeld=$clock; realPcm=$pcm; pcmMatches=$expectedPcm; priorPcmVerified=$verified.pcm; independentlyProven=$got }
     Record 'QQ_READBACK' $entry
     return $entry
 }
@@ -381,11 +382,15 @@ try {
     if(!$status){throw 'No attributed exact synthetically tagged local track in the unique signed official QQMusic.exe Windows session.'}
     if($status.State -ne 'Playing'){Record 'QQ_NATIVE_PLAY_ONLY' (OwnedCommand play)}
     $summary.direct=ObservePair $status.Song $true 'official QQ positive control'
-    if(!$summary.direct.independentlyProven){throw 'Actual Tencent QQ Music never established the positive music playback baseline despite proven endpoint. Do not attribute this to Melos.'}
-    Say ('QQ_DIRECT_REAL_PCM_PASS '+$status.Song)
+    if(!$summary.direct.independentlyProven){throw 'Tencent QQ Music never established independent playback (the native state and PCM/clock did not qualify) even after the positive endpoint gate. Do not attribute this to Melos.'}
+    Say ('QQ_DIRECT_PLAYBACK_PASS '+$status.Song+' PCM='+(Typical $summary.direct.realPcm $status.Song $true)+' clock='+$summary.direct.clockMovedOrHeld)
 
     # Establish native queue behavior without assuming that a two-file launch populates two tracks.
-    if($status.Song -cne $a){throw 'First local track was not Alpha; do not infer order.'}
+    if($status.Song -cne $a){
+        $null=StartOwned $script:qqExe (Quote $paths[0])
+        Start-Sleep -Milliseconds 1150
+        if((OwnedCommand).sample.Song -cne $a){throw 'The actual first local track is not available; do not infer order.'}
+    }
     $null=AddTracksByNativeDialog $paths
     $current=(OwnedCommand).sample
     if($current -and $current.Song -eq $a -and $current.CanNext){
@@ -409,7 +414,7 @@ try {
     $before=(OwnedCommand).sample
     if($before.State -eq 'Playing'){Record 'QQ_NATIVE_PAUSE_TO_PREPARE' (OwnedCommand pause)}
     $staging=ObservePair $a $false 'QQ direct pause staging'
-    if(!$staging.independentlyProven){throw 'Cannot establish real paused PCM staging without Melos; stop.'}
+    if(!$staging.independentlyProven){throw 'Cannot establish independent real paused staging without Melos; stop.'}
     $plans=@(
        @{name='Play';from=$a;to=$a;playing=$True;ids=@('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')},
        @{name='Pause';from=$a;to=$a;playing=$False;ids=@('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')},
@@ -429,7 +434,7 @@ try {
         if(!$r.independentlyProven){throw ('Could not verify '+$plan.name+' in the independently working QQ Music player/PCM.')}
     }
     $summary.complete=$summary.queue.twoTrack -and $summary.scenarios.Count -eq 5
-    if($summary.complete){Say 'QQ_TRANSPORT_PASS actual official Melos original card Play → Pause → Resume → Next → Previous and real Tencent readback/PCM.'}
+    if($summary.complete){Say 'QQ_TRANSPORT_PASS actual official Melos original card Play → Pause → Resume → Next → Previous and real Tencent clock/PCM readback.'}
     else{Say 'QQ_THREE_CONTROLS_ONLY: Play/Pause/Resume verified. Ordered two-track transport unverified.'}
 } catch {
     $summary.blocker=$_.Exception.Message

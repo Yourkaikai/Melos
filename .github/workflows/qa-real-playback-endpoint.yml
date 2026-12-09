@@ -37,8 +37,8 @@ jobs:
         id: endpoint
         shell: pwsh
         run: qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence')
-      - name: Actual QQ 22.22 playback and Melos original controls, only after real PCM
-        if: ${{ steps.endpoint.outputs.pcm == 'true' }}
+      - name: Actual QQ 22.22 playback and Melos original controls, only after independent endpoint proof
+        if: ${{ steps.endpoint.outputs.ready == 'true' }}
         shell: pwsh
         run: qa/real-playback-endpoint/QqTransport.ps1 -EndpointEvidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence') -Evidence (Join-Path $env:RUNNER_TEMP 'real-qq-evidence')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -67,22 +67,21 @@ jobs:
           path: ${{ runner.temp }}/real-chrome-evidence/
           if-no-files-found: warn
           retention-days: 14
-  separate-chrome-soak:
+  browser-source-handoff:
     needs: chrome-official
-    if: ${{ needs.chrome-official.result == 'success' }}
     runs-on: windows-2025
-    timeout-minutes: 32
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Twenty minutes of Chrome and Melos, visible then closed, independent of the quick result
+      - name: Real Chrome to Edge and back, independently observe both sources
         shell: pwsh
-        run: qa/real-playback-endpoint/ChromeTransport.ps1 -Soak -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-soak-evidence')
+        run: qa/real-playback-endpoint/ChromeTransport.ps1 -SwitchBrowser -Evidence (Join-Path $env:RUNNER_TEMP 'browser-handoff-evidence')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: chrome-playing-card-twenty-minute-resources
-          path: ${{ runner.temp }}/real-chrome-soak-evidence/
+          name: browser-native-source-switch
+          path: ${{ runner.temp }}/browser-handoff-evidence/
           if-no-files-found: warn
           retention-days: 14

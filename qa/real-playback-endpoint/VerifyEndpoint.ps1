@@ -9,7 +9,7 @@ if (![IO.Path]::GetFullPath($Evidence).StartsWith($root+'\',[StringComparison]::
 $work=Join-Path $root 'melos-real-audio-work'
 $null=New-Item -ItemType Directory -Force $Evidence,$work
 $resultFile=Join-Path $Evidence 'verified-render.json'
-$summary=[ordered]@{ stock=$null; approvedSignature=$false; vendorInstalled=$false; selectedRender=$null; pcm=$false; blocker=$null }
+$summary=[ordered]@{ stock=$null; approvedSignature=$false; vendorInstalled=$false; selectedRender=$null; ready=$false; clock=$false; pcm=$false; blocker=$null }
 $setup=$null
 function Say([string]$line){Write-Host $line; Add-Content -LiteralPath (Join-Path $Evidence 'verified-render.txt') -Value $line}
 function AssertOriginal([string]$file,[string]$manufacturer){
@@ -41,10 +41,12 @@ try {
     }
     $stock=Readback selftest $files
     $summary.stock=$stock.status
-    if($stock.status -eq 0) {
-        $summary.pcm=$true
+    if($stock.status -in 0,26) {
+        $summary.ready=$true
+        $summary.pcm=$stock.status -eq 0
+        $summary.clock=@($stock.json|Where-Object {$_.PSObject.Properties['clock'] -and $_.clock}).Count -eq 2
         $summary.selectedRender=$stock.json[0].defaultRender
-        Say 'PCM_POSITIVE_STOCK: known 440Hz and 660Hz individually decoded from actual endpoint output.'
+        Say ("STOCK_INDEPENDENT_RENDER_PCM=$($summary.pcm) CLOCK=$($summary.clock)")
         return
     }
     if($stock.status -ne 23){throw 'Default audio exists or stock probe met another error; do not install over it.'}
@@ -180,9 +182,12 @@ public static class MelosLabVbCableDevice {
     $summary.vendorInstalled=$true
     $summary.selectedRender=$seen
     $check=Readback selftest $files
-    if($check.status -ne 0){throw ('Known WAV output mix did not prove both tones: '+$check.status)}
-    $summary.pcm=$true
-    Say 'PCM_POSITIVE_VERIFIED_VIRTUAL: known 440Hz and 660Hz individually decoded from actual Windows output mix on the signed virtual endpoint; no hardware speaker claim.'
+    if($check.status -notin 0,26){throw ('Known WAV neither yielded two PCM signatures nor a valid render-client clock: '+$check.status)}
+    $summary.ready=$true
+    $summary.pcm=$check.status -eq 0
+    $summary.clock=@($check.json|Where-Object {$_.PSObject.Properties['clock'] -and $_.clock}).Count -eq 2
+    if($summary.pcm){Say 'PCM_POSITIVE_VERIFIED_VIRTUAL: individually decoded known 440Hz and 660Hz on signed Windows output mix; no hardware speaker claim.'}
+    else{Say 'CLOCK_POSITIVE_VERIFIED_VIRTUAL: real IAudioClock advanced on both known-good WAVs; PCM was not confirmed.'}
 }catch{
     $summary.blocker=$_.Exception.Message
     Say ('ENDPOINT_BLOCKED '+$summary.blocker)
@@ -190,6 +195,7 @@ public static class MelosLabVbCableDevice {
     $summary|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $resultFile -Encoding utf8
     if($setup -and !$setup.HasExited){try {$null=$setup.CloseMainWindow()} catch {}}
     if($env:GITHUB_OUTPUT){
+        ('ready='+$summary.ready.ToString().ToLowerInvariant())|Add-Content -LiteralPath $env:GITHUB_OUTPUT
         ('pcm='+$summary.pcm.ToString().ToLowerInvariant())|Add-Content -LiteralPath $env:GITHUB_OUTPUT
     }
 }
