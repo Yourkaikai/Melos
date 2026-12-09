@@ -4,7 +4,6 @@ on:
     branches: [qa/melos-browser-store-matrix-20261209]
     paths:
       - 'qa/player-compat/run.ps1'
-      - 'qa/player-compat/Probe.cs'
       - 'qa/player-compat/edge-fixture.mjs'
       - '.github/workflows/qa-brave-compat.yml'
 permissions:

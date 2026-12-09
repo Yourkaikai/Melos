@@ -1,4 +1,4 @@
-param([ValidateSet('arc','apple','youtube')][string]$Target,[string]$Evidence)
+param([ValidateSet('arc','apple','youtube')][string]$Target,[string]$Evidence,[string]$Probe)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Requires disposable Windows'}
 $root=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
@@ -84,6 +84,14 @@ try{
    if($LASTEXITCODE){throw 'Cannot generate the synthetic local WAVs'}
    $wav=Join-Path $pfx 'MelosQA-Tone-Alpha.wav'
    $test.data.localMedia=& (Join-Path $PSScriptRoot 'apple-local.ps1') -Apps $proc -Wav $wav -Evidence $Evidence
+   if($test.data.localMedia.playAttempted -and $Probe){
+     $test.stage='read Windows SMTC and tagged Melos source after native Apple Music UI activation'
+     $launch=Start-Process -FilePath (Resolve-Path -LiteralPath $Probe).Path -ArgumentList 'apple' -PassThru -RedirectStandardOutput (Join-Path $Evidence 'tagged-adapter.ndjson') -RedirectStandardError (Join-Path $Evidence 'tagged-adapter-errors.txt')
+     if(!$launch.WaitForExit(95000)){$launch.Kill($true);throw 'Tagged adapter did not finish after 95 seconds'}
+     Get-Content -LiteralPath (Join-Path $Evidence 'tagged-adapter.ndjson') | Write-Host
+     $adapt=@(Get-Content (Join-Path $Evidence 'tagged-adapter.ndjson') | Where-Object {$_.StartsWith('{')} | ForEach-Object {$_|ConvertFrom-Json -AsHashtable} | Where-Object {$_.stage -eq 'result'})
+     if($adapt.Count -eq 1){$test.data.sourceProbe=$adapt[0]}
+   }
   }
   'youtube' {
    $test.stage='start stock signed Google Chrome with a new empty profile'

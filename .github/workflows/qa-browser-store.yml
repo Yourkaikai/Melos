@@ -5,6 +5,7 @@ on:
     paths:
       - 'qa/player-compat/store-and-pwa.ps1'
       - 'qa/player-compat/youtube-pwa.mjs'
+      - 'qa/player-compat/apple-local.ps1'
       - '.github/workflows/qa-browser-store.yml'
 permissions:
   contents: read
@@ -25,9 +26,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 30
+      - name: Build exact V1.4.2 Apple probe
+        if: matrix.target == 'apple'
+        shell: pwsh
+        run: |
+          git diff --quiet 87de4b108e848b898929a6796325bde43242093b HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Tagged production source has changed' }
+          dotnet build qa/player-compat/PlayerProbe.csproj -c Release -o player-compat-bin
       - name: Try only the official public installation path
         shell: pwsh
-        run: qa/player-compat/store-and-pwa.ps1 -Target '${{ matrix.target }}' -Evidence (Join-Path $env:RUNNER_TEMP 'official-app-evidence')
+        run: qa/player-compat/store-and-pwa.ps1 -Target '${{ matrix.target }}' -Evidence (Join-Path $env:RUNNER_TEMP 'official-app-evidence') -Probe player-compat-bin/MelosPlayerQaProbe.exe
       - name: Upload only evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

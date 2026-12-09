@@ -20,6 +20,7 @@ static partial class PlayerProbe
         "foobar" => id.Contains("foobar",StringComparison.OrdinalIgnoreCase),
         "vlc" => id.Contains("vlc",StringComparison.OrdinalIgnoreCase) || id.Contains("VideoLAN",StringComparison.OrdinalIgnoreCase),
         "edge" => id.Contains("edge",StringComparison.OrdinalIgnoreCase),
+        "apple" => id.Contains("AppleMusic",StringComparison.OrdinalIgnoreCase),
         "brave" => id.Contains("brave",StringComparison.OrdinalIgnoreCase),
         "chrome" => id.Contains("chrome",StringComparison.OrdinalIgnoreCase),
         "musicplayer2" => MusicPlayer2ClientControls.IsMusicPlayer2Source(id),
@@ -153,7 +154,7 @@ static partial class PlayerProbe
             Key="aimp";
             return RunWpf(()=>RunAimpAb(args[1..]));
         }
-        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome" or "brave" or "musicplayer2")) return 2;
+        if(args.Length!=1 || args[0] is not ("aimp" or "foobar" or "vlc" or "edge" or "chrome" or "brave" or "apple" or "musicplayer2")) return 2;
         Key=args[0];
         return RunWpf(Run);
     }
