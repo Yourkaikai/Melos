@@ -31,17 +31,17 @@
 | Spotify 1.3.12.2781 | Server x64 官方签名安装并启动，未登录。无合成 WAV 或同来源 SMTC/Melos 证据。[日志](https://github.com/Yourkaikai/Melos/actions/runs/48198982137/job/147946059085) |
 | 汽水 3.9.0 | Server x64 官方抖音签名安装包安全解包，原始播放器真起窗。只用本地内容，未登录，未见合成 WAV 或 SMTC/Melos 证据。[日志](https://github.com/Yourkaikai/Melos/actions/runs/48198982137/job/147946058907) |
 | 网易云 3.1.38.205386 | Server x64 官方网易签名包安全解包，客户端进程启动但弹窗名 ERROR；**未验证完整正式安装**和后续本地播放，不能当作网易云适配失败。[日志](https://github.com/Yourkaikai/Melos/actions/runs/48198982137/job/147946059448) |
-| 酷我 9.3.9.0 | 复测从原厂 Windows 按钮完整下载并验证北京酷我签名，安全解包，已取到同签名的 x86 客户端；第一次后续脚本启动路径格式失败，需用修正后的脚本复核，不是播放器对 WAV 拒绝。[下载/校验](https://github.com/Yourkaikai/Melos/actions/runs/48200769731/job/147952219793) |
+| 酷我 9.3.9.0 | 复测从原厂 Windows 按钮完整下载并验证北京酷我签名，安全解包，已取到同签名的 x86 客户端并看到实际「酷我音乐」窗口。未证合成 WAV 及同来源 SMTC/Melos。[下载/校验](https://github.com/Yourkaikai/Melos/actions/runs/48200769731/job/147952219793) · [实际起窗](https://github.com/Yourkaikai/Melos/actions/runs/48205378471/job/147967864252) |
 
 ## 官网或渠道边界
 
 | 软件 | 已核实的边界 |
 | --- | --- |
 | QQ 音乐 | 原厂公开下载页列 22.8.2；已试直链 404，Windows runner 真正下载按钮未成功取得原包，未安装或播放。[官方下载页](https://y.qq.com/download/download.html) · [下载按钮复测](https://github.com/Yourkaikai/Melos/actions/runs/48200769731/job/147952220258) |
-| 酷狗标准版 | 官方页面列 V20.1.61。首试官网 URL 指向单独 CDN，收严方式停在来源核验；浏览器按钮未捕获完整包。对同原厂 HTTPS 入口的已观察跳转再查时坚持厂家签名，未用独立镜像。[官方下载页](https://download.kugou.com/pc.html) · [首次](https://github.com/Yourkaikai/Melos/actions/runs/48198982137/job/147946058960) |
+| 酷狗标准版 | 官方页面列 V20.1.61。经同一官方 HTTPS 链的已观察 CDN 转发下载，验证到酷狗厂签和标准版 20.1.61.28014。安全抽取原包后播放器进程未保持运行；未跑完整安装器，不能断言 Melos 不兼容。[官方](https://download.kugou.com/pc.html) · [验证/启动](https://github.com/Yourkaikai/Melos/actions/runs/48205378471/job/147967864280) |
 | 波点 | 原厂酷我子域可识别，尝试原厂 PC 包渠道返回 HTTP 403；没有改区域、找镜像或换移动版。[官方](https://bodian.kuwo.cn/) · [日志](https://github.com/Yourkaikai/Melos/actions/runs/48198982137/job/147946058464) |
 | YouTube Music PWA | 原站、官方 manifest、Chrome 原生 Install app 确认界面皆观察到；确认按钮未可靠执行，未声称装上或播放。[日志](https://github.com/Yourkaikai/Melos/actions/runs/48205284863/job/147967547213) |
 | 椒盐 | [原厂项目](https://github.com/Moriafly/SaltPlayerSource) 指向 Windows Store / Steam，两条正式 Windows 路需购买；未花钱、未入第三方群或抓移动包冒充。 |
 | Firefox | 前序独立检查记录了启动与本地页面，但没有同来源 Windows SMTC；因未在这批矩阵重新测，不能把浏览器普遍兼容作结论。 |
 
-最后的小范围追加，只测试 Any Listen 文件导入、MusicBee/PotPlayer 单 WAV 和同原厂酷我/酷狗渠道；以完成后真实逐项日志认定，不将运行状态“绿”作兼容资格。**未碰个人设备、未合并或发布。**
+额外只对有明确替代入口的 Any Listen、MusicBee/PotPlayer 再试原生文件拖放或单 WAV，结果以设备实际媒体时钟和逐项日志认定，不将 CI 状态“绿”作为兼容资格。**未碰个人设备、未合并或发布。**
