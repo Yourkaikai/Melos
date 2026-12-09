@@ -69,14 +69,14 @@ function FindUia($window,$property,$value){
     $cond=[Windows.Automation.PropertyCondition]::new($property,$value)
     $window.FindFirst([Windows.Automation.TreeScope]::Descendants,$cond)
 }
-function Card([Diagnostics.Process]$m,[int]$seconds=5){
+function Card([Diagnostics.Process]$m,[int]$seconds=5,[string]$song=$expectedSong){
     $ae=[Windows.Automation.AutomationElement]
     $until=[DateTime]::UtcNow.AddSeconds($seconds)
     do {
         $m.Refresh()
         if($m.HasExited){return $null}
         foreach($w in @(OwnWindows $m.Id)){
-            $label=FindUia $w ($ae::NameProperty) $expectedSong
+            $label=FindUia $w ($ae::NameProperty) $song
             if($null -eq $label -or $label.Current.IsOffscreen){continue}
             $buttons=[ordered]@{}
             foreach($id in @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton','PreviousButton','PrevButton','WidePrevButton','SquarePrevButton','BarPrevButton',
@@ -106,6 +106,44 @@ function InvokePlay($card){
         }
     }
     return $null
+}
+function InvokePackagedQueueButton($card,[bool]$previous){
+    $ids=if($previous){@('PreviousButton','PrevButton','WidePrevButton','SquarePrevButton','BarPrevButton')}else{
+        @('NextButton','WideNextButton','SquareNextButton','BarNextButton')
+    }
+    foreach($id in $ids){
+        $visibleControl=$card.buttons[$id]
+        if(!$visibleControl -or !$visibleControl.Current.IsEnabled){continue}
+        $invoke=$null
+        if($visibleControl.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){
+            $invoke.Invoke()
+            return $id
+        }
+    }
+    return $null
+}
+function AppleNowTitle($reading){
+    return (TryField (TryField $reading 'session') 'title')
+}
+function ObserveQueueChange([string]$current,[string]$desired=''){
+    $out=[ordered]@{changed=$false;title=$null;first=$null;last=$null;restart=$false;blocked=$false}
+    for($i=0;$i -lt 10;$i++){
+        Start-Sleep -Milliseconds 250
+        $state=Clock 'state'
+        $out.last=$state
+        if((TryField $state 'block') -or (@(TryField $state 'gate').Count -gt 0 -and $null -ne (TryField $state 'gate'))){$out.blocked=$true;return $out}
+        $session=AppleNowTitle $state
+        $clock=TryField $state 'clock'
+        if($session -and $clock -and $clock.time -lt 4 -and $session -eq $current){
+            $out.restart=$true
+        }
+        if(!$session -or $session -eq $current -or ($desired -and $session -ne $desired) -or !$clock -or $clock.paused){continue}
+        if(!$out.first -or (AppleNowTitle $out.first) -ne $session){$out.first=$state;continue}
+        if($clock.time-(TryField $out.first 'clock').time -ge .25){
+            $out.changed=$true;$out.title=$session;return $out
+        }
+    }
+    return $out
 }
 function SendPackagedSeek($card,[int]$melosId,[double]$ratio){
     if($ratio -le .15 -or $ratio -ge .75){return @{clicked=$false;note='Target must be well inside the public preview'}}
@@ -261,6 +299,36 @@ try {
     $summary.packaged.applePageQueueSignals=@((TryField $view 'visibleControls')|Where-Object{
            $_.label -match '^(?i)(Previous|Next|Up Next|Playing Next|Queue)(?: Track| Song)?$' }|
         Select-Object -Property label,disabled,actualHit)
+
+    if((TryField $summary.packaged.resume 'realClockAdvanced') -eq $true -and $exact -and 
+       $summary.packaged.applePageQueueSignals.Count -gt 0 -and
+       (AppleNowTitle $view) -eq $expectedSong -and (IsCurrentPlaying $view)){
+        # Apple's current public page explicitly shows its controls and emits SMTC capabilities.
+        # Treat the actual independent page metadata plus media clock as the only proof of a track change.
+        $liveCard=Card $melos 2
+        if($liveCard -and $summary.packaged.next.advertised -eq $true -and @($summary.packaged.applePageQueueSignals |
+            Where-Object {!$_.disabled -and $_.label -match '^(?i)next(?: track| song)?$'}).Count -gt 0){
+            $pressed=InvokePackagedQueueButton $liveCard $false
+            if($pressed){
+                $next=ObserveQueueChange $expectedSong
+                $summary.packaged.next=@{advertised=$true;input=$pressed;verified=[bool]$next.changed;observed=$next;
+                    note='Only a changed public Apple page title with its own advancing clock counts as next track'}
+                $summary.native.next=NativeSession 'SMTC_AFTER_PACKAGED_NEXT'
+                if(!$next.blocked -and $next.changed -and $summary.packaged.previous.advertised -eq $true){
+                    $newTrack=Card $melos 2 $next.title
+                    if($newTrack){
+                        $previousPressed=InvokePackagedQueueButton $newTrack $true
+                        if($previousPressed){
+                            $back=ObserveQueueChange $next.title $expectedSong
+                            $summary.packaged.previous=@{advertised=$true;input=$previousPressed;verified=[bool]$back.changed;observed=$back;
+                                note='Return to the original playing title required; same-song restart is a different, separately recorded outcome'}
+                            $summary.native.previous=NativeSession 'SMTC_AFTER_PACKAGED_PREVIOUS'
+                        }
+                    }
+                }
+            }
+        }
+    }
 }catch{
     $summary.block=$_.Exception.Message
     Note 'BLOCKED' @{reason=$summary.block}
