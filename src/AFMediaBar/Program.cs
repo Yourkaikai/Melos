@@ -18,18 +18,21 @@ internal static class Program
         // ensuring early startup failures on legacy Win10 or stripped runtimes always leave a crash.log.
         StartupCrashLogWriter.InstallGlobalHandlers();
 
+        bool interactive = !args.Contains(StartupRegistrationPolicy.BackgroundArgument, StringComparer.OrdinalIgnoreCase);
+        StartupFailureFeedback.Begin(interactive);
         try
         {
-            bool interactive = !args.Contains(StartupRegistrationPolicy.BackgroundArgument, StringComparer.OrdinalIgnoreCase);
             using var instance = SingleInstanceActivation.StartOrNotify(interactive);
             if (instance is null)
                 return 0;
 
+            StartupFailureFeedback.Advance(StartupPhase.LoadingInterface);
             return RunWpfApplication(instance);
         }
         catch (Exception ex)
         {
-            StartupCrashLogWriter.WriteCrashReport("Startup.Main", ex, isTerminating: true);
+            bool saved = StartupCrashLogWriter.WriteCrashReport("Startup.Main", ex, isTerminating: true);
+            StartupFailureFeedback.ShowOnce(ex, saved);
             throw;
         }
     }
@@ -241,7 +244,9 @@ internal static class StartupCrashLogWriter
     {
         if (e.ExceptionObject is Exception exception)
         {
-            WriteCrashReport("AppDomain.UnhandledException", exception, e.IsTerminating);
+            bool saved = WriteCrashReport("AppDomain.UnhandledException", exception, e.IsTerminating);
+            if (e.IsTerminating)
+                StartupFailureFeedback.ShowOnce(exception, saved);
         }
         else
         {

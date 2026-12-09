@@ -260,6 +260,7 @@ namespace AFMediaBar
         /// </summary>
         private async void OnStartup(object sender, StartupEventArgs e)
         {
+            StartupFailureFeedback.Advance(StartupPhase.StartingServices);
             // 先初始化日志，供设置、语言、宿主和托盘启动使用。
             // Initialize logging before settings, localization, the host, and the tray start.
             var log = Services.GetRequiredService<AppLogService>();
@@ -330,6 +331,7 @@ namespace AFMediaBar
             // the whole set of application-level brushes at once.
             Services.GetRequiredService<WindowAppearanceService>().SystemColorizationChanged +=
                 () => _themeCoordinator?.Apply(SettingsManager.Current.Appearance);
+            StartupFailureFeedback.Advance(StartupPhase.OpeningHost);
             await _host.StartAsync();
             if (InstanceActivation is { } activation)
             {
@@ -359,6 +361,8 @@ namespace AFMediaBar
             {
                 OnMediaSnapshotChanged(this, mediaSessionService.CurrentSnapshot);
             }
+
+            StartupFailureFeedback.Complete();
         }
 
         private void OnUpdateInstallerStarted(object? sender, EventArgs e) => Shutdown();
