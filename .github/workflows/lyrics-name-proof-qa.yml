@@ -1,0 +1,83 @@
+name: Stable lyrics Name, native Windows pair and real Narrator
+on:
+  push:
+    branches: [qa/lyrics-name-live-proof-20261209]
+    paths:
+      - '.github/workflows/lyrics-name-proof-qa.yml'
+      - 'qa/stable-lyrics-name/**'
+permissions:
+  contents: read
+jobs:
+  pair-window-pixels-and-real-keys:
+    runs-on: windows-2025
+    timeout-minutes: 24
+    steps:
+      - name: Checkout disposable test harness
+        uses: actions/checkout@v4
+        with:
+          path: qa-tools
+          persist-credentials: false
+      - name: Checkout exact baseline
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: cf8635c4af7c91af17d9aa0e19b22feea1a1f254
+          persist-credentials: false
+      - name: Checkout exact one-line change
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 37d7dfb9454b0c5075ec05b53069d56232e4e8ec
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Actual control paired localized identity and lossless WPF pixel witness
+        shell: pwsh
+        run: '& ./qa-tools/qa/stable-lyrics-name/Invoke-NativeLyricsNameProbe.ps1 -Mode paired'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stable-lyrics-name-paired-wpf
+          path: ${{ runner.temp }}/stable-lyrics-name
+          if-no-files-found: warn
+          retention-days: 7
+  actual-windows-narrator:
+    runs-on: windows-11-arm
+    timeout-minutes: 21
+    steps:
+      - name: Checkout disposable test harness
+        uses: actions/checkout@v4
+        with:
+          path: qa-tools
+          persist-credentials: false
+      - name: Checkout exact one-line change
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 37d7dfb9454b0c5075ec05b53069d56232e4e8ec
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the same VM to produce evolving Narrator speech on a stock control
+        shell: powershell
+        run: |
+          $smoke=@(& (Join-Path $env:GITHUB_WORKSPACE 'qa-tools/qa/stable-lyrics-name/Invoke-NarratorPositiveControl.ps1') 6>&1)
+          $smoke | ForEach-Object {Write-Host $_}
+          $line=$smoke | ForEach-Object {$_.ToString()} | Where-Object {$_ -match '^POSITIVE_CONTROL_PASS: real Narrator last spoken phrase clipboard'} | Select-Object -Last 1
+          if(!$line -or $line -notmatch 'Modifier VK=(45|20);'){throw 'This native product run requires real same-VM last-spoken clipboard behavior.'}
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "MELOS_NARRATOR_KEY=$($Matches[1])" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'MELOS_NARRATOR_CONTROL_PASS=true' -Encoding utf8
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Native actual lyrics Name and checked speech (not UIA-as-speech)
+        shell: pwsh
+        run: '& ./qa-tools/qa/stable-lyrics-name/Invoke-NativeLyricsNameProbe.ps1 -Mode narrator'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-narrator-stable-lyrics-name
+          path: ${{ runner.temp }}/stable-lyrics-name/candidate/metadata-and-narrator.txt
+          if-no-files-found: warn
+          retention-days: 7
