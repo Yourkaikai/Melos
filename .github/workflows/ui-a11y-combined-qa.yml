@@ -1,0 +1,103 @@
+name: Exact combined settings and lyrics accessibility, native Narrator and regression
+on:
+  push:
+    branches: [qa/ui-a11y-combined-v142-20261209]
+    paths:
+      - '.github/workflows/ui-a11y-combined-qa.yml'
+      - 'qa/ui-a11y-combined/**'
+permissions:
+  contents: read
+jobs:
+  real-windows-narrator:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - name: Load scoped QA wrapper only
+        uses: actions/checkout@v4
+        with:
+          path: qa-tools
+          persist-credentials: false
+      - name: Load exact independent product source
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 6bf0e94fbb40593959c34a876f890b702b732535
+          persist-credentials: false
+      - name: Require evolving Narrator spoken output before product tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $smoke=@(& (Join-Path $env:GITHUB_WORKSPACE 'qa-tools/qa/ui-a11y-combined/Invoke-NarratorSmoke.ps1') 6>&1)
+          $smoke | ForEach-Object {Write-Host $_}
+          $line=$smoke | ForEach-Object {$_.ToString()} | Where-Object {$_ -match '^POSITIVE_CONTROL_PASS: real Narrator last spoken phrase clipboard'} | Select-Object -Last 1
+          if(!$line -or $line -notmatch 'Modifier VK=(45|20);'){throw 'This exact product probe requires the same VM to prove last-spoken clipboard before it runs.'}
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "MELOS_NARRATOR_KEY=$($Matches[1])" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'MELOS_NARRATOR_CONTROL_PASS=true' -Encoding utf8
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Build unchanged exact candidate and exercise only native Narrator surface probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:MELOS_NARRATOR_PRODUCT=(git -C candidate rev-parse HEAD).Trim()
+          if($LASTEXITCODE -or $env:MELOS_NARRATOR_PRODUCT -cne '6bf0e94fbb40593959c34a876f890b702b732535'){throw 'Incorrect exact candidate'}
+          $env:MELOS_NARRATOR_PROOF=Join-Path $env:RUNNER_TEMP 'melos-narrator-exact'
+          Copy-Item -LiteralPath 'qa-tools/qa/ui-a11y-combined/NativeCombinedA11yNarratorProbe.cs' 'candidate/tests/AFMediaBar.Layout.Tests/NativeCombinedA11yNarratorProbe.cs'
+          Push-Location candidate
+          try{
+            if(git diff --name-only HEAD -- 'src'){throw 'Refusing to run with any checked-out product change.'}
+            $hostExe=(Get-Command dotnet).Source
+            $x64=Join-Path $env:ProgramFiles 'dotnet/x64/dotnet.exe'
+            $rid='win-arm64'
+            if(Test-Path -LiteralPath $x64){
+              $candidateSdk=@(& $x64 --list-sdks)
+              if($candidateSdk -match '^10\.0\.'){ $hostExe=$x64; $rid='win-x64' }
+            }
+            if($rid -eq 'win-arm64' -and (& $hostExe --info | Select-String 'Architecture:\s+x64')){$rid='win-x64'}
+            Write-Host "Use existing dotnet SDK for $rid; product $env:MELOS_NARRATOR_PRODUCT"
+            $project='tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj'
+            & $hostExe restore $project -r $rid
+            if($LASTEXITCODE){throw 'Restore existing Windows tests failed.'}
+            & $hostExe build $project -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+            if($LASTEXITCODE){throw 'Exact product and QA-only harness did not build.'}
+            $binary=Get-ChildItem -Path 'src/AFMediaBar/bin' -Filter AFMediaBar.dll -File -Recurse | Select-Object -First 1
+            if($binary){Write-Host "Exact product WPF assembly SHA-256: $((Get-FileHash -LiteralPath $binary.FullName).Hash)"}
+            & $hostExe test $project -c Release --no-build --no-restore --filter 'FullyQualifiedName~NativeCombinedA11yNarratorProbe' --logger 'console;verbosity=detailed'
+            if($LASTEXITCODE){throw 'Product speech probe recorded at least one missing confirmation; inspect its exact observations.'}
+          }finally{
+            Pop-Location
+            $notes=Join-Path $env:MELOS_NARRATOR_PROOF 'native-narrator.txt'
+            if(Test-Path -LiteralPath $notes){Get-Content -LiteralPath $notes -Encoding utf8}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-native-narrator-observations
+          path: ${{ runner.temp }}/melos-narrator-exact/native-narrator.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  normal-windows-existing-tests:
+    runs-on: windows-2025
+    timeout-minutes: 19
+    steps:
+      - name: Read the same exact candidate, no add-on fixtures
+        uses: actions/checkout@v4
+        with:
+          ref: 6bf0e94fbb40593959c34a876f890b702b732535
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Exact unchanged existing Windows suite
+        shell: pwsh
+        run: |
+          $sha=(git rev-parse HEAD).Trim()
+          if($sha -cne '6bf0e94fbb40593959c34a876f890b702b732535'){throw 'Wrong product checkout.'}
+          dotnet restore ./src/AFMediaBar.slnx -r win-x64
+          if($LASTEXITCODE){throw 'Restore failed.'}
+          dotnet build ./src/AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+          if($LASTEXITCODE){throw 'Build failed.'}
+          dotnet test ./tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --logger 'console;verbosity=normal'
+          if($LASTEXITCODE){throw 'Existing tests failed.'}
