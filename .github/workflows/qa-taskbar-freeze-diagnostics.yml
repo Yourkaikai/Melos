@@ -1,0 +1,25 @@
+name: Isolated taskbar freeze evidence probe
+on:
+  push:
+    branches: [qa/taskbar-freeze-diagnostics-20261209]
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: Hosted Windows synthetic probe (not Explorer)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Identify the evidence environment
+        shell: pwsh
+        run: |
+          Get-ComputerInfo | Select-Object OsName,OsBuildNumber,OsArchitecture | Format-List
+          Write-Output "A test-owned WPF Dispatcher, never an Explorer or Windows 11 client test."
+      - name: Test disabled default, queue degradation and first-stage capture
+        run: dotnet test ./experiments/qa/taskbar-freeze-diagnostics/TaskbarFreezeProbe.Tests.csproj -c Release --logger "console;verbosity=detailed"
