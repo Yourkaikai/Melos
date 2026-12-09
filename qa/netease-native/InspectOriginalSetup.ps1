@@ -53,7 +53,21 @@ $script:evidenceRun=[ordered]@{version=$Version;url=$description.url;expectedSha
     signature=$null;installStarted=$false;installationAgreementsClicked=$false;installed=$false;blocker=$null;process=$null;roots=@()}
 $knownRoot=$null;$setup=$null;$setupRule=$null
 try {
-    Download $description.url $setupFile
+    if ($Version -eq '2.10.11.201538') {
+        # The manifest's d1 CDN returned HTTP 403 on the first clean runner.
+        # Try the same filename on NetEase d8 /dmusic, the vendor's other distribution CDN. Hash and signature stay pinned.
+        $candidates=@($description.url,($description.url -replace '^https://d1\.','https://d8.'))
+        $trialErrors=@();$got=$false
+        foreach($candidate in $candidates) {
+            try {
+                Download $candidate $setupFile
+                $got=$true
+                $evidenceRun.url=$candidate
+                break
+            }catch{$trialErrors+=@("$candidate $($_.Exception.GetBaseException().Message)")}
+        }
+        if(!$got){throw ('No usable original 2.10.11 file on either NetEase CDN: '+($trialErrors -join ' | '))}
+    }else{Download $description.url $setupFile}
     $hash=(Get-FileHash -LiteralPath $setupFile -Algorithm SHA256).Hash
     if($hash -cne $description.hash){throw "Downloaded bytes do not match pinned independent WinGet manifest ($hash)."}
     $sig=Get-AuthenticodeSignature -LiteralPath $setupFile
