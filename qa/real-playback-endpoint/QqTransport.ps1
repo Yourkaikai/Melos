@@ -453,55 +453,49 @@ try {
         Start-Sleep -Milliseconds 1100
         $status=(OwnedCommand).sample
     }
-    $summary.loadedFiles=@{ declared='two normal local path arguments; native file chooser only when observed'; firstSourceState=$status }
+    $summary.loadedFiles=@{ declared='initial native path arguments, then independently observed separate per-file open to append the actual trial list'; firstSourceState=$status }
     if(!$status){throw 'No attributed exact synthetically tagged local track in the unique signed official QQMusic.exe Windows session.'}
     if($status.State -ne 'Playing'){Record 'QQ_NATIVE_PLAY_ONLY' (OwnedCommand play)}
     $summary.direct=ObservePair $status.Song $true 'official QQ positive control'
     if(!$summary.direct.independentlyProven){throw 'Tencent QQ Music never established independent playback (the native state and PCM/clock did not qualify) even after the positive endpoint gate. Do not attribute this to Melos.'}
     Say ('QQ_DIRECT_PLAYBACK_PASS '+$status.Song+' PCM='+(Typical $summary.direct.realPcm $status.Song $true)+' clock='+$summary.direct.clockMovedOrHeld)
 
-    # Establish native queue behavior without assuming that a two-file launch populates two tracks.
+    # Observed on the actual signed QQ window: one two-argument invocation left the trial list at one song;
+    # opening the two files separately appended both targets to that original local list.
     if($status.Song -cne $a){
         $null=StartOwned $script:qqExe (Quote $paths[0])
-        Start-Sleep -Milliseconds 1150
-        if((OwnedCommand).sample.Song -cne $a){throw 'The actual first local track is not available; do not infer order.'}
+        if(!(ObservePair $a $true 'official separate Alpha').independentlyProven){throw 'Alpha separate file route did not establish playback.'}
     }
-    CaptureOwnedQq $script:qq 'local-playing'
-    $chooser=AddTracksByNativeDialog $paths
-    $summary.loadedFiles.nativeFileChooser=$chooser
-    $current=(OwnedCommand).sample
-    if($current -and $current.Song -eq $a -and $current.CanNext){
-        Record 'QQ_NATIVE_NEXT_ONLY' (OwnedCommand next)
-        $paired=ObservePair $b $true 'official QQ native Next'
-        if($paired.independentlyProven -and $paired.after.CanPrevious){
-            Record 'QQ_NATIVE_PREVIOUS_ONLY' (OwnedCommand previous)
-            $prior=ObservePair $a $true 'official QQ native Previous'
-            $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior}
-        }
-    }
-    if(!$summary.queue -and !$chooser){
-        $localPlaylist=Join-Path $audio 'wav/play.m3u8'
-        if(Test-Path -LiteralPath $localPlaylist){
-            $null=StartOwned $script:qqExe (Quote $localPlaylist)
-            Start-Sleep -Milliseconds 1500
-            $candidate=(OwnedCommand).sample
-            Record 'QQ_OFFICIAL_LOCAL_M3U8_TRIAL' @{actual=$candidate; exactLocalPlaylist=$true}
-            if($candidate -and $candidate.Song -ceq $a -and $candidate.CanNext){
-                Record 'QQ_NATIVE_NEXT_PLAYLIST' (OwnedCommand next)
-                $paired=ObservePair $b $true 'native Next after local playlist argument'
-                if($paired.independentlyProven -and $paired.after.CanPrevious){
-                    Record 'QQ_NATIVE_PREVIOUS_PLAYLIST' (OwnedCommand previous)
-                    $prior=ObservePair $a $true 'native Previous after local playlist argument'
-                    $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior}
-                }
-            }
-        }
-    }
-    if(!$summary.queue){$summary.queue=@{twoTrack=$false;note='No independently proven ordered two-song queue; skip not treated as Melos result'}}
-    if((OwnedCommand).sample.Song -cne $a){
+    $null=StartOwned $script:qqExe (Quote $paths[1])
+    $summary.secondTrackSeparately=ObservePair $b $true 'official separate Beta appended to trial list'
+    CaptureOwnedQq $script:qq 'two-local-tracks'
+    if($summary.secondTrackSeparately.independentlyProven){
+        Say 'QQ_TWO_FILES_POSITIVE: separately opened exact Alpha/Beta files; native Next and Previous still must prove the real active queue.'
         $null=StartOwned $script:qqExe (Quote $paths[0])
-        Start-Sleep -Milliseconds 1000
-        if((OwnedCommand).sample.Song -cne $a){throw 'Alpha cannot be restored before packaged play/pause controls.'}
+        $alphaAgain=ObservePair $a $true 'official selects Alpha again after adding Beta'
+        if($alphaAgain.independentlyProven -and $alphaAgain.after.CanNext){
+            Record 'QQ_NATIVE_NEXT_TWO_LOCAL_FILES' (OwnedCommand next)
+            $paired=ObservePair $b $true 'official QQ native Next from Alpha to distinct Beta'
+            if($paired.independentlyProven -and $paired.after.CanPrevious){
+                Record 'QQ_NATIVE_PREVIOUS_TWO_LOCAL_FILES' (OwnedCommand previous)
+                $prior=ObservePair $a $true 'official QQ native Previous from Beta to distinct Alpha'
+                if(!$prior.independentlyProven){
+                    # Some traditional players restart the current track on one Previous when its current-time threshold has elapsed.
+                    $row=(OwnedCommand).sample
+                    if($row -and $row.Song -ceq $b -and $row.CanPrevious){
+                        Record 'QQ_NATIVE_PREVIOUS_SECOND_PRESS' (OwnedCommand previous)
+                        $prior=ObservePair $a $true 'official QQ second Previous, after checking first did not change title'
+                    }
+                }
+                $summary.queue=@{twoTrack=$prior.independentlyProven; nativeNext=$paired; nativePrevious=$prior }
+            }else { $summary.queue=@{twoTrack=$false; nativeNext=$paired; note='native Next remained on the previous title'} }
+        }
+    }
+    if(!$summary.queue){$summary.queue=@{twoTrack=$false;note='No independently proven ordered two-song queue; do not count skips'}}
+    $stagedNative=(OwnedCommand).sample
+    if(!$stagedNative -or $stagedNative.Song -cne $a){
+        $null=StartOwned $script:qqExe (Quote $paths[0])
+        if(!(ObservePair $a $true 'restore Alpha before official packaged card').independentlyProven){throw 'Could not restore proven Alpha path.'}
         $summary.queue.twoTrack=$false
     }
     $melos=StartRelease
@@ -532,16 +526,6 @@ try {
     $summary.complete=$summary.queue.twoTrack -and $summary.scenarios.Count -eq 5
     if($summary.complete){Say 'QQ_TRANSPORT_PASS actual official Melos original card Play → Pause → Resume → Next → Previous and real Tencent clock/PCM readback.'}
     else{Say 'QQ_THREE_CONTROLS_ONLY: Play/Pause/Resume verified. Ordered two-track transport unverified.'}
-    if(!$summary.queue.twoTrack){
-        # Separate-file test cannot establish the two-file queue or pass Next/Previous.
-        $null=StartOwned $script:qqExe (Quote $paths[1])
-        Start-Sleep -Milliseconds 850
-        $current=(OwnedCommand).sample
-        if($current -and $current.Song -ceq $b -and $current.State -ne 'Playing'){Record 'QQ_DIRECT_BETA_PLAY_CONTROL' (OwnedCommand play)}
-        $summary.secondTrackSeparately=ObservePair $b $true 'separate Beta file (not queue)'
-        if($summary.secondTrackSeparately.independentlyProven){Say 'QQ_SECOND_WAV_SEPARATELY_PASS: both exact local WAV files play separately; library playlist schedule remains unverified.'}
-        CaptureOwnedQq $script:qq 'second-file'
-    }
 } catch {
     $summary.blocker=$_.Exception.Message
     Say ('QQ_UNVERIFIED '+$summary.blocker)
