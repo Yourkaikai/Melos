@@ -1,0 +1,68 @@
+name: QA taskbar anchor readback red to green
+on:
+  push:
+    branches: [fix/taskbar-auto-hide-anchor-20261209]
+    paths:
+      - 'src/AFMediaBar/Views/Windows/TaskbarWindow*.cs'
+      - 'src/AFMediaBar/Classes/Services/Taskbar/TaskbarHostVisibilityPolicy.cs'
+      - 'tests/AFMediaBar.Layout.Tests/TaskbarAutoHideAnchorReadbackTests.cs'
+      - '.github/workflows/qa-taskbar-anchor-readback.yml'
+permissions:
+  contents: read
+jobs:
+  readback:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 21
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Red regressions against exact V1.4.2 product plus the same test file
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          $root=Join-Path $env:RUNNER_TEMP 'autohide-anchor-red'
+          $series=Join-Path $env:RUNNER_TEMP 'anchoring-trx'
+          $null=New-Item -ItemType Directory -Force $series
+          git worktree add --detach $root $tag
+          if ($LASTEXITCODE) {throw 'Failed to create the exact release-source baseline'}
+          $file='tests/AFMediaBar.Layout.Tests/TaskbarAutoHideAnchorReadbackTests.cs'
+          $project='tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj'
+          Copy-Item -LiteralPath $file -Destination (Join-Path $root $file)
+          Push-Location $root
+          try {
+            dotnet test $project -c Release --filter 'FullyQualifiedName~TaskbarAutoHideAnchorReadbackTests' --results-directory $series --logger 'trx;LogFileName=red.trx'
+            $redExit=$LASTEXITCODE
+          } finally { Pop-Location }
+          if($redExit -eq 0){throw 'Baseline unexpectedly passed all red geometry regressions'}
+          [xml]$trx=Get-Content -LiteralPath (Join-Path $series 'red.trx') -Raw
+          $entries=@($trx.SelectNodes("//*[local-name()='UnitTestResult']"))
+          $native=@($entries|Where-Object{$_.testName -like 'NativeLocalHwndRemains*' -and $_.outcome -eq 'Passed'})
+          $oldGuard=@($entries|Where-Object{$_.testName -like 'StableShellAndSafeAnimatedCanvasCannotReveal*' -and $_.outcome -eq 'Failed'})
+          $cycleFailures=@($entries|Where-Object{$_.testName -like 'ModelRepeatedReveal*' -and $_.outcome -eq 'Failed'})
+          if($native.Count -ne 1 -or $oldGuard.Count -ne 1 -or $cycleFailures.Count -ne 4) {
+            throw 'No exact old behavior red with a passing independent native HWND control'
+          }
+          Write-Host "EXACT_RED old unsafe reveal and four edge/DPI models failed; independent native HWND movement passed"
+          $global:LASTEXITCODE=0
+      - name: Green focused regression and all normal layout/app tests
+        shell: pwsh
+        run: |
+          $series=Join-Path $env:RUNNER_TEMP 'anchoring-trx'
+          $project='tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj'
+          dotnet test $project -c Release --filter 'FullyQualifiedName~TaskbarAutoHideAnchorReadbackTests' --results-directory $series --logger 'trx;LogFileName=green-focused.trx'
+          if($LASTEXITCODE){throw 'Unpublished candidate focused regressions failed'}
+          dotnet test $project -c Release --no-build --results-directory $series --logger 'trx;LogFileName=green-full.trx'
+          if($LASTEXITCODE){throw 'Unpublished candidate full default suite failed'}
+      - name: Upload only test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: taskbar-anchor-x64-${{ matrix.host }}
+          path: ${{ runner.temp }}/anchoring-trx/
+          retention-days: 14
