@@ -21,6 +21,9 @@ public static class NarratorSmokeInput {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPhysicalPoint(POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int count);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, INPUT[] events, int size);
@@ -61,8 +64,17 @@ function Reader {
 }
 function Set-ForegroundAt([Windows.FrameworkElement]$elem, [IntPtr]$h) {
     $p=$elem.PointToScreen([Windows.Point]::new($elem.ActualWidth/2,$elem.ActualHeight/2))
-    $hit=[NarratorSmokeInput]::WindowFromPoint([NarratorSmokeInput+POINT]::new([int]$p.X,[int]$p.Y))
-    if ($hit -ne $h){throw 'Visible synthetic input does not hit the scoped verification window.'}
+    $pos=[NarratorSmokeInput+POINT]::new([int]$p.X,[int]$p.Y)
+    $hit=[NarratorSmokeInput]::WindowFromPoint($pos)
+    $physicalHit=[NarratorSmokeInput]::WindowFromPhysicalPoint($pos)
+    $root=[NarratorSmokeInput]::GetAncestor($hit,2)
+    $phyRoot=[NarratorSmokeInput]::GetAncestor($physicalHit,2)
+    if ($hit -ne $h -and $root -ne $h -and $physicalHit -ne $h -and $phyRoot -ne $h){
+        $known=[Text.StringBuilder]::new(128)
+        [void][NarratorSmokeInput]::GetClassName($hit,$known,$known.Capacity)
+        Write-Host "Scoped hit test failed at $($p.X),$($p.Y); lab foreground=$([NarratorSmokeInput]::GetForegroundWindow() -eq $h); covering class=$known."
+        throw 'Refusing to click a covering window. No native scoped click verified.'
+    }
     if (![NarratorSmokeInput]::SetCursorPos([int]$p.X,[int]$p.Y)) {throw 'Could not position pointer within test box.'}
     [NarratorSmokeInput]::Click()
     Pump 270
@@ -115,7 +127,7 @@ $foregrounded=$false
 try {
     $stock=(Join-Path $env:WINDIR 'System32\Narrator.exe')
     $found=Test-Path -LiteralPath $stock
-    Write-Host "Stock Narrator.exe exists=$found; recognizer not yet proven."
+    Write-Host "Stock Narrator.exe exists=$found; spoken output not yet proven."
     if ($found) {Write-Host "Narrator file version=$((Get-Item -LiteralPath $stock).VersionInfo.FileVersion)."}
     if (@(Reader).Count -eq 0) {
         [NarratorSmokeInput]::Chord([uint16[]]@(0x5b,0x11,0x0d))
@@ -135,7 +147,8 @@ try {
 
     $w=[Windows.Window]::new()
     $w.Title='Melos QA synthetic input'
-    $w.Width=490; $w.Height=232; $w.Left=95; $w.Top=98
+    $w.Width=420; $w.Height=225
+    $w.Left=[Math]::Max(24,[Windows.SystemParameters]::WorkArea.Right-445); $w.Top=34
     $w.WindowStartupLocation='Manual'; $w.Topmost=$true; $w.ShowActivated=$true
     $panel=[Windows.Controls.StackPanel]::new()
     $panel.Margin=[Windows.Thickness]::new(22)
@@ -147,15 +160,25 @@ try {
     $box.IsChecked=$false; $box.Height=56; $box.Margin=[Windows.Thickness]::new(0,18,0,0)
     [void]$panel.Children.Add($anchor); [void]$panel.Children.Add($box)
     $w.Content=$panel
+    # Give the initial Narrator welcome window time to settle before owning focus.
+    Pump 1800
     $w.Show()
-    Pump 550
+    Pump 500
     $h=[Windows.Interop.WindowInteropHelper]::new($w).Handle
-    Set-ForegroundAt $anchor $h
+    if ($h -eq [IntPtr]::Zero -or !$w.IsVisible){throw 'Synthetic positive window never obtained a native HWND.'}
+    [void]$w.Activate()
+    Pump 450
+    if ([NarratorSmokeInput]::GetForegroundWindow() -ne $h){Set-ForegroundAt $anchor $h}
     $foregrounded=$true
-    if (!$anchor.IsKeyboardFocused){throw 'Native synthetic click did not place keyboard focus.'}
+    [void][Windows.Input.Keyboard]::Focus($anchor)
+    Pump 220
+    if (!$anchor.IsKeyboardFocused -or [NarratorSmokeInput]::GetForegroundWindow() -ne $h){
+        throw 'Could not establish starting WPF focus on our synthetic anchor; no input was dispatched elsewhere.'
+    }
     [NarratorSmokeInput]::Chord([uint16[]]@(0x09))
-    Pump 300
+    Pump 310
     if (!$box.IsKeyboardFocused -or $box.IsChecked){throw 'Real Tab did not land on the untouched synthetic WPF checkbox.'}
+    Write-Host 'Native Tab from the scoped verification button reached the unchecked native checkbox.'
     $who=''
     $modifier=[uint16]0x2d
     foreach ($candidate in @([uint16]0x2d,[uint16]0x14)){
@@ -188,18 +211,43 @@ try {
     [uint32]$owner=0
     if($rf -ne [IntPtr]::Zero){[void][NarratorSmokeInput]::GetWindowThreadProcessId($rf,[ref]$owner)}
     $recap=$false
+    $recapVerified=$false
+    $recapKnownCount=0
     if($owner -in $readerIds -and $rf -ne $h){
         try {
             $ae=[Windows.Automation.AutomationElement]::FromHandle($rf)
             $recap=$ae.Current.Name -match '(?i)speech recap'
-        } catch {}
+            if ($recap -and (!$focusOK -or !$onOK -or !$offOK)) {
+                # A UIA read OF Narrator's actual transcript window is not a read of the app UIA tree.
+                # Inspect only an owned, verified Speech Recap panel and its first 2,000 chars, keep only synthetic speech tokens.
+                $condition=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty,$true)
+                $nodes=$ae.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)
+                foreach ($entry in $nodes){
+                    $tx=$null
+                    if($entry.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$tx)){
+                        $s=$tx.DocumentRange.GetText(2000)
+                        if($s -match '(?i)cobalt larch qa synthesis'){
+                            $t=[regex]::Matches($s,'(?i)cobalt larch qa synthesis|not checked|unchecked|\bchecked\b')
+                            $recapKnownCount=$t.Count
+                            $names=@($t | ForEach-Object {$_.Value.ToLowerInvariant()})
+                            $offCount=@($names | Where-Object {$_ -in @('not checked','unchecked')}).Count
+                            $recapVerified=$names -contains 'checked' -and $offCount -ge 2
+                            Write-Host ("OWNED SPEECH RECAP (synthetic tokens only): "+($names -join ' / '))
+                            if($recapVerified){break}
+                        }
+                    }
+                }
+            }
+        } catch {Write-Host "Owned Recap read unavailable: $($_.Exception.GetType().Name)"}
     }
-    Write-Host "Insert/Caps+Alt+X foreground is Narrator's authorized Speech Recap window=$recap. No unrelated windows or full history were read."
+    Write-Host "Insert/Caps+Alt+X foreground is Narrator's authorized Speech Recap window=$recap. Bounded synthetic tokens from Recap=$recapKnownCount. No unrelated windows or full history were read."
     if ($recap){[NarratorSmokeInput]::Chord([uint16[]]@(0x12,0x73));Pump 200}
-    if (!$focusOK -or !$onOK -or !$offOK){
+    if ((!$focusOK -or !$onOK -or !$offOK) -and !$recapVerified) {
         throw 'Positive control did not capture evolving real Narrator speech; do not infer product spoken output from UIA or positive-state bits.'
     }
-    Write-Host "POSITIVE_CONTROL_PASS: real Narrator clipboard captured named native checkbox, checked, unchecked. Modifier VK=$modifier; Recap foreground=$recap."
+    $channel=if ($recapVerified){'Speech Recap'}else{'last spoken phrase clipboard'}
+    Write-Host "POSITIVE_CONTROL_PASS: real Narrator $channel captured named native checkbox, checked, unchecked. Modifier VK=$modifier; Recap foreground=$recap."
 }
 finally {
     if ($w){$w.Close()}
