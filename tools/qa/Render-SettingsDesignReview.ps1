@@ -302,7 +302,6 @@ foreach($geometry in @('930,768','720,640')) {
     Write-Host $result
     Add-Content -LiteralPath (Join-Path $root 'prototype-verification.txt') -Value $result -Encoding utf8
 }
-& (Join-Path $PSScriptRoot 'Test-SettingsDesignKeyboard.ps1') -Chrome $chrome -Uri $uri -EvidenceFolder $root
 Add-Type -AssemblyName System.Drawing
 foreach($shot in @(
     @{Tag='13-review-display';Suffix='?view=after';Geometry='930,768'},
@@ -324,3 +323,4 @@ foreach($shot in @(
     $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
     for($i=0;$i -lt $encoded.Length;$i+=5200) { Write-Host ('FRAME_' + $shot.Tag + ':' + $encoded.Substring($i,[Math]::Min(5200,$encoded.Length-$i))) }
 }
+& (Join-Path $PSScriptRoot 'Test-SettingsDesignKeyboard.ps1') -Chrome $chrome -Uri $uri -EvidenceFolder $root

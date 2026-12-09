@@ -64,7 +64,9 @@ function Test-Keyboard([int]$width,[int]$height){
             if([DateTime]::UtcNow -ge $deadline){throw 'Prototype did not finish loading.'}
             Start-Sleep -Milliseconds 120
         }
-        Assert-Browser "innerWidth===$width" 'requested viewport width'
+        Cdp 'Emulation.setDeviceMetricsOverride' @{width=$width;height=$height;deviceScaleFactor=1;mobile=$false;screenWidth=$width;screenHeight=$height} | Out-Null
+        $actual=JS 'JSON.stringify([innerWidth,innerHeight])'
+        Assert-Browser "innerWidth===$width && innerHeight===$height" "requested CSS viewport, observed $actual"
         # Record only trusted keys delivered through Chrome's input domain.
         JS "window.keyAudit=[];document.addEventListener('keydown',e=>{if(e.isTrusted)window.keyAudit.push(e.key)},true);true" | Out-Null
         Key 'f' 70 'KeyF' 2
