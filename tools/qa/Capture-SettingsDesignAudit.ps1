@@ -288,4 +288,45 @@ if ($advanced) {
 } else {
     Note 'The More lyric options group header could not be proved visible in the narrow flow.'
 }
+
+# A re-audit of the second native search result: verify that the original slider is real
+# and its accessibility range agrees with the official tag. Leave the installed value untouched.
+$rw=[int](840*$scale);$rh=[int](640*$scale)
+if ($screen.Width -ge $rw -and $screen.Height -ge $rh) {
+    [SettingsLab]::Resize($window.H,[int](($screen.Width-$rw)/2),[int](($screen.Height-$rh)/2),$rw,$rh) | Out-Null
+    Start-Sleep -Milliseconds 600
+}
+$appearance=Named $node @('Appearance','外观','外觀')
+if (!$appearance) { Note 'Appearance navigation unavailable after narrow-window review; no native slider claim.' }
+else {
+    ClickUI $appearance
+    $box=WindowRect $window.H
+    $fontSlider=$null
+    $range=$null
+    for($j=0;$j -lt 7 -and !$fontSlider;$j++){
+        foreach($item in @(All $node | Where-Object {
+                (Usable $_) -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Slider'})){
+            $candidate=$null
+            if(!$item.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern,[ref]$candidate)){continue}
+            if($candidate.Current.Minimum -eq 80 -and $candidate.Current.Maximum -eq 125){
+                $r=$item.Current.BoundingRectangle
+                if($r.Top -ge $box.Top+96 -and $r.Bottom -le $box.Bottom-10){
+                    $fontSlider=$item;$range=$candidate;break
+                }
+            }
+        }
+        if(!$fontSlider){[SettingsLab]::Wheel($box.Right-132,$box.Top+215,-120);Start-Sleep -Milliseconds 480}
+    }
+    if($fontSlider) {
+        $mediaSizeLabel=Named $node @('媒体文字大小','媒體文字大小','Media text size')
+        if($mediaSizeLabel) {
+            Note "Native Appearance media-text-size slider: $($mediaSizeLabel.Current.Name); current=$($range.Current.Value) range=$($range.Current.Minimum)..$($range.Current.Maximum) percent. Read only."
+            Capture '16-native-media-text-size' (WindowRect $window.H)
+        } else {
+            Note 'Found an 80..125 native slider but could not prove its label; not counted as native media text size evidence.'
+        }
+    } else {
+        Note 'The native Appearance 80..125 media text size slider could not be proved visible; source-only evidence for its range.'
+    }
+}
 Note 'This capture does not establish keyboard traversal, screen-reader narration, high DPI scaling, or 100% task completion.'
