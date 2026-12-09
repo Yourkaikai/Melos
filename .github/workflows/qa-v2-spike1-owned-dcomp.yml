@@ -1,0 +1,33 @@
+name: Melos V2 owned-window DirectComposition (Spike 1)
+on:
+  push:
+    branches: ['qa/v2-spike1-owned-dcomp-20261209']
+    paths:
+      - 'experiments/v2/owned-dcomp/**'
+      - '.github/workflows/qa-v2-spike1-owned-dcomp.yml'
+permissions:
+  contents: read
+jobs:
+  spike:
+    name: Owned DComp / real composed pixels / independent pump
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and test two owned windows on the hosted desktop
+        shell: pwsh
+        run: ./experiments/v2/owned-dcomp/RunHosted.ps1
+      - name: Upload only scoped synthetic PNG and text evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: owned-dcomp-spike-evidence
+          path: |
+            ${{ runner.temp }}/melos-v2-owned-dcomp-evidence/run.txt
+            ${{ runner.temp }}/melos-v2-owned-dcomp-evidence/before.png
+            ${{ runner.temp }}/melos-v2-owned-dcomp-evidence/rebuilt.png
+            ${{ runner.temp }}/melos-v2-owned-dcomp-evidence/build.txt
+          if-no-files-found: warn
+          retention-days: 7
