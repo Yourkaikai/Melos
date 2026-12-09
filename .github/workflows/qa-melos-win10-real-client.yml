@@ -1,0 +1,30 @@
+name: QA genuine Windows 10 22H2 x64 Enterprise evaluation startup
+on:
+  push:
+    branches: [qa/win10-release-package-startup-20261209]
+    paths:
+      - '.github/workflows/qa-melos-win10-real-client.yml'
+      - 'qa/win10-release-package-startup/Guest.ps1'
+      - 'qa/win10-release-package-startup/boot-win10.sh'
+      - 'qa/win10-release-package-startup/prepare-guest.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  own-19045-client-clean-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 33
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Boot exact Microsoft Evaluation EN-US x64 and exercise in an isolated standard account
+        shell: bash
+        run: bash qa/win10-release-package-startup/boot-win10.sh "$RUNNER_TEMP/melos-actual-win10-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: genuine-windows-10-22h2-boot-observations
+          path: ${{ runner.temp }}/melos-actual-win10-evidence/
+          if-no-files-found: warn
+          retention-days: 7
