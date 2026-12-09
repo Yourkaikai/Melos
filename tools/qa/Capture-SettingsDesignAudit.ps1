@@ -50,6 +50,15 @@ public static class SettingsLab {
   [DllImport("user32.dll")] static extern void mouse_event(uint flags,int x,int y,uint data,nuint extra);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(nint h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(nint h,int command);
+  public static void TidyConsoleBackground() {
+    EnumWindows(delegate(nint h,nint a) {
+      if (!IsWindowVisible(h)) return true;
+      var c=new StringBuilder(260); GetClassName(h,c,c.Capacity);
+      if(c.ToString()=="ConsoleWindowClass" || c.ToString()=="CASCADIA_HOSTING_WINDOW_CLASS") ShowWindow(h,6);
+      return true;
+    },0);
+  }
   [DllImport("user32.dll")] static extern bool SetWindowPos(nint h,nint after,int x,int y,int w,int t,uint flags);
   public static bool Resize(nint h,int x,int y,int w,int t) { return SetWindowPos(h,0,x,y,w,t,4); }
   public static void Move(int x,int y) { SetCursorPos(x,y); }
@@ -77,7 +86,7 @@ function Soon([scriptblock]$check,[int]$seconds=8) {
     $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
     do { $found=& $check; if ($found) { return $found }; Start-Sleep -Milliseconds 280 } while ([DateTime]::UtcNow -lt $deadline)
 }
-function WindowRect([nint]$hwnd) {
+function WindowRect([IntPtr]$hwnd) {
     $rc=[SettingsLab+RECT]::new()
     if (![SettingsLab]::GetWindowRect($hwnd,[ref]$rc)) { throw 'Cannot locate audited window.' }
     [Drawing.Rectangle]::FromLTRB($rc.L,$rc.T,$rc.R,$rc.B)
@@ -142,13 +151,14 @@ $desktop=[System.Windows.Automation.AutomationElement]::RootElement
 # The release can draw the idle icon under Explorer's taskbar rather than owning a top-level HWND.
 # For this exact runner viewport, the prior frame put the published Melos idle disc at (29, 744).
 # Take a new baseline frame and still require a Melos-owned Settings item after this right-click.
+[SettingsLab]::TidyConsoleBackground()
 [SettingsLab]::Move([int]($screen.Width/2),70)
 Start-Sleep -Seconds 6
 $bar = [SettingsLab]::Scan($melosPid) |
     Where-Object { $_.W -ge 18 -and $_.W -le 520 -and $_.B -ge 18 -and $_.B -le 70 -and $_.T -gt $screen.Bottom-100 } |
     Sort-Object L | Select-Object -First 1
 [SettingsLab]::Scan($melosPid) | ForEach-Object { Note "Visible app window: '$($_.Title)' $($_.Class) [$($_.L),$($_.T) $($_.W)x$($_.B)]" }
-$cBar=[Drawing.Rectangle]::new($screen.Left,$screen.Bottom-90,$screen.Width,90)
+$cBar=[Drawing.Rectangle]::new($screen.Left,$screen.Bottom-46,$screen.Width,46)
 Capture '01-taskbar-entry' $cBar
 if ($bar) {
     [SettingsLab]::Click([int]($bar.L+$bar.W/2),[int]($bar.T+$bar.B/2),$true)
@@ -165,10 +175,23 @@ $menu = Soon {
 } 8
 if (!$menu) {
     Start-Sleep -Milliseconds 450
-    Capture '02-menu-blocked' ([Drawing.Rectangle]::new($screen.Left,$screen.Bottom-430,[Math]::Min(630,$screen.Width),430))
     throw 'The right-click menu did not expose its Settings item to Windows UI Automation.'
 }
-Capture '02-settings-menu' ([Drawing.Rectangle]::new($screen.Left,$screen.Bottom-430,[Math]::Min(630,$screen.Width),430))
+$walk=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+$parent=$walk.GetParent($menu)
+$menuRect=$null
+for ($hop=0;$hop -lt 7 -and $parent;$hop++) {
+    $bounds=$parent.Current.BoundingRectangle
+    if (!$bounds.IsEmpty -and $bounds.Width -ge 170 -and $bounds.Width -le 330 -and
+        $bounds.Height -ge 190 -and $bounds.Height -le 500) {
+        $menuRect=[Drawing.Rectangle]::FromLTRB([int]($bounds.Left+2),[int]($bounds.Top+2),[int]($bounds.Right-2),[int]($bounds.Bottom-2))
+        break
+    }
+    $parent=$walk.GetParent($parent)
+}
+if ($menuRect) { Capture '02-settings-menu' $menuRect }
+elseif ($screen.Width -eq 1024 -and $screen.Height -eq 768) { Capture '02-settings-menu' ([Drawing.Rectangle]::new(39,376,260,352)) }
+else { Note 'Settings item was verified, but its menu bounds were unavailable for a tight screenshot.' }
 ClickUI $menu
 $window=Soon { [SettingsLab]::Scan($melosPid) | Where-Object { $_.Title -eq 'Melos' -and $_.W -ge 700 -and $_.B -ge 470 } | Select-Object -First 1 } 12
 if (!$window) { throw 'Settings window did not open through the real taskbar menu.' }
