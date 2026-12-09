@@ -18,7 +18,7 @@ using Windows.Media.Control;
 
 internal static partial class NativeIdle
 {
-    private const uint VkF9 = 0x78;
+    private const int ExplicitQaTrigger = 0x8000 + 0x516;
     private const nint PrivateInputTag = 0x12AC7;
     private static readonly long ProcessBirthUtc = DateTime.UtcNow.Ticks;
     private static readonly List<Mark> Boots = [];
@@ -84,7 +84,7 @@ internal static partial class NativeIdle
             MarkBoot("real-edge-confirmed-paused");
             // In every arm, initialize a tiny independent WPF launcher before the measurement.
             // This makes comparisons show panel-specific cold cost, not the first WPF HWND in a bare CLR process.
-            var launch = new Button { Content = "F9 - open Melos (QA only)", MinHeight = 34 };
+            var launch = new Button { Content = "打开 Melos 实测卡片（仅隔离 QA）", MinHeight = 34 };
             host = new Window { Title = "Own native input launch pad", Content = launch,
                 Width = 428, Height = 176, Left = target.WorkArea.Left + 30, Top = target.WorkArea.Top + 23,
                 ShowActivated = true, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -126,7 +126,7 @@ internal static partial class NativeIdle
             await Browser(node, script, profile, uri, "state");
             RequireTrimOff();
             Log("result", new { conditionCoverage = "complete", mode, actualOpenings = 3, productionSourcesUnchanged = true,
-                foregroundOnlyTagVerified = true, noBackgroundWorkingSetTrim = true });
+                scope = "target-verified Windows input or explicit own-queue control; read per-opening mode", noBackgroundWorkingSetTrim = true });
         }
         finally
         {
@@ -165,15 +165,32 @@ internal static partial class NativeIdle
         var children = new List<(string Tag, FrameworkElement Child)>();
         var motionRootVisible = false;
         var nativeMessageCount = 0;
+        var routedMouseDown = false;
+        string inputRoute = "unassigned";
 
         nint Hook(nint window, int msg, nint wp, nint lp, ref bool handled)
         {
-            if (window == hwnd && msg == 0x100 && wp == (nint)VkF9 && GetMessageExtraInfo() == PrivateInputTag && sent)
+            if (window != hwnd || !sent) return 0;
+            if (msg == ExplicitQaTrigger && wp == PrivateInputTag && inputRoute == "own-HWND-command-control")
             {
+                handled = true;
                 nativeMessageCount++;
-                Add("tagged-WM_KEYDOWN");
+                Add("reserved-command-received");
+                OpenActualPanel();
             }
             return 0;
+        }
+
+        void ObserveOsQueue(ref MSG message, ref bool handled)
+        {
+            // Observe the WPF thread's retrieved native input before WPF handles or translates it.
+            // Leave 'handled' untouched.
+            if (message.hwnd == hwnd && message.message == 0x201 && GetMessageExtraInfo() == PrivateInputTag &&
+                sent && inputRoute == "verified-window-mouse")
+            {
+                nativeMessageCount++;
+                Add("tagged-WM_LBUTTONDOWN");
+            }
         }
 
         void ObserveVisuals()
@@ -204,14 +221,21 @@ internal static partial class NativeIdle
             ObserveVisuals();
         }
 
-        void KeyPress(object sender, KeyEventArgs e)
+        void MousePress(object sender, MouseButtonEventArgs e)
         {
-            if (e.Key != Key.F9 || !sent || !marks.ContainsKey("tagged-WM_KEYDOWN") || panel is not null)
+            if (!sent || inputRoute != "verified-window-mouse" || panel is not null)
                 return;
             e.Handled = true;
+            routedMouseDown = true;
+            OpenActualPanel();
+        }
+
+        void OpenActualPanel()
+        {
+            if (panel is not null) return;
             try
             {
-                Add("wpf-owned-control-key-handler");
+                Add(routedMouseDown ? "wpf-owned-control-mouse-handler" : "wpf-owned-hwnd-control-handler");
                 Add("before-stock-panel-factory");
                 panel = App.Services.GetRequiredService<TaskbarFullPanelWindow>();
                 Add("after-stock-panel-factory");
@@ -254,46 +278,61 @@ internal static partial class NativeIdle
 
         try
         {
-            host.Activate();
-            SetForegroundWindow(hwnd);
-            launch.Focus();
-            Keyboard.Focus(launch);
+            // Identify our actual on-screen target. No click goes to foreign or obscured windows.
+            host.Topmost = true;
             await host.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             await Task.Delay(50);
-            Need(GetForegroundWindow() == hwnd && Keyboard.FocusedElement == launch, "not our foreground WPF launch control; no key was sent");
             source.AddHook(Hook);
-            launch.PreviewKeyDown += KeyPress;
+            ComponentDispatcher.ThreadPreprocessMessage += ObserveOsQueue;
+            launch.PreviewMouseLeftButtonDown += MousePress;
             using var queue = new InputProbe(host);
             await Task.Delay(190);
-            Need(GetForegroundWindow() == hwnd && Keyboard.FocusedElement == launch, "lost owned foreground; no key was sent");
-            var events = new[]
+            var onScreen = launch.PointToScreen(new Point(launch.ActualWidth/2, launch.ActualHeight/2));
+            var point = new ScreenPoint { X=(int)Math.Round(onScreen.X), Y=(int)Math.Round(onScreen.Y) };
+            var verifiedPoint = IsWindowVisible(hwnd) && Owns(hwnd) && WindowFromPoint(point) == hwnd &&
+                SetCursorPos(point.X, point.Y) && GetCursorPos(out var observed) &&
+                observed.X==point.X && observed.Y==point.Y && WindowFromPoint(observed)==hwnd;
+            if (verifiedPoint)
             {
-                new NativeInput { Type=1, Union = new() { Key = new() { Vk=(ushort)VkF9, ExtraInfo=PrivateInputTag } } },
-                new NativeInput { Type=1, Union = new() { Key = new() { Vk=(ushort)VkF9, Flags=2, ExtraInfo=PrivateInputTag } } }
-            };
-            StartMark = Timestamp("sendinput-own-f9-start");
-            sent = true;
-            // Gated: only the disposable runner's own active WPF HWND can receive this tagged key.
-            Need(SendInput((uint)events.Length, events, Marshal.SizeOf<NativeInput>()) == events.Length,
-                "actual Windows keyboard injection was not accepted");
-            Add("sendinput-return");
+                inputRoute = "verified-window-mouse";
+                var events = new[]
+                {
+                    new NativeInput { Type=0, Union = new() { Mouse = new() { Flags=2, ExtraInfo=PrivateInputTag } } },
+                    new NativeInput { Type=0, Union = new() { Mouse = new() { Flags=4, ExtraInfo=PrivateInputTag } } }
+                };
+                StartMark = Timestamp("sendinput-target-verified-lmb-start");
+                sent = true;
+                Need(SendInput((uint)events.Length, events, Marshal.SizeOf<NativeInput>()) == events.Length,
+                    "actual Windows mouse injection was not accepted");
+                Add("sendinput-return");
+            }
+            else
+            {
+                inputRoute = "own-HWND-command-control";
+                StartMark = Timestamp("reserved-command-enqueue");
+                sent = true;
+                Need(Owns(hwnd) && PostMessageW(hwnd, ExplicitQaTrigger, PrivateInputTag, 0),
+                    "native command to our own WPF window failed");
+                Add("posted-own-command");
+            }
             await trigger.Task.WaitAsync(TimeSpan.FromSeconds(6));
             await ready.Task.WaitAsync(TimeSpan.FromSeconds(6));
             // Opacity checkpoints separate "render notification" from the animation reaching its final appearance.
             await finished.Task.WaitAsync(TimeSpan.FromSeconds(4));
             await Task.Delay(95);
             await queue.Finish();
-            Need(panel is { IsVisible:true, ActualWidth: > 100 } && wasVisible && motionRootVisible && nativeMessageCount == 1,
-                "did not capture a real tagged key through visible/rendered panel");
+            Need(panel is { IsVisible:true, ActualWidth: > 100 } && wasVisible && motionRootVisible && nativeMessageCount == 1 &&
+                (inputRoute != "verified-window-mouse" || routedMouseDown),
+                "did not capture the labelled native-input route through our visible rendered WPF panel");
             var openQueue = queue.WindowSamples;
             var start = marks["before-stock-panel-factory"];
             var end = marks["after-stock-show-at-work-area"];
             Log("panel-open", new
             {
-                mode, n, cold = n==1, source="owned Windows tagged F9 -> WPF -> original stock work-area open",
+                mode, n, cold = n==1, inputRoute, source="owned WPF -> original stock work-area open",
                 width=panel.ActualWidth,height=panel.ActualHeight,
                 landmarks = Relative(StartMark, marks.Values.OrderBy(x=>x.At)),
-                requestToNative = Ms(StartMark.At,marks["tagged-WM_KEYDOWN"].At),
+                requestToNative = Ms(StartMark.At,marks[inputRoute == "verified-window-mouse" ? "tagged-WM_LBUTTONDOWN" : "reserved-command-received"].At),
                 constructMs = Ms(start.At,marks["after-stock-panel-factory"].At),
                 constructionJitMs = marks["after-stock-panel-factory"].JitMs-start.JitMs,
                 visibilityUpperBoundMs = Ms(StartMark.At,marks["win32-visible-by-show-return"].At),
@@ -316,7 +355,9 @@ internal static partial class NativeIdle
         {
             CompositionTarget.Rendering -= Frame;
             source.RemoveHook(Hook);
-            launch.PreviewKeyDown -= KeyPress;
+            ComponentDispatcher.ThreadPreprocessMessage -= ObserveOsQueue;
+            launch.PreviewMouseLeftButtonDown -= MousePress;
+            host.Topmost = false;
             if (panel is { IsVisible:true }) panel.Close();
         }
     }
@@ -326,16 +367,16 @@ internal static partial class NativeIdle
     [StructLayout(LayoutKind.Explicit)]
     private struct NativeInputUnion
     {
-        [FieldOffset(0)] public NativeKey Key;
-        [FieldOffset(0)] public NativeMouse Padding; // matches the native union's maximum size/alignment
+        [FieldOffset(0)] public NativeMouse Mouse;
     }
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeKey { public ushort Vk; public ushort Scan; public uint Flags; public uint Time; public nint ExtraInfo; }
-    [StructLayout(LayoutKind.Sequential)]
     private struct NativeMouse { public int X,Y; public uint Data,Flags,Time; public nint ExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint { public int X,Y; }
     [DllImport("user32.dll")] private static extern nint GetMessageExtraInfo();
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(ScreenPoint point);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetCursorPos(out ScreenPoint point);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint count, [In] NativeInput[] events, int nativeSize);
 }
