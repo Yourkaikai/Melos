@@ -71,16 +71,18 @@ try {
   const checkStatus=str=>evalJs(sel("#status")+".textContent.includes("+JSON.stringify(str)+")");
   const inside=str=>evalJs(`document.querySelector("#card-feedback").textContent.includes(${JSON.stringify(str)})
     && document.querySelector("#card-live").textContent.includes(${JSON.stringify(str)})`);
-  const clearText=()=>evalJs(`(()=>{
+  const textGeometry=()=>evalJs(`(()=>{
     const shape=e=>e.getBoundingClientRect();
     const no=(a,b)=>a.left>=b.right+2||b.left>=a.right+2||a.bottom+2<=b.top||b.bottom+2<=a.top;
     const visible=e=>e&&e.getBoundingClientRect().width>0&&getComputedStyle(e).visibility!=='hidden';
     const sample=document.querySelector(".sample"), lyric=sample.querySelector(".lyric"), clock=sample.querySelector(".clock");
     const status=sample.querySelector(".card-feedback"), controls=Array.from(sample.querySelectorAll(".under button")).filter(visible);
-    if(!visible(clock)||!clock.textContent.includes("/")) return false;
+    if(!visible(clock)||!clock.textContent.includes("/")) return {pass:false,why:"missing clock"};
     const pieces=[lyric,clock,status].filter(visible);
-    return pieces.every((a,i)=>controls.every(b=>no(shape(a),shape(b)))&&pieces.slice(i+1).every(b=>no(shape(a),shape(b))));
+    const pass=pieces.every((a,i)=>controls.every(b=>no(shape(a),shape(b)))&&pieces.slice(i+1).every(b=>no(shape(a),shape(b))));
+    return {pass,boxes:[...pieces,...controls].map(e=>{const r=shape(e);return [e.className,e.id,r.x,r.y,r.width,r.height];})};
   })()`);
+  const clearText=async()=> (await textGeometry()).pass;
   const seqDesktop=["lyrics","audio","settings"];
   assert.deepEqual(await utility(),seqDesktop);
   assert(await geometry(),"standard rail geometry");
@@ -146,7 +148,8 @@ try {
       assert(await clearText(),"mobile lyric/time rectangles must not overlap controls "+mode);
       await choose("wait");await click("#a-lyrics");
       assert(await inside("等待确认"));
-      assert(await clearText(),"mobile lyric/time/status rectangles must not overlap controls "+mode);
+      const inProgress=await textGeometry();
+      assert(inProgress.pass,"mobile lyric/time/status rectangles must not overlap controls "+mode+" "+JSON.stringify(inProgress));
       await click("#resolve");
       // Restore the confirmed-on baseline so comparisons all show the exact same lyric content.
       if(await pressed("lyrics")==="false"){await click("#a-lyrics");await click("#resolve");}
