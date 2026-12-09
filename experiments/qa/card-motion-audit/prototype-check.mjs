@@ -67,7 +67,7 @@ try {
   const transport=()=>evalJs(`Array.from(document.querySelectorAll(".trans [data-trans]")).filter(e=>!e.classList.contains("secondary")).map(e=>{const a=e.getBoundingClientRect(),b=document.querySelector(".sample").getBoundingClientRect();return [e.dataset.trans,a.x-b.x,a.y-b.y,a.width,a.height]})`);
   const utility=()=>evalJs(`Array.from(document.querySelectorAll(".tools button")).filter(e=>e.getBoundingClientRect().width>0).map(e=>e.dataset.which)`);
   const geometry=()=>evalJs(`(()=>{const s=document.querySelector('.sample').getBoundingClientRect(); const rects=Array.from(document.querySelectorAll('.tools button')).filter(e=>e.getBoundingClientRect().width>0).map(e=>{const b=e.getBoundingClientRect(); return [b.left,b.right,b.top,b.bottom,b.width,b.height]});
-    const o=document.querySelector('.trans [data-trans=next]').getBoundingClientRect();return rects.length<=4&&rects.every(b=>b[0]>=s.left-1&&(b[0]>=o.right-1||b[2]>=o.bottom+1)&&b[1]<=s.right+1&&b[2]>=s.top-1&&b[3]<=s.bottom+1&&b[4]>=24&&b[5]>=24)&&document.documentElement.scrollWidth<=innerWidth;})()`);
+    const o=document.querySelector('.trans [data-trans=next]').getBoundingClientRect();return rects.length<=4&&rects.every(b=>b[0]>=s.left-1&&(b[0]>=o.right-1||b[2]>=o.bottom+1)&&b[1]<=s.right+1&&b[2]>=s.top-1&&b[3]<=s.bottom+1&&b[4]>=24&&b[5]>=24)&&document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll(".board")].every(e=>e.scrollWidth<=e.clientWidth+1);})()`);
   const checkStatus=str=>evalJs(sel("#status")+".textContent.includes("+JSON.stringify(str)+")");
   const inside=str=>evalJs(`document.querySelector("#card-feedback").textContent.includes(${JSON.stringify(str)})
     && document.querySelector("#card-live").textContent.includes(${JSON.stringify(str)})`);
@@ -174,7 +174,7 @@ try {
   await click("#resolve");assert.equal(await pressed("translate"),"true");
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"forced-colors",value:"none"}]});
   await screenshot("09-专注-原图与可点样品");
-  notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; all lyric/clock/inline cue/transport rectangles are separate; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
+  notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; no internal horizontal scrolling, all lyric/clock/inline cue/transport rectangles separate; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
   if(frames.length>=5){
     const videoDir=join(out,"screencast");mkdirSync(videoDir,{recursive:true});
     let concat="";

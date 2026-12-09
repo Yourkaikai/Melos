@@ -269,6 +269,12 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
  .sample[data-mode=wide] .lyric{top:16%;}
 }
 @media(forced-colors:active){.card-feedback{border:1px solid CanvasText;background:Canvas;color:CanvasText}}
+
+.board{grid-template-columns:minmax(0,1fr);}
+.sample{min-width:0;}
+@media(max-width:440px){
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:136px;aspect-ratio:auto;}
+}
 </style>
 <main>
 <header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
