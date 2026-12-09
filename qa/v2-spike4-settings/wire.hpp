@@ -67,8 +67,11 @@ inline bool Exact(HANDLE file, HANDLE stop, void* data, DWORD size, bool write, 
         const auto completed = write
             ? WriteFile(file, cursor, size, &n, &ov)
             : ReadFile(file, cursor, size, &n, &ov);
-        if (!completed && (GetLastError() != ERROR_IO_PENDING || !Await(file, ov, stop, deadline, n)))
+        if (completed) {
+            if (!GetOverlappedResult(file, &ov, &n, FALSE)) return false;
+        } else if (GetLastError() != ERROR_IO_PENDING || !Await(file, ov, stop, deadline, n)) {
             return false;
+        }
         if (!n || n > size) return false;
         cursor += n;
         size -= n;

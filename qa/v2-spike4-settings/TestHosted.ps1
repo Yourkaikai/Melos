@@ -5,6 +5,14 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUN
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Spike4NativeUi {
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDlgItem(IntPtr parent, int id);
+}
+'@
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vsRoot = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vsRoot -or $LASTEXITCODE -ne 0) { throw 'Windows x64 MSVC toolchain was not found.' }
@@ -89,7 +97,17 @@ function Read-SyntheticMemo {
     if ($reply[0] -ne 0 -or $reply.Length -lt 2) { throw 'Host did not return the synthetic memo.' }
     return $utf8.GetString($reply,1,$reply.Length-1)
 }
-function Find-Edit([int]$OwnerPid) {
+function Find-Edit($OwnUi) {
+    $OwnUi.Refresh()
+    if ($OwnUi.HasExited) { throw "Native settings returned $($OwnUi.ExitCode) before the EDIT was ready." }
+    $OwnerPid = $OwnUi.Id
+    if ($OwnUi.MainWindowHandle -ne [IntPtr]::Zero) {
+        $control = [Spike4NativeUi]::GetDlgItem($OwnUi.MainWindowHandle, 1001)
+        if ($control -ne [IntPtr]::Zero) {
+            $realEdit = [System.Windows.Automation.AutomationElement]::FromHandle($control)
+            if ($realEdit -and !$realEdit.Current.IsOffscreen) { return $realEdit }
+        }
+    }
     $byPid = New-Object System.Windows.Automation.PropertyCondition ($a::ProcessIdProperty,$OwnerPid)
     foreach ($win in $root.FindAll([System.Windows.Automation.TreeScope]::Children,$byPid)) {
         if ($win.Current.IsOffscreen) { continue }
@@ -113,7 +131,7 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
     $ui = Start-Process -FilePath $settingsExe -ArgumentList @($nonce,$fixtureHost.Id,$start) -WorkingDirectory $work -RedirectStandardOutput $traceFile -PassThru
     try {
         $edit = Wait-For "enabled visible native Edit for trial $Ordinal" {
-            $e = Find-Edit $ui.Id
+            $e = Find-Edit $ui
             if ($e -and $e.Current.IsEnabled) { return $e }
         }
         $uiaMs = 1000.0 * ([Diagnostics.Stopwatch]::GetTimestamp() - $start) / [Diagnostics.Stopwatch]::Frequency
@@ -145,6 +163,11 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
         }
         $timings.Add([pscustomobject]$sample)
         Write-Host ('SAMPLE ' + ($sample | ConvertTo-Json -Compress -Depth 5))
+    } catch {
+        $ui.Refresh()
+        Write-Host "UI_FAILURE pid=$($ui.Id) exited=$($ui.HasExited) hwnd=$($ui.MainWindowHandle)"
+        if (Test-Path $traceFile) { Write-Host (Get-Content -LiteralPath $traceFile -Raw) }
+        throw
     } finally {
         if (!$ui.HasExited) { $ui.Kill(); $ui.WaitForExit() }
     }
@@ -159,6 +182,7 @@ try {
     }
     Write-Host (Get-Content $logFile)
     $initial = 'Seed memo'
+    Verify ((Read-SyntheticMemo) -ceq $initial) 'independent test client reads the current-user local host before opening Settings'
     $next = $initial
     $cjk = -join @(0x6625,0x98ce,0x65b0,0x503c | ForEach-Object { [char]$_ })
     foreach ($n in 1..6) {

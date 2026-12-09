@@ -45,6 +45,15 @@ bool Parse(std::wstring_view hostArg, std::wstring_view startArg, StartArgs& arg
     return true;
 }
 
+void Trace(const char* stage, DWORD code = 0) {
+    char line[160]{};
+    const auto count = std::snprintf(line, sizeof(line), "UI_TRACE %s code=%lu\n", stage, code);
+    if (count <= 0 || count >= static_cast<int>(sizeof(line))) return;
+    const auto out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD written;
+    if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, line, static_cast<DWORD>(count), &written, nullptr);
+}
+
 void ReportReady(HWND dialog, const StartArgs& args) {
     LARGE_INTEGER now{}, frequency{};
     if (!QueryPerformanceCounter(&now) || !QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0)
@@ -72,17 +81,33 @@ bool QueryOrUpdate(Ui& ui, Frame& request, std::wstring& payload) {
             OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
         if (client) {
             ULONG pid{};
-            if (!GetNamedPipeServerProcessId(client.value, &pid) || pid != ui.args.hostPid)
+            if (!GetNamedPipeServerProcessId(client.value, &pid) || pid != ui.args.hostPid) {
+                Trace("wrong-or-unverified-host", pid);
                 return false;
+            }
             Frame reply{};
-            return Send(client.value, ui.stop.value, request, deadline) &&
-                Receive(client.value, ui.stop.value, reply, deadline) == ReadResult::Ok &&
-                reply.bytes[0] == kOk && DecodeMemo(reply, payload);
+            if (!Send(client.value, ui.stop.value, request, deadline)) {
+                Trace("request-not-sent", GetLastError());
+                return false;
+            }
+            if (Receive(client.value, ui.stop.value, reply, deadline) != ReadResult::Ok) {
+                Trace("response-not-read", GetLastError());
+                return false;
+            }
+            if (reply.bytes[0] != kOk || !DecodeMemo(reply, payload)) {
+                Trace("invalid-response", reply.bytes[0]);
+                return false;
+            }
+            return true;
         }
         const auto err = GetLastError();
-        if (err != ERROR_PIPE_BUSY && err != ERROR_FILE_NOT_FOUND) return false;
+        if (err != ERROR_PIPE_BUSY && err != ERROR_FILE_NOT_FOUND) {
+            Trace("pipe-open-failed", err);
+            return false;
+        }
         WaitForSingleObject(ui.stop.value, 15);
     }
+    Trace("pipe-wait-expired");
     return false;
 }
 
@@ -200,12 +225,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         good = !ui.args.path.empty() && Parse(argv[2], argv[3], ui.args);
     }
     LocalFree(argv);
-    if (!good || !ui.stop) return 64;
+    if (!good || !ui.stop) {
+        Trace("bad-launch-arguments", static_cast<DWORD>(argc));
+        return 64;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto wnd = CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr,
         Dialog, reinterpret_cast<LPARAM>(&ui));
-    if (!wnd) return 2;
+    if (!wnd) {
+        Trace("could-not-create-dialog", GetLastError());
+        return 2;
+    }
     ShowWindow(wnd, SW_SHOWNORMAL);
+    Trace("dialog-created");
     Frame read{};
     read.size = 1;
     read.bytes[0] = kGet;
