@@ -5,7 +5,7 @@ $PSNativeCommandUseErrorActionPreference=$false
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'Yourkaikai/Melos' -or $env:GITHUB_REF -ne 'refs/heads/qa/melos-m0-package-acceptance-20261209' -or $env:GITHUB_EVENT_NAME -ne 'push') {
   throw 'This is only for the isolated QA branch on disposable first-party GitHub-hosted Windows runners.'
 }
-$lock=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'candidate-lock.json') -Raw | ConvertFrom-Json -Depth 12
+$lock=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\m0-vm\candidate-lock.json') -Raw | ConvertFrom-Json -Depth 12
 if ($lock.schemaVersion -ne 1 -or $lock.approved -ne $true -or $lock.releaseBase -cnotmatch '^[0-9a-f]{40}$' -or $lock.updaterBase -cnotmatch '^[0-9a-f]{40}$') { throw 'The candidate lock must explicitly approve immutable Git commit SHAs.' }
 if ($lock.minMSTest -lt 1485) { throw 'A lock may not silently lower historical test coverage.' }
 $overlays=@($lock.overlays | Where-Object { $_ })
