@@ -1,5 +1,7 @@
 #include "wire.hpp"
 #include "resource.h"
+#include "memo-provider.hpp"
+#include <ole2.h>
 #include <shellapi.h>
 #include <cerrno>
 #include <cstdio>
@@ -20,6 +22,11 @@ struct StartArgs {
     LONGLONG launchTicks{};
 };
 
+struct Apartment {
+    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ~Apartment() { if (SUCCEEDED(status)) CoUninitialize(); }
+};
+
 struct Ui {
     StartArgs args;
     Handle stop{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
@@ -29,6 +36,7 @@ struct Ui {
     bool responseOk = false;
     bool isLoaded = false;
     bool pending = false;
+    bool accessibleEdit = false;
 };
 
 bool Parse(std::wstring_view hostArg, std::wstring_view startArg, StartArgs& args) {
@@ -145,6 +153,8 @@ void StartRequest(HWND wnd, Ui& ui, Frame request) {
 INT_PTR CALLBACK Dialog(HWND wnd, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_INITDIALOG) {
         SetWindowLongPtrW(wnd, DWLP_USER, l);
+        auto ui = reinterpret_cast<Ui*>(l);
+        ui->accessibleEdit = InstallMemoProvider(GetDlgItem(wnd, IDC_MEMO));
         SendDlgItemMessageW(wnd, IDC_MEMO, EM_SETLIMITTEXT, kMaxMemoUnits, 0);
         EnableWindow(GetDlgItem(wnd, IDC_MEMO), FALSE);
         EnableWindow(GetDlgItem(wnd, IDOK), FALSE);
@@ -218,6 +228,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int argc{};
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 64;
+    Apartment com;
     Ui ui;
     bool good = false;
     if (argc == 4) {
@@ -225,7 +236,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         good = !ui.args.path.empty() && Parse(argv[2], argv[3], ui.args);
     }
     LocalFree(argv);
-    if (!good || !ui.stop) {
+    if (!good || !ui.stop || FAILED(com.status)) {
         Trace("bad-launch-arguments", static_cast<DWORD>(argc));
         return 64;
     }
@@ -234,6 +245,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         Dialog, reinterpret_cast<LPARAM>(&ui));
     if (!wnd) {
         Trace("could-not-create-dialog", GetLastError());
+        return 2;
+    }
+    if (!ui.accessibleEdit) {
+        Trace("could-not-install-edit-provider");
+        DestroyWindow(wnd);
         return 2;
     }
     ShowWindow(wnd, SW_SHOWNORMAL);

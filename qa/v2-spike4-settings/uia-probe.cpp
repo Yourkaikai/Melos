@@ -24,10 +24,11 @@ struct String {
 
 // Runner helper only. This asks the OS's normal UI Automation providers, not the app via a private test hook.
 extern "C" __declspec(dllexport) int WINAPI ProbeEdit(
-    HWND hwnd, wchar_t* buffer, DWORD capacity, const wchar_t* optionalValue, int setValue, int* controlType) {
-    if (!IsWindow(hwnd) || !buffer || capacity < 2 || !controlType) return 0;
+    HWND hwnd, wchar_t* buffer, DWORD capacity, const wchar_t* optionalValue, int setValue, int* controlType, int* namedMemo) {
+    if (!IsWindow(hwnd) || !buffer || capacity < 2 || !controlType || !namedMemo) return 0;
     buffer[0] = L'\0';
     *controlType = 0;
+    *namedMemo = 0;
     Apartment com;
     if (FAILED(com.status) && com.status != RPC_E_CHANGED_MODE) return 0;
     Ref<IUIAutomation> automation;
@@ -37,6 +38,9 @@ extern "C" __declspec(dllexport) int WINAPI ProbeEdit(
     if (FAILED(automation.value->ElementFromHandle(hwnd, &edit.value))) return 0;
     CONTROLTYPEID type{};
     if (SUCCEEDED(edit.value->get_CurrentControlType(&type))) *controlType = type;
+    String name;
+    if (SUCCEEDED(edit.value->get_CurrentName(&name.value)) && name.value && std::wcscmp(name.value, L"Memo") == 0)
+        *namedMemo = 1;
     const auto copy = [&](const String& result) {
         return result.value && SysStringLen(result.value) < capacity &&
             wcscpy_s(buffer, capacity, result.value) == 0;
