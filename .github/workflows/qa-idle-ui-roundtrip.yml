@@ -1,0 +1,47 @@
+name: QA Windows idle UI roundtrip (synthetic)
+on:
+  push:
+    branches: [qa/idle-ui-roundtrip-benchmark-20261209]
+    paths:
+      - '.github/workflows/qa-idle-ui-roundtrip.yml'
+      - 'qa/idle-ui-roundtrip-benchmark/**'
+permissions:
+  contents: read
+jobs:
+  idle-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Pin product inputs and measure own WPF Dispatcher
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git diff --exit-code 1c2a1b4689dc63c4f9fde5924b20c535921fc425 -- src tests installer
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence requires unchanged product inputs.' }
+          git rev-parse HEAD
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host "$($os.Caption), $($os.Version), build=$($os.BuildNumber); architecture=$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+          $out = Join-Path $env:RUNNER_TEMP 'melos-idle-roundtrip'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          dotnet run --project qa/idle-ui-roundtrip-benchmark/IdleUiProbe.csproj -c Release -- (Join-Path $out 'evidence.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Idle UI roundtrip fixture did not establish valid evidence.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: idle-ui-roundtrip-${{ matrix.image }}
+          path: ${{ runner.temp }}/melos-idle-roundtrip/evidence.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/AFMediaBar/Classes/Abstractions/IMemoryPrunable.cs" Link="Production/IMemoryPrunable.cs" />
+    <Compile Include="../../src/AFMediaBar/Classes/Services/Diagnostics/MemoryPruneCoordinator.cs" Link="Production/MemoryPruneCoordinator.cs" />
+    <Compile Include="../../src/AFMediaBar/Classes/Services/Diagnostics/MemoryPrunePolicy.cs" Link="Production/MemoryPrunePolicy.cs" />
+    <Compile Include="../../src/AFMediaBar/Classes/Services/Diagnostics/MemoryTrimPolicy.cs" Link="Production/MemoryTrimPolicy.cs" />
+    <Compile Include="../../src/AFMediaBar/Classes/Services/Media/MediaSessionGuard.cs" Link="Production/MediaSessionGuard.cs" />
+  </ItemGroup>
+</Project>
