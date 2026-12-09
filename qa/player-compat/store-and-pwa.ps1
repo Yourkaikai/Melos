@@ -108,6 +108,9 @@ try{
     $test.stage='inspect/try installing real YouTube Music web app in the disposable profile'
     $test.data=& node (Join-Path $PSScriptRoot 'youtube-pwa.mjs') $profile | Tee-Object -FilePath (Join-Path $Evidence 'pwa.json') | ConvertFrom-Json -AsHashtable
     if($LASTEXITCODE){throw 'Google Chrome PWA observation process failed'}
+    if(!$test.data.installed -and $test.data.page.origin -eq 'https://music.youtube.com'){
+      $test.data.publicMenu=& (Join-Path $PSScriptRoot 'youtube-menu.ps1') -Chrome $chrome
+    }
    } finally {
     if(!$chrome.HasExited){$null=$chrome.CloseMainWindow();if(!$chrome.WaitForExit(3500)){$chrome.Kill($true)}}
    }

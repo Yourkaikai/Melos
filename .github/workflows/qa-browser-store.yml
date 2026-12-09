@@ -5,6 +5,7 @@ on:
     paths:
       - 'qa/player-compat/store-and-pwa.ps1'
       - 'qa/player-compat/youtube-pwa.mjs'
+      - 'qa/player-compat/youtube-menu.ps1'
       - 'qa/player-compat/apple-local.ps1'
       - '.github/workflows/qa-browser-store.yml'
 permissions:
