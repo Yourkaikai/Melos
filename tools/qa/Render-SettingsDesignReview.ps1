@@ -55,7 +55,7 @@ details{border-bottom:1px solid var(--edge);scroll-margin-top:7px}summary{displa
 <section class="section"><h2>任务栏胶囊</h2>
 <div class="preview"><small>样式预览</small><span class="capsule">◉　沿着长街 <span class="bars">▥</span></span></div>
 <div class="row" id="width" tabindex="-1"><span class="name">胶囊宽度</span><div class="choice" role="group" aria-label="胶囊宽度"><label><input type="radio" name="width" value="auto" checked><span>自动宽度</span></label><label><input type="radio" name="width" value="fixed"><span>固定宽度</span></label></div></div>
-<div class="row" id="material" tabindex="-1"><span class="name">胶囊材质</span><div class="choice" role="group" aria-label="胶囊材质" aria-describedby="materialhint"><label><input type="radio" name="material" value="clear" checked><span>全透明</span></label><label><input type="radio" name="material" value="matte"><span>哑光磨砂</span></label><label><input type="radio" name="material" value="album"><span>封面取色</span></label><label><input type="radio" name="material" value="solid"><span>纯色</span></label></div><small id="materialhint">保留任务栏原有背景；兼容透明任务栏工具。</small></div></section>
+<div class="row" id="material" tabindex="-1"><span class="name">胶囊材质</span><div class="choice" role="group" aria-label="胶囊材质" aria-describedby="materialhint"><label><input type="radio" name="material" value="clear" checked><span>全透明</span></label><label><input type="radio" name="material" value="matte"><span>哑光磨砂</span></label><label><input type="radio" name="material" value="album"><span>封面取色</span></label><label><input type="radio" name="material" value="solid"><span>纯色</span></label></div><small id="materialhint">不另外绘制底色，保留任务栏原有背景。</small></div></section>
 <section class="section"><h2>位置与内容</h2>
 <details id="position" tabindex="-1"><summary><span><span class="summarytitle">位置</span><br><span class="summaryhint">显示器、停靠、锁定与偏移</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><p class="detailtext">保留现有显示器、任务栏停靠和偏移设置；此演示不切换显示器。</p></div></details>
 <details id="content"><summary><span><span class="summarytitle">胶囊内容</span><br><span class="summaryhint">组件顺序、文字与对齐</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><div class="row" id="capsulefont" tabindex="-1"><span class="name">任务栏胶囊字号</span><span>保持现有值</span><small>只影响胶囊文字。这里示意直达落点，不改原有缩放值。</small></div><div class="row" id="hidecover" tabindex="-1"><span class="name">隐藏专辑封面</span><input type="checkbox" class="switch" role="switch" aria-label="隐藏专辑封面"></div></div></details>
@@ -148,7 +148,7 @@ el('clear').onclick=()=>{$query.value='';hideSearch();$query.focus();};
 by('button[data-page]').forEach(b=>b.onclick=()=>{showPage(b.dataset.page);el('page-'+b.dataset.page).scrollTop=0;});
 by('[data-go]').forEach(b=>b.onclick=()=>go('lyrics',b.dataset.go));
 const material={
- clear:'保留任务栏原有背景；兼容透明任务栏工具。',
+ clear:'不另外绘制底色，保留任务栏原有背景。',
  matte:'给胶囊加一层均匀的磨砂。',
  album:'让胶囊底色跟随当前专辑封面。',
  solid:'使用选定的纯色；可调不透明度。'
@@ -171,6 +171,8 @@ if(params.has('qa')){
  input('下一句');el('hit-0').click();assert(el('lyricadvanced').open&&document.activeElement===el('nextline'),'高级项能从搜索打开');
  showPage('display');const matte=by('input[name="material"]').find(x=>x.value==='matte');matte.click();
  assert(el('materialhint').textContent===material.matte,'材质帮助随当前选择');
+ const clearMaterial=document.querySelector('[name="material"][value="clear"]');clearMaterial.click();
+ assert(el('materialhint').textContent==='不另外绘制底色，保留任务栏原有背景。','透明只解释底色，不承诺第三方兼容');
  showView('compare');assert(!el('beforePane').hidden&&!el('afterPane').hidden,'对照可切换');
  showView('after');assert(document.documentElement.scrollWidth<=innerWidth,'页面无水平溢出');
  const out=document.createElement('div');out.id='ci-audit';out.dataset.result=checks.every(x=>x.ok)?'pass':'fail';out.textContent=JSON.stringify(checks);document.body.append(out);
