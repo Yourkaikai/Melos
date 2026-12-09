@@ -256,7 +256,74 @@ function RunProbe([string]$name,[bool]$inspect=$false) {
 }
 function SessionMatch($row,[string]$state,[string]$id='', [string]$title='') {
     return ($null -ne $row -and $row.Id -match '(?i)QQMusic|Tencent' -and
-        $row.Title -match '(?i)^MelosQA-Tone-(Alpha|Beta)(\.wav)?
+        $row.Title -match '(?i)^MelosQA-Tone-(Alpha|Beta)(\.wav)?\z' -and
+        $row.Playback -eq $state -and (!$id -or $row.Id -ceq $id) -and (!$title -or $row.Title -ceq $title))
+}
+function TryEnableOwnSmtc([Diagnostics.Process]$p) {
+    # Use the regular documented settings control, not config editing.
+    $found=@{attempted=$false;toggleVisible=$false;enabled=$false;note=$null}
+    try {
+        $ae=[Windows.Automation.AutomationElement]
+        $menuAction=$false
+        foreach($label in @('主菜单','更多','更多选项','Menu','Options')){
+            foreach($w in @(OwnWindows $p.Id)){
+                $e=FindUia $w ($ae::NameProperty) $label
+                if($e -and !$e.Current.IsOffscreen -and (InvokeUia $e)){$menuAction=$true;break}
+            }
+            if($menuAction){Start-Sleep -Milliseconds 330;break}
+        }
+        foreach($label in @('设置','Settings','常规设置','General settings')){
+            foreach($w in @(OwnWindows $p.Id)){
+                $e=FindUia $w ($ae::NameProperty) $label
+                if($e -and !$e.Current.IsOffscreen -and (InvokeUia $e)){Start-Sleep -Milliseconds 350;break}
+            }
+        }
+        foreach($w in @(OwnWindows $p.Id)){
+            foreach($label in @('系统媒体控制','系统媒体控制(SMTC)','系统媒体控制（SMTC）','启用系统媒体控制','开启系统媒体控制','System media transport controls','Enable system media transport controls')){
+                $e=FindUia $w ($ae::NameProperty) $label
+                $toggle=$null
+                if(!$e -or $e.Current.IsOffscreen -or !$e.Current.IsEnabled -or
+                    !$e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)){continue}
+                $found.toggleVisible=$true
+                $found.label=$label
+                $found.before=[string]$toggle.Current.ToggleState
+                if($found.before -eq 'Off'){$found.attempted=$true;$toggle.Toggle();Start-Sleep -Milliseconds 300}
+                $found.after=[string]$toggle.Current.ToggleState
+                $found.enabled=$found.after -eq 'On'
+                return $found
+            }
+        }
+        $found.note='The exact SMTC switch was not independently exposed by the owned player UI; settings not edited'
+    } catch { $found.note=$_.Exception.Message }
+    return $found
+}
+function PackagedTransport([Diagnostics.Process]$p,$win) {
+    $out=[ordered]@{tested=$false;before=$null;paused=$null;resumed=$null;pauseObserved=$false;resumeObserved=$false;buttonId=$null;note=$null}
+    $ae=[Windows.Automation.AutomationElement]
+    $button=$null
+    foreach($id in @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')){
+        $maybe=FindUia $win ($ae::AutomationIdProperty) $id
+        if($maybe -and !$maybe.Current.IsOffscreen -and $maybe.Current.IsEnabled -and $maybe.Current.ProcessId -eq $p.Id){
+            $button=$maybe;$out.buttonId=$id;break
+        }
+    }
+    if(!$button){$out.note='Packaged card displayed the track; no enabled visible play/pause button';return $out}
+    $probe=RunProbe 'packaged-before' $true
+    $out.before=$probe.last
+    if(!(SessionMatch $out.before 'Playing')){$out.note='No active attributed QQ Windows session with the exact test track before UI action';return $out}
+    if(!(InvokeUia $button)){$out.note='Packaged play/pause button did not expose a normal invoke';return $out}
+    $out.tested=$true
+    $probe=RunProbe 'packaged-after-pause' $true
+    $out.paused=$probe.last
+    $out.pauseObserved=(SessionMatch $out.paused 'Paused' $out.before.Id $out.before.Title)
+    if($out.pauseObserved -and (InvokeUia $button)){
+        $probe=RunProbe 'packaged-after-resume' $true
+        $out.resumed=$probe.last
+        $out.resumeObserved=(SessionMatch $out.resumed 'Playing' $out.before.Id $out.before.Title)
+    }
+    return $out
+}
+function ReleaseCheck {
     $zip=Join-Path $work 'MelosOfficial.zip'
     Download 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
     $sha=CheckHash $zip '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2'
@@ -324,144 +391,6 @@ try {
             $baseline=RunProbe 'pre-release-smtc-enabled' $true
         }
     }
-    if($baseline.engineFixture -or $baseline.nativeFixture){ $summary.release=ReleaseCheck }
-    else {$summary.release=@{started=$false;note='Source fixture not detected; not counted as a packaged Melos failure without verified source input'}}
-    $summary.sourceProbe=RunProbe 'tagged-source'
-} catch { $summary.block=$_.Exception.Message; Say ('BLOCKED '+$summary.block) }
-finally {
-    $summary|ConvertTo-Json -Depth 16|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding utf8
-    $s=[ordered]@{os=$summary.os;build=$summary.build;target=$Player;architecture=$arch;download=$summary.officialDownload;install=$summary.install;plugin=$summary.plugin;launch=$summary.launch;
-     localInput=$summary.localInput;readback=$summary.sourceProbe;release=$summary.release;block=$summary.block}
-    Record 'RESULT' $s
-    foreach($p in $script:children){try{if(!$p.HasExited){$null=$p.CloseMainWindow();if(!$p.WaitForExit(1300)){$p.Kill($true)}}}catch{}}
-    foreach($r in $script:firewalls){Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue}
-}
- -and
-        $row.Playback -eq $state -and (!$id -or $row.Id -ceq $id) -and (!$title -or $row.Title -ceq $title))
-}
-function TryEnableOwnSmtc([Diagnostics.Process]$p) {
-    # README's regular QQ Music Settings control only; never edit app config or handle sign-in.
-    $found=@{attempted=$false;toggleVisible=$false;enabled=$false;note=$null}
-    try {
-        $ae=[Windows.Automation.AutomationElement]
-        $names=@('系统媒体控制','系统媒体控制(SMTC)','系统媒体控制（SMTC）','启用系统媒体控制','开启系统媒体控制','System media transport controls','Enable system media transport controls')
-        $menus=@('主菜单','更多','更多选项','Menu','Options')
-        $settings=@('设置','常规设置','Settings','General settings')
-        foreach($menuName in $menus) {
-            $did=$false
-            foreach($w in @(OwnWindows $p.Id)) {
-                $e=FindUia $w ($ae::NameProperty) $menuName
-                if($e -and !$e.Current.IsOffscreen -and (InvokeUia $e)){$did=$true;break}
-            }
-            if($did){Start-Sleep -Milliseconds 330;break}
-        }
-        foreach($label in $settings) {
-            foreach($w in @(OwnWindows $p.Id)){
-                $entry=FindUia $w ($ae::NameProperty) $label
-                if($entry -and !$entry.Current.IsOffscreen -and (InvokeUia $entry)){Start-Sleep -Milliseconds 360;break}
-            }
-        }
-        foreach($w in @(OwnWindows $p.Id)){
-            foreach($label in $names){
-                $e=FindUia $w ($ae::NameProperty) $label
-                $toggle=$null
-                if(!$e -or $e.Current.IsOffscreen -or !$e.Current.IsEnabled -or
-                    !$e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)){continue}
-                $found.toggleVisible=$true
-                $found.label=$label
-                $found.before=[string]$toggle.Current.ToggleState
-                if($found.before -eq 'Off'){$found.attempted=$true;$toggle.Toggle();Start-Sleep -Milliseconds 300}
-                $found.after=[string]$toggle.Current.ToggleState
-                $found.enabled=$found.after -eq 'On'
-                return $found
-            }
-        }
-        $found.note='Exact system media control toggle was not independently exposed by the owned QQ UI; no settings changed'
-    } catch { $found.note=$_.Exception.Message }
-    return $found
-}
-function PackagedTransport([Diagnostics.Process]$p,$win) {
-    $out=[ordered]@{tested=$false;before=$null;paused=$null;resumed=$null;pauseObserved=$false;resumeObserved=$false;buttonId=$null;note=$null}
-    $ae=[Windows.Automation.AutomationElement]
-    $button=$null
-    foreach($id in @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')){
-        $maybe=FindUia $win ($ae::AutomationIdProperty) $id
-        if($maybe -and !$maybe.Current.IsOffscreen -and $maybe.Current.IsEnabled -and $maybe.Current.ProcessId -eq $p.Id) {$button=$maybe;$out.buttonId=$id;break}
-    }
-    if(!$button){$out.note='Packaged card displayed the track; no visible enabled play/pause button was exposed';return $out}
-    $probe=RunProbe 'packaged-before' $true
-    $out.before=$probe.last
-    if(!(SessionMatch $out.before 'Playing')){$out.note='No active, attributable QQ Windows session with the test track before UI action';return $out}
-    if(!(InvokeUia $button)){$out.note='Packaged play/pause button did not expose a normal invoke';return $out}
-    $out.tested=$true
-    $probe=RunProbe 'packaged-after-pause' $true
-    $out.paused=$probe.last
-    $out.pauseObserved=SessionMatch $out.paused 'Paused' $out.before.Id $out.before.Title
-    if($out.pauseObserved -and (InvokeUia $button)){
-        $probe=RunProbe 'packaged-after-resume' $true
-        $out.resumed=$probe.last
-        $out.resumeObserved=SessionMatch $out.resumed 'Playing' $out.before.Id $out.before.Title
-    }
-    return $out
-}
-function ReleaseCheck {
-    $zip=Join-Path $work 'MelosOfficial.zip'
-    Download 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
-    $sha=CheckHash $zip '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2'
-    $dist=Join-Path $work 'release'
-    Expand-Archive -LiteralPath $zip -DestinationPath $dist
-    $exe=ExploreExe $dist @('AFMediaBar.exe')
-    BlockExternal $exe
-    $profile=Join-Path $work 'release-profile'
-    $null=New-Item -ItemType Directory -Path $profile
-    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"left":40,"top":40}}}' |
-        Set-Content -LiteralPath (Join-Path $profile 'settings.json') -Encoding utf8
-    $old=$env:AFMEDIABAR_DATA_DIR;try{$env:AFMEDIABAR_DATA_DIR=$profile;$m=StartOwned $exe '--startup'}finally{$env:AFMEDIABAR_DATA_DIR=$old}
-    $ae=[Windows.Automation.AutomationElement]
-    $until=[DateTime]::UtcNow.AddSeconds(14)
-    do {
-        $m.Refresh();if($m.HasExited){break}
-        foreach($win in @(OwnWindows $m.Id)){
-            foreach($line in @('MelosQA-Tone-Alpha','MelosQA-Tone-Beta','MelosQA-Tone-Alpha.wav','MelosQA-Tone-Beta.wav')){
-                $x=FindUia $win ($ae::NameProperty) $line
-                if($x -and !$x.Current.IsOffscreen){return @{started=$true;titleVisible=$line;transportTested=$false;sha256=$sha}}
-            }
-        }
-        Start-Sleep -Milliseconds 350
-    }while([DateTime]::UtcNow -lt $until)
-    return @{started=!$m.HasExited;titleVisible=$null;transportTested=$false;sha256=$sha;note='No visible exact fixture title in official desktop card; no UI transport claim'}
-}
-try {
-    Record 'HOST' @{os=$summary.os;build=$summary.build;architecture=$arch;interactive=$summary.interactive;session=$summary.session}
-    foreach($id in @('AudioEndpointBuilder','Audiosrv')){try {Start-Service $id}catch {Say ('Audio service blocked: '+$_.Exception.Message)}}
-    $summary.audioDevices=@(Get-CimInstance Win32_SoundDevice | Select-Object -ExpandProperty Name)
-    $fx=Join-Path $work 'fixture'
-    & python (Join-Path $PSScriptRoot '../player-compat/fixture.py') $fx
-    if($LASTEXITCODE){throw 'Fixture generation failed'}
-    $a=Join-Path $fx 'MelosQA-Tone-Alpha.wav'
-    $m3u=Join-Path $fx 'play.m3u8'
-    $bin=InstallQq
-    # No product harness build unless the actual vendor package was eligible and installed.
-    dotnet build qa/player-compat-expanded/ExpandedProbe.csproj -c Release -o (Split-Path -Parent $Probe)
-    if($LASTEXITCODE){throw 'Exact V1.4.2 source probe failed to build after installation'}
-    BlockExternal $bin
-    $pExe=(Resolve-Path -LiteralPath $Probe).Path; BlockExternal $pExe
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $proc=StartOwned $bin (Quote $a)
-    $p=KeepPlayer $proc $bin
-    if($p.Id -ne $proc.Id){$script:children.Add($p)}
-    $summary.launch=@{success=$true;pid=$p.Id;title=$p.MainWindowTitle;processMode=(ProcModes $p);ownedExe=[IO.Path]::GetFileName($bin)}
-    Record 'LAUNCHED' $summary.launch
-    $summary.localInput=@{method='passed the original tagged synthetic WAV by command line';fixture=$true}
-    Start-Sleep -Milliseconds 1200
-    $carrier=RunProbe 'initial' $true
-    if(!$carrier.engineFixture -and !$carrier.nativeFixture){
-        try{$summary.localInput.openFileDialog=OpenNativeFixture $p $a}catch{$summary.localInput.openFileDialog=@{error=$_.Exception.Message}}
-    }
-    $first=@(AppWindows $p);Start-Sleep -Milliseconds 2100;$second=@(AppWindows $p)
-    $summary.renderer=@{first=$first;second=$second;note='actual owned app UIA only; no media state is inferred just from a title'}
-    $summary.renderer|ConvertTo-Json -Depth 9|Set-Content -LiteralPath (Join-Path $Evidence 'player-windows.json')
-    $baseline=RunProbe 'pre-release' $true
     if($baseline.engineFixture -or $baseline.nativeFixture){ $summary.release=ReleaseCheck }
     else {$summary.release=@{started=$false;note='Source fixture not detected; not counted as a packaged Melos failure without verified source input'}}
     $summary.sourceProbe=RunProbe 'tagged-source'
