@@ -40,6 +40,7 @@ try {
   await cdp("Page.enable");
   const view=(width,height)=>cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
   await view(1280,920);
+  await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"},{name:"forced-colors",value:"none"}]});
   await cdp("Page.navigate",{url:pathToFileURL(file).href});
   for(let i=0;i<75&&!(await evalJs('!!document.querySelector(".sample")'));i++)await delay(80);
   assert(await evalJs('!!document.querySelector(".sample")'),"prototype failed to initialize");
@@ -76,6 +77,8 @@ try {
   assert.equal(await pressed("lyrics"),"false");assert.equal(await fill("lyrics"),0);
   await delay(500);await screenshot("03-确认关闭-局部不常亮");
   await click("#a-lyrics");
+  assert.equal(await stage("lyrics"),"pending","second click requests an actual stage");
+  assert.equal(await evalJs("matchMedia(\x27(prefers-reduced-motion: reduce)\x27).matches"),false);
   assert.equal(await anim("lyrics"),"ink-on");
   await delay(220);
   assert.equal(await pressed("lyrics"),"false");assert((await fill("lyrics"))<.40);

@@ -199,6 +199,22 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
 .compactMenu{display:none}
 .sample .icon.compactMenu{display:none}
 @container (max-width:405px){.sample .icon.wideOnly{display:none!important}.sample .icon.compactMenu{display:grid!important;}}
+
+.sample .icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #b7c8e48a;}
+.sample[data-mode=focus]{background:radial-gradient(ellipse at 58% 12%,#8ac2d4 0%,#67acbf 36%,#4a97b4 77%,#78b6ca 100%);--bright:#102d42;--soft:#153851;--less:#21475c;--pending:#274e70;--fill:#3d6481;}
+.sample[data-mode=focus] .meta,.sample[data-mode=focus] .time,.sample[data-mode=focus] .lyric span:not(.translation){display:none;}
+.sample[data-mode=focus] .lyric{margin:0;text-align:center;}
+.sample[data-mode=focus] .lyric strong{font-family:"Noto Serif CJK SC","Songti SC","STSong",serif;font-weight:610;font-size:clamp(22px,4.8vw,43px);letter-spacing:.04em;}
+.sample[data-mode=focus] .lyric .translation{color:#112f44}
+.sample[data-mode=focus] .trans button.play{background:#ffffff40;color:#102d42;box-shadow:none}
+.sample[data-mode=focus] .icon[data-confirmed=true]{color:#fff}
+.sample[data-mode=focus] .icon:focus-visible,.sample[data-mode=focus] .trans button:focus-visible{outline-color:#132e43}
+.sample[data-mode=focus] .under{left:min(36%,calc(100% - 212px));}
+.sample[data-mode=focus] .icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #204762}
+.sample[data-mode=capsule] .tools{opacity:0;pointer-events:none}
+.sample[data-mode=capsule]:is(:hover,:focus-within) .tools{opacity:1;pointer-events:auto}
+@container (max-width:335px){.sample[data-mode=wide] .tools #a-pin{display:none}}
+@media(forced-colors:active){.sample[data-mode=focus] .icon[data-confirmed=true]{color:HighlightText;}}
 </style>
 <main>
 <header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
@@ -224,14 +240,14 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   "use strict";
   const caps = JSON.parse(document.querySelector("#capture-data").textContent);
   const modes = {
-    expanded:["展开 · 标准","07-expanded-player","顶部齿轮悬浮；右下已有时间、歌词、音量。","主控与时间按原位置锁定，歌词 / 音量 / 设置成一组。"],
+    expanded:["展开 · 标准","07-expanded-player","顶部齿轮悬浮；右下已有时间、歌词、音量。","主控、进度按原位置锁定；时间仍是文字，歌词 / 音量 / 设置成一组。"],
     compact:["展开 · 0.80","08-expanded-compact","实际 0.80 倍，辅助入口仍分在两个角。","实际支持 0.80 倍应保留同组三键。此手机样品在比它更窄时才折叠辅助项。"],
     wide:["桌面 · 横卡","04-desktop-wide","外观、置顶、专注、关闭压在封面上缘；右下另有歌词。","歌词、置顶、专注、更多。卡片外观和关闭保留在菜单，曲目区只承载内容。"],
     portrait:["桌面 · 竖卡","03-desktop-portrait","大封面旁的四个小入口抢标题位置；底部播放组完整。","歌词、置顶、更多。利用卡片已有底部安静位置；若最低原生尺寸挤到播放区，保留一个更多入口，不增改播放区。"],
     square:["桌面 · 方卡","06-desktop-square","标题和歌词压在图上，顶边四个图标挤在一起。","给封面上缘留白。优先置顶和更多，更多中含外观、专注、关闭。"],
     float:["极简 · 浮窗","05-floating-minimal","三枚辅助图标仅有很浅的对比，紧挨播放控件。","只留下一个右下更多。其余不是删除：外观、置顶、关闭都仍有入口。"],
     capsule:["任务栏 · 胶囊","01-capsule-rest","真实 TaskBarMediaControl，独立窗口宿主；不能代替 Explorer 的实机验收。","任务栏默认不加按钮、不加宽，不改现有播放组；只在现有悬浮或键盘可进入区域暴露更多。"],
-    focus:["专注","09-focus-controls","真实 Focus WebView；内容原图不含外部宿主与显示器纹理。","右下固定译、氛围、全屏、更多。Esc 退出、L 试一句、多屏切换等已有动作不变。"]
+    focus:["专注","09-focus-controls","真实 Focus WebView；内容原图不含外部宿主与显示器纹理。","右下固定译、氛围、全屏、更多。样品只用同色调静帧，原海光与其他场景不改。"]
   };
   const icons = {
     previous:'<path d="M6 6v12"/><path d="M17 6 8 12l9 6Z" fill="currentColor" stroke="none"/>',
@@ -334,10 +350,10 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     if (key==="audio") return ["输出设备","音量滑条"];
     if (key==="settings") return ["打开主设置","检查更新"];
     if (key==="focus") return ["打开专注窗口","返回原卡片"];
-    if (key==="ambient") return ["环境","颜色","减少动效"];
+    if (key==="ambient") return ["切换视觉主题","环境","颜色","减少动效"];
     if (key==="compactMore") return ["音量","设置"];
     const perMode = {
-      wide:["卡片外观","关闭卡片","进入专注"],
+      wide:["卡片外观","卡片置顶","关闭卡片","进入专注"],
       portrait:["卡片外观","进入专注","关闭卡片"],
       square:["卡片外观","进入专注","关闭卡片"],
       float:["卡片外观","卡片置顶","关闭卡片"],
