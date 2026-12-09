@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AFMediaBar;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
@@ -31,7 +32,8 @@ public sealed class FirefoxExpandedLyricsFixture
         // or changing an existing user profile. The snapshots below are entirely synthetic.
         var app = new App();
         app.InitializeComponent();
-        var startup = typeof(App).GetMethod("OnStartup", Hidden)!.CreateDelegate<StartupEventHandler>(app);
+        var startup = typeof(App).GetMethod("OnStartup", Hidden | BindingFlags.DeclaredOnly, null,
+            new[] { typeof(object), typeof(StartupEventArgs) }, null)!.CreateDelegate<StartupEventHandler>(app);
         app.Startup -= startup;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         SettingsManager.SetFullPanelPresentationSettings(SettingsManager.Current.FullPanelPresentation with { LyricsVisible = true });
@@ -97,6 +99,34 @@ public sealed class FirefoxExpandedLyricsFixture
             Console.WriteLine($"{label}; position={snapshot.Position}; duration={snapshot.Duration}; row={row.Text}; stage={stageText}; visible={stage.IsVisible}; textWidth={stage.CurrentLineWidth:F1}");
             Require(row.Text == expected && stageText == expected && stage.IsVisible && stage.CurrentLineWidth > 0,
                 $"Expected '{expected}' in the active WPF lyric renderer, got '{stageText}' / '{row.Text}' for {label}.");
+        }
+    }
+
+    [TestMethod]
+    public void ExactPanelClockAndLineSelectorAcceptAllMiddleSamples()
+    {
+        var now = new DateTimeOffset(2026, 12, 9, 0, 0, 0, TimeSpan.Zero);
+        var document = LyricsTextParser.Parse(Raw, durationSeconds: 20, filterInfoLines: false);
+        Assert.AreEqual(5, document.Lines.Count);
+        var snapshot = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, SourceId = "Mozilla Firefox", Title = "Synthetic track",
+            Duration = 20, PlaybackRate = 1, TimelineUpdatedAt = now,
+            Lyrics = new LyricsResult("SyntheticFixture", document)
+        };
+        var seek = new PanelSeekConfirmation();
+        var presenter = new LyricLinePresenter();
+        // An ordinary sparse but valid position publication can yield each middle line.
+        // Both V1.2 and current use this seek/timing and line selection path in the full panel.
+        foreach (var (position, index) in new (double, int)[]
+        {
+            (0.5, 0), (4.5, 1), (8.5, 2), (12.5, 3), (16.5, 4)
+        })
+        {
+            var time = now.AddSeconds(position);
+            var shown = presenter.Update(snapshot.Lyrics, seek.Read(snapshot, time).Position);
+            Assert.AreSame(document.Lines[index], shown.CurrentLine);
+            Console.WriteLine($"Projected {position:F1}s -> {shown.Text}");
         }
     }
 
