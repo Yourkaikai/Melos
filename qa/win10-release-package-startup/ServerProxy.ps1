@@ -3,6 +3,11 @@ $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) {
     throw 'This probes official binaries only on a disposable GitHub-hosted Windows environment.'
 }
+$candidateUpgrade = Join-Path $PSScriptRoot 'CandidateUpgrade.ps1'
+if (Test-Path -LiteralPath $candidateUpgrade) {
+    & $candidateUpgrade -Evidence $Evidence
+    return
+}
 $os=Get-CimInstance Win32_OperatingSystem
 $build=[int]$os.BuildNumber
 $root=Join-Path $env:RUNNER_TEMP ('own-melos-package-smoke-'+[Guid]::NewGuid().ToString('N'))
