@@ -86,6 +86,10 @@ public sealed class NativeSettingsSearchFocusProbe
                 KeyState(Return, true); Pump(120);
                 Assert.IsTrue(expander.IsExpanded, "Repeat of the commit key toggled the original foldout.");
                 AssertFocus(header, destination);
+                Key(Return); Pump(225);
+                Assert.IsFalse(expander.IsExpanded, "A genuinely new Enter on the original disclosure must remain native.");
+                Key(0x20); Pump(220);
+                Assert.IsTrue(expander.IsExpanded, "Original Space still operates the disclosure.");
             });
 
             Check("type and clear with no commit", () =>

@@ -12,13 +12,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, candidate]
+        include:
+          - variant: baseline
+            product: cf8635c4af7c91af17d9aa0e19b22feea1a1f254
+          - variant: candidate
+            product: 3e1716a63927958b3eaccd4431dc89dbd175ca5c
     runs-on: windows-2025
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 10
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.product }}
+          path: native-settings-product
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -27,16 +36,12 @@ jobs:
         shell: pwsh
         env:
           QA_VARIANT: ${{ matrix.variant }}
+          QA_PRODUCT: ${{ matrix.product }}
         run: |
-          $base='cf8635c4af7c91af17d9aa0e19b22feea1a1f254'
-          $candidate='f8cb5458e577e2c56914b0a2157cc8a121e23df5'
-          $sha=if($env:QA_VARIANT -eq 'baseline'){$base}else{$candidate}
-          git worktree add --detach "$env:RUNNER_TEMP/native-search-product" $sha
-          if($LASTEXITCODE){throw 'Cannot open immutable product tree'}
           $probe=Join-Path $env:GITHUB_WORKSPACE 'qa/settings-search-focus/NativeSettingsSearchFocusProbe.cs'
-          Push-Location "$env:RUNNER_TEMP/native-search-product"
-          if((git rev-parse HEAD).Trim() -cne $sha){throw 'Wrong product checkout'}
-          Write-Host "Exact $($env:QA_VARIANT): $sha; real WPF SettingsWindow, native keyboard/mouse, no accessibility client or user account."
+          Push-Location (Join-Path $env:GITHUB_WORKSPACE 'native-settings-product')
+          if((git rev-parse HEAD).Trim() -cne $env:QA_PRODUCT){throw 'Wrong product checkout'}
+          Write-Host "Exact $($env:QA_VARIANT): $env:QA_PRODUCT; real WPF SettingsWindow, native keyboard/mouse, no accessibility client or user account."
           dotnet restore ./src/AFMediaBar.slnx -r win-x64
           if($LASTEXITCODE){throw 'Restore failed'}
           if($env:QA_VARIANT -eq 'candidate'){
@@ -59,6 +64,7 @@ jobs:
             }
             Write-Host 'EXPECTED RED exact pre-fix: native foldout revealed but focus stayed SearchInput, and font still routed to stale group.'
           } elseif($exit){throw 'Native settings keyboard/mouse checks failed'}
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
