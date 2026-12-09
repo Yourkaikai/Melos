@@ -31,10 +31,10 @@ jobs:
       - name: Use the repository's Windows test harness to open the real player
         shell: pwsh
         env:
-          VERSION: ${{ matrix.version }}
+          MELOS_FIXTURE_VERSION: ${{ matrix.version }}
         run: |
           $root = (Get-Location).Path
-          if ($env:VERSION -eq 'v12') { $root = Join-Path $root 'v12' }
+          if ($env:MELOS_FIXTURE_VERSION -eq 'v12') { $root = Join-Path $root 'v12' }
           $fixture = 'tests\FirefoxExpandedLyricsProbe\FirefoxExpandedLyricsFixture.cs'
           Copy-Item $fixture (Join-Path $root 'tests\AFMediaBar.Layout.Tests\FirefoxExpandedLyricsFixture.cs')
           Push-Location $root
