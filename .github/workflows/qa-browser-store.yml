@@ -1,0 +1,38 @@
+name: QA official browser and Store acquisition
+on:
+  push:
+    branches: [qa/melos-browser-store-matrix-20261209]
+    paths:
+      - 'qa/player-compat/store-and-pwa.ps1'
+      - 'qa/player-compat/youtube-pwa.mjs'
+      - '.github/workflows/qa-browser-store.yml'
+permissions:
+  contents: read
+jobs:
+  official:
+    name: '${{ matrix.target }} / ${{ matrix.image }}'
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: arc, image: windows-11-arm }
+          - { target: apple, image: windows-11-arm }
+          - { target: apple, image: windows-latest }
+          - { target: youtube, image: windows-latest }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Try only the official public installation path
+        shell: pwsh
+        run: qa/player-compat/store-and-pwa.ps1 -Target '${{ matrix.target }}' -Evidence (Join-Path $env:RUNNER_TEMP 'official-app-evidence')
+      - name: Upload only evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'official-${{ matrix.target }}-${{ matrix.image }}'
+          path: ${{ runner.temp }}/official-app-evidence/
+          if-no-files-found: warn
+          retention-days: 14
