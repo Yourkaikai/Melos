@@ -16,7 +16,7 @@ $script:firewalls=[Collections.Generic.List[string]]::new()
 $script:qq=$null
 $summary=[ordered]@{os=[Environment]::OSVersion.VersionString;arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();
     session=(Get-Process -Id $PID).SessionId; endpoint=$verified.selectedRender; officialDownload=$null; install=$null;
-    direct=$null; loadedFiles=$null; queue=$null; secondTrackSeparately=$null; releaseSha256=$null; scenarios=@(); complete=$false; blocker=$null}
+    direct=$null; loadedFiles=$null; queue=$null; secondTrackSeparately=$null; releaseSha256=$null; scenarios=@(); cyclesPassed=0; complete=$false; blocker=$null}
 function Say([string]$line){Write-Host $line;Add-Content -LiteralPath (Join-Path $Evidence 'real-qq.txt') -Value $line}
 function Quote([string]$value) { '"'+$value+'"' }
 function Download([uri]$uri,[string]$dest,[string[]]$allowed) {
@@ -562,15 +562,25 @@ try {
         @{name='Previous';from=$b;to=$a;playing=$True;ids=@('PreviousButton','PrevButton','WidePrevButton','SquarePrevButton','BarPrevButton')}
       )
     }
-    foreach($plan in $plans){
-        $card=FindCard $melos.Id $plan.from
-        $pressed=PressOriginalQqCard $card $melos.Id $plan.ids
-        $r=ObservePair $plan.to $plan.playing ('official Melos '+$plan.name)
-        $summary.scenarios+=@(@{step=$plan.name;nativeButton=$pressed;result=$r})
-        if(!$r.independentlyProven){throw ('Could not verify '+$plan.name+' in the independently working QQ Music player/PCM.')}
+    $rounds=if($summary.queue.twoTrack){2}else{1}
+    for($round=1;$round -le $rounds;$round++){
+        if($round -gt 1){
+            Record 'QQ_SECOND_CYCLE_NATIVE_SETUP_PAUSE' (OwnedCommand pause)
+            $rest=ObservePair $a $false 'second genuine cycle starts from a new confirmed original QQ pause'
+            if(!$rest.independentlyProven){throw 'First cycle preserved; no trustworthy paused start for the second.'}
+        }
+        foreach($plan in $plans){
+            $card=FindCard $melos.Id $plan.from
+            $pressed=PressOriginalQqCard $card $melos.Id $plan.ids
+            $r=ObservePair $plan.to $plan.playing ('official Melos '+$plan.name)
+            $summary.scenarios+=@(@{cycle=$round;step=$plan.name;nativeButton=$pressed;result=$r})
+            if(!$r.independentlyProven){throw ('Could not verify '+$plan.name+' in cycle '+$round+' with real QQ raw readback.')}
+        }
+        $summary.cyclesPassed++
+        Say "QQ_TRANSPORT_CYCLE_CONFIRMED $round $($plans.Count) original button steps"
     }
-    $summary.complete=$summary.queue.twoTrack -and $summary.scenarios.Count -eq 5
-    if($summary.complete){Say 'QQ_TRANSPORT_PASS actual official Melos original card Play → Pause → Resume → Next → Previous and real Tencent clock/PCM readback.'}
+    $summary.complete=$summary.queue.twoTrack -and $summary.cyclesPassed -eq 2 -and $summary.scenarios.Count -eq 10
+    if($summary.complete){Say 'QQ_TRANSPORT_REPEAT_PASS two real cycles of Play → Pause → Resume → Next → Previous through the original packaged card, independent Tencent clock, no sound claim.'}
     else{Say 'QQ_THREE_CONTROLS_ONLY: Play/Pause/Resume verified. Ordered two-track transport unverified.'}
 } catch {
     $summary.blocker=$_.Exception.Message
