@@ -52,7 +52,10 @@ async function value(expression){
 const inspect=String.raw`(()=>{
  const page=new URL(location.href);
  if(page.hostname!=="music.apple.com"||!/^\/us\/song\/(?:get-lucky\/)?617154366\/?$/.test(page.pathname))
-   return {block:"The page left the verified track; no region or account action was taken"};
+   return {block:"The actual document did not finish on the verified public Apple song; no region or account action was taken",
+     actualDocument:{scheme:page.protocol,hostname:page.hostname,
+       path:page.hostname==="music.apple.com"?page.pathname:undefined,ready:document.readyState,
+       error:document.querySelector("#main-frame-error .error-code, .error-code")?.innerText?.slice(0,85)??null}};
  const roots=[document];
  for(let i=0;i<roots.length&&i<45;i++)
    for(const e of roots[i].querySelectorAll("*"))if(e.shadowRoot)roots.push(e.shadowRoot);
@@ -103,7 +106,7 @@ function findVisibleButton(s,what){
  });
  return matches.sort((a,b)=>a.y-b.y)[0]??null;
 }
-function compress(s){return s?{heading:s.heading,geo:s.geo,signedOutControl:s.signedOutControl,gate:s.gate,scrub:s.scrub,media:s.media,session:s.session,clock:mediaClock(s),block:s.block}:null;}
+function compress(s){return s?{heading:s.heading,geo:s.geo,signedOutControl:s.signedOutControl,gate:s.gate,scrub:s.scrub,media:s.media,session:s.session,clock:mediaClock(s),block:s.block,actualDocument:s.actualDocument}:null;}
 async function click(btn){
  await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:btn.x,y:btn.y});
  await call("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:btn.x,y:btn.y});
@@ -114,7 +117,9 @@ try {
  else {
    let first,btn;
    for(let i=0;i<30;i++){
-     first=await value(inspect);if(!first||first.block||stopGate(first))break;
+     first=await value(inspect);
+     if(first?.actualDocument?.ready==="loading"&&!first?.actualDocument?.error){await delay(460);continue;}
+     if(!first||first.block||stopGate(first))break;
      btn=findVisibleButton(first,mode==="pause"?"pause":"play");
      if(btn)break;
      await delay(420);
