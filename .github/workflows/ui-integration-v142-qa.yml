@@ -2,6 +2,10 @@ name: UI bundle on the original Windows app, isolated QA
 on:
   push:
     branches: [qa/melos-ui-integration-v142-20261209]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'tools/qa/Verify-UiIntegrationCandidate.ps1'
 permissions:
   contents: read
 jobs:
@@ -31,7 +35,9 @@ jobs:
             'src/AFMediaBar/Classes/Services/Localization/Strings/StringsZhHans.cs',
             'src/AFMediaBar/Classes/Services/Localization/Strings/StringsZhHant.cs',
             'tools/qa/Verify-UiIntegrationCandidate.ps1',
-            '.github/workflows/ui-integration-v142-qa.yml'
+            '.github/workflows/ui-integration-v142-qa.yml',
+            '.github/workflows/ui-integration-overflow-focus-qa.yml',
+            'qa/ui-integration/NativeOverflowFocusProbe.cs'
           )
           if (Compare-Object $expected $paths) { throw "Unexpected scope change: $($paths -join ', ')" }
           Write-Host "Exact combined candidate $head; bottom rail $parent; native glyph 82213558c0add6b7374bf99c47ef022b4eb1df14; settings a4b32419599355a3e25cba1a24fe54bdd8749a65."
