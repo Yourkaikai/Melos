@@ -150,6 +150,7 @@ try {
       await click("#resolve");
       // Restore the confirmed-on baseline so comparisons all show the exact same lyric content.
       if(await pressed("lyrics")==="false"){await click("#a-lyrics");await click("#resolve");}
+      assert(await clearText(),"mobile confirmed lyric/time rectangles must stay separated "+mode);
     }
   }
   assert.deepEqual(await utility(),["lyrics","compactMore"]);
@@ -172,7 +173,7 @@ try {
   await screenshot("09-专注-原图与可点样品");
   notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; all lyric/clock/inline cue/transport rectangles are separate; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
   if(frames.length>=5){
-    const videoDir=join(out,"../motion-frames");mkdirSync(videoDir,{recursive:true});
+    const videoDir=join(out,"screencast");mkdirSync(videoDir,{recursive:true});
     let concat="";
     for(let i=0;i<Math.min(frames.length,300);i++){
       const f=frames[i],n="f"+String(i).padStart(4,"0")+".jpg";
@@ -194,6 +195,7 @@ try {
   try{
     const film=join(out,"motion-frames");mkdirSync(film,{recursive:true});
     const cuts=[];
+    await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"},{name:"forced-colors",value:"none"}]});
     await click("[data-mode-select=expanded]");
     await choose("wait");
     if(await pressed("lyrics")==="true"){await click("#a-lyrics");await click("#resolve");}

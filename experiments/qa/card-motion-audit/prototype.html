@@ -461,7 +461,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     const {key,btn}=req;
     if (!ok) {
       btn.dataset.stage="failure";
-      inline(req,"未生效",words[key]+"：没有生效，仍是上一次确认的状态。",1600);
+      inline(req,"未生效",words[key]+"：未生效，仍是上一次确认的状态。",1600);
       note(words[key]+"：未收到相符状态，保留上次确认的"+(isConfirmed(key)?"「开」":"「关」")+"。");
       setTimeout(()=>{if(btn.dataset.stage==="failure") delete btn.dataset.stage;},235);
       return;
