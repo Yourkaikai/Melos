@@ -1,0 +1,72 @@
+name: Melos M0 single-package Windows acceptance
+on:
+  push:
+    branches: [qa/melos-m0-package-acceptance-20261209]
+    paths: ['.github/workflows/qa-melos-m0-one-package.yml']
+permissions:
+  contents: read
+jobs:
+  one-private-windows-session:
+    runs-on: windows-2025
+    timeout-minutes: 134
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstitute original locked M0 tree and synthetic commit
+        id: source
+        shell: pwsh
+        run: ./qa/m0-frozen/assemble.ps1 -Lane fast-gates
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: ${{ steps.source.outputs.global_json }}
+      - name: Compile original publication once and freeze its package identity
+        shell: pwsh
+        run: |
+          ./qa/m0-vm/build.ps1 -Stage package
+          ./qa/m0-frozen/freeze.ps1
+      - name: Upload immutable provenance only; never binary archives
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m0-one-package-exact-provenance
+          path: |
+            ${{ runner.temp }}/melos-m0-evidence/m0-frozen-identity.json
+            ${{ runner.temp }}/melos-m0-evidence/candidate-source.json
+            ${{ runner.temp }}/melos-m0-evidence/package-provenance.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify complete MSTest suite from the same immutable source
+        shell: pwsh
+        run: ./qa/m0-vm/build.ps1 -Stage test
+      - name: Original release and candidate installer gates on held bytes
+        shell: pwsh
+        run: ./qa/m0-frozen/lifecycle.ps1 -Lane fast-gates
+      - name: Upload package lifecycle evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m0-one-package-installer-lifecycle
+          path: |
+            ${{ runner.temp }}/melos-m0-evidence/mstest-counts.json
+            ${{ runner.temp }}/melos-m0-evidence/report.txt
+            ${{ runner.temp }}/melos-m0-evidence/diagnostics-*.json
+            ${{ runner.temp }}/melos-m0-evidence/ui-evidence.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Independent UX and soak, using the same held package bytes
+        if: success()
+        shell: pwsh
+        run: ./qa/m0-frozen/await-runtime-review.ps1
+      - name: Upload selected UX and soak witnesses, never a package or raw logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m0-one-package-runtime-evidence
+          path: |
+            ${{ runner.temp }}/melos-m0-evidence/runtime-allowed/**/*.json
+            ${{ runner.temp }}/melos-m0-evidence/runtime-allowed/**/*.csv
+            ${{ runner.temp }}/melos-m0-evidence/runtime-allowed/**/*.txt
+            ${{ runner.temp }}/melos-m0-evidence/runtime-allowed/**/*.png
+            ${{ runner.temp }}/melos-m0-evidence/runtime-custody.json
+          if-no-files-found: warn
+          retention-days: 7
