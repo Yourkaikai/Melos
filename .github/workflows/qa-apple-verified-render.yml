@@ -14,6 +14,7 @@ jobs:
           - { host: windows-latest, engine: Firefox }
           - { host: windows-11-arm, engine: Firefox }
           - { host: windows-11-arm, engine: Chrome }
+          - { host: windows-latest, engine: Chrome }
     runs-on: ${{ matrix.host }}
     timeout-minutes: 16
     steps:
