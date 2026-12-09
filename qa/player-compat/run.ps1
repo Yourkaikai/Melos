@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('aimp','aimp-ab','foobar','vlc','edge','chrome','musicplayer2')][string]$Player,
+    [Parameter(Mandatory)][ValidateSet('aimp','aimp-ab','foobar','vlc','edge','chrome','brave','musicplayer2')][string]$Player,
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$Evidence
 )
@@ -177,6 +177,27 @@ function InstallPlayer {
             if ($signature.status -ne 'Valid' -or $signature.publisher -notmatch 'Microsoft Corporation') { throw 'Runner Edge publisher could not be verified' }
             $hash=(Get-FileHash -LiteralPath $exe).Hash
             $kind='preinstalled signed Windows runner Edge; fresh empty profile'
+        }
+        'brave' {
+            $website='https://github.com/brave/brave-browser/releases/tag/v1.100.62'
+            if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') {
+                $asset='BraveBrowserStandaloneSilentSetupArm64.exe'
+                $sha='ecd6cf53b3d778df133c853a2a9d4b767708b74118e0b0ed9d4fddc21240bd56'
+            } else {
+                $asset='BraveBrowserStandaloneSilentSetup.exe'
+                $sha='0714ed0c3d0476a9eb5ebc46acde5b31c0bcec997d59d5a941af850712adf705'
+            }
+            Download "https://github.com/brave/brave-browser/releases/download/v1.100.62/$asset" $pkg @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
+            $hash=CheckHash $pkg $sha
+            $signature=Sign $pkg
+            if($signature.status -ne 'Valid' -or $signature.publisher -notmatch 'Brave Software') {throw 'Official Brave installer publisher could not be verified'}
+            $setup=StartOwned $pkg '--do-not-launch-chrome'
+            AwaitResult $setup 150
+            $exe=ResolveProgram @("$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe","$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe","$ChromeProgramX86\BraveSoftware\Brave-Browser\Application\brave.exe")
+            if(!(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion.EndsWith('.62')) {throw 'Unexpected installed Brave version'}
+            $programSigner=Sign $exe
+            if($programSigner.status -ne 'Valid' -or $programSigner.publisher -notmatch 'Brave Software') {throw 'Installed Brave publisher could not be verified'}
+            $kind='publisher-signed pinned v1.100.62 official standalone installation with new local profile'
         }
         'chrome' {
             $website='https://www.google.com/chrome/'
@@ -618,7 +639,7 @@ try {
             Start-Sleep -Seconds 2
             $summary.fixture=ObserveVlc $port
         }
-        {$_ -in @('edge','chrome')} {
+        {$_ -in @('edge','chrome','brave')} {
             $html=Join-Path $fx 'fixture.html'; Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture.html') -Destination $html
             $uri=([Uri]$html).AbsoluteUri
             $profile=Join-Path $work ("fixture-"+$Player+"-profile")
@@ -672,7 +693,7 @@ try {
     if($Player -eq 'musicplayer2') {
         $summary.musicPlayer2HostEvidence=MusicPlayer2HostEvidence ($summary.launch.matchingProcessPids[0])
     }
-    if($Player -in @('aimp','edge','musicplayer2')) { $summary.releaseStartup=ReleaseSmoke $profile $uri $binary $fixtureA }
+    if($Player -in @('aimp','edge','brave','musicplayer2')) { $summary.releaseStartup=ReleaseSmoke $profile $uri $binary $fixtureA }
     }
 
 } catch {
