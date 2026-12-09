@@ -130,9 +130,18 @@ public sealed class NativeCardToolRailProbe
                             string snapped = label + (lyricsOn ? "-on" : "-off");
                             TakeShot(w, snapped, PanelPreserve, ["PanelLyricsToggle", "AudioPopoverButton", "PanelMoreButton"],
                                 ["PlaybackTimeHost"]);
-                            if (_candidate) AssertRail(w, ["PanelLyricsToggle", "AudioPopoverButton", "PanelMoreButton"],
+                            if (_candidate && !square) AssertRail(w, ["PanelLyricsToggle", "AudioPopoverButton", "PanelMoreButton"],
                                 PanelPreserve.Take(5).Append("PlaybackTimeHost").Append("ProgressSlider"));
-                            if (!_candidate && lyricsOn)
+                            if (square)
+                            {
+                                // Preserve this distinct style rather than introducing the observed 3.2 px audio/settings hit-box overlap.
+                                Box currentMore = Measure(w, more);
+                                var existingAudio = Measure(w, Get<ButtonBase>(w, "AudioPopoverButton"));
+                                Assert.IsTrue(currentMore.Y + 60 < existingAudio.Y);
+                                Assert.IsFalse(IntersectsArea(currentMore,existingAudio));
+                                _notes.Add(label + ": independent square layout retains original settings and audio hit boxes");
+                            }
+                            else if (!_candidate && lyricsOn)
                                 Assert.IsTrue(moreBox.Y + 60 < Measure(w, Get<ButtonBase>(w, "AudioPopoverButton")).Y,
                                     "The pre-change reference must really have the settings button in a different corner.");
                         }

@@ -62,6 +62,11 @@ jobs:
               Write-Host "Candidate protected bounds $($new.Preserve | ConvertTo-Json -Depth 10 -Compress)"
               throw "Primary transport, timeline or primary content moved for $($old.Name)"
             }
+            if ($old.Name -eq 'panel-square-sleeve-off' -and
+                (($old.Tools | ConvertTo-Json -Depth 10 -Compress) -cne ($new.Tools | ConvertTo-Json -Depth 10 -Compress) -or
+                 ($old.Text | ConvertTo-Json -Depth 10 -Compress) -cne ($new.Text | ConvertTo-Json -Depth 10 -Compress))) {
+              throw 'The separate square sleeve is required to keep its original tools and text placement.'
+            }
             Write-Host "$($new.Name): protected rectangles are identical."
           }
           Write-Host 'PASS all ten real WPF states keep their original frame, timing and transport placement.'

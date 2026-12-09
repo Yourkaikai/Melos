@@ -276,14 +276,23 @@ public partial class TaskbarFullPanelWindow
             : lyricsOn || showSleeve || textOnlyNoLyricsCard ? new Thickness(20, 0, 16, 16)
             : compactStrip ? new Thickness(20, 0, 48, 4)
             : new Thickness(20, 0, 16, 4);
+        // The square sleeve is a separate, much narrower arrangement. Preserve its original hit boxes rather than forcing this rail into it.
+        DockActions.Margin = _showSquareSleeve ? default : new Thickness(0, 0, 30, 0);
         if (PanelMoreButton is not null)
         {
-            // Settings remains reachable when the media and audio sections are both disabled.
-            // Keep it on the same vertical axis as the existing bottom dock.
-            PanelMoreButton.VerticalAlignment = compactStrip ? VerticalAlignment.Center : VerticalAlignment.Bottom;
-            var dockMargin = CantileverDockHost.Margin;
-            double centering = (CantileverDockHost.Height - PanelMoreButton.Height) * 0.5;
-            PanelMoreButton.Margin = new Thickness(0, 0, dockMargin.Right, dockMargin.Bottom + centering);
+            if (_showSquareSleeve)
+            {
+                PanelMoreButton.VerticalAlignment = VerticalAlignment.Top;
+                PanelMoreButton.Margin = new Thickness(0, 12, 16, 0);
+            }
+            else
+            {
+                // Settings remains reachable when the media and audio sections are both disabled.
+                PanelMoreButton.VerticalAlignment = compactStrip ? VerticalAlignment.Center : VerticalAlignment.Bottom;
+                var dockMargin = CantileverDockHost.Margin;
+                double centering = (CantileverDockHost.Height - PanelMoreButton.Height) * 0.5;
+                PanelMoreButton.Margin = new Thickness(0, 0, dockMargin.Right, dockMargin.Bottom + centering);
+            }
         }
 
         // Span the rail so the clock and optional actions cannot shift its center.
