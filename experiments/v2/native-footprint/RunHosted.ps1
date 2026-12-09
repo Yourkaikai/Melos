@@ -70,6 +70,13 @@ try {
         ('/OUT:' + $native),'user32.lib','gdi32.lib','windowsapp.lib','runtimeobject.lib','dwrite.lib')
     & $cl @clargs
     CheckExit 'MSVC native shim'
+    $fixtureExe = Join-Path $work 'MelosV2MediaFixture.exe'
+    $fxargs = @('/nologo','/O2','/MT','/EHsc','/std:c++20','/D_WIN32_WINNT=0x0A00',
+        ('/I'+$projection), (Join-Path $proj 'WinMediaFixture.cpp'),'/link','/INCREMENTAL:NO','/MACHINE:X64',
+        ('/OUT:'+$fixtureExe),'windowsapp.lib','runtimeobject.lib')
+    & $cl @fxargs
+    CheckExit 'build private synthetic MediaPlayer test input'
+
 } finally { Pop-Location }
 & dotnet publish (Join-Path $proj 'MelosV2Spike2.csproj') -c Release -r win-x64 --self-contained true -o $bundle
 CheckExit 'NativeAOT publish'
@@ -117,5 +124,27 @@ Push-Location $bundle
 try {
     & $entry $fixtureV0 $fixtureMono | Tee-Object -FilePath (Join-Path $evidence 'runtime.txt')
     CheckExit 'Installed-toolchain native runtime probe'
+    $fixtureTitle = 'MelosV2Spike-' + [guid]::NewGuid().ToString('N')
+    $privateOut = Join-Path $work 'media-fixture.out'
+    $privateErr = Join-Path $work 'media-fixture.err'
+    $fixtureProc = Start-Process -FilePath $fixtureExe -ArgumentList $fixtureTitle -WindowStyle Hidden -PassThru -RedirectStandardOutput $privateOut -RedirectStandardError $privateErr
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(12)
+        do {
+            $fixtureProc.Refresh()
+            if ($fixtureProc.HasExited) { throw "Synthetic MediaPlayer test input quit with $($fixtureProc.ExitCode)." }
+            $ready = (Test-Path -LiteralPath $privateOut) -and @(Get-Content -LiteralPath $privateOut).Contains('SYNTHETIC_SESSION_READY')
+            if (!$ready) { Start-Sleep -Milliseconds 250 }
+        } while (!$ready -and [DateTime]::UtcNow -lt $deadline)
+        if (!$ready) { throw 'Synthetic MediaPlayer publisher never became ready.' }
+        & $entry $fixtureV0 $fixtureMono $fixtureTitle | Tee-Object -FilePath (Join-Path $evidence 'runtime.txt') -Append
+        CheckExit 'native positive GSMTC fixture read'
+        Say 'The SDK-synthetic other process was recognized; no real music playback, third-party provider, subscriptions, or control commands were tested.'
+    } finally {
+        if (!$fixtureProc.HasExited) {
+            # Let the controlled publisher disable the temporary media entry, rather than leave one behind.
+            if (!$fixtureProc.WaitForExit(26000)) { $fixtureProc.Kill(); [void]$fixtureProc.WaitForExit(6000) }
+        }
+    }
 } finally { Pop-Location }
 Say 'Measured mini-probe only, not Melos V2 product size. No production integration, package distribution, end-to-end player test or physical GPU claim. DirectWrite covers synthetic offscreen COLRv0/CPAL, not presentation on physical screens.'

@@ -17,7 +17,7 @@ internal static unsafe partial class Program
         internal int Status;
         internal uint Sessions, Current;
         internal int Playback;
-        internal uint MetadataRead, TitlePresent;
+        internal uint MetadataRead, TitlePresent, FixtureMatched, FixturePlaying, FixturePosition5s, FixtureDuration75s;
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct Capsule
@@ -42,7 +42,7 @@ internal static unsafe partial class Program
 
     [LibraryImport(Shim, EntryPoint = "melos_spike2_read_media")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial int ReadMedia(Media* result, uint bytes);
+    private static partial int ReadMedia(Media* result, uint bytes, char* ownFixtureTitle);
 
     [LibraryImport(Shim, EntryPoint = "melos_spike2_capsule")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -100,24 +100,38 @@ internal static unsafe partial class Program
                 "entry=Program.Main; runtime Windows x64");
             Check(!RuntimeFeature.IsDynamicCodeSupported && !RuntimeFeature.IsDynamicCodeCompiled,
                 "dynamic code unsupported/uncompiled (NativeAOT runtime check)");
-            Check(Abi() == 1 && sizeof(Media) == 28 && sizeof(Capsule) == 36, "C ABI 1 exact blittable struct bytes 28/36");
+            Check(Abi() == 2 && sizeof(Media) == 44 && sizeof(Capsule) == 36, "C ABI 2 exact blittable struct bytes 44/36");
 
             Media movie = default;
             movie.Abi = 123;
-            Check(ReadMedia(&movie, 1) == InvalidArgument && movie.Abi == 123,
+            Check(ReadMedia(&movie, 1, null) == InvalidArgument && movie.Abi == 223,
                 "malformed size fails before touching the caller's memory");
-            var hr = ReadMedia(&movie, (uint)sizeof(Media));
+            Check(args.Length is 2 or 3, "synthetic font inputs and optional owned media-fixture label supplied");
+            int hr;
+            if (args.Length == 3)
+            {
+                fixed (char* title = args[2])
+                    hr = ReadMedia(&movie, (uint)sizeof(Media), title);
+            }
+            else
+                hr = ReadMedia(&movie, (uint)sizeof(Media), null);
             Console.WriteLine($"SDK GSMTC RequestAsync/GetSessions/GetCurrentSession: hr=0x{hr:X8} sessions={movie.Sessions} current={movie.Current} status={movie.Playback} props={movie.MetadataRead} nonemptyTitle={movie.TitlePresent}");
             Check(hr == 0 && movie.Status == 0 && movie.Abi == 1, "native Windows SDK GSMTC read actually succeeded");
-            if (movie.Sessions == 0) Console.WriteLine("GSMTC scope: no published player session; positive metadata/control/change events not exercised.");
+            if (args.Length == 3)
+            {
+                Check(movie.Sessions > 0 && movie.FixtureMatched == 1 && movie.MetadataRead == 1 && movie.TitlePresent == 1
+                    && movie.FixturePlaying == 1 && movie.FixturePosition5s == 1 && movie.FixtureDuration75s == 1,
+                    "native reader found the exact separate synthetic media title, playing state, and stored 5s/75s timeline");
+            }
+            else if (movie.Sessions == 0) Console.WriteLine("GSMTC empty-state case: no player session; positive case runs separately.");
 
             var state = new CallbackState { ProcessId = (uint)Environment.ProcessId, ThreadId = GetCurrentThreadId() };
             Capsule shape = default;
-            Check(RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, null, &state) == InvalidArgument,
+            Check(RunCapsule(&shape, (uint)sizeof(Capsule), (movie.Current | movie.FixtureMatched), null, &state) == InvalidArgument,
                 "missing callback is rejected");
-            var launched = RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, &OnEvent, &state);
+            var launched = RunCapsule(&shape, (uint)sizeof(Capsule), (movie.Current | movie.FixtureMatched), &OnEvent, &state);
             Console.WriteLine($"Native capsule: hr=0x{launched:X8} ownHWND={shape.OwnsHwnd} noActivate={shape.WithoutActivation} roundRegion={shape.RoundedRegion} WM_PAINT={shape.Painted} ownDibPixels={shape.Pixel} dpi={shape.Dpi} syntheticClick={shape.Clicks} destroyed={shape.Destroyed}");
-            Check(launched == 0 && shape.Abi == 1 && shape.OwnsHwnd == 1 && shape.WithoutActivation == 1
+            Check(launched == 0 && shape.Abi == 2 && shape.OwnsHwnd == 1 && shape.WithoutActivation == 1
                 && shape.RoundedRegion == 1 && shape.Painted > 0 && shape.Pixel == 1 && shape.Dpi > 0 && shape.Clicks == 1
                 && shape.Destroyed == 1, "real own HWND renders, handles an isolated click, and destroys cleanly");
             Check(state.Count == 3 && state.Last == 3 && state.Failure == 0,
@@ -127,11 +141,11 @@ internal static unsafe partial class Program
             {
                 ProcessId = (uint)Environment.ProcessId, ThreadId = GetCurrentThreadId(), RejectAt = 2
             };
-            var canceled = RunCapsule(&shape, (uint)sizeof(Capsule), movie.Current, &OnEvent, &cancelState);
+            var canceled = RunCapsule(&shape, (uint)sizeof(Capsule), (movie.Current | movie.FixtureMatched), &OnEvent, &cancelState);
             Check(canceled == Aborted && shape.Destroyed == 1 && cancelState.Count == 2 && cancelState.Last == 2
                 && cancelState.Rejected == 1 && cancelState.Failure == 0,
                 "callback rejection stays inside the ABI and still destroys the HWND, no later callback");
-            Check(args.Length == 2 && sizeof(Color) == 32, "two private DirectWrite fixtures and matching 32-byte C ABI");
+            Check(args.Length >= 2 && sizeof(Color) == 32, "two private DirectWrite fixtures and matching 32-byte C ABI");
             Color pixels = default;
             int colorStatus;
             fixed (char* file = args[0])

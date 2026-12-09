@@ -3,12 +3,14 @@
 #define NOMINMAX
 #include <windows.h>
 #include <cstdint>
+#include <chrono>
+#include <string_view>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Control.h>
 
 namespace {
-constexpr std::uint32_t kAbi = 1;
+constexpr std::uint32_t kAbi = 2;
 constexpr int kWidth = 336;
 constexpr int kHeight = 54;
 constexpr COLORREF kBackdrop = RGB(22, 27, 34);
@@ -22,7 +24,7 @@ struct MediaObservation {
     std::uint32_t hasCurrent;
     std::int32_t playbackStatus;
     std::uint32_t metadataRead;
-    std::uint32_t titlePresent;
+    std::uint32_t titlePresent, fixtureMatched, fixturePlaying, fixturePosition5s, fixtureDuration75s;
 };
 struct CapsuleObservation {
     std::uint32_t abi;
@@ -35,7 +37,7 @@ struct CapsuleObservation {
     std::uint32_t clickCount;
     std::uint32_t destroyed;
 };
-static_assert(sizeof(MediaObservation) == 28);
+static_assert(sizeof(MediaObservation) == 44);
 static_assert(sizeof(CapsuleObservation) == 36);
 using Sink = std::int32_t (__cdecl*)(void*, std::uint32_t, std::uint32_t, std::uint32_t);
 
@@ -117,10 +119,10 @@ bool verify_own_accent(HWND hwnd) noexcept {
 extern "C" __declspec(dllexport) std::uint32_t __cdecl melos_spike2_abi() noexcept { return kAbi; }
 
 extern "C" __declspec(dllexport) std::int32_t __cdecl melos_spike2_read_media(
-    MediaObservation* out, std::uint32_t bytes) noexcept {
+    MediaObservation* out, std::uint32_t bytes, wchar_t const* ownFixtureTitle) noexcept {
     constexpr std::int32_t invalid = static_cast<std::int32_t>(E_INVALIDARG);
     if (!out || bytes != sizeof(*out)) return invalid;
-    *out = MediaObservation{kAbi, 0, 0, 0, -1, 0, 0};
+    *out = MediaObservation{kAbi, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0};
     // The host invokes this synchronously from its console main thread before creating a window. No callbacks are
     // subscribed on this apartment. Only counts, status and a Boolean are sent to the host, not any metadata text.
     bool initialized = false;
@@ -130,17 +132,48 @@ extern "C" __declspec(dllexport) std::int32_t __cdecl melos_spike2_read_media(
         using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
         auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
         if (!mgr) winrt::throw_hresult(E_UNEXPECTED);
-        out->sessionCount = mgr.GetSessions().Size();
-        auto current = mgr.GetCurrentSession();
-        if (current) {
-            out->hasCurrent = 1;
-            out->playbackStatus = static_cast<std::int32_t>(current.GetPlaybackInfo().PlaybackStatus());
-            auto properties = current.TryGetMediaPropertiesAsync().get();
-            if (properties) {
-                out->metadataRead = 1;
-                out->titlePresent = properties.Title().empty() ? 0u : 1u;
+        for (unsigned attempt = 0; attempt < (ownFixtureTitle ? 24u : 1u); ++attempt) {
+            auto sessions = mgr.GetSessions();
+            out->sessionCount = sessions.Size();
+            auto current = mgr.GetCurrentSession();
+            out->hasCurrent = current ? 1u : 0u;
+            if (!ownFixtureTitle) {
+                if (current) {
+                    out->playbackStatus = static_cast<std::int32_t>(current.GetPlaybackInfo().PlaybackStatus());
+                    auto properties = current.TryGetMediaPropertiesAsync().get();
+                    if (properties) {
+                        out->metadataRead = 1;
+                        out->titlePresent = properties.Title().empty() ? 0u : 1u;
+                    }
+                }
+                break;
             }
+            // Only an exact unique synthetic title satisfies this positive check; no metadata is printed.
+            for (auto const& session : sessions) {
+                try {
+                    auto properties = session.TryGetMediaPropertiesAsync().get();
+                    if (!properties) continue;
+                    const auto title = properties.Title();
+                    if (std::wstring_view{title.c_str(),title.size()} != std::wstring_view{ownFixtureTitle}) continue;
+                    auto const playback = session.GetPlaybackInfo().PlaybackStatus();
+                    auto const timeline = session.GetTimelineProperties();
+                    out->playbackStatus = static_cast<std::int32_t>(playback);
+                    out->metadataRead = 1;
+                    out->titlePresent = 1;
+                    out->fixtureMatched = 1;
+                    out->fixturePlaying = (playback == winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) ? 1u : 0u;
+                    out->fixturePosition5s = timeline.Position() == std::chrono::seconds(5) ? 1u : 0u;
+                    out->fixtureDuration75s = (timeline.EndTime() - timeline.StartTime()) == std::chrono::seconds(75) ? 1u : 0u;
+                    break;
+                } catch (winrt::hresult_error const&) {
+                    // Ephemeral sessions may vanish during enumeration; exact fixture nonvisibility still fails.
+                }
+            }
+            if (out->fixtureMatched && out->fixturePlaying && out->fixturePosition5s && out->fixtureDuration75s) break;
+            Sleep(250);
         }
+        if (ownFixtureTitle && !(out->fixtureMatched && out->fixturePlaying && out->fixturePosition5s && out->fixtureDuration75s))
+            out->status = static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
     } catch (winrt::hresult_error const& error) {
         out->status = static_cast<std::int32_t>(error.code().value);
     } catch (...) {
