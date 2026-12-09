@@ -45,7 +45,7 @@ jobs:
             do {
               Start-Sleep -Milliseconds 750
               $handles=@(Get-Process WinStore.App -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -ne 0)
-              $labels=@(foreach($app in $handles){
+              $labels=@(@(foreach($app in $handles){
                 $tree=$ae::FromHandle($app.MainWindowHandle)
                 foreach($candidate in $tree.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|Select-Object -First 220){
                   try{
@@ -53,7 +53,7 @@ jobs:
                     if(!$candidate.Current.IsOffscreen -and $label -match '(?i)网易云|cloud music|sign in|登录|Get|Install|安装|doesn.t work|not available|无法|不可用|error|sorry|出错|Retry|重试|free|Terms|协议|更多信息|privacy'){ $label -replace '\s+',' ' }
                   }catch{}
                 }
-              }|Select-Object -Unique)
+              })|Select-Object -Unique)
               if($labels.Count -gt 2 -or ($labels -match '(?i)not available|sorry|error|出错')){break}
             }while([DateTime]::UtcNow -lt $limit)
             Write-Host ('STORE_LISTING_OBSERVED '+(@{processCount=$handles.Count;recognized=$labels;clicked=$false}|ConvertTo-Json -Depth 4 -Compress))
