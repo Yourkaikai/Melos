@@ -189,7 +189,7 @@ public sealed class FullPanelResizeTests
         Assert.AreEqual("0", (string?)outerHaloInClip.Attribute("Margin"), "PanelResizeOpticalOuterHalo must use Margin=0 (zero negative-margin square clipping).");
         Assert.AreEqual("20", (string?)outerHaloInClip.Attribute("CornerRadius"), "PanelResizeOpticalOuterHalo must match the card's CornerRadius=20.");
 
-        // Verify zero-collision top-right telemetry pill placement aligned beside PanelMoreButton (clear of lyrics)
+        // Keep resize-only telemetry in its original quiet top-right space, clear of the bottom tools and lyrics.
         var badge = FindByName("PanelResizeScaleBadge");
         Assert.AreEqual("Right", (string?)badge.Attribute("HorizontalAlignment"));
         Assert.AreEqual("Top", (string?)badge.Attribute("VerticalAlignment"));
@@ -207,6 +207,7 @@ public sealed class FullPanelResizeTests
         var moreMargin = ParseThickness((string?)moreButton.Attribute("Margin"));
         double moreW = ParseDouble((string?)moreButton.Attribute("Width"));
         double moreH = ParseDouble((string?)moreButton.Attribute("Height"));
+        string? moreAlignment = (string?)moreButton.Attribute("VerticalAlignment");
 
         var progressSlider = FindByName("ProgressSlider");
         double progressH = ParseDouble((string?)progressSlider.Attribute("Height"));
@@ -222,8 +223,17 @@ public sealed class FullPanelResizeTests
         const double overlayMargin = -6.0;
         foreach (var (cardW, cardH) in testCardSizes)
         {
-            var moreRect = new Rect(cardW - moreMargin.Right - moreW, moreMargin.Top, moreW, moreH);
+            double moreTop = moreAlignment switch
+            {
+                "Bottom" => cardH - moreMargin.Bottom - moreH,
+                "Center" => (cardH - moreH + moreMargin.Top - moreMargin.Bottom) / 2,
+                _ => moreMargin.Top
+            };
+            var moreRect = new Rect(cardW - moreMargin.Right - moreW, moreTop, moreW, moreH);
             var progressInteractiveRect = new Rect(16, cardH - progressH, cardW - 32, progressH); // full unobstructed progress slider height
+            var moreAgainstProgress = Rect.Intersect(moreRect, progressInteractiveRect);
+            Assert.IsFalse(!moreAgainstProgress.IsEmpty && moreAgainstProgress.Width > 1e-6 && moreAgainstProgress.Height > 1e-6,
+                $"PanelMoreButton ({moreRect}) must not obstruct {progressInteractiveRect} at card size {cardW}x{cardH}.");
 
             var gripRects = new List<(string Name, Rect Bounds)>();
             foreach (var (name, el) in gripElements)

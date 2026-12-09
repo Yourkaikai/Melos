@@ -796,16 +796,21 @@ public partial class DesktopMusicCardWindow
             Dispatcher.InvokeAsync(() =>
             {
                 if (StyleSwitcherPopup.IsOpen) PopStyleWide.Focus();
-            }, DispatcherPriority.Input);
+            }, DispatcherPriority.Loaded);
     }
 
-    private void StyleSwitcherPopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    private void StyleSwitcherPopup_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        TryDismissBottomToolMenu(e);
+
+    private bool TryDismissBottomToolMenu(KeyEventArgs e)
     {
-        if (!UsesBottomCardToolRail || e.Key != Key.Escape || !StyleSwitcherPopup.IsOpen) return;
-        var owner = StyleSwitcherPopup.PlacementTarget as Control;
+        // A native Popup may keep the owner HWND foreground even while keyboard focus is in its child.
+        if (!UsesBottomCardToolRail || e.Key != Key.Escape || !StyleSwitcherPopup.IsOpen) return false;
+        var anchor = StyleSwitcherPopup.PlacementTarget as Control;
         e.Handled = true;
         StyleSwitcherPopup.IsOpen = false;
-        if (owner is { IsVisible: true }) owner.Focus();
+        if (anchor is { IsVisible: true }) anchor.Focus();
+        return true;
     }
 
     private void StyleChoice_Click(object sender, RoutedEventArgs e)

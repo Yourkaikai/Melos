@@ -1596,6 +1596,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (TryDismissBottomToolMenu(e)) return;
+
         // Focused controls in the bottom rail own Space; keep global playback elsewhere.
         if (e.Key == Key.Space && (LyricsToggleButton.IsKeyboardFocused || WideLyricsToggleButton.IsKeyboardFocused
             || StyleButton.IsKeyboardFocused || WideStyleButton.IsKeyboardFocused || WidePinButton.IsKeyboardFocused

@@ -215,6 +215,10 @@ public sealed class NativeCardToolRailProbe
                         Get<FrameworkElement>(w, "PopCloseCardButton").IsVisible && Get<FrameworkElement>(w, "PopPinCardButton").IsVisible,
                         "An overflowed action was lost instead of remaining in the original menu.");
                     Save((FrameworkElement)popup.Child, label + "-actual-menu");
+                    bool keyboardInMenu = ((FrameworkElement)popup.Child).IsKeyboardFocusWithin;
+                    _notes.Add($"{label}: actual menu keyboard subtree after opening={keyboardInMenu}");
+                    if (wide)
+                        Assert.IsTrue(keyboardInMenu, "Opening from a focused wide card button must put keyboard focus in the menu.");
                     var popPin = Get<ButtonBase>(w, "PopPinCardButton");
                     InvokeClick(popPin);
                     Assert.IsTrue(w.Topmost && SettingsManager.Current.DesktopCard.Topmost, "Moved pin must still use the real settings action.");
@@ -228,7 +232,7 @@ public sealed class NativeCardToolRailProbe
                     }
                     else
                     {
-                        if (TryPopupEscape(popup))
+                        if (TryPopupEscape(w, popup))
                         {
                             Assert.IsFalse(popup.IsOpen, "Native Esc must dismiss the relocated menu.");
                             Assert.IsTrue(more.IsKeyboardFocused, "Native Esc must return to the moved button.");
@@ -266,10 +270,10 @@ public sealed class NativeCardToolRailProbe
             ": actual WPF OnClick fallback (no foreground injection)"));
     }
 
-    private static bool TryPopupEscape(Popup popup)
+    private static bool TryPopupEscape(Window owner, Popup popup)
     {
         if (popup.Child is not FrameworkElement child || PresentationSource.FromVisual(child) is not HwndSource hwnd ||
-            hwnd.Handle == IntPtr.Zero || GetForegroundWindow() != hwnd.Handle)
+            hwnd.Handle == IntPtr.Zero || (!Foreground(owner) && GetForegroundWindow() != hwnd.Handle))
             return false;
         return Send(new Input { Type = 1, Data = new Union { Key = new KeyInput { VirtualKey = 0x1B } } },
             new Input { Type = 1, Data = new Union { Key = new KeyInput { VirtualKey = 0x1B, Flags = 2 } } });
