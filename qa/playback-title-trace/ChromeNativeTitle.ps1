@@ -30,6 +30,17 @@ $replacement=@'
 '@
 if([regex]::Matches($src,[regex]::Escape($old)).Count -ne 1){throw 'No exact trace location found; instrument only the isolated QA entry'}
 $src=$src.Replace($old,$replacement)
+$baseLine='    $summary.direct=Pair $alpha $false'
+$baseProbe=@'
+    $summary.direct=Pair $alpha $false
+    try {
+        $before=@(& dotnet (Join-Path $PSScriptRoot 'native-smtc/MelosQaBrowserNativeSnapshot.dll'))
+        if($LASTEXITCODE){throw 'Native baseline reader failed'}
+        Say ("BROWSER_SNAPSHOT_BASELINE endpoint="+$env:QA_AUDIO_VARIANT+" "+$before[-1])
+    } catch{Say ('BROWSER_SNAPSHOT_BASELINE_UNVERIFIED '+$_.Exception.Message)}
+'@
+if([regex]::Matches($src,[regex]::Escape($baseLine)).Count -ne 1){throw 'Known independent baseline location changed'}
+$src=$src.Replace($baseLine,$baseProbe)
 $script=Join-Path $run 'observe-title.ps1'
 $src|Set-Content -LiteralPath $script -Encoding utf8
 Copy-Item -LiteralPath @((Join-Path $sourceRoot 'chrome-fixture.html'),(Join-Path $sourceRoot 'chrome-local.mjs')) -Destination $run

@@ -10,20 +10,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        attempt: [one, two]
+        attempt: [stock, signed-virtual]
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Observe three independent surfaces after actual visible controls
+      - name: Strict signed virtual endpoint only in the matched virtual scenario
+        if: ${{ matrix.attempt == 'signed-virtual' }}
+        id: verified
         shell: pwsh
+        run: qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-title-endpoint-evidence')
+      - name: Observe three independent surfaces after actual visible controls
+        if: ${{ matrix.attempt == 'stock' || steps.verified.outputs.ready == 'true' }}
+        shell: pwsh
+        env:
+          QA_AUDIO_VARIANT: ${{ matrix.attempt }}
         run: qa/playback-title-trace/ChromeNativeTitle.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-title-evidence')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: browser-and-windows-and-card-${{ matrix.attempt }}
-          path: ${{ runner.temp }}/real-chrome-title-evidence/
+          path: |
+            ${{ runner.temp }}/real-chrome-title-evidence/
+            ${{ runner.temp }}/real-title-endpoint-evidence/
           if-no-files-found: warn
           retention-days: 14
