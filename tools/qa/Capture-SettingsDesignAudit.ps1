@@ -129,7 +129,7 @@ function Capture([string]$step,[Drawing.Rectangle]$requested) {
         $params.Dispose()
     } finally { $g.Dispose(); $b.Dispose() }
     $bytes=[IO.File]::ReadAllBytes($path)
-    Note "Frame $step: $($r.Width)x$($r.Height), $($bytes.Length) bytes, $($colors.Count) sampled colors."
+    Note "Frame ${step}: $($r.Width)x$($r.Height), $($bytes.Length) bytes, $($colors.Count) sampled colors."
     $encoded=[Convert]::ToBase64String($bytes)
     for($i=0;$i -lt $encoded.Length;$i+=5200) { Write-Host ("FRAME_" + $step + ":" + $encoded.Substring($i,[Math]::Min(5200,$encoded.Length-$i))) }
 }
