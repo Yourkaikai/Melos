@@ -117,21 +117,21 @@ try {
     $found=Test-Path -LiteralPath $stock
     Write-Host "Stock Narrator.exe exists=$found; recognizer not yet proven."
     if ($found) {Write-Host "Narrator file version=$((Get-Item -LiteralPath $stock).VersionInfo.FileVersion)."}
-    if ((Reader).Count -eq 0) {
+    if (@(Reader).Count -eq 0) {
         [NarratorSmokeInput]::Chord([uint16[]]@(0x5b,0x11,0x0d))
         $started=$true
-        for ($j=0;$j -lt 18 -and (Reader).Count -eq 0;$j++){Pump 280}
-        Write-Host "Win+Ctrl+Enter started a same-session Narrator=$((Reader).Count -gt 0)."
-        if ((Reader).Count -eq 0 -and $found) {
+        for ($j=0;$j -lt 18 -and @(Reader).Count -eq 0;$j++){Pump 280}
+        Write-Host "Win+Ctrl+Enter started a same-session Narrator=$(@(Reader).Count -gt 0)."
+        if (@(Reader).Count -eq 0 -and $found) {
             # Standard launcher only, no binary modifications or audio-driver changes.
             try {Start-Process -FilePath $stock} catch {Write-Host "Stock launch refused: $($_.Exception.GetType().Name)"}
-            for ($j=0;$j -lt 18 -and (Reader).Count -eq 0;$j++){Pump 280}
-            Write-Host "Standard executable launch started same-session Narrator=$((Reader).Count -gt 0)."
+            for ($j=0;$j -lt 18 -and @(Reader).Count -eq 0;$j++){Pump 280}
+            Write-Host "Standard executable launch started same-session Narrator=$(@(Reader).Count -gt 0)."
         }
     } else {
         throw 'Existing Narrator on a purported disposable desktop; refusing to alter an existing session.'
     }
-    if ((Reader).Count -eq 0){throw 'Narrator process could not start; spoken-text validation remains unverified.'}
+    if (@(Reader).Count -eq 0){throw 'Narrator process could not start; spoken-text validation remains unverified.'}
 
     $w=[Windows.Window]::new()
     $w.Title='Melos QA synthetic input'
@@ -204,7 +204,7 @@ try {
 finally {
     if ($w){$w.Close()}
     if ($foregrounded) {try {[Windows.Clipboard]::Clear()} catch {}}
-    if ($started -and (Reader).Count -gt 0){
+    if ($started -and @(Reader).Count -gt 0){
         [NarratorSmokeInput]::Chord([uint16[]]@(0x5b,0x11,0x0d));Pump 800
     }
 }
