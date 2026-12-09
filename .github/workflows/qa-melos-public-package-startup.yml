@@ -4,7 +4,7 @@ on:
     branches: [qa/win10-release-package-startup-20261209]
     paths:
       - '.github/workflows/qa-melos-public-package-startup.yml'
-      - 'qa/win10-release-package-startup/**'
+      - 'qa/win10-release-package-startup/ServerProxy.ps1'
   workflow_dispatch:
 permissions:
   contents: read

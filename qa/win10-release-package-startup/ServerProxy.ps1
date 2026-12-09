@@ -103,6 +103,7 @@ public static class OwnedWindowsSmoke {
   public sealed class Info {
     public string Class {get;set;}
     public string Title {get;set;}
+    public long Hwnd {get;set;}
     public bool Responsive {get;set;}
   }
   private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
@@ -120,7 +121,7 @@ public static class OwnedWindowsSmoke {
       var t=new StringBuilder(200); var c=new StringBuilder(200);
       GetWindowText(hwnd,t,t.Capacity); GetClassName(hwnd,c,c.Capacity);
       bool responds=SendMessageTimeout(hwnd,0,IntPtr.Zero,IntPtr.Zero,2,160,out _dummy)!=IntPtr.Zero;
-      values.Add(new Info {Class=c.ToString(),Title=t.ToString(),Responsive=responds});
+      values.Add(new Info {Class=c.ToString(),Title=t.ToString(),Hwnd=hwnd.ToInt64(),Responsive=responds});
       return true;
     }, IntPtr.Zero);
     return values.ToArray();
@@ -129,6 +130,37 @@ public static class OwnedWindowsSmoke {
 }
 '@
 
+$uiaProbe=Join-Path $root 'read-own-settings-uia.ps1'
+@'
+param([long]$Hwnd,[int]$OwnPid)
+try {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
+  if (!$root -or $root.Current.ProcessId -ne $OwnPid) {exit 5}
+  $condition=[System.Windows.Automation.PropertyCondition]::new(
+      [System.Windows.Automation.AutomationElement]::AutomationIdProperty,'SearchInput')
+  $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+  if (!$edit) {
+    $name=[System.Windows.Automation.AutomationElement]::NameProperty
+    $condition=[System.Windows.Automation.OrCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new($name,'Search settings'),
+      [System.Windows.Automation.PropertyCondition]::new($name,'搜索设置'),
+      [System.Windows.Automation.PropertyCondition]::new($name,'搜尋設定'))
+    $edit=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+  }
+  if (!$edit -or $edit.Current.ProcessId -ne $OwnPid -or $edit.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) {exit 4}
+  exit 0
+} catch {exit 6}
+'@ | Set-Content -LiteralPath $uiaProbe -Encoding utf8BOM
+
+function Has-RealSettingsWindow($w,[int]$ownedPid) {
+  $pwsh5=Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $p=Start-Process -FilePath $pwsh5 -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
+       '-File',('"' + $uiaProbe + '"'),'-Hwnd',[string]$w.Hwnd,'-OwnPid',[string]$ownedPid) -WindowStyle Hidden -PassThru
+  if (!$p.WaitForExit(4500)) {Stop-Process -Id $p.Id -ErrorAction SilentlyContinue;return $false}
+  return $p.ExitCode -eq 0
+}
 function Startup-Witness([string]$mode,[string]$file,[string]$entry,[string]$profile,[switch]$NoDuplicate) {
     Bound-File $file
     Bound-File $profile
@@ -165,13 +197,13 @@ function Startup-Witness([string]$mode,[string]$file,[string]$entry,[string]$pro
         $secondary=Start-Process -FilePath $file -WorkingDirectory (Split-Path $file -Parent) -PassThru
         $secondaryExitedReal=$secondary.WaitForExit(7000)
         if ($secondaryExitedReal) {$dupCode=$secondary.ExitCode}
-        for ($r=0;$r -lt 24;$r++) {
-          $now=@([OwnedWindowsSmoke]::Visible($primary.Id))
-          if (@($now | Where-Object { $_.Responsive -and $_.Title -match 'Settings|设置|設定' }).Count -gt 0) {
-            $settingsVisible=$true; break
+        $settingsVisible=$false
+        for ($r=0;$r -lt 5 -and !$settingsVisible;$r++) {
+          $now=@([OwnedWindowsSmoke]::Visible($primary.Id) | Where-Object {$_.Responsive -and $_.Title})
+          foreach ($w in $now) {
+            if (Has-RealSettingsWindow $w $primary.Id) {$settingsVisible=$true;break}
           }
-          $settingsVisible=$false
-          Start-Sleep -Milliseconds 180
+          if (!$settingsVisible) { Start-Sleep -Milliseconds 250 }
         }
       }
     }
@@ -188,8 +220,8 @@ function Startup-Witness([string]$mode,[string]$file,[string]$entry,[string]$pro
       entry=if ($file -eq $entry) {'exact PE'}else{'Windows ShellExecute of real installed .lnk'};
       sameProcess=$state; launcherExit=$capturedCode; launchError=$launchError; samePathProcessCount=$sole;
       observedSeconds=[Math]::Round($t.Elapsed.TotalSeconds,2); initialAppLog=$initialAppLog; appLog=$log; startupMarker=$startLogMarker;
-      crashLog=$crash; windowsAtFirstClick=@($ownWindows|ForEach-Object {@{hasTitle=[bool]$_.Title;class=$_.Class;responsive=$_.Responsive}});
-      duplicateExited=$secondaryExitedReal; duplicateExit=$dupCode; responsiveSettingsAfterRepeat=$settingsVisible;
+      crashLog=$crash; windowsAtFirstClick=@($ownWindows|ForEach-Object {@{hasTitle=[bool]$_.Title;class=$_.Class;responsive=$_.Responsive;productTitle=$_.Title}});
+      duplicateExited=$secondaryExitedReal; duplicateExit=$dupCode; responsiveSettingsAfterRepeat=$settingsVisible;settingsIdentity='existing WPF SearchInput via owned HWND/UI Automation, not window title';
       syntheticRunEventTypes=$tail
     })
     foreach ($process in @(Find-AppAt $file)) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
