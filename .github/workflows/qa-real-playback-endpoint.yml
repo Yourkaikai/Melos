@@ -23,6 +23,16 @@ jobs:
         run: |
           git diff --quiet 87de4b108e848b898929a6796325bde43242093b HEAD -- src/
           if($LASTEXITCODE){throw 'The tagged product must be untouched'}
+      - name: Check PowerShell witness syntax before touching the disposable guest
+        shell: pwsh
+        run: |
+          $errs=@()
+          gci qa/real-playback-endpoint -Filter *.ps1 | ForEach-Object {
+            $tokens=$null;$diagnostics=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$diagnostics)
+            $errs+=@($diagnostics)
+          }
+          if($errs.Count){$errs|ForEach-Object{Write-Host $_};throw 'PowerShell witness has syntax errors'}
       - name: Try stock actual PCM, then verified signed virtual endpoint only if no device
         id: endpoint
         shell: pwsh
@@ -55,5 +65,24 @@ jobs:
         with:
           name: real-official-chrome-transport
           path: ${{ runner.temp }}/real-chrome-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+  separate-chrome-soak:
+    needs: chrome-official
+    if: ${{ needs.chrome-official.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Twenty minutes of Chrome and Melos, visible then closed, independent of the quick result
+        shell: pwsh
+        run: qa/real-playback-endpoint/ChromeTransport.ps1 -Soak -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-soak-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chrome-playing-card-twenty-minute-resources
+          path: ${{ runner.temp }}/real-chrome-soak-evidence/
           if-no-files-found: warn
           retention-days: 14

@@ -152,40 +152,7 @@ public static class MelosLabVbCableDevice {
 }
 '@
             $id=[MelosLabVbCableDevice]::Register()
-            if($id -notmatch '(?i)^ROOT\\MEDIA\\[0-9]+
-    $seen=$null
-    for($i=0;$i -lt 8;$i++){
-        Start-Sleep -Seconds 3
-        $endpoint=Readback inventory
-        if($endpoint.status -eq 0 -and $endpoint.json[0].defaultRender -match 'VB.Audio|CABLE Input'){
-            $seen=$endpoint.json[0].defaultRender; break
-        }
-    }
-    if(!$seen){throw 'No active signed VB-CABLE default render endpoint within 24s; no prompts accepted, service flags, trust or reboot changed.'}
-    $driverReceipt=@(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
-       $_.DriverProviderName -match 'VB-Audio' -and $_.IsSigned -and $_.DriverVersion -eq '3.5.2.0' } |
-        Select-Object DeviceName,DriverProviderName,DriverVersion,IsSigned,Signer)
-    if($driverReceipt.Count -eq 0){throw 'Active endpoint is visible, but installed-driver PnP identity/signature was not established.'}
-    Say ('SIGNED_LOADED_DRIVER '+($driverReceipt|ConvertTo-Json -Compress))
-    $summary.vendorInstalled=$true
-    $summary.selectedRender=$seen
-    $check=Readback selftest $files
-    if($check.status -ne 0){throw ('Known WAV output mix did not prove both tones: '+$check.status)}
-    $summary.pcm=$true
-    Say 'PCM_POSITIVE_VERIFIED_VIRTUAL: known 440Hz and 660Hz individually decoded from actual Windows output mix on the signed virtual endpoint; no hardware speaker claim.'
-}catch{
-    $summary.blocker=$_.Exception.Message
-    Say ('ENDPOINT_BLOCKED '+$summary.blocker)
-}finally{
-    $summary|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $resultFile -Encoding utf8
-    if($setup -and !$setup.HasExited){try {$null=$setup.CloseMainWindow()} catch {}}
-    if($env:GITHUB_OUTPUT){
-        ('pcm='+$summary.pcm.ToString().ToLowerInvariant())|Add-Content -LiteralPath $env:GITHUB_OUTPUT
-    }
-}
-
-exit 0
-){throw 'Not the expected isolated Windows root MEDIA device.'}
+            if($id -notmatch '(?i)^ROOT\\MEDIA\\[0-9]+\z'){throw 'Not the expected isolated Windows root MEDIA device.'}
             Say "PNP_TEST_NODE $id (verified VB-Audio hardware ID only)"
         }
         $pnp=Join-Path $env:WINDIR 'System32/pnputil.exe'
