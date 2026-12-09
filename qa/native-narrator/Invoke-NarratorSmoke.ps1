@@ -95,7 +95,7 @@ function Emit-Known([string]$step,[string]$heard,[string]$pattern) {
         }
         return $true
     }
-    Write-Host "SPOKEN $step: supplied=$([bool]$heard), expected synthetic token present=false"
+    Write-Host "SPOKEN $($step): supplied=$([bool]$heard), expected synthetic token present=false"
     return $false
 }
 function Take-StateSnapshot([IntPtr]$owner, [Windows.Controls.CheckBox]$box, [uint16]$key,[string]$phase) {
