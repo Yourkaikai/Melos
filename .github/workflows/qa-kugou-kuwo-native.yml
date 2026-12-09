@@ -1,0 +1,51 @@
+name: Original Kugou and Kuwo on isolated Windows
+on:
+  push:
+    branches: [qa/melos-kugou-kuwo-native-20261209]
+    paths:
+      - 'qa/kugou-kuwo-native/**'
+      - '.github/workflows/qa-kugou-kuwo-native.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        player: [kugou, kuwo]
+    name: '${{ matrix.player }} / Windows Server 2025 x64'
+    runs-on: windows-2025
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - name: Reject production changes and parse the isolated probes
+        shell: pwsh
+        run: |
+          git diff --quiet 87de4b108e848b898929a6796325bde43242093b HEAD -- src tests installer
+          if($LASTEXITCODE){throw 'The original V1.4.2 product and tests must be untouched'}
+          $diagnostics=@()
+          gci qa/kugou-kuwo-native -Filter '*.ps1' |% {
+            $e=$null;$t=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$t,[ref]$e)
+            if($e){$diagnostics+=$e}
+          }
+          if($diagnostics.Count){$diagnostics|Out-String|Write-Host;throw 'PowerShell parse failure'}
+      - name: Verify independent Windows audio endpoint clock and PCM separately
+        id: endpoint
+        shell: pwsh
+        run: qa/kugou-kuwo-native/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'kakwa-endpoint-evidence')
+      - name: Observe the original signed installer and permitted local path
+        shell: pwsh
+        run: qa/kugou-kuwo-native/Probe.ps1 -Player '${{ matrix.player }}' -Evidence (Join-Path $env:RUNNER_TEMP 'kakwa-player-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: official-${{ matrix.player }}-native-evidence
+          path: |
+            ${{ runner.temp }}/kakwa-endpoint-evidence/
+            ${{ runner.temp }}/kakwa-player-evidence/
+          if-no-files-found: warn
+          retention-days: 14
