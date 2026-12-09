@@ -165,7 +165,16 @@ public partial class TaskbarWindow
         double now = CapsuleMotionNow;
         UpdateCapsuleInteraction();
         if (_appliedOrientation is { } orientation)
-            _capsuleResize.RestrictMaximum(GetAvailablePrimaryLengthDip(orientation));
+        {
+            double maximum = GetAvailablePrimaryLengthDip(orientation);
+            if (maximum <= 0)
+            {
+                _sizeDeferredForSafeRange = true;
+                StopSizeAnimation();
+                return;
+            }
+            _capsuleResize.RestrictMaximum(maximum);
+        }
         _capsuleResize.CommitPending(now);
         if (Math.Abs(CurrentCapsuleLength - _capsuleResize.Value) > 0.01)
             ApplyAnimatedBarFrame(_capsuleResize.Value);
@@ -247,24 +256,18 @@ public partial class TaskbarWindow
 
     private void ApplyAnimatedBarFrame(double primaryLength)
     {
-        ApplyPrimaryLength(primaryLength);
-        MediaControl.ApplyResizeExpression(_capsuleResize.Velocity);
-        if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended)
+        if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended ||
+            !TryGetConfirmedTaskbarViewport(out var viewport))
             return;
 
-        if (_lastTaskbarHandle != IntPtr.Zero && _taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var taskbarRect))
-        {
-            double dpiScale = _taskBarService.GetTaskbarDpiScale(_lastTaskbarHandle);
-            if (dpiScale > 0)
-            {
-                var rect = PositionBar(taskbarRect, dpiScale, animationFrame: true);
-                // SetWindowRgn clips painting as well as input. Updating only WPF geometry leaves the
-                // animation cut off by the old region until the next media/position polling tick.
-                if (_windowHandle != IntPtr.Zero)
-                    ApplyCapsulePaintRegion(_windowHandle, rect, dpiScale);
-                ApplyMediaBarVisibility();
-            }
-        }
+        ApplyPrimaryLength(primaryLength);
+        MediaControl.ApplyResizeExpression(_capsuleResize.Velocity);
+        var rect = PositionBar(animationFrame: true);
+        // SetWindowRgn clips painting as well as input. Updating only WPF geometry leaves the
+        // animation cut off by the old region until the next media/position polling tick.
+        if (_windowHandle != IntPtr.Zero)
+            ApplyCapsulePaintRegion(_windowHandle, rect, viewport.DpiScale);
+        ApplyMediaBarVisibility();
     }
 
     private void ApplyCapsulePaintRegion(IntPtr handle, AFMediaBar.Classes.Interop.NativeMethods.RECT rect, double dpiScale)

@@ -10,7 +10,7 @@ public partial class TaskbarWindow
     // Keep the old 220 ms reveal verifier and the ordinary 1.5 s cadence; never add a high-rate shell poll.
     private const int PromptHostRechecks = 2;
     private static readonly long HostSettleSpacing = Math.Max(1, Stopwatch.Frequency * 120 / 1000);
-    private (IntPtr Child, IntPtr Parent, RECT ClientOnScreen)? _confirmedTaskbarViewport;
+    private TaskbarClientViewport? _confirmedTaskbarViewport;
     private long _nextHostPositionRequest;
     private int _promptHostRechecksRemaining = PromptHostRechecks;
 
@@ -21,7 +21,7 @@ public partial class TaskbarWindow
         _promptHostRechecksRemaining = PromptHostRechecks;
     }
 
-    private bool TryGetConfirmedTaskbarViewport(out RECT viewport)
+    private bool TryGetConfirmedTaskbarViewport(out TaskbarClientViewport viewport)
     {
         viewport = default;
         if (_confirmedTaskbarViewport is not { } proof || proof.Child != _windowHandle ||
@@ -30,11 +30,11 @@ public partial class TaskbarWindow
             return false;
         }
 
-        viewport = proof.ClientOnScreen;
+        viewport = proof;
         return true;
     }
 
-    private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore)
+    private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
         // The child covers the parent's client area, not its screen-space outer frame (which may include
         // non-client borders). Sample the actual HWND; an accepted SetWindowPos is not a placement receipt.
@@ -61,7 +61,7 @@ public partial class TaskbarWindow
             }
         }
 
-        _confirmedTaskbarViewport = (child, parent, viewport);
+        _confirmedTaskbarViewport = new TaskbarClientViewport(child, parent, viewport, dpiScale);
         _nextHostPositionRequest = 0;
         _promptHostRechecksRemaining = PromptHostRechecks;
         return true;
@@ -106,6 +106,9 @@ public partial class TaskbarWindow
         _promptHostRechecksRemaining--;
         _taskbarPostRevealVerifyTimer.Start();
     }
+
+    // A single measured coordinate space for placement, animation, occupancy queries and dragging.
+    private readonly record struct TaskbarClientViewport(IntPtr Child, IntPtr Parent, RECT ClientOnScreen, double DpiScale);
 
     [DllImport("user32.dll", EntryPoint = "GetClientRect")]
     [return: MarshalAs(UnmanagedType.Bool)]
