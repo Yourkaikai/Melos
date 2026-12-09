@@ -182,7 +182,18 @@ public sealed class NativeProductNarratorProbe
             Assert.AreEqual("字号",search.Text,"Windows Unicode input did not populate the native query.");
             var results=(ListBox)w.FindName("SearchResults");
             Assert.IsTrue(results.SelectedItem is not null);
-            Key(0x0d);Pump(710);
+            CheckInputWithin(w,search);
+            var before=CopyLast();
+            Record(before,"automatic pre-Enter / last phrase","Search with the real query, not a result");
+            Key(0x0d);
+            var automatic=new List<string>();
+            foreach(int delay in new[]{130,300,530,900}){
+                Pump(delay);
+                CheckInputWithin(w,search);
+                var after=CopyLast();automatic.Add(after);
+                Record(after,$"automatic after Enter ({delay}ms wait plus copy) / last phrase","Settings arrival");
+                _facts.Add($"After-Enter phrase equals pre-Enter query speech={after.Length>0&&after==before}.");
+            }
             Assert.AreEqual("",search.Text,"Actual Enter did not choose a search result.");
             var groups=Visuals(w).OfType<SettingsGroup>().Where(x=>x.IsVisible&&x.Header?.ToString()=="胶囊内容").ToArray();
             var group=groups.FirstOrDefault(g=> g.Template?.FindName("GroupExpander",g) is Expander{IsExpanded:true});
@@ -190,8 +201,13 @@ public sealed class NativeProductNarratorProbe
             var keyFocus=Keyboard.FocusedElement as FrameworkElement;
             string name=keyFocus is null?"":UIElementAutomationPeer.CreatePeerForElement(keyFocus)?.GetName()??"";
             _facts.Add($"After actual Ctrl+F/Unicode typing/Enter, Capsule content expanded; active WPF key focus={keyFocus?.Name??"(none)"}; accessible name (not speech)={name}.");
-            var automatic=Capture(keyFocus??search,w,"Settings result after actual Enter","胶囊内容|字号",allowReadCurrent:false);
-            if(!Regex.IsMatch(automatic,"胶囊内容|字号"))_gaps.Add("Settings visually revealed the original group, but no spoken label for the result was captured after Enter.");
+            // Hearing a query echoed by a search input is not an announcement of the destination.
+            if(!automatic.Any(s=>s.Contains("胶囊内容") && s!=before)){
+                CheckInputWithin(w,keyFocus??search);
+                Key(_narratorKey,0x09);Pump(660);
+                Record(CopyLast(),"explicit Narrator read-current / last phrase","Settings result focus follow-up (not automatic)");
+                _gaps.Add("Settings visually revealed the original group, but the actual after-Enter samples did not announce 胶囊内容. 搜索设置 / 字号 can be query text, not destination confirmation.");
+            }
         }finally {if(w.IsLoaded)w.Close();Pump(210);}
     }
 
