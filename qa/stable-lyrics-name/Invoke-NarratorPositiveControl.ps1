@@ -10,7 +10,7 @@ $win = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\Curren
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $platform = if ($env:PROCESSOR_ARCHITEW6432) {$env:PROCESSOR_ARCHITEW6432} else {$env:PROCESSOR_ARCHITECTURE}
 $head = [String]::Join('', (& git -C (Join-Path $env:GITHUB_WORKSPACE 'candidate') rev-parse HEAD)).Trim()
-if ($LASTEXITCODE -or $head -ne '37d7dfb9454b0c5075ec05b53069d56232e4e8ec') {throw 'Candidate must stay pinned.'}
+if ($LASTEXITCODE -or $head -ne '163049d36d0d06e361837400cc277127d3ee1586') {throw 'Candidate must stay pinned.'}
 Write-Host "Exact product=$head; Win $($win.CurrentBuildNumber).$($win.UBR) edition=$($win.EditionID) OS arch=$platform; UI locale=$([Globalization.CultureInfo]::CurrentUICulture.Name) work session=$session."
 if ($session -eq 0 -or ![Environment]::UserInteractive) {throw 'No interactive desktop for physical input.'}
 Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework, UIAutomationClient, UIAutomationTypes

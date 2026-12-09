@@ -23,11 +23,11 @@ jobs:
           path: baseline
           ref: cf8635c4af7c91af17d9aa0e19b22feea1a1f254
           persist-credentials: false
-      - name: Checkout exact one-line change
+      - name: Checkout exact corrected Name change
         uses: actions/checkout@v4
         with:
           path: candidate
-          ref: 37d7dfb9454b0c5075ec05b53069d56232e4e8ec
+          ref: 163049d36d0d06e361837400cc277127d3ee1586
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -52,11 +52,11 @@ jobs:
         with:
           path: qa-tools
           persist-credentials: false
-      - name: Checkout exact one-line change
+      - name: Checkout exact corrected Name change
         uses: actions/checkout@v4
         with:
           path: candidate
-          ref: 37d7dfb9454b0c5075ec05b53069d56232e4e8ec
+          ref: 163049d36d0d06e361837400cc277127d3ee1586
           fetch-depth: 2
           persist-credentials: false
       - name: Require the same VM to produce evolving Narrator speech on a stock control

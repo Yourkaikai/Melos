@@ -2,13 +2,14 @@ param([ValidateSet('paired','narrator')][string]$Mode)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -ne 'refs/heads/qa/lyrics-name-live-proof-20261209'){throw 'Disposable scoped Windows desktop only.'}
 $baseline='cf8635c4af7c91af17d9aa0e19b22feea1a1f254'
-$after='37d7dfb9454b0c5075ec05b53069d56232e4e8ec'
+$after='163049d36d0d06e361837400cc277127d3ee1586'
 if((git -C candidate rev-parse HEAD).Trim() -cne $after -or (git -C candidate rev-parse 'HEAD^').Trim() -cne $baseline){throw 'Expected exact child/parent pair.'}
 $changed=@(git -C candidate diff --name-only HEAD^ HEAD -- src)
-if($changed.Count -ne 1 -or $changed[0] -cne 'src/AFMediaBar/Resources/HiFiPanelResources.xaml'){throw 'Unexpected production edit.'}
+$expected=@('src/AFMediaBar/Resources/HiFiPanelResources.xaml','src/AFMediaBar/Views/Windows/DesktopMusicCardWindow.xaml','src/AFMediaBar/Views/Windows/TaskbarFullPanelWindow.xaml')
+if(Compare-Object $expected $changed -CaseSensitive){throw 'Unexpected production edit.'}
 $fanout=@(git -C candidate grep -n 'StaticResource HiFiLyricsToggle' HEAD -- src/AFMediaBar)
 if($fanout.Count -ne 3){throw "Unreviewed production fan-out: $($fanout.Count)."}
-Write-Host "Exact production scope: $baseline -> $after, one style, three controls."
+Write-Host "Exact production scope: $baseline -> $after, one shared Name and two former tooltip-as-name overrides removed; three existing controls."
 $fanout | ForEach-Object {Write-Host $_}
 $source=Join-Path $PSScriptRoot 'NativeLyricsStableNameProbe.cs'
 $evidence=Join-Path $env:RUNNER_TEMP 'stable-lyrics-name'
