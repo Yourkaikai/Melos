@@ -1,4 +1,4 @@
-name: Judge stock Windows audio before interpreting real music playback
+name: Real Windows playback evidence on disposable runners
 on:
   push:
     branches: [qa/real-playback-endpoint-20261209]
@@ -6,30 +6,48 @@ on:
 permissions:
   contents: read
 jobs:
-  verify-stock-render:
+  real-render:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 40
       - name: Reject any production source changes
         shell: pwsh
         run: |
           git diff --quiet 87de4b108e848b898929a6796325bde43242093b HEAD -- src/
           if($LASTEXITCODE){throw 'The tagged product must be untouched'}
-      - name: Try local WAV and collect independent output mix; verify vendor origin read-only if missing
+      - name: Try stock actual PCM, then verified signed virtual endpoint only if no device
+        id: endpoint
         shell: pwsh
-        run: qa/real-playback-endpoint/Survey.ps1 -AuditDriver -Evidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence')
+        run: qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: stock-and-signature-evidence-${{ matrix.os }}
+          name: signed-render-evidence-${{ matrix.os }}
           path: ${{ runner.temp }}/real-audio-evidence/*.txt
+          if-no-files-found: warn
+          retention-days: 14
+  chrome-official:
+    runs-on: windows-2025
+    timeout-minutes: 11
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Official Chrome and exact official Melos, PCM not claimed without endpoint probe
+        shell: pwsh
+        run: qa/real-playback-endpoint/ChromeTransport.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-chrome-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: real-official-chrome-transport
+          path: ${{ runner.temp }}/real-chrome-evidence/
           if-no-files-found: warn
           retention-days: 14

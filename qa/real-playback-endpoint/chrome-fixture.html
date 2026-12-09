@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Melos QA two local tracks</title>
+<button id="start" type="button" style="font-size:25px;margin:10px">Play local WAV</button>
+<button id="pause" type="button" style="font-size:25px;margin:10px">Pause local WAV</button>
+<audio id="tone" preload="metadata" controls loop></audio>
+<script>
+const wave = document.querySelector("#tone");
+const titles = ["MelosQA-Tone-Alpha", "MelosQA-Tone-Beta"];
+const actions = [];
+let selected = 0;
+let error = null;
+
+function position() {
+  if (Number.isFinite(wave.duration) && wave.duration > 0)
+    navigator.mediaSession.setPositionState({ duration: wave.duration, playbackRate: wave.playbackRate,
+      position: Math.min(wave.currentTime, wave.duration) });
+}
+function select(index) {
+  selected = index;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: titles[index], artist: "Melos QA Fixture", album: "Local synthetic WAVs"
+  });
+  wave.src = titles[index] + ".wav";
+}
+function play() { wave.play().catch(e => { error = e.name; }); }
+function command(label, invoke) {
+  navigator.mediaSession.setActionHandler(label, () => {
+    actions.push(label);
+    invoke();
+  });
+}
+select(0);
+document.querySelector("#start").onclick = play;
+document.querySelector("#pause").onclick = () => wave.pause();
+wave.onplay = () => { navigator.mediaSession.playbackState = "playing"; position(); };
+wave.onpause = () => { navigator.mediaSession.playbackState = "paused"; position(); };
+wave.onloadedmetadata = wave.ontimeupdate = wave.onseeked = position;
+command("play", play);
+command("pause", () => wave.pause());
+command("nexttrack", () => { select((selected+1)%titles.length); play(); });
+command("previoustrack", () => { select((selected+titles.length-1)%titles.length); play(); });
+window.readLocalQa = () => ({title: titles[selected], time: wave.currentTime, paused: wave.paused,
+  ready: wave.readyState, error, eventCount: actions.length, lastAction: actions.at(-1) ?? null});
+</script>
