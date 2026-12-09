@@ -144,9 +144,34 @@ try{
   $summary.setup.samples+=@(InspectWindows $setup 'SETUP_FIRST')
   Start-Sleep -Seconds 4
   $summary.setup.samples+=@(InspectWindows $setup 'SETUP_LATER')
+  if($Player -eq 'kugou' -and $summary.origin.proof.sha256 -ceq '57534864E4AD91B18EB05E4B3C1D6200CD71B8675B7CC0FB592291210B8A9A6B'){
+    $w=@($summary.setup.samples[-1].windows|Where-Object {$_.class -eq '#32770' -and $_.title.Trim() -ceq '酷狗音乐安装程序'})
+    if($w.Count -eq 1 -and $w[0].screenshot -and ($w[0].rect[2]-$w[0].rect[0]) -eq 600 -and ($w[0].rect[3]-$w[0].rect[1]) -eq 400){
+      $h=[IntPtr]$w[0].hwnd
+      $png=[Drawing.Bitmap]::new((Join-Path $Evidence $w[0].screenshot))
+      try{
+        $blue=$png.GetPixel(31,368)
+        # Same pinned installer, title, HWND, dimensions, and true blue checkmark region verified from the first screenshot.
+        $checkboxChecked=$blue.B -gt 170 -and $blue.B - $blue.R -gt 60
+      }finally{$png.Dispose()}
+      if($checkboxChecked -and [KQ]::Click($h,$w[0].rect[0]+31,$w[0].rect[1]+370)){
+        $summary.setup.checkboxUntickOnly=$true
+        Start-Sleep -Milliseconds 510
+        $summary.setup.samples+=@(InspectWindows $setup 'SETUP_CONSENT_CLEARED')
+        $current=@($summary.setup.samples[-1].windows|Where-Object {$_.hwnd -eq $h.ToInt64()})
+        if($current.Count -eq 1 -and $current[0].screenshot -and ($current[0].rect[2]-$current[0].rect[0]) -eq 600 -and ($current[0].rect[3]-$current[0].rect[1]) -eq 400){
+          # Open only the observed "Custom install" disclosure, never the install button.
+          if([KQ]::Click($h,$current[0].rect[0]+549,$current[0].rect[1]+370)){
+            Start-Sleep -Milliseconds 550
+            $summary.setup.samples+=@(InspectWindows $setup 'SETUP_CUSTOM_OPEN_ONLY')
+          }
+        }
+      }else{Say 'No action on the prechecked installer: uncheck transition not safely verified.'}
+    }
+  }
   CloseOwned $setup
   if($Player -eq 'kugou'){
-    $summary.blocker='Normal signed Setup is observed but not advanced before checking its original on-screen options and agreements.'
+    $summary.blocker='Verified original Setup defaults to agreeing to three vendor policies. No agreement, install button, sign-in, or installer automation proceeded.'
   }else{
     $dest=Join-Path $work 'official-extraction'
     $lookup=Get-Command '7z.exe' -ErrorAction SilentlyContinue
@@ -154,18 +179,50 @@ try{
     if(!(Test-Path -LiteralPath $seven -PathType Leaf)){throw 'Hosted 7-Zip is not available to inspect the verified archive'}
     & $seven x "-o$dest" -y $exe|Out-Null
     if($LASTEXITCODE){throw 'Verified original package extraction failed (not an install)'}
-    $client=@(Get-ChildItem -LiteralPath $dest -Filter 'KwMusic.exe' -File -Recurse)
-    if($client.Count -ne 1){throw 'Expected one original Kuwo executable in the extracted payload'}
-    $summary.client=[ordered]@{installed=$false; route='official signed archive extract only'; proof=(Signature $client[0].FullName $vendor.cert);
+    $client=@(Get-ChildItem -LiteralPath $dest -Force -Recurse -File|Where-Object {$_.Name -ieq 'KwMusic.exe'} | Sort-Object @{Expression={$_.FullName.Length}},FullName)
+    if(!$client.Count){
+      $packageParts=@(Get-ChildItem -LiteralPath $dest -Force -Recurse -File | Where-Object {$_.Extension -in @('.7z','.zip') -and $_.Length -gt 20000000} | Sort-Object Length -Descending | Select-Object -First 2)
+      $j=0
+      foreach($part in $packageParts){
+        $j++;$sub=Join-Path $dest ('original-inner-'+$j)
+        & $seven x "-o$sub" -y $part.FullName|Out-Null
+        if(!$LASTEXITCODE){
+          $client=@(Get-ChildItem -LiteralPath $sub -Force -Recurse -File|Where-Object {$_.Name -ieq 'KwMusic.exe'}|Sort-Object FullName)
+          if($client.Count){break}
+        }
+      }
+    }
+    Record 'EXTRACTED_MEMBERS' @($client|ForEach-Object { $_.FullName.Substring($dest.Length) })
+    if(!$client.Count){throw 'Original signed extraction did not expose KwMusic.exe (not an install or playback)'}
+    $entry=$null
+    foreach($candidate in $client){
+      try{
+        $verified=Signature $candidate.FullName $vendor.cert
+        if($verified.fileVersion -eq '9.3.9.0'){$entry=$candidate;break}
+      }catch{Say ('Skipping nonmatching executable from archive: '+$candidate.Name)}
+    }
+    if(!$entry){throw 'Original Kuwo 9.3.9.0 app signature unverified; not launched'}
+    $summary.client=[ordered]@{installed=$false; route='official signed archive extract only'; proof=$verified;
                                WAVArg=$false; samples=@()}
     $fx=Join-Path $env:RUNNER_TEMP 'melos-real-audio-work/wav/MelosQA-Tone-Alpha.wav'
     $arg='';if(Test-Path -LiteralPath $fx){$arg=Quote $fx;$summary.client.WAVArg=$true}
-    RestrictOutbound $client[0].FullName
-    $app=StartOwned $client[0].FullName $arg
+    RestrictOutbound $entry.FullName
+    $app=StartOwned $entry.FullName $arg
     Start-Sleep -Seconds 3
     $summary.client.samples+=@(InspectWindows $app 'CLIENT_FIRST')
     Start-Sleep -Seconds 7
     $summary.client.samples+=@(InspectWindows $app 'CLIENT_LATER')
+    if(!$app.HasExited){
+      $tools=Join-Path $work 'native-reader'
+      & dotnet build (Join-Path $PSScriptRoot 'NativeRead/NativeRead.csproj') -c Release -o $tools
+      if(!$LASTEXITCODE){
+        $clock=Join-Path $tools 'MelosQaNativeKgKwClock.dll'
+        $summary.client.Clock1=(& dotnet $clock state $Player "$($app.Id)" $entry.FullName |Select-Object -Last 1|ConvertFrom-Json)
+        Start-Sleep -Seconds 2
+        $summary.client.Clock2=(& dotnet $clock state $Player "$($app.Id)" $entry.FullName |Select-Object -Last 1|ConvertFrom-Json)
+        Record 'OFFICIAL_PLAYER_STATE' @($summary.client.Clock1,$summary.client.Clock2)
+      }
+    }
     $summary.blocker='Kuwo diagnostic GUI or path argument alone is not proof of native playback; inspect the original client UI.'
   }
 }catch{
