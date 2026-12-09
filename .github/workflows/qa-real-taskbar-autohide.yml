@@ -1,0 +1,48 @@
+name: QA real Explorer taskbar auto-hide geometry
+on:
+  push:
+    branches: [fix/taskbar-auto-hide-anchor-20261209]
+    paths:
+      - 'qa/taskbar-autohide-shell/**'
+      - 'src/AFMediaBar/Views/Windows/TaskbarWindow*.cs'
+      - 'src/AFMediaBar/Classes/Services/Taskbar/**'
+      - '.github/workflows/qa-real-taskbar-autohide.yml'
+permissions:
+  contents: read
+jobs:
+  real-shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Run genuine auto-hide, normal-reveal and reopen geometry cases
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'Not based on V1.4.2' }
+          $evidence=Join-Path $env:RUNNER_TEMP 'real-taskbar-autohide-evidence'
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE -eq 0) {
+            qa/taskbar-autohide-shell/run.ps1 -Evidence $evidence
+          } elseif ($LASTEXITCODE -eq 1) {
+            $candidate=Join-Path $env:RUNNER_TEMP 'autohide-unpublished-candidate'
+            dotnet publish src/AFMediaBar/AFMediaBar.csproj -c Release -r win-x64 --self-contained true -o $candidate
+            if ($LASTEXITCODE) { throw 'Unpublished candidate packaging failed' }
+            qa/taskbar-autohide-shell/run.ps1 -Evidence $evidence -CandidateExe (Join-Path $candidate 'AFMediaBar.exe')
+          } else { throw 'Could not establish product source provenance' }
+      - name: Upload geometry evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: taskbar-auto-hide-geometry-${{ matrix.host }}
+          path: ${{ runner.temp }}/real-taskbar-autohide-evidence/
+          if-no-files-found: warn
+          retention-days: 14
