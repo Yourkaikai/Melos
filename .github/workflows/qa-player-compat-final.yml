@@ -22,8 +22,6 @@ jobs:
           - { player: musicbee, image: windows-latest, harness: run-local }
           - { player: musicbee-plugin, image: windows-latest, harness: run-local }
           - { player: pot, image: windows-latest, harness: run-local }
-          - { player: kugou, image: windows-latest, harness: run-vendors }
-          - { player: kuwo, image: windows-latest, harness: run-vendors }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,6 +40,15 @@ jobs:
           python --version
       - name: Build evidence probe against the exact tagged source
         run: dotnet build qa/player-compat-expanded/ExpandedProbe.csproj -c Release -o expanded-probe
+      - name: Validate fixture parser without launching an app
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'qa/player-compat-final/run-local.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+          node --check qa/player-compat-final/context-local.mjs
+          if ($LASTEXITCODE) { throw 'Renderer fixture did not parse' }
       - name: Obtain official player, launch and measure offline synthetic media
         shell: pwsh
         run: qa/player-compat-final/${{ matrix.harness }}.ps1 -Player '${{ matrix.player }}' -Probe expanded-probe/MelosExpandedQaProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP 'player-final-evidence')

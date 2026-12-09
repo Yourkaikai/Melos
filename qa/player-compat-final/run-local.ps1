@@ -402,7 +402,7 @@ try {
         $summary.localInput=@{method='actual app My Lists right-click native chooser';filePicker=$selected;fixture=$true;rendererScriptExit=$LASTEXITCODE}
         & node (Join-Path $PSScriptRoot 'context-local.mjs') $cdp $a 'select-and-play' | Tee-Object -Append -FilePath $rendererFile
     } else {
-        $summary.localInput=@{method='passed the original tagged WAV with the player’s file-open command';fixture=$true}
+        $summary.localInput=@{method='passed the original tagged WAV with the player file-open command';fixture=$true}
         if($Player -in @('musicbee','musicbee-plugin')){
             $null=StartOwned $bin ('/Play '+(Quote $a))
         }
