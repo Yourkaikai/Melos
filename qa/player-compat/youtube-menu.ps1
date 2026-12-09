@@ -51,7 +51,8 @@ try {
  if(!(UseMenuItem $item)){throw 'Official install menu did not expose an invoke action'}
  $title=$null;$confirm=$null
  $known=@('Install','Install app','Install app?','Install YouTube Music','Install YouTube Music?','YouTube Music','music.youtube.com')
- $deadline=[DateTime]::UtcNow.AddSeconds(12)
+ $ret.nextInvoked=$false
+ $deadline=[DateTime]::UtcNow.AddSeconds(16)
  do {
    $seen=[Collections.Generic.List[object]]::new()
    foreach($win in @(& $roots)){
@@ -73,6 +74,10 @@ try {
      if(($identity -contains 'music.youtube.com') -and ($identity -contains 'YouTube Music')){
        $ret.installPrompt=$true
        $confirm=$dButtons|Where-Object { @('Install','Install YouTube Music','Add') -contains $_.Current.Name }|Select-Object -First 1
+       if(!$confirm -and !$ret.nextInvoked){
+         $next=$dButtons|Where-Object {$_.Current.Name -eq 'Next' -and !$_.Current.IsOffscreen}|Select-Object -First 1
+         if($next){$ret.firstDialogButtons=$ret.dialogButtons;$ret.nextInvoked=UseMenuItem $next}
+       }
      }
    }
    if(!$title -or !$confirm){Start-Sleep -Milliseconds 420}
