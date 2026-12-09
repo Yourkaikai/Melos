@@ -1,0 +1,29 @@
+name: Disposable Win11 Narrator actual spoken-text QA
+on:
+  push:
+    branches: [qa/native-narrator-cf8635c4-20261209]
+    paths:
+      - '.github/workflows/native-narrator-cf8635c4-qa.yml'
+      - 'qa/native-narrator/**'
+permissions:
+  contents: read
+jobs:
+  real-windows-narrator:
+    runs-on: windows-11-arm
+    timeout-minutes: 9
+    steps:
+      - name: Load scoped QA wrapper only
+        uses: actions/checkout@v4
+        with:
+          path: qa-tools
+          persist-credentials: false
+      - name: Load exact independent product source
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: cf8635c4af7c91af17d9aa0e19b22feea1a1f254
+          persist-credentials: false
+      - name: Require evolving Narrator spoken output before product tests
+        shell: powershell
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE 'qa-tools/qa/native-narrator/Invoke-NarratorSmoke.ps1')
