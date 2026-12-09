@@ -198,8 +198,6 @@ try {
     $null=GetBrowser start
     $summary.direct=Pair $alpha $false
     Say ('CHROME_DIRECT_CLOCK '+($summary.direct|ConvertTo-Json -Depth 5 -Compress))
-    $null=GetBrowser pause
-    $null=Pair $alpha $true
     $zip=Join-Path $work 'MelosOfficial.zip'
     Download 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' $zip @('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
     $summary.melosReleaseSha256=CheckHash $zip '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2'
@@ -216,6 +214,8 @@ try {
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $null=FindCard $melos.Id $alpha
     Stat $melos 'card-visible-baseline'
+    $null=GetBrowser pause
+    $null=Pair $alpha $true
     $plans=@(
      @{step='Play'; before=$alpha; after=$alpha; paused=$False; kind='play'; ids=@('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')},
      @{step='Pause'; before=$alpha; after=$alpha; paused=$True; kind='pause'; ids=@('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton')},

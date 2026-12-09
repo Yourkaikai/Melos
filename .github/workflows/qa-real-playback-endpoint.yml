@@ -27,11 +27,17 @@ jobs:
         id: endpoint
         shell: pwsh
         run: qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence')
+      - name: Actual QQ 22.22 playback and Melos original controls, only after real PCM
+        if: ${{ steps.endpoint.outputs.pcm == 'true' }}
+        shell: pwsh
+        run: qa/real-playback-endpoint/QqTransport.ps1 -EndpointEvidence (Join-Path $env:RUNNER_TEMP 'real-audio-evidence') -Evidence (Join-Path $env:RUNNER_TEMP 'real-qq-evidence')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: signed-render-evidence-${{ matrix.os }}
-          path: ${{ runner.temp }}/real-audio-evidence/*.txt
+          path: |
+            ${{ runner.temp }}/real-audio-evidence/
+            ${{ runner.temp }}/real-qq-evidence/
           if-no-files-found: warn
           retention-days: 14
   chrome-official:

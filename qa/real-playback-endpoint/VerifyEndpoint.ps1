@@ -99,7 +99,103 @@ try {
         }
         if(!$clicked){Start-Sleep -Milliseconds 350}
     }while(!$clicked -and [DateTime]::UtcNow -lt $until -and !$setup.HasExited)
-    if(!$clicked){throw 'No independently identified vendor Install Driver control. Nothing else clicked.'}
+    if(!$clicked){
+        Say 'Vendor install GUI did not expose a verified button; no synthetic button or approval clicked.'
+        # The vendor setup did not expose an accessible native action on these test images.
+        # Use only Windows' documented root test-device registration and signed PnP path for this exact INF.
+        if(!$setup.HasExited){$null=$setup.CloseMainWindow()}
+        $already=@(Get-CimInstance Win32_PnPEntity | Where-Object {$_.HardwareID -contains 'VBAudioVACWDM'})
+        if($already.Count -gt 1){throw 'Unexpected duplicate vendor test devices; refuse to stage anything.'}
+        if($already.Count -eq 0){
+            Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// Same non-production setup class registration used by a root-enumerated test device.
+// It sets only this device's hardware ID and never configures security or signing.
+public static class MelosLabVbCableDevice {
+    [StructLayout(LayoutKind.Sequential)] struct DevInfo {
+        public uint Size; public Guid Class; public uint DevInst; public UIntPtr Reserved;
+    }
+    [DllImport("setupapi.dll",SetLastError=true)] static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid guid,IntPtr parent);
+    [DllImport("setupapi.dll",EntryPoint="SetupDiCreateDeviceInfoW",CharSet=CharSet.Unicode,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    static extern bool Create(IntPtr set,string name,ref Guid guid,string description,IntPtr parent,uint flags,ref DevInfo data);
+    [DllImport("setupapi.dll",EntryPoint="SetupDiSetDeviceRegistryPropertyW",SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetProperty(IntPtr set,ref DevInfo data,uint property,byte[] bytes,uint length);
+    [DllImport("setupapi.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetupDiCallClassInstaller(uint request,IntPtr set,ref DevInfo data);
+    [DllImport("setupapi.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    [DllImport("setupapi.dll",EntryPoint="SetupDiGetDeviceInstanceIdW",CharSet=CharSet.Unicode,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    static extern bool Id(IntPtr set,ref DevInfo data,StringBuilder buffer,uint length,IntPtr needed);
+    public static string Register() {
+        var media = new Guid("4d36e96c-e325-11ce-bfc1-08002be10318");
+        IntPtr set = SetupDiCreateDeviceInfoList(ref media, IntPtr.Zero);
+        if(set==new IntPtr(-1)) Fail("Create device list");
+        try {
+            DevInfo data = new DevInfo{Size=(uint)Marshal.SizeOf<DevInfo>()};
+            if(!Create(set,"MEDIA",ref media,"VB-Audio Cable (disposable playback QA)",IntPtr.Zero,1,ref data)) Fail("Make test devnode");
+            byte[] hardwareId=Encoding.Unicode.GetBytes("VBAudioVACWDM\0\0");
+            if(!SetProperty(set,ref data,1,hardwareId,(uint)hardwareId.Length)) Fail("Set this node's documented hardware ID");
+            if(!SetupDiCallClassInstaller(0x19,set,ref data)) Fail("Standard DIF_REGISTERDEVICE");
+            var answer=new StringBuilder(256);
+            if(!Id(set,ref data,answer,256,IntPtr.Zero)) Fail("Read registered device ID");
+            return answer.ToString();
+        } finally { SetupDiDestroyDeviceInfoList(set); }
+    }
+    static void Fail(string name) { throw new Win32Exception(Marshal.GetLastWin32Error(),name); }
+}
+'@
+            $id=[MelosLabVbCableDevice]::Register()
+            if($id -notmatch '(?i)^ROOT\\MEDIA\\[0-9]+
+    $seen=$null
+    for($i=0;$i -lt 8;$i++){
+        Start-Sleep -Seconds 3
+        $endpoint=Readback inventory
+        if($endpoint.status -eq 0 -and $endpoint.json[0].defaultRender -match 'VB.Audio|CABLE Input'){
+            $seen=$endpoint.json[0].defaultRender; break
+        }
+    }
+    if(!$seen){throw 'No active signed VB-CABLE default render endpoint within 24s; no prompts accepted, service flags, trust or reboot changed.'}
+    $driverReceipt=@(Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+       $_.DriverProviderName -match 'VB-Audio' -and $_.IsSigned -and $_.DriverVersion -eq '3.5.2.0' } |
+        Select-Object DeviceName,DriverProviderName,DriverVersion,IsSigned,Signer)
+    if($driverReceipt.Count -eq 0){throw 'Active endpoint is visible, but installed-driver PnP identity/signature was not established.'}
+    Say ('SIGNED_LOADED_DRIVER '+($driverReceipt|ConvertTo-Json -Compress))
+    $summary.vendorInstalled=$true
+    $summary.selectedRender=$seen
+    $check=Readback selftest $files
+    if($check.status -ne 0){throw ('Known WAV output mix did not prove both tones: '+$check.status)}
+    $summary.pcm=$true
+    Say 'PCM_POSITIVE_VERIFIED_VIRTUAL: known 440Hz and 660Hz individually decoded from actual Windows output mix on the signed virtual endpoint; no hardware speaker claim.'
+}catch{
+    $summary.blocker=$_.Exception.Message
+    Say ('ENDPOINT_BLOCKED '+$summary.blocker)
+}finally{
+    $summary|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $resultFile -Encoding utf8
+    if($setup -and !$setup.HasExited){try {$null=$setup.CloseMainWindow()} catch {}}
+    if($env:GITHUB_OUTPUT){
+        ('pcm='+$summary.pcm.ToString().ToLowerInvariant())|Add-Content -LiteralPath $env:GITHUB_OUTPUT
+    }
+}
+
+exit 0
+){throw 'Not the expected isolated Windows root MEDIA device.'}
+            Say "PNP_TEST_NODE $id (verified VB-Audio hardware ID only)"
+        }
+        $pnp=Join-Path $env:WINDIR 'System32/pnputil.exe'
+        if((Get-AuthenticodeSignature -LiteralPath $pnp).Status -ne 'Valid'){throw 'Built-in Windows PnP utility signature could not be verified'}
+        $out=@(& $pnp /add-driver $inf /install)
+        $status=$LASTEXITCODE
+        foreach($line in $out){Say $line}
+        if($status -ne 0){throw "Unmodified Windows signed PnP installer returned $status (no forced install or restart)"}
+        Say 'WINDOWS_SIGNED_PNP_INSTALL: exact vendor catalog-bound INF via normal Windows PnP.'
+    }
     $seen=$null
     for($i=0;$i -lt 8;$i++){
         Start-Sleep -Seconds 3
