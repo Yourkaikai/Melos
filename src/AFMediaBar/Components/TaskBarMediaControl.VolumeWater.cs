@@ -51,14 +51,13 @@ public partial class TaskBarMediaControl
         CapsuleShellInterior.Opacity = Math.Clamp(1.0 - shellSmooth * 0.96, 0.04, 1.0);
         CapsuleRimBreathHost.Opacity = Math.Clamp(1.0 - shellEase * 1.02, 0.0, 1.0);
 
-        // Suppress hover wheel-hint tooltips while the capsule itself is presenting or transitioning through the liquid volume mode.
-        bool allowTooltips = stage.OverallReveal <= 0.001 && mediaRaw >= 0.999 && !SettingsManager.Current.Interaction.DisableWheelHints;
-        if (_wheelTooltip.IsEnabled != allowTooltips)
-            _wheelTooltip.IsEnabled = allowTooltips;
-        if (_artworkWheelTooltip.IsEnabled != allowTooltips)
-            _artworkWheelTooltip.IsEnabled = allowTooltips;
-        if (!allowTooltips)
-            CloseWheelTooltips();
+        // Keep tooltips out of the liquid transition. Update the same attached-owner gate as the settings toggle.
+        bool suppress = stage.OverallReveal > 0.001 || mediaRaw < 0.999;
+        if (_wheelHintSuppressedByVolumeTransition != suppress)
+        {
+            _wheelHintSuppressedByVolumeTransition = suppress;
+            RefreshWheelTooltip();
+        }
     }
 
     /// <summary>

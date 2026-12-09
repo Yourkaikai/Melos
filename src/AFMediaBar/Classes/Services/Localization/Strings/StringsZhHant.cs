@@ -542,7 +542,7 @@ internal static class StringsZhHant
         table.Add("Interaction.Row.Modifier.Description", "媒體列與托盤共用同一個按鍵");
         table.Add("Interaction.Row.WheelHints.Title", "顯示滾輪操作提示");
         table.Add("Interaction.Row.Modifier.Title", "組合滾輪按鍵");
-        table.Add("Interaction.Row.WheelHints.Description", "懸停時提示當前滾輪動作；關閉後滾輪仍按設定生效，只是不再彈出氣泡");
+        table.Add("Interaction.Row.WheelHints.Description", "懸停媒體列或通知區圖示時顯示滾輪動作說明。關閉只隱藏滾輪提示，滾輪與其他說明照常。");
         table.Add("Interaction.Row.PrimaryWheel.Description", "不按組合鍵時的滾輪行為");
         table.Add("Interaction.Row.TextClick.Title", "點擊標題或歌詞");
         table.Add("Interaction.Row.TrayChordWheel.Description", "先顯示裝置候選，停止捲動約 1.2 秒後套用");

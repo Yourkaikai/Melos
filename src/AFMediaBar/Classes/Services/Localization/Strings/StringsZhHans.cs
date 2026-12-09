@@ -542,7 +542,7 @@ internal static class StringsZhHans
         table.Add("Interaction.Row.Modifier.Description", "媒体栏与托盘共用同一个按键");
         table.Add("Interaction.Row.WheelHints.Title", "显示滚轮操作提示");
         table.Add("Interaction.Row.Modifier.Title", "组合滚轮按键");
-        table.Add("Interaction.Row.WheelHints.Description", "悬停时提示当前滚轮动作；关闭后滚轮仍按设置生效，只是不再弹出气泡");
+        table.Add("Interaction.Row.WheelHints.Description", "悬停媒体栏或通知区图标时显示滚轮动作说明。关闭只隐藏滚轮提示，滚轮和其他说明照常。");
         table.Add("Interaction.Row.PrimaryWheel.Description", "不按组合键时的滚轮行为");
         table.Add("Interaction.Row.TextClick.Title", "点击标题或歌词");
         table.Add("Interaction.Row.TrayChordWheel.Description", "先显示设备候选，停止滚动约 1.2 秒后应用");

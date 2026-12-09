@@ -542,7 +542,7 @@ internal static class StringsEn
         table.Add("Interaction.Row.Modifier.Description", "The media bar and the tray icon share one modifier");
         table.Add("Interaction.Row.WheelHints.Title", "Show wheel hints");
         table.Add("Interaction.Row.Modifier.Title", "Chord wheel modifier");
-        table.Add("Interaction.Row.WheelHints.Description", "Hovering announces the current wheel action; turning this off keeps the wheel working but stops the bubble");
+        table.Add("Interaction.Row.WheelHints.Description", "Show the wheel action when hovering over the media bar or tray icon. Turning this off keeps the wheel and unrelated tooltips working.");
         table.Add("Interaction.Row.PrimaryWheel.Description", "Wheel behavior while the modifier is not held");
         table.Add("Interaction.Row.TextClick.Title", "Title or lyrics click");
         table.Add("Interaction.Row.TrayChordWheel.Description", "Shows the device candidates first and applies the choice about 1.2 seconds after scrolling stops");

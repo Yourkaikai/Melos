@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
@@ -21,6 +22,8 @@ using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Components;
 using AFMediaBar.ViewModels.Pages;
+using AFMediaBar.ViewModels.Windows;
+using Microsoft.Extensions.DependencyInjection;
 using AFMediaBar.Views.Pages;
 using AFMediaBar.Resources;
 
@@ -63,7 +66,7 @@ internal static class Program
     private static async Task Run(string mode)
     {
         bool stock = mode == "stock", restartedOff = mode == "restart-off", restartedOn = mode == "restart-on";
-        Check(stock || mode == "live" || restartedOff || restartedOn, "Unknown QA mode");
+        Check(stock || mode is "live" or "tray" || restartedOff || restartedOn, "Unknown QA mode");
         using var persist = new SettingsPersistenceService();
         persist.Initialize();
         using var localization = new LocalizationService();
@@ -100,6 +103,12 @@ internal static class Program
         await settingsWindow.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         Check(toggle.IsLoaded && toggle.IsEnabled && toggle.IsChecked == vm.WheelHintsEnabled, "Released settings toggle did not render/bind");
         Say("settings-page", new { mode, row = row!.Title, toggle = toggle.GetType().FullName, value = toggle.IsChecked, os = Environment.OSVersion.VersionString, version=Version });
+
+        if (mode == "tray")
+        {
+            await CheckTray(settingsWindow, toggle, vm);
+            return;
+        }
 
         var media = new TaskBarMediaControl();
         var host = NewWindow("Melos original capsule in owned Win32 window", media, 20, 80, 320, 360);
@@ -223,6 +232,69 @@ internal static class Program
         persist.Flush();
         Check(File.Exists(persist.SettingsPath) && !vm.WheelHintsEnabled, "Settings file wasn't left off for a new process");
         Say("candidate-pass", new { mode, noDesktopShellHosting = true, physicalInput = "OS cursor hit tests and real native popup HWND" });
+    }
+
+    private static async Task CheckTray(Window settingsWindow, ToggleButton toggle, InteractionViewModel vm)
+    {
+        using var tray = App.Services.GetRequiredService<ShellTrayIconService>();
+        using var audio = App.Services.GetRequiredService<AudioControlViewModel>();
+        var shell = FindWindow("Shell_TrayWnd", null);
+        _ = GetWindowThreadProcessId(shell, out uint shellPid);
+        var textField = typeof(ShellTrayIconService).GetField("_tooltipText",
+            BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException("Missing real Shell tooltip state");
+        string? Registered() => (string?)textField.GetValue(tray);
+        int seen = 0;
+        tray.TooltipOpening += (_, _) => seen++;
+        var shellHint = WheelTooltipPolicy.BuildHint(WheelGestureSlot.Primary, InteractionModifier.Shift,
+            WheelTooltipPolicy.BuildActionName(TrayWheelBehavior.AdjustVolume));
+        async Task Sample(string label, bool on)
+        {
+            var expected = on ? shellHint : "Melos";
+            Check(Registered()?.StartsWith(expected, StringComparison.Ordinal) == true,
+                "The production Shell icon was not given the correct tooltip for " + label + ": " + Registered());
+            await MoveAway(settingsWindow);
+            tray.InvalidateBoundsCache();
+            if (!tray.TryGetBounds(out var b) || b.Right-b.Left < 6 || b.Bottom-b.Top < 6)
+            {
+                Say("tray-tooltip-limit", new { label, registeredText=Registered(), reason="Explorer did not expose physical bounds for the notification icon" });
+                return;
+            }
+            var xy = new XY((b.Left+b.Right)/2,(b.Top+b.Bottom)/2);
+            int prev = seen;
+            var under = WindowFromPoint(xy);
+            _ = GetWindowThreadProcessId(under, out uint pid);
+            if (pid != shellPid || shellPid == 0 || !SetCursorPos(xy.X, xy.Y))
+            {
+                Say("tray-tooltip-limit", new { label, registeredText=Registered(), reason="Explorer notification icon is hidden or obscured", bounds=b });
+                return;
+            }
+            await Task.Delay(NegativeDwell);
+            Check(Cursor().Equals(xy), "Tray witness pointer moved before reading");
+            Check(Registered()?.StartsWith(expected, StringComparison.Ordinal) == true,
+                "An asynchronous tray update restored an incorrect wheel hint");
+            string[] observed = [];
+            try { observed = await Task.Run(() => ReadShellTooltipNames(shellPid)).WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception e) when (e is TimeoutException or COMException or ElementNotAvailableException) { }
+            bool native = seen > prev;
+            bool visibleText = native && observed.Any(n => n.StartsWith(expected, StringComparison.Ordinal));
+            Say("tray-tooltip", new { label, registeredText=Registered(), nativeShellOpenCallback=native, renderTextWitnessed=visibleText,
+                trayShellTooltipNames=observed, shellHit=true, bounds=b });
+        }
+        await Sample("tray-on", true);
+        await Flip(toggle, vm, false);
+        await Sample("tray-off", false);
+        await Flip(toggle, vm, true);
+        await Sample("tray-on-again", true);
+    }
+
+    private static string[] ReadShellTooltipNames(uint pid)
+    {
+        if (pid == 0) return [];
+        var filter = new AndCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty, (int)pid),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ToolTip));
+        return AutomationElement.RootElement.FindAll(TreeScope.Children, filter).Cast<AutomationElement>()
+            .Select(x => x.Current.Name).Where(n=>!string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static MediaSnapshot Connected()
@@ -362,5 +434,7 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out XY xy);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(XY xy);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string className, string? windowName);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, NativeInput[] entries, int nativeSize);
 }

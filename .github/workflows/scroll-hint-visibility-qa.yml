@@ -23,7 +23,7 @@ jobs:
           dotnet build qa/scroll-hint-visibility/WheelHintWitness.csproj -c Release -o (Join-Path $env:RUNNER_TEMP "wheel-witness-bin")
           if ($LASTEXITCODE) { throw "Build failed" }
           $qa = Join-Path $env:RUNNER_TEMP "wheel-witness-bin/AFMediaBar.Layout.Tests.dll"
-          foreach ($mode in 'stock') {
+          foreach ($mode in 'live', 'restart-off', 'restart-on', 'tray') {
             & dotnet $qa $mode
             if ($LASTEXITCODE) { throw "Native wheel-hint witness failed: $mode" }
           }

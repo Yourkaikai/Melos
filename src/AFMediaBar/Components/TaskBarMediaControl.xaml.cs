@@ -179,7 +179,12 @@ namespace AFMediaBar.Components
             InitializeCapsuleVisualThemes();
             InitializeCapsuleVolumeWater();
             MainBorder.SizeChanged += (_, e) => CapsuleRimGlow.UpdateShellGeometry(e.NewSize);
-            Loaded += (_, _) => ResumeBackgroundTimers();
+            Loaded += (_, _) =>
+            {
+                SettingsManager.InteractionSettingsChanged += OnWheelHintSettingsChanged;
+                OnWheelHintSettingsChanged(this, EventArgs.Empty);
+                ResumeBackgroundTimers();
+            };
             IsVisibleChanged += (_, _) =>
             {
                 if (IsVisible) RefreshTaskbarTimeline();
@@ -205,6 +210,7 @@ namespace AFMediaBar.Components
             };
             Unloaded += (_, _) =>
             {
+                SettingsManager.InteractionSettingsChanged -= OnWheelHintSettingsChanged;
                 ApplyResizeExpression(0);
                 _progressTimer.Stop();
                 _hoverOpenTimer.Stop();
@@ -285,6 +291,7 @@ namespace AFMediaBar.Components
         /// <summary>兜底收起比退出动画多等的余量，确保正常动画回调先跑。/ Extra margin the fallback waits beyond the exit animation, so the normal animation callback runs first.</summary>
         private static readonly TimeSpan HoverHideFallbackMargin = TimeSpan.FromMilliseconds(150);
         private readonly DispatcherTimer _wheelTooltipTimer;
+        private bool _wheelHintSuppressedByVolumeTransition;
 
         /// <summary>文字区（全局滚轮面之一）的滚轮提示；内容与封面那份由同一处写入。/ The wheel tooltip of the text region, one of the global wheel surfaces; its content is written from the same place as the artwork's.</summary>
         private readonly ToolTip _wheelTooltip;
@@ -563,14 +570,11 @@ namespace AFMediaBar.Components
             if (!_isConnected || !IsCompactVerticalPureCover)
                 return;
 
-            var enabled = !IsVolumeWaterActive;
-            if (_artworkWheelTooltip.IsEnabled != enabled)
-                _artworkWheelTooltip.IsEnabled = enabled;
-            if (!enabled)
-                return;
-
             var text = BuildCompactVerticalTrackTooltip();
-            if (!string.IsNullOrWhiteSpace(text) && _artworkWheelTooltip.Content as string != text)
+            bool enabled = !SuppressWheelHintForVolume && !string.IsNullOrWhiteSpace(text);
+            // In the narrow vertical layout this owner describes the track, not the wheel.
+            SetTooltipOwnerEnabled(SongImageBorder, _artworkWheelTooltip, enabled);
+            if (enabled && _artworkWheelTooltip.Content as string != text)
                 _artworkWheelTooltip.Content = text;
         }
 
@@ -691,11 +695,20 @@ namespace AFMediaBar.Components
         /// </summary>
         public void RefreshWheelTooltip()
         {
+            var canShow = CanShowWheelHint;
+            SetTooltipOwnerEnabled(SongInfoStackPanel, _wheelTooltip, canShow);
             if (_isConnected && IsCompactVerticalPureCover)
             {
                 RefreshCompactVerticalTooltip();
                 return;
             }
+
+            if (_isConnected)
+                SetTooltipOwnerEnabled(SongImageBorder, _artworkWheelTooltip, canShow);
+            else
+                SetTooltipOwnerEnabled(SongImageBorder, _quickLaunchTooltip, true);
+            if (!canShow)
+                return;
 
             var slot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
             // 刚滚过的结果要留在屏幕上：只有按键状态真正变了（用户准备用另一个槽位）或指针重新进入时才换回提示。
@@ -718,14 +731,12 @@ namespace AFMediaBar.Components
         /// <param name="result">滚轮手势结果。/ Wheel gesture result.</param>
         public void SetWheelResult(WheelTooltipResult result)
         {
+            if (!CanShowWheelHint)
+                return;
+
             _appliedWheelSlot = ChordWheelHeld ? WheelGestureSlot.Chord : WheelGestureSlot.Primary;
             _wheelResultShown = true;
             _wheelResult = result;
-            if (IsVolumeWaterActive && result.VolumePercent.HasValue)
-            {
-                CloseWheelTooltips();
-                return;
-            }
             SetWheelTooltipText(WheelTooltipPolicy.BuildResult(result.ActionName, result.Detail));
         }
 
@@ -784,17 +795,7 @@ namespace AFMediaBar.Components
         /// </summary>
         private void SetWheelTooltipText(string text)
         {
-            // 提示开关在设置里关闭时，气泡整体禁用（IsEnabled=false 会让已打开的气泡立即消失），
-            // 内容也不再更新——所有滚轮提示路径都汇入本方法，一处门控即全覆盖。
-            // With the hint toggle off in settings the bubbles are disabled wholesale (IsEnabled=false also
-            // dismisses an open bubble) and their content stops updating — every wheel-hint path funnels
-            // through this method, so one gate covers them all.
-            var hintsEnabled = !SettingsManager.Current.Interaction.DisableWheelHints && !IsVolumeWaterActive;
-            if (_wheelTooltip.IsEnabled != hintsEnabled)
-                _wheelTooltip.IsEnabled = hintsEnabled;
-            if (_artworkWheelTooltip.IsEnabled != hintsEnabled)
-                _artworkWheelTooltip.IsEnabled = hintsEnabled;
-            if (!hintsEnabled)
+            if (!CanShowWheelHint)
                 return;
 
             // 只改 ToolTip 实例的内容：更改 ToolTip 属性本身会先关掉已打开的气泡，而这里恰恰要求
@@ -821,12 +822,47 @@ namespace AFMediaBar.Components
         /// </summary>
         private void ReassertChordWheelTooltip()
         {
-            if (!ChordWheelHeld || ResolveGlobalWheelSurface() is not { } surface)
+            if (!CanShowWheelHint || !ChordWheelHeld || ResolveGlobalWheelSurface() is not { } surface)
                 return;
 
             surface.Tooltip.PlacementTarget = surface.Surface;
             if (!surface.Tooltip.IsOpen)
                 surface.Tooltip.IsOpen = true;
+        }
+
+        private bool SuppressWheelHintForVolume => _wheelHintSuppressedByVolumeTransition || IsVolumeWaterActive;
+
+        private bool CanShowWheelHint => _isConnected && !IsCompactVerticalPureCover &&
+            !SettingsManager.Current.Interaction.DisableWheelHints && !SuppressWheelHintForVolume;
+
+        private static void SetTooltipOwnerEnabled(FrameworkElement owner, ToolTip tooltip, bool enabled)
+        {
+            // WPF opens automatic tips using the attached property on the owner, not ToolTip.IsEnabled.
+            // An already-open or manually opened popup also needs an explicit close.
+            if (ToolTipService.GetIsEnabled(owner) != enabled)
+                ToolTipService.SetIsEnabled(owner, enabled);
+            if (!enabled && tooltip.IsOpen)
+                tooltip.IsOpen = false;
+        }
+
+        private void OnWheelHintSettingsChanged(object? sender, EventArgs e)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    Dispatcher.InvokeAsync(() => OnWheelHintSettingsChanged(sender, e));
+                return;
+            }
+
+            if (!IsLoaded) return;
+            _appliedWheelSlot = null;
+            _wheelResultShown = false;
+            _wheelResult = null;
+            RefreshWheelTooltip();
+            if (CanShowWheelHint && ResolveGlobalWheelSurface() is not null)
+                _wheelTooltipTimer.Start();
+            else
+                _wheelTooltipTimer.Stop();
         }
 
         /// <summary>收起两个全局滚轮提示的气泡；手动重申过的气泡不会自己关。/ Closes both global wheel bubbles, since one re-asserted by hand does not close itself.</summary>
@@ -894,9 +930,8 @@ namespace AFMediaBar.Components
             // 否则悬停封面会先弹出一个空气泡；无媒体且快速启动为空时也要提示点击可打开待机卡片。
             // The instance just swapped in may still be empty when nobody has scrolled yet, and the tooltip opens by itself on hover:
             // writing the current hint once keeps hovering the artwork from popping an empty bubble, and idle mode explains what clicking opens.
-            if (_isConnected)
-                RefreshWheelTooltip();
-            else
+            RefreshWheelTooltip();
+            if (!_isConnected)
                 RefreshIdleArtworkTooltip();
         }
 
@@ -923,6 +958,12 @@ namespace AFMediaBar.Components
         /// </summary>
         private void InteractionSurface_MouseMove(object sender, MouseEventArgs e)
         {
+            if (!CanShowWheelHint)
+            {
+                _wheelTooltipTimer.Stop();
+                return;
+            }
+
             if (ResolveGlobalWheelSurface() is null)
             {
                 // 频谱、性能块、快速启动音符与媒体栏的空白处都不参与全局滚轮：立刻收干净，不等到下一个 tick。
@@ -946,6 +987,12 @@ namespace AFMediaBar.Components
 
         private void AdvanceWheelTooltip()
         {
+            if (!CanShowWheelHint)
+            {
+                _wheelTooltipTimer.Stop();
+                return;
+            }
+
             if (ResolveGlobalWheelSurface() is null)
             {
                 _wheelTooltipTimer.Stop();
@@ -1197,6 +1244,7 @@ namespace AFMediaBar.Components
             ApplyTaskbarExperienceSettings();
             if (enteringVertical) ApplyLyricPresentation();
             ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
+            RefreshWheelTooltip();
             RaiseDesiredSizeChanged();
         }
 
