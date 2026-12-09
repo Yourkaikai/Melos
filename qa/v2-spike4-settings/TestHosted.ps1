@@ -33,7 +33,7 @@ using System.Runtime.InteropServices;
 public static class Spike4UiaBridge {
     [DllImport(@"$helperPath", CharSet=CharSet.Unicode)]
     public static extern int ProbeEdit(IntPtr handle, StringBuilder text, uint capacity,
-        string optionalValue, out int controlType);
+        string optionalValue, int setValue, out int controlType);
 }
 "@
 
@@ -150,17 +150,17 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
             $e = Find-Edit $ui
             if ($e -and $e.Current.IsEnabled) { return $e }
         }
-        $uiaMs = 1000.0 * ([Diagnostics.Stopwatch]::GetTimestamp() - $start) / [Diagnostics.Stopwatch]::Frequency
         $editHandle = [Spike4NativeUi]::GetDlgItem($ui.MainWindowHandle, 1001)
         function Probe-Edit([bool]$Set = $false, [string]$NewValue = '') {
             $buffer = New-Object System.Text.StringBuilder 128
             [int]$type = 0
             $textToSet = if ($Set) { $NewValue } else { $null }
-            $mode = [Spike4UiaBridge]::ProbeEdit($editHandle,$buffer,128,$textToSet,[ref]$type)
+            $mode = [Spike4UiaBridge]::ProbeEdit($editHandle,$buffer,128,$textToSet,[int]$Set,[ref]$type)
             if (!$mode) { throw "Native UIA did not return an EDIT value (control type $type)." }
             return @{ Value=$buffer.ToString(); Pattern=$mode; ControlType=$type }
         }
         $witness = Probe-Edit
+        $uiaMs = 1000.0 * ([Diagnostics.Stopwatch]::GetTimestamp() - $start) / [Diagnostics.Stopwatch]::Frequency
         Verify ($witness.Value -ceq $Previous -and $witness.ControlType -eq 50004) "trial $Ordinal native UIA Edit (pattern $($witness.Pattern)) reads the previous host value"
         $uiBefore = Snapshot-OwnProcess $ui
         $null = $shell.AppActivate($ui.Id)

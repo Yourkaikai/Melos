@@ -24,7 +24,7 @@ struct String {
 
 // Runner helper only. This asks the OS's normal UI Automation providers, not the app via a private test hook.
 extern "C" __declspec(dllexport) int WINAPI ProbeEdit(
-    HWND hwnd, wchar_t* buffer, DWORD capacity, const wchar_t* optionalValue, int* controlType) {
+    HWND hwnd, wchar_t* buffer, DWORD capacity, const wchar_t* optionalValue, int setValue, int* controlType) {
     if (!IsWindow(hwnd) || !buffer || capacity < 2 || !controlType) return 0;
     buffer[0] = L'\0';
     *controlType = 0;
@@ -42,23 +42,26 @@ extern "C" __declspec(dllexport) int WINAPI ProbeEdit(
             wcscpy_s(buffer, capacity, result.value) == 0;
     };
 
+    String replacement;
+    if (setValue && (!optionalValue || !(replacement.value = SysAllocString(optionalValue)))) return 0;
+
     Ref<IUIAutomationValuePattern> value;
     if (SUCCEEDED(edit.value->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value.value))) && value.value &&
-        (!optionalValue || SUCCEEDED(value.value->SetValue(optionalValue)))) {
+        (!setValue || SUCCEEDED(value.value->SetValue(replacement.value)))) {
         String current;
         if (SUCCEEDED(value.value->get_CurrentValue(&current.value)) && copy(current)) return 1;
     }
 
     Ref<IUIAutomationLegacyIAccessiblePattern> msaa;
     if (SUCCEEDED(edit.value->GetCurrentPatternAs(UIA_LegacyIAccessiblePatternId, IID_PPV_ARGS(&msaa.value))) && msaa.value &&
-        (!optionalValue || SUCCEEDED(msaa.value->SetValue(optionalValue)))) {
+        (!setValue || SUCCEEDED(msaa.value->SetValue(replacement.value)))) {
         String current;
         if (SUCCEEDED(msaa.value->get_CurrentValue(&current.value)) && copy(current)) return 2;
     }
 
     Ref<IUIAutomationTextPattern> text;
     Ref<IUIAutomationTextRange> document;
-    if (!optionalValue && SUCCEEDED(edit.value->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text.value))) && text.value &&
+    if (!setValue && SUCCEEDED(edit.value->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text.value))) && text.value &&
         SUCCEEDED(text.value->get_DocumentRange(&document.value)) && document.value) {
         String current;
         if (SUCCEEDED(document.value->GetText(static_cast<int>(capacity - 1), &current.value)) && copy(current)) return 3;
