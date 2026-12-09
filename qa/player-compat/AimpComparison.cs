@@ -303,7 +303,7 @@ static partial class PlayerProbe
                 Check(confirmed is not null,"natural Next setup lacks tagged playing snapshot");
                 wanted=beta; title=TrackB;
             }
-            var before=Read(); var tagBefore=Read(melos);
+            var before=Read(); var tagBefore=PlayerProbe.Read(melos);
             Check(Same(before.Path,alpha) && before.State==(operation=="next"?Playing:Paused),
                 "the pre-command player identity/state unexpectedly changed");
             Stopwatch latency=Stopwatch.StartNew();
@@ -327,7 +327,7 @@ static partial class PlayerProbe
             var sending=Issue();
             var observations=new List<NaturalSample>();
             do {
-                var raw=Read(); var displayed=Read(melos);
+                var raw=Read(); var displayed=PlayerProbe.Read(melos);
                 observations.Add(new(latency.ElapsedMilliseconds,raw,displayed));
                 if(latency.ElapsedMilliseconds>=2400) break;
                 await Task.Delay(50);
