@@ -43,22 +43,10 @@ img{display:block;max-width:100%;height:auto}
 .tools{position:relative;justify-content:end;justify-self:end;margin-left:auto;gap:4px}
 .trans button,.icon{width:26px;height:26px;display:grid;place-items:center;position:relative;border:0;border-radius:7px;padding:0;background:transparent;color:var(--bright)}
 .trans button:focus-visible,.icon:focus-visible{outline:2px solid #d3e5ff;outline-offset:2px;z-index:2}
-.trans button:hover,.icon:hover{background-color:#ffffff17;}
+.trans button:hover{background-color:#ffffff17;}
 .trans button.play{width:33px;height:33px;border-radius:50%;color:#263951;background:#e0e6ed;box-shadow:0 1px 4px #10172c60;}
 .trans svg,.icon svg{width:14px;height:14px;display:block;position:relative;z-index:1;pointer-events:none}
 .trans button:not(.play) svg{width:13px;}
-.icon::before{content:"";display:block;pointer-events:none;position:absolute;inset:1px;border-radius:6px;z-index:0;opacity:0;transform-origin:0% 50%;background:var(--pending);}
-.icon[data-confirmed=true]::before{background:var(--fill);opacity:.68}
-.icon[data-stage=pending]::before,.icon[data-stage=tap]::before{animation:ink-on 136ms cubic-bezier(.2,.8,.35,1) both}
-.icon[data-confirmed=true][data-stage=pending]::before{background:var(--fill);animation:old-on 136ms ease-out both}
-.icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #b7c8e476;}
-.icon[data-stage=failure]{animation:fail-outline 220ms ease-out both}
-.icon[data-stage=failure][data-confirmed=false]::before{opacity:0}
-.icon[data-stage=tap]:not([data-confirmed=true])::before{animation:ink-tap 180ms ease-out both}
-@keyframes ink-on{0%{opacity:.02;transform:scaleX(.04)}100%{opacity:.16;transform:scaleX(1)}}
-@keyframes old-on{0%{opacity:.68} 100%{opacity:.68}}
-@keyframes ink-tap{0%{transform:scaleX(.04);opacity:.15} 52%{transform:scaleX(1);opacity:.45} 100%{transform:scaleX(1);opacity:0}}
-@keyframes fail-outline{0%,60%{box-shadow:inset 0 0 0 1.5px #ffabab}100%{box-shadow:none}}
 .sample[data-mode=compact]{width:min(100%,383px);min-height:203px;}
 .sample[data-mode=compact] > .content{grid-template-columns:minmax(75px,1fr) minmax(0,1.48fr);gap:12px}
 .sample[data-mode=compact] .tools{gap:2px}
@@ -126,16 +114,8 @@ img{display:block;max-width:100%;height:auto}
 .gallery .thumb{min-height:75px;background:#272a30;display:grid;place-items:center;overflow:hidden}
 .gallery figcaption{padding:6px 0 2px;font-size:11px;color:var(--muted)}
 footer{margin-top:21px;letter-spacing:.05em;font-size:10px;color:var(--muted)}
-body[data-reduce=true] .icon::before,body[data-reduce=true] .icon{animation:none}
-body[data-reduce=true] .icon[data-stage=pending]:not([data-confirmed=true])::before{opacity:.16}
-body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #ffabab}
-@media(prefers-reduced-motion:reduce){.icon,.icon::before,.pill{animation:none!important;transition:none!important}
- .icon[data-stage=pending]:not([data-confirmed=true])::before{opacity:.16}.icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #ffabab}}
-@media(forced-colors:active){.sample{border:1px solid CanvasText}
- .icon[data-confirmed=true]{background:Highlight;color:HighlightText;forced-color-adjust:none}
- .icon[data-stage=pending]{border:1px dashed ButtonText}
- .icon[data-stage=failure]{border:1px dashed Mark}
- .icon:focus-visible,.trans button:focus-visible{outline-color:Highlight}}
+@media(prefers-reduced-motion:reduce){.pill{transition:none!important}}
+@media(forced-colors:active){.sample{border:1px solid CanvasText}.icon:focus-visible,.trans button:focus-visible{outline-color:Highlight}}
 
 /* Trace the baseline's composition from the cloud Windows pixels; do not edit raster originals. */
 .sample{--dark:#0e1924;--mid:#162332;--high:#37212c;--fill:#627ca8;--pending:#a4bde0;--soft:#c4cdd6;--less:#a0aebf;}
@@ -186,7 +166,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
 .sample[data-mode=capsule]{border:1px solid #b2bbc7;background:#e8ecf2;color:#212939;--bright:#232c3b;--soft:#333b47;--fill:#537da9;--pending:#688ab5;box-shadow:none;}
 .sample[data-mode=capsule] .trans button.play{background:transparent;box-shadow:none;color:#232c3b;}
 .sample[data-mode=capsule] .icon:focus-visible,.sample[data-mode=capsule] .trans button:focus-visible{outline-color:#193b64}
-.sample[data-mode=capsule] .trans button:hover,.sample[data-mode=capsule] .icon:hover{background:#31496818}
+.sample[data-mode=capsule] .trans button:hover{background:#31496818}
 .sample[data-mode=capsule] .lyric strong{overflow:hidden;text-overflow:ellipsis;}
 .sample[data-mode=focus]{min-height:0;aspect-ratio:1.69;background:radial-gradient(ellipse at 52% 55%,#392735 0%,#211f2b 65%,#141923);max-width:848px;}
 .sample[data-mode=focus]>.content{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:10px 15px;}
@@ -200,21 +180,17 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
 .sample .icon.compactMenu{display:none}
 @container (max-width:405px){.sample .icon.wideOnly{display:none!important}.sample .icon.compactMenu{display:grid!important;}}
 
-.sample .icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #b7c8e48a;}
 .sample[data-mode=focus]{background:radial-gradient(ellipse at 58% 12%,#8ac2d4 0%,#67acbf 36%,#4a97b4 77%,#78b6ca 100%);--bright:#102d42;--soft:#153851;--less:#21475c;--pending:#274e70;--fill:#3d6481;}
 .sample[data-mode=focus] .meta,.sample[data-mode=focus] .time,.sample[data-mode=focus] .lyric span:not(.translation){display:none;}
 .sample[data-mode=focus] .lyric{margin:0;text-align:center;}
 .sample[data-mode=focus] .lyric strong{font-family:"Noto Serif CJK SC","Songti SC","STSong",serif;font-weight:610;font-size:clamp(22px,4.8vw,43px);letter-spacing:.04em;}
 .sample[data-mode=focus] .lyric .translation{color:#112f44}
 .sample[data-mode=focus] .trans button.play{background:#ffffff40;color:#102d42;box-shadow:none}
-.sample[data-mode=focus] .icon[data-confirmed=true]{color:#fff}
 .sample[data-mode=focus] .icon:focus-visible,.sample[data-mode=focus] .trans button:focus-visible{outline-color:#132e43}
 .sample[data-mode=focus] .under{left:min(36%,calc(100% - 212px));}
-.sample[data-mode=focus] .icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #204762}
 .sample[data-mode=capsule] .tools{opacity:0;pointer-events:none}
 .sample[data-mode=capsule]:is(:hover,:focus-within) .tools{opacity:1;pointer-events:auto}
 @container (max-width:335px){.sample[data-mode=wide] .tools #a-pin{display:none}}
-@media(forced-colors:active){.sample[data-mode=focus] .icon[data-confirmed=true]{color:HighlightText;}}
 
 /* Keep the existing transport contrast; only the utility tiles receive state ink. */
 .sample:not([data-mode=capsule]):not([data-mode=focus]) .trans button.play {
@@ -236,7 +212,6 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   width:clamp(27px,5.35cqw,34px);height:clamp(27px,5.35cqw,34px)
 }
 
-.sample .icon[data-confirmed=true][data-stage=pending]::before{animation:none;opacity:.68}
 .sample[data-mode=focus] .under{left:min(36%,calc(100% - 228px));}
 
 /* Focus's native stage uses a bare triangle between chevrons rather than the card's disc. */
@@ -253,13 +228,13 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
 /* Time and feedback have their own reading rail, never space taken from the transport. */
 .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:136px;}
 .card-feedback{pointer-events:none;position:absolute;right:3%;bottom:calc(6.6% + 37px);
- color:#f0f4ff;background:#162335ec;box-shadow:inset 0 0 0 1px #c6d0e458;
- max-width:75%;padding:1px 6px;border-radius:5px;font-size:10px;font-weight:550;line-height:1.6;white-space:nowrap;z-index:3}
+ color:#cbd9eb;
+ max-width:75%;font-size:10px;font-weight:550;line-height:1.6;white-space:nowrap;z-index:3}
 .card-feedback:empty{display:none}
 .card-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
 .sample[data-mode=portrait] .card-feedback{top:12px;right:20px;bottom:auto;}
 .sample[data-mode=square] .card-feedback{right:6%;bottom:38%;}
-.sample[data-mode=focus] .card-feedback{right:3%;bottom:calc(5% + 33px);color:#eff5fb;background:#153e54;}
+.sample[data-mode=focus] .card-feedback{right:3%;bottom:calc(5% + 33px);color:#133752;}
 @container (max-width:390px){
  .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .lyric span{display:none}
  .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .tools .clock{
@@ -268,27 +243,51 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
  .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .card-feedback{bottom:calc(6.6% + 48px);}
  .sample[data-mode=wide] .lyric{top:16%;}
 }
-@media(forced-colors:active){.card-feedback{border:1px solid CanvasText;background:Canvas;color:CanvasText}}
+@media(forced-colors:active){.card-feedback{color:CanvasText}}
 
 .board{grid-template-columns:minmax(0,1fr);}
 .sample{min-width:0;}
 @media(max-width:440px){
  .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:136px;aspect-ratio:auto;}
 }
+
+/* Persistent feedback belongs to the actual symbol. The hit area never paints a state. */
+.sample{--glyph-lit:#fff;--glyph-tap:#fff;--glyph-hover:#eff5ff;}
+.sample[data-mode=focus],.sample[data-mode=capsule]{--glyph-lit:#073d62;--glyph-hover:#112a42;--glyph-tap:#004174;}
+.icon,.icon:hover,.icon:active,.icon[data-confirmed=true]{background:transparent;box-shadow:none;}
+.icon:hover{color:var(--glyph-hover);}
+.icon[data-confirmed=true],.icon[data-confirmed=true]:hover{color:var(--glyph-lit);}
+.icon .glyph-fill{opacity:0;}
+#a-lyrics > svg{width:13.5px;height:13.5px;}
+#a-lyrics[data-confirmed=false] .glyph-open{opacity:.54;}
+#a-lyrics[data-confirmed=false]:hover .glyph-open{opacity:.96;}
+.icon[data-confirmed=true] .glyph-fill{opacity:1;}
+.icon[data-confirmed=true] .glyph-open{opacity:0;}
+.icon[data-confirmed=true][data-stage=settled] .glyph-fill{animation:glyph-solid-on 120ms ease-out both;}
+.icon[data-stage=tap] > svg{animation:glyph-tap-on 128ms ease-out both;}
+@keyframes glyph-solid-on{0%{opacity:.10}100%{opacity:1}}
+@keyframes glyph-tap-on{0%{opacity:.68}54%{opacity:1;color:var(--glyph-tap)}100%{opacity:1;color:inherit}}
+body[data-reduce=true] .icon[data-confirmed=true][data-stage=settled] .glyph-fill,
+body[data-reduce=true] .icon[data-stage=tap] > svg{animation:none;}
+@media(prefers-reduced-motion:reduce){.icon .glyph-fill,.icon > svg{animation:none!important;}}
+@media(forced-colors:active){
+ .sample .icon,.sample .icon:hover,.sample .icon[data-confirmed=true],.sample .icon[data-confirmed=true]:hover{color:ButtonText;background:transparent;--glyph-tap:ButtonText;}
+ .icon mask{forced-color-adjust:none;}
+}
 </style>
 <main>
-<header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
+<header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 同一布局 · 图标反馈 02</div><h1>只点亮图标</h1><p class="lede">位置都不变：开关未开时是空心，收到确认后，只有图标本身变实心。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
 <nav id="variants" aria-label="选择卡片"></nav>
 <div class="views">
  <section class="proof" aria-labelledby="beforeTitle"><div class="label"><strong id="beforeTitle">01 · 原界面</strong><span>云 Windows · 原始截图</span></div><div class="board" id="before"></div><p class="paneNote" id="originalNote"></p></section>
- <section class="proof" aria-labelledby="afterTitle"><div class="label"><strong id="afterTitle">02 · 建议布局</strong><span>离线可点 · 同内容合成</span></div><div class="board" id="after"></div><p class="paneNote" id="designNote"></p></section>
+ <section class="proof" aria-labelledby="afterTitle"><div class="label"><strong id="afterTitle">02 · 建议布局</strong><span>已认可布局 · 只改图标</span></div><div class="board" id="after"></div><p class="paneNote" id="designNote"></p></section>
 </div>
 <div id="feeling"><div class="lab"><div class="labline"><span class="role">模拟持久动作</span><select id="result" aria-label="模拟请求结果"><option value="ok">相符：约 0.7 秒后生效</option><option value="fail">失败：回到上次确认</option><option value="wait">悬而未决：请手动回读</option></select><button type="button" class="pill" id="resolve">模拟回读完成</button><button type="button" class="pill" id="reduce" aria-pressed="false">减弱动效</button></div><p id="status">提示：点右下的歌词、置顶或译，试试回读前后的区别。</p></div></div>
-<section class="clean"><h2>这次只动三件事</h2><p class="sub">源码固定 87de4b108e84。原图与设计样品分开；没有改 Melos，也没有做性能通过声明。</p>
+<section class="clean"><h2>只改图标这一处</h2><p class="sub">源码固定 87de4b108e84。原图与设计样品分开；没有改 Melos，也没有做性能通过声明。</p>
 <div class="ruleCols">
-<article><h3>01 &nbsp; 播放层锁住</h3><p>产品落地保留原有布局容器、形状、点击区和键盘顺序；样品为独立仿绘，不能算作 WPF 像素一致验证。窄窗先折叠辅助动作，不挪播放三键。</p></article>
-<article><h3>02 &nbsp; 回读才持久</h3><p>一次性操作只闪约 180 ms；持久态先在同一按钮内短填约 136 ms，等待时轻描边。确认成功才保持色块；等待／失败在卡片内有短文字，保留上次确认。减弱动效直接切换。</p></article>
-<article><h3>03 &nbsp; 不靠光点找信息</h3><p>将「有更新」和「打开设置」分开。出现更新才在设置按钮上显示不闪动的通知轮廓，并保留可读名称；不把通知当成已开启的开关，不新增空闲动效。</p></article>
+<article><h3>01 &nbsp; 播放层锁住</h3><p>保留已认可的布局、点击区、播放三键及键盘顺序。歌词直接沿用 V1.4.2 原生 CheckBox 的 13.5 图标和空心／实心路径。</p></article>
+<article><h3>02 &nbsp; 回读才持久</h3><p>等待不改变空心／实心。收到开启回读后，图标本体约 120 ms 填实并停住。音量和设置只有一次图标反馈，不会保持选中。打开减弱动效时直接换图形。</p></article>
+<article><h3>03 &nbsp; 不靠光点找信息</h3><p>没有选中底色、外框、圆点或贴片。失败暂留简短文字，并保持上次确认。键盘焦点外框只服务导航，不代表开启，普通鼠标不会留下外框。</p></article>
 </div></section>
 <section class="clean"><h2>未裁原图</h2><p class="sub">同一合成曲目。任务栏控件由独立 WPF 宿主承载，并非 Explorer 实机；Focus 只捕获 WebView 内容。</p><div class="gallery" id="gallery"></div></section>
 <footer>QA CONCEPT &nbsp; / &nbsp; 完整验证见附带验收说明 &nbsp; / &nbsp; 不需要网络</footer>
@@ -317,7 +316,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     play:'<path d="m8 4 13 8-13 8Z" fill="currentColor" stroke="none"/>',
     again:'<path d="M4 9a3 3 0 0 1 3-3h12m-3-3 3 3-3 3m4 6a3 3 0 0 1-3 3H5m3-3-3 3 3 3"/>',
     heart:'<path d="M12 19.9 4.7 12.7C1 9 6.8 4 12 8.1c5.2-4.1 11 0.9 7.3 4.6Z"/>',
-    lyrics:'<path d="M5 5h14a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-8l-4 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/><path d="M7 10h10m-10 3h6"/>',
+    lyrics:"<path d=\"M 6,4.2 H 18 A 3,3 0 0 1 21,7.2 V 14.2 A 3,3 0 0 1 18,17.2 H 10.6 L 6.9,20.0 C 6.4,20.38 5.7,20.02 5.7,19.4 V 17.2 C 4.15,17.08 3,15.78 3,14.2 V 7.2 A 3,3 0 0 1 6,4.2 Z\" stroke-width=\"1.7\"/><path d=\"M 7.8,9.2 H 16.2 M 7.8,12.8 H 13.4\" stroke-width=\"1.7\"/>",
     audio:'<path d="M4 10h4l4-4v12l-4-4H4zm12-1a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
     settings:'<circle cx="12" cy="12" r="3"/><path d="m9 3-.7 3.1-2 .9-2.7-1.3L2 9.2l2.6 1.8v2l-2.5 1.7 1.4 3.5 3-.9 1.8 1 .7 2.7h4.3l.9-2.7 1.6-1 3 .9 1.5-3.5-2.6-1.7v-2l2.6-1.8L18.9 6l-2.7 1-2.2-.9-.7-3.1z"/>',
     pin:'<path d="m14 4 6 6-3 1-2.2 3.8v2L13 18l-3-3-4.4 5M6 7l1.4-1.4 2 .3 3.9-.8zM8 9l7 7"/>',
@@ -368,10 +367,28 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     <rect x="25" y="25" width="462" height="462" fill="none" stroke="#e2e6e2" stroke-opacity=".44" stroke-width="2"/>
     </svg>`;
   const svg = glyph => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[glyph]||icons.more}</svg>`;
+
+  // Exact V1.4.2 HiFiLyricsToggle ViewBox paths; the WPF F0 translates to SVG evenodd.
+  const solidLyrics = "M 6,3.8 H 18 A 3.4,3.4 0 0 1 21.4,7.2 V 14.2 A 3.4,3.4 0 0 1 18,17.6 H 10.8 L 6.8,20.6 C 6.18,21.05 5.3,20.62 5.3,19.85 V 17.5 C 3.72,17.22 2.6,15.84 2.6,14.2 V 7.2 A 3.4,3.4 0 0 1 6,3.8 Z M 8.1,8.2 H 15.9 A 0.9,0.9 0 0 1 15.9,10.0 H 8.1 A 0.9,0.9 0 0 1 8.1,8.2 Z M 8.1,11.9 H 12.9 A 0.9,0.9 0 0 1 12.9,13.7 H 8.1 A 0.9,0.9 0 0 1 8.1,11.9 Z";
+  const solidSvg = (key, glyph) => {
+    let defs="", solid="";
+    if(key==="lyrics") {
+      solid='<path d="'+solidLyrics+'" fill-rule="evenodd" fill="currentColor" stroke="none"/>';
+    } else if(key==="pin"){
+
+      solid='<path d="m12.8 3.7 7.5 7.5-3 .7-2.2 3.5.2 1.7-2 2.1-3.6-3.6-4.4 4.5-1.3-1.3 4.4-4.6-3.4-3.4 2.2-2.2 2 .3 3.1-2.1z" fill="currentColor" stroke="none"/>';
+    } else if(key==="full"){
+      solid='<path d="M3 3h7v2.7H5.7V10H3zm11 0h7v7h-2.7V5.7H14zM3 14h2.7v4.3H10V21H3zm15.3 0H21v7h-7v-2.7h4.3z" fill="currentColor" stroke="none"/>';
+    } else {
+      solid='<g stroke-width="2.95">'+icons[glyph]+'</g>';
+    }
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+defs+
+      '<g class="glyph-open">'+icons[glyph]+'</g><g class="glyph-fill">'+solid+'</g></svg>';
+  };
   const item = (name, key, classes="") => {
     const value = toggles.has(key) ? String(isConfirmed(key)) : null;
     const icon = key==="full" ? "focus" : key==="compactMore" ? "more" : key;
-    return `<button type="button" class="icon ${classes}" id="a-${key}" data-which="${key}" title="${name}" aria-label="${name}" ${value !== null ? `aria-pressed="${value}" data-confirmed="${value}"`: `aria-expanded="false" aria-controls="rail-dialog"`}>${svg(icon)}</button>`;
+    return `<button type="button" class="icon ${classes}" id="a-${key}" data-which="${key}" title="${name}" aria-label="${name}" ${value !== null ? `aria-pressed="${value}" data-confirmed="${value}"`: `aria-expanded="false" aria-controls="rail-dialog"`}>${value===null?svg(icon):solidSvg(key,icon)}</button>`;
   };
   const transItem = (key, cls="") => `<button type="button" class="${cls}" data-trans="${key}" title="${words[key]}" aria-label="${words[key]}">${svg(mode==="focus" && (key==="previous" || key==="next") ? "focus"+key : key)}</button>`;
   const openImage = (key, loading="eager") => {
@@ -475,7 +492,8 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     readback.set(mode+":"+key,req.expected);
     btn.dataset.confirmed=String(req.expected);
     btn.setAttribute("aria-pressed",String(req.expected));
-    delete btn.dataset.stage;
+    if(req.expected) btn.dataset.stage="settled";
+    else delete btn.dataset.stage;
     if(key==="lyrics") get(".sample").dataset.lyricsOn=String(req.expected);
     if(key==="translate") get(".sample").dataset.translated=String(req.expected);
     inline(req,"",words[key]+"：已确认"+(req.expected?"开启。":"关闭。"));
@@ -502,7 +520,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     const val=e.currentTarget.getAttribute("aria-pressed")!=="true";
     e.currentTarget.setAttribute("aria-pressed",String(val));
     document.body.dataset.reduce=String(val);
-    note(val?"减弱动效：状态直接出现或消失，没有扫描填色。":"还原短填色；系统的减弱动效设置始终优先。");
+    note(val?"减弱动效：图标直接切换空心和实心。":"还原图标的短动效；系统设置始终优先。");
   });
   document.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&restore){e.preventDefault();closeDialog();}

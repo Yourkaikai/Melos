@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
-const [images, out, browser]=process.argv.slice(2);
+const [images, out, browser, approved]=process.argv.slice(2);
 mkdirSync(out,{recursive:true});
 const art=Object.fromEntries(readdirSync(images).filter(x=>/^0[1-9]-[a-z-]+[.]png$/.test(x)).map(x=>[x.slice(0,-4),"data:image/png;base64,"+readFileSync(join(images,x)).toString("base64")]));
 assert(art["07-expanded-player"]&&art["08-expanded-compact"],"real standard+0.80 references required");
@@ -41,9 +41,36 @@ try {
   const view=(width,height)=>cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
   await view(1280,920);
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"},{name:"forced-colors",value:"none"}]});
-  await cdp("Page.navigate",{url:pathToFileURL(file).href});
-  for(let i=0;i<75&&!(await evalJs('!!document.querySelector(".sample")'));i++)await delay(80);
-  assert(await evalJs('!!document.querySelector(".sample")'),"prototype failed to initialize");
+  const openFile=async path=>{
+    const url=pathToFileURL(path).href;
+    await cdp("Page.navigate",{url});
+    const ready='location.href==='+JSON.stringify(url)+'&&!!document.querySelector(".sample")';
+    for(let i=0;i<75&&!(await evalJs(ready));i++)await delay(80);
+    assert(await evalJs(ready),"prototype failed to initialize "+url);
+  };
+  const matrix=async path=>{
+    await openFile(path);
+    const entries=[];
+    for(const width of [1280,320]){
+      await view(width,width===1280?920:850);
+      for(const mode of ["expanded","compact","wide","portrait","square","float","capsule","focus"]){
+        const entry=await evalJs(`(()=>{document.querySelector('[data-mode-select=${mode}]').click();
+          const root=document.querySelector(".sample"), r=root.getBoundingClientRect(), round=x=>+x.toFixed(2);
+          const layout=e=>{const a=e.getBoundingClientRect();return [round(a.x-r.x),round(a.y-r.y),round(a.width),round(a.height)];};
+          return [root.dataset.mode,round(r.width),round(r.height),...Array.from(root.querySelectorAll(".trans button, .tools button, .clock, .time")).map(e=>[e.dataset.trans||e.dataset.which||e.className,...layout(e)])];
+        })()`);
+        entries.push([width,entry]);
+      }
+    }
+    return entries;
+  };
+  assert(approved&&existsSync(approved),"exact approved 8055126 comparison is missing");
+  const was=await matrix(approved), now=await matrix(file);
+  assert.deepEqual(now,was,"all eight cards, clock, progress, play controls and utility rectangles must remain identical to 8055126");
+  notes.push("PASS all rectangles identical to approved 8055126; eight variants at 1280/320 widths, including each rail button, clock and progress.");
+  await view(1280,920);
+  await openFile(file);
+  await evalJs("document.querySelector(\x27[data-mode-select=expanded]\x27).click()");
   const click=async s=>{
     const r=await evalJs("(()=>{const e="+sel(s)+"; if(!e)throw new Error('missing clickable element'); e.scrollIntoView({block:'nearest'});const a=e.getBoundingClientRect();return {x:a.x+a.width/2,y:a.y+a.height/2};})()");
     await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",...r});
@@ -60,9 +87,13 @@ try {
   };
   const choose=val=>evalJs(sel("#result")+".value="+JSON.stringify(val));
   const pressed=k=>evalJs(sel("#a-"+k)+".getAttribute('aria-pressed')");
-  const fill=k=>evalJs("Number(getComputedStyle("+sel("#a-"+k)+",'::before').opacity)");
+  const fill=k=>evalJs("(()=>{const e="+sel("#a-"+k+" .glyph-fill")+";return e?Number(getComputedStyle(e).opacity):0;})()");
   const stage=k=>evalJs(sel("#a-"+k)+".dataset.stage");
-  const anim=k=>evalJs("getComputedStyle("+sel("#a-"+k)+",'::before').animationName");
+  const anim=k=>evalJs("(()=>{const e="+sel("#a-"+k+" .glyph-fill")+";return e?getComputedStyle(e).animationName:'none';})()");
+  const plain=k=>evalJs(`(()=>{const e=document.querySelector('#a-${k}'),s=getComputedStyle(e),p=getComputedStyle(e,'::before');
+    return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.boxShadow==='none'&&s.filter==='none'&&p.content==='none'&&!e.matches(':focus-visible')&&s.outlineStyle==='none';})()`);
+  const litColor=k=>evalJs(`getComputedStyle(document.querySelector('#a-${k} > svg')).color`);
+  const neverActive=k=>evalJs(`document.querySelectorAll('#a-${k} .glyph-fill').length===0&&document.querySelector('#a-${k}').getAttribute('aria-pressed')===null`);
   const screenshot=async name=>{const pic=await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false,fromSurface:true});writeFileSync(join(out,name+".png"),Buffer.from(pic.data,"base64"));};
   const transport=()=>evalJs(`Array.from(document.querySelectorAll(".trans [data-trans]")).filter(e=>!e.classList.contains("secondary")).map(e=>{const a=e.getBoundingClientRect(),b=document.querySelector(".sample").getBoundingClientRect();return [e.dataset.trans,a.x-b.x,a.y-b.y,a.width,a.height]})`);
   const utility=()=>evalJs(`Array.from(document.querySelectorAll(".tools button")).filter(e=>e.getBoundingClientRect().width>0).map(e=>e.dataset.which)`);
@@ -88,9 +119,8 @@ try {
   assert(await geometry(),"standard rail geometry");
   const baseline=await transport();
   await screenshot("01-标准-原图与可点样品");
-  try{await cdp("Page.startScreencast",{format:"jpeg",quality:89,maxWidth:1280,maxHeight:920,everyNthFrame:1});record=true;}catch{}
   await choose("wait");await click("#a-lyrics");
-  assert.equal(await stage("lyrics"),"pending");assert.equal(await pressed("lyrics"),"true");assert(await inside("等待确认"));
+  assert.equal(await stage("lyrics"),"pending");assert.equal(await pressed("lyrics"),"true");assert(await inside("等待确认"));assert(await plain("lyrics"));
   await delay(580);
   assert.equal(await pressed("lyrics"),"true");assert(await checkStatus("等待回读"));
   await screenshot("02-请求关闭-仍保留确认态");
@@ -100,35 +130,46 @@ try {
   await click("#a-lyrics");
   assert.equal(await stage("lyrics"),"pending","second click requests an actual stage");
   assert.equal(await evalJs("matchMedia(\x27(prefers-reduced-motion: reduce)\x27).matches"),false);
-  assert.equal(await anim("lyrics"),"ink-on");
+  assert.equal(await anim("lyrics"),"none");
   await delay(220);
-  assert.equal(await pressed("lyrics"),"false");assert((await fill("lyrics"))<.40);
-  await screenshot("04-等待打开-只有弱填与描边");await delay(450);
+  assert.equal(await pressed("lyrics"),"false");assert.equal(await fill("lyrics"),0);assert(await plain("lyrics"));
+  await screenshot("04-等待确认-图标仍空心");await delay(450);
   await click("#resolve");
-  assert.equal(await pressed("lyrics"),"true");assert((await fill("lyrics"))>.60);
-  await delay(380);await screenshot("05-回读确认打开-只亮本按钮");
+  assert.equal(await pressed("lyrics"),"true");assert.equal(await anim("lyrics"),"glyph-solid-on");
+  assert(await plain("lyrics"));
+  await delay(380);assert.equal(await fill("lyrics"),1);
+  assert.equal(await litColor("lyrics"),"rgb(255, 255, 255)");
+  assert(await evalJs("document.querySelector('#a-lyrics').getAnimations({subtree:true}).every(a=>a.playState!=='running')"));
+  await screenshot("05-确认开启-只有图标填实");
   assert.deepEqual(await transport(),baseline);
   await choose("fail");await click("#a-lyrics");await delay(730);
   assert.equal(await pressed("lyrics"),"true");assert((await fill("lyrics"))>.60);assert(await checkStatus("未收到相符状态"));assert(await inside("未生效"));
+  assert(await plain("lyrics"));
   await screenshot("06-失败保留状态与文本");
   await choose("wait");await click("#a-lyrics");await click("#resolve");assert.equal(await pressed("lyrics"),"false");
   await choose("fail");await click("#a-lyrics");await delay(730);
   assert.equal(await pressed("lyrics"),"false");assert.equal(await fill("lyrics"),0);assert(await inside("未生效"));
-  await screenshot("06-未开启时失败-保持无常亮");
+  assert(await plain("lyrics"));
+  await screenshot("06-未开启时失败-图标不常亮");
   await delay(550);
   await evalJs("document.querySelector('[data-trans=heart]').focus()");
   await key("Tab",9);
   assert.equal(await evalJs("document.activeElement.id"),"a-lyrics");
   await key("Tab",9);assert.equal(await evalJs("document.activeElement.id"),"a-audio");
   await key("Tab",9);assert.equal(await evalJs("document.activeElement.id"),"a-settings");
+  assert(await evalJs("document.querySelector('#a-settings').matches(':focus-visible')&&getComputedStyle(document.querySelector('#a-settings')).outlineStyle==='solid' "));
   await key("Enter",13);assert.equal(await evalJs(sel("#a-settings")+".getAttribute('aria-expanded')"),"true");
   await key("Escape",27);assert.equal(await evalJs("document.activeElement.id"),"a-settings");
   assert.equal(await evalJs(sel("#a-settings")+".getAttribute('aria-expanded')"),"false");
   await delay(500);
-  assert.equal(await fill("settings"),0);
+  assert.equal(await fill("settings"),0);assert(await neverActive("settings"));
+  await click("#a-audio");
+  assert(await evalJs("document.querySelector('#a-audio').getAttribute('aria-expanded')==='true'"));
+  await delay(350);assert(await neverActive("audio"));
+  await key("Escape",27);assert.equal(await evalJs("document.activeElement.id"),"a-audio");
   assert.deepEqual(await transport(),baseline);
   if(record){await cdp("Page.stopScreencast");record=false;}
-  notes.push("PASS desktop normal: three right-side hit targets, original raw paired, pending/no stale confirmation, ON/OFF, failure rollback and textual status, no latched one-shot, complete Tab/Enter/Escape and focus return, transport rectangles invariant.");
+  notes.push("PASS desktop: only the SVG changes hollow to solid after confirmed readback; mouse has no outline or background/shadow; failed off stays hollow; volume/settings transient only; keyboard focus and return are independent.");
   await click("[data-mode-select=compact]");
   assert.deepEqual(await utility(),seqDesktop);assert(await geometry(),"0.80 rail geometry");
   await screenshot("07-紧凑0.80-原图与可点样品");
@@ -136,10 +177,12 @@ try {
   await choose("wait");await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");
   await click("#resolve");assert.equal(await pressed("lyrics"),"false");
   await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");
-  assert.equal(await pressed("lyrics"),"true");
+  assert.equal(await pressed("lyrics"),"true");assert.equal(await anim("lyrics"),"none");assert.equal(await fill("lyrics"),1);
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"}]});
-  await click("#reduce");await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");
-  notes.push("PASS 0.80: same three controls, rectangles in bounds, reduced motion via emulated platform and UI override preserves confirmed state semantics.");
+  await click("#reduce");await click("#a-lyrics");await click("#resolve");
+  await click("#a-lyrics");await click("#resolve");assert.equal(await pressed("lyrics"),"true");
+  assert.equal(await anim("lyrics"),"none");assert.equal(await fill("lyrics"),1);
+  notes.push("PASS 0.80: identical three controls, no movement; the system and UI reduced-motion switches both yield a solid glyph immediately after confirmed readback.");
   await view(320,850);
   for(const mode of ["compact","wide","portrait","square","float","capsule","focus","expanded"]){
     await click("[data-mode-select="+mode+"]");
@@ -175,62 +218,43 @@ try {
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"forced-colors",value:"none"}]});
   await screenshot("09-专注-原图与可点样品");
   notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; no internal horizontal scrolling, all lyric/clock/inline cue/transport rectangles separate; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
-  if(frames.length>=5){
-    const videoDir=join(out,"screencast");mkdirSync(videoDir,{recursive:true});
-    let concat="";
-    for(let i=0;i<Math.min(frames.length,300);i++){
-      const f=frames[i],n="f"+String(i).padStart(4,"0")+".jpg";
-      writeFileSync(join(videoDir,n),Buffer.from(f.blob,"base64"));
-      concat+="file '"+n+"'\n";
-      const next=frames[i+1];
-      const diff=next?.t-f.t,dt=Number.isFinite(diff)?Math.max(.024,Math.min(1.5,diff)):.65;
-      concat+="duration "+dt.toFixed(3)+"\n";
-    }
-    const last="f"+String(Math.min(frames.length,300)-1).padStart(4,"0")+".jpg";
-    concat+="file '"+last+"'\n";
-    const list=join(videoDir,"frames.txt");writeFileSync(list,concat);
-    const ff=spawnSync("ffmpeg",["-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",list,"-vf","fps=30,scale=960:-2,format=yuv420p","-c:v","libx264","-preset","fast","-crf","25","-movflags","+faststart",join(out,"Melos-卡片局部动效对照.mp4")],{encoding:"utf8"});
-    notes.push(ff.status===0?"PASS Chromium recorded the actual clickable prototype motion ("+frames.length+" screencast frames), not the WPF build.":"Motion preview encoder unavailable; HTML and stills remain usable.");
-  }
 
-  // Keep the interactive test unchanged. This separate visual witness slows down actual
-  // captured CSS animation frames, not a still-photo fade or a WPF rendering claim.
+  // Record actual app DOM pixels, with the SVG fill frozen at captured time checkpoints.
+  // This is a silent, labelled slow view; the normal interactive variant remains 120ms.
   try{
     const film=join(out,"motion-frames");mkdirSync(film,{recursive:true});
     const cuts=[];
     await cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"},{name:"forced-colors",value:"none"}]});
+    await cdp("Emulation.setDeviceMetricsOverride",{width:1280,height:920,deviceScaleFactor:2,mobile:false});
     await click("[data-mode-select=expanded]");
     await choose("wait");
     if(await pressed("lyrics")==="true"){await click("#a-lyrics");await click("#resolve");}
     await evalJs("document.body.dataset.reduce='false';document.querySelector('#reduce').setAttribute('aria-pressed','false');window.scrollTo(0,0)");
-    const clip=await evalJs(`(()=>{const a=document.querySelector('.views').getBoundingClientRect(),b=document.querySelector('.lab').getBoundingClientRect();
-      return {x:Math.round(a.x),y:Math.round(a.y),width:Math.floor(a.width),height:Math.ceil(b.bottom-a.y),scale:1}})()`);
-    const frame=async dt=>{
+    const clip=await evalJs(`(()=>{const t=document.querySelector('.tools').getBoundingClientRect();return {
+      x:Math.round(t.left-12),y:Math.round(t.top-38),width:Math.ceil(t.width+24),height:Math.ceil(t.height+50),scale:1};})()`);
+    const frame=async(dt,caption)=>{
       await evalJs("window.scrollTo(0,0)");
       await delay(46);
-      const forced=await cdp("Page.captureScreenshot",{format:"jpeg",quality:90,fromSurface:true,captureBeyondViewport:false,clip});
-      const n="step"+String(cuts.length).padStart(3,"0")+".jpg";writeFileSync(join(film,n),Buffer.from(forced.data,"base64"));
-      cuts.push([n,dt]);
+      const shot=await cdp("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false,clip});
+      const n="glyph"+String(cuts.length).padStart(3,"0")+".png";writeFileSync(join(film,n),Buffer.from(shot.data,"base64"));
+      cuts.push([n,dt,caption]);
     };
-    await frame(.85);
-    const frozen=await evalJs(`(()=>{const b=document.querySelector('#a-lyrics');b.click();getComputedStyle(b,'::before').animationName;
-      const a=document.getAnimations().find(a=>a.animationName==='ink-on');
-      if(!a)return false;window.__qaLocalInk=a;a.pause();a.currentTime=0;return true;})()`);
-    assert(frozen,"active CSS pseudo-element must be recorded, never synthesized");
-    for(const ms of [0,17,34,51,68,85,102,119,136]){
-      await evalJs("window.__qaLocalInk.currentTime="+ms);
-      await frame(.051);
-    }
-    await frame(.55);
-    await click("#resolve");assert.equal(await pressed("lyrics"),"true");await frame(1.12);
-    await choose("fail");await click("#a-lyrics");await delay(735);assert(await checkStatus("未收到相符状态"));await frame(1.12);
-    await choose("wait");await click("#reduce");assert(await evalJs("document.body.dataset.reduce===\x27true\x27"));await click("#a-lyrics");assert.equal(await anim("lyrics"),"none");await click("#resolve");await frame(.92);
-    let manifest=cuts.map(([n,dt])=>"file '"+n+"'\nduration "+dt+"\n").join("")+"file '"+cuts.at(-1)[0]+"'\n";
-    const list=join(film,"frames.txt");writeFileSync(list,manifest);
-    const args=["-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",list,"-vf","fps=30,scale=960:-2,format=yuv420p","-c:v","libx264","-preset","fast","-crf","24","-movflags","+faststart",join(out,"Melos-卡片局部动效-慢放对照.mp4")];
-    const movie=spawnSync("ffmpeg",args,{encoding:"utf8"});
-    notes.push(movie.status===0?"PASS 14 locally timed Chrome image frames captured from the original CSS animation and encoded at 3× slow speed for the fill phase.":"PASS actual CSS animation viewport frames captured; encoding can be completed separately from the included frame manifest.");
-  } catch(error) {notes.push("Motion witness unavailable: "+error.message);}
+    await frame(.88,"空心 · 未开启");
+    await click("#a-lyrics");assert.equal(await fill("lyrics"),0);
+    await frame(.74,"等到确认前，仍为空心");
+    const frozen=await evalJs(`(()=>{document.querySelector('#resolve').click();const g=document.querySelector('#a-lyrics .glyph-fill');
+      getComputedStyle(g).animationName;const a=document.getAnimations().find(a=>a.animationName==='glyph-solid-on');
+      if(!a)return false;window.__qaGlyph=a;a.pause();a.currentTime=0;return true;})()`);
+    assert(frozen,"the real SVG animation must be captured, never synthesized");
+    for(const ms of [0,15,30,45,60,75,90,105,120]){await evalJs("window.__qaGlyph.currentTime="+ms);await frame(.045,"收到确认 · 图标实心化（3 倍慢放）");}
+    assert.equal(await fill("lyrics"),1);assert(await plain("lyrics"));await frame(1.1,"实心 · 确认开启后保持");
+    await click("#a-lyrics");await click("#resolve");assert.equal(await pressed("lyrics"),"false");
+    await choose("fail");await click("#a-lyrics");await delay(735);assert(await inside("未生效"));assert.equal(await fill("lyrics"),0);await frame(1,"失败 · 仍是空心");
+    await choose("wait");await click("#reduce");await click("#a-lyrics");await click("#resolve");
+    assert.equal(await anim("lyrics"),"none");assert.equal(await fill("lyrics"),1);await frame(.92,"减弱动效 · 直接变实心");
+    writeFileSync(join(film,"frames.json"),JSON.stringify(cuts));
+    notes.push("PASS "+cuts.length+" real Chromium rail-only screenshots captured from live glyph SVG/CSS, with slowed acknowledgement keyframes, no simulated tiling.");
+  } catch(error) {notes.push("Glyph film unavailable: "+error.message);}
   notes.push("Evidence scope: HTML prototype only; installed Windows Melos production code, Explorer embedding, Windows Narrator and performance not tested by this workflow.");
   writeFileSync(join(out,"prototype-check.txt"),notes.join("\n"));
   console.log(notes.join("\n"));

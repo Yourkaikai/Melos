@@ -91,6 +91,13 @@ jobs:
           path: ${{ runner.temp }}/original-card-images
           run-id: 48196033221
           github-token: ${{ github.token }}
+      - name: Fetch the approved 8055126 layout by its immutable workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: melos-card-motion-prototype
+          path: ${{ runner.temp }}/approved-card-layout
+          run-id: 48197700957
+          github-token: ${{ github.token }}
       - name: Run the offline sample in an isolated Windows Chromium profile
         shell: pwsh
         run: |
@@ -100,7 +107,8 @@ jobs:
             (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe')
           ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (!$chrome) { throw 'No Chromium browser executable installed on the disposable runner.' }
-          node 'experiments/qa/card-motion-audit/prototype-check.mjs' (Join-Path $env:RUNNER_TEMP 'original-card-images') (Join-Path $env:RUNNER_TEMP 'melos-card-prototype') $chrome
+          $approved = Join-Path $env:RUNNER_TEMP 'approved-card-layout/Melos-卡片动效-离线对照.html'
+          node 'experiments/qa/card-motion-audit/prototype-check.mjs' (Join-Path $env:RUNNER_TEMP 'original-card-images') (Join-Path $env:RUNNER_TEMP 'melos-card-prototype') $chrome $approved
           if ($LASTEXITCODE -ne 0) { throw 'Prototype check failed.' }
       - name: Upload the prototype and sampled states (not a Melos build)
         if: always()
