@@ -1,0 +1,24 @@
+name: Genuine offline Win10 Enterprise 22H2 exact historical patch startup comparator
+on:
+  push:
+    branches: ['qa/melos-release-runtime-fingerprint-20261209']
+    paths: ['.github/workflows/qa-windows-patch-provenance.yml','qa/window-patch-provenance/**']
+permissions:
+  contents: read
+jobs:
+  actual-19045-2364:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stock disconnected 22H2, Microsoft signed update, official application only
+        run: bash qa/window-patch-provenance/boot-win10.sh "$RUNNER_TEMP/patch-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: genuine-19045-2364-startup-comparator
+          path: ${{runner.temp}}/patch-evidence
+          if-no-files-found: warn
+          retention-days: 5
