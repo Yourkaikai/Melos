@@ -1,0 +1,68 @@
+name: V2 Spike 3 owned layer lifecycle
+on:
+  push:
+    branches: ["qa/v2-spike3-layer-lifecycle-20261209"]
+    paths:
+      - ".github/workflows/v2-spike3-layer-lifecycle.yml"
+      - "experiments/v2/layer-lifecycle/**"
+permissions:
+  contents: read
+jobs:
+  real-two-layers:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact revision as native x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git log -1 --format="source=%H %s"
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          $os = Get-CimInstance Win32_OperatingSystem
+          "os=$($os.Caption) build=$($os.BuildNumber) arch=$($os.OSArchitecture) image=$env:ImageVersion"
+          $vswhere = Join-Path "${env:ProgramFiles(x86)}" 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (!$vs) { throw 'x64 MSVC tools unavailable' }
+          $src = Join-Path $env:GITHUB_WORKSPACE 'experiments\v2\layer-lifecycle\LayerLifecycle.cpp'
+          $build = Join-Path $env:RUNNER_TEMP 'spike3-only-owned-build'
+          New-Item -ItemType Directory -Force $build | Out-Null
+          Set-Location $build
+          $exe = Join-Path $build 'LayerLifecycle.exe'
+          @"
+          @echo off
+          call "$vs\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /std:c++20 /EHsc /W4 /O2 /DUNICODE /D_UNICODE "$src" "/Fe:$exe" /link d3d11.lib d2d1.lib dcomp.lib dwmapi.lib dwrite.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib psapi.lib
+          if errorlevel 1 exit /b 1
+          dumpbin.exe /headers "$exe" | findstr /i "8664"
+          "@ | Set-Content .\build.cmd -Encoding ascii
+          & cmd.exe /d /c .\build.cmd
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $exe)) { throw 'Native x64 build failed' }
+      - name: Actual DComp readback and 100 owned window open/close pairs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $evidence = Join-Path $env:RUNNER_TEMP 'spike3-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $probe = Join-Path $env:RUNNER_TEMP 'spike3-only-owned-build\LayerLifecycle.exe'
+          & $probe $evidence 2>&1 | Tee-Object -FilePath (Join-Path $evidence 'probe.log')
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "Real probe failed with exit $code (no fake capture fallback)" }
+          $report = Join-Path $env:GITHUB_WORKSPACE 'experiments\v2\layer-lifecycle\Summarize.ps1'
+          & $report -Evidence $evidence
+      - name: Upload only bounded fixture image and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spike3-owned-layers-evidence
+          path: |
+            ${{ runner.temp }}/spike3-evidence/probe.log
+            ${{ runner.temp }}/spike3-evidence/samples.csv
+            ${{ runner.temp }}/spike3-evidence/summary.txt
+            ${{ runner.temp }}/spike3-evidence/owned-layers.png
+          if-no-files-found: ignore
+          retention-days: 7
