@@ -317,7 +317,7 @@ internal static class Program
         // guessed tray coordinate or an unrelated icon that happens to share the hit region.
         var root = AutomationElement.FromHandle(shell);
         if (root is null) return (null,glimpse.ToArray());
-        var query = new OrCondition(names.Select(n=>(Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
+        var query = new OrCondition(names.Select(n=>(System.Windows.Automation.Condition)new PropertyCondition(AutomationElement.NameProperty,n)).ToArray());
         var exact = root.FindFirst(TreeScope.Descendants,query);
         if (exact is null || exact.Current.IsOffscreen || exact.Current.BoundingRectangle.IsEmpty) return (null,glimpse.ToArray());
         glimpse.Add(exact.Current.Name + "|" + exact.Current.ClassName);
