@@ -1,0 +1,31 @@
+name: QA real Explorer restart and actual Melos click
+on:
+  push:
+    branches: [qa/melos-v2-real-taskbar-20261209]
+    paths:
+      - 'qa/v2-real-taskbar-restart/**'
+      - '.github/workflows/qa-v2-real-taskbar-restart.yml'
+permissions:
+  contents: read
+jobs:
+  current-shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Original public V1.4.2 and isolated taskbar-only candidate, same Explorer restart procedure
+        shell: pwsh
+        run: qa/v2-real-taskbar-restart/RunHosted.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: actual-restart-and-click-${{ matrix.host }}
+          path: ${{ runner.temp }}/melos-v2-real-restart-evidence/
+          if-no-files-found: warn
+          retention-days: 14
