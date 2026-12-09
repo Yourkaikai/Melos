@@ -818,12 +818,12 @@ internal static class StringsZhHans
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "已设为桌面优先 · 看视频不抢歌词，网页播歌时也可一键切源");
         table.Add("Onboarding.FirstRun.AppliedWeb", "已开启网页跟随 · 桌面暂停自动切网页音乐，播回桌面即切回");
-        table.Add("Onboarding.FirstRun.Body", "播放任意音乐即可自动同步。点击胶囊展开完整卡片，滚轮调节水波音量，Shift + 滚轮切歌；右键可随时打开设置。");
+        table.Add("Onboarding.FirstRun.Body", "在支持的音乐应用里播放即可同步。点击胶囊展开完整卡片，滚轮调节水波音量，Shift + 滚轮切歌；右键可随时打开设置。");
         table.Add("Onboarding.FirstRun.CardGestures", "点胶囊展开卡片 · 悬停滚轮水波调音量（Shift+滚轮切歌）· 按住拖动可换位置 · 右键打开设置");
         table.Add("Onboarding.FirstRun.CardTitle", "欢迎使用 Melos");
         table.Add("Onboarding.FirstRun.GotIt", "知道了");
         table.Add("Onboarding.FirstRun.ListeningTitle", "你平常怎么听歌？");
-        table.Add("Onboarding.FirstRun.OptionDesktop", "桌面音乐软件");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "连接支持的音乐应用");
         table.Add("Onboarding.FirstRun.OptionSkip", "先跳过");
         table.Add("Onboarding.FirstRun.OptionWeb", "网页听歌 / 都要");
         table.Add("Onboarding.FirstRun.QuietTip", "悬停胶囊滚轮调音量 · Shift+滚轮切歌 · 按住拖动可换位");

@@ -123,13 +123,6 @@
                             Visibility="{Binding ViewModel.IsAllowListEmptyWarningVisible, Converter={StaticResource AfBooleanToVisibilityConverter}}" />
 
                         <components:SettingsRow
-                            Description="{DynamicResource Loc.Media.BrowserAutoFollow.Description}"
-                            Icon="{ui:SymbolIcon Globe24}"
-                            Title="{DynamicResource Loc.Media.BrowserAutoFollow.Title}">
-                            <ui:ToggleSwitch Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AutoFollowBrowserMedia, Mode=TwoWay}" />
-                        </components:SettingsRow>
-
-                        <components:SettingsRow
                             Description="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Description}"
                             Icon="{ui:SymbolIcon ArrowSync24}"
                             Title="{DynamicResource Loc.Media.Diagnostic.RefreshRow.Title}">

@@ -138,6 +138,7 @@ public readonly record struct SmtcSourceFilterSettings(
 
     public SmtcSourceFilterSettings Normalize() => this with
     {
+        AutoFollowBrowserMedia = false,
         AllowedSourceIds = (AllowedSourceIds ?? [])
             .Where(value => !string.IsNullOrWhiteSpace(value) && !MediaSourceKindPolicy.IsBlockedSource(value))
             .Select(value => value.Trim())

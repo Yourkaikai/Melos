@@ -2194,17 +2194,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             {
                 FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
                 var desktopLabel = Translations.Get("Onboarding.FirstRun.OptionDesktop");
-                var webLabel = Translations.Get("Onboarding.FirstRun.OptionWeb");
                 var desktopButton = CreateOnboardingActionButton(
                     desktopLabel,
                     stateTag: _firstRunSelectedWebFollow == false ? "Active" : (!_firstRunSelectedWebFollow.HasValue ? "Recommended" : null),
                     () => ApplyFirstRunListeningChoice(enableBrowserAutoFollow: false));
-                var webButton = CreateOnboardingActionButton(
-                    webLabel,
-                    stateTag: _firstRunSelectedWebFollow == true ? "Active" : null,
-                    () => ApplyFirstRunListeningChoice(enableBrowserAutoFollow: true));
                 FirstRunGuideActionsPanel.Children.Add(desktopButton);
-                FirstRunGuideActionsPanel.Children.Add(webButton);
             }
         }
         else if (_onboardingBannerMode == PanelOnboardingBannerMode.PostUpdate)
@@ -2225,25 +2219,16 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             {
                 FirstRunGuideActionsPanel.Visibility = Visibility.Visible;
                 bool albumCapsuleOn = SettingsManager.Current.TaskbarExperience.CapsuleBackgroundMode == CapsuleBackgroundMode.AlbumColor;
-                bool browserFollowOn = SettingsManager.Current.SmtcSourceFilter.AutoFollowBrowserMedia;
 
                 var capsuleLabel = Translations.Get(albumCapsuleOn
                     ? "Onboarding.PostUpdate.AlbumCapsuleActive"
                     : "Onboarding.PostUpdate.TryAlbumCapsule");
-                var browserLabel = Translations.Get(browserFollowOn
-                    ? "Onboarding.PostUpdate.BrowserFollowActive"
-                    : "Onboarding.PostUpdate.EnableBrowserFollow");
 
                 var capsuleButton = CreateOnboardingActionButton(
                     capsuleLabel,
                     stateTag: albumCapsuleOn ? "Active" : null,
                     TogglePostUpdateAlbumCapsule);
-                var browserButton = CreateOnboardingActionButton(
-                    browserLabel,
-                    stateTag: browserFollowOn ? "Active" : null,
-                    TogglePostUpdateBrowserFollow);
                 FirstRunGuideActionsPanel.Children.Add(capsuleButton);
-                FirstRunGuideActionsPanel.Children.Add(browserButton);
             }
         }
 

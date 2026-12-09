@@ -138,9 +138,10 @@ public static class MediaSourceKindPolicy
     /// <summary>来源是否为浏览器（专用音乐 PWA/客户端与夸克网盘等非浏览器应用除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps and non-browser clients such as Quark Cloud Drive).</summary>
     public static bool IsBrowser(string sourceId) => GetBrowserFamily(sourceId) is not null;
 
-    // Quark can advertise a video as Music; do not offer or control Quark sessions.
+    // Windows playback type describes the stream, not whether the source is an integrated music player.
     internal static bool IsBlockedSource(string? sourceId) =>
-        sourceId?.Contains("quark", StringComparison.OrdinalIgnoreCase) == true;
+        sourceId?.Contains("quark", StringComparison.OrdinalIgnoreCase) == true ||
+        TryResolveCanonicalFamily(sourceId) is null;
 
     // Keep established music apps (including their music-video modes) and the existing browser policy.
     // Native video/image sessions must not obtain the desktop music priority just by not being a browser.

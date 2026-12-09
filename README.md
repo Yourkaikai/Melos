@@ -136,8 +136,7 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 | **YouTube Music（PWA / 桌面端）** | Windows SMTC（一等音乐源） | 自动识别并清洗 `- YouTube` / `Official MV` / `- Topic` 后缀精准匹配歌词，支持红心与手动选源。 | ✅ | ✅ | ✅ | 在线逐字 |
 | **洛雪音乐（LX Music）** | SMTC / 官方 OpenAPI | 安装版原生 SMTC；绿色版或同步原生歌词请在「设置 → 开放 API」开启本地服务（默认端口 `23330`）后重连。 | ✅ | ✅ | ✅ | 洛雪 / 在线逐字 |
 | **AIMP** | 官方 Remote SDK 原生直连 | **无需插件**，直接播放本地音乐即可读取歌名、进度、拖动与切歌（适配官方 5.40 SDK）。 | ✅ | ✅ | ✅ | 在线匹配 |
-| **Chrome / Edge / Firefox / Brave / Arc** | Windows SMTC | 无桌面播放器时自动接管；桌面暂停时点面板 **「跟随浏览器」** 可一键切换。如不报歌名请检查 `chrome://flags/#hardware-media-key-handling`。 | ✅ | ✅ | ✅ | 在线逐字（自动去噪） |
-| **AnyListen / MusicBee / 椒盐 / PotPlayer / VLC** | Windows SMTC / 插件 SMTC | 保持播放器 SMTC / 媒体键集成开启（MusicBee 需装 `mb_MediaControl` 插件），自动清理文件名后缀匹配歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
+| **AnyListen / MusicBee / 椒盐** | Windows SMTC / 插件 SMTC | 保持播放器 SMTC / 媒体键集成开启（MusicBee 需装 `mb_MediaControl` 插件），自动清理文件名后缀匹配歌词。 | ✅ | ✅ | ✅ | 在线匹配 |
 
 卸载安装版请前往 Windows「已安装的应用」选择 Melos；便携版退出后删除目录即可。设置与缓存保存在 `%LOCALAPPDATA%\AFMediaBar`。在软件内打开 **「设置 → 关于与更新 → 检查更新」** 即可自动检查并无缝升级；老版本也可直接运行新版 `Setup` 覆盖安装，个人配置与登录态会自动保留。遇到问题或有好点子，欢迎提交 [GitHub Issues](https://github.com/Yourkaikai/Melos/issues)。
 

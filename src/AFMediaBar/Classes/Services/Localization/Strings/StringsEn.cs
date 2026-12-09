@@ -818,12 +818,12 @@ internal static class StringsEn
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "Desktop priority · Browser videos stay quiet; switch to web anytime");
         table.Add("Onboarding.FirstRun.AppliedWeb", "Web follow on · Tracks web music when desktop players pause");
-        table.Add("Onboarding.FirstRun.Body", "Play any music to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
+        table.Add("Onboarding.FirstRun.Body", "Play music in a supported app to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
         table.Add("Onboarding.FirstRun.CardGestures", "Click capsule for full card · Scroll for water volume (Shift+scroll skips) · Drag to reposition · Right-click for settings");
         table.Add("Onboarding.FirstRun.CardTitle", "Welcome to Melos");
         table.Add("Onboarding.FirstRun.GotIt", "Got it");
         table.Add("Onboarding.FirstRun.ListeningTitle", "How do you usually listen?");
-        table.Add("Onboarding.FirstRun.OptionDesktop", "Desktop players");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "Connect supported music apps");
         table.Add("Onboarding.FirstRun.OptionSkip", "Skip");
         table.Add("Onboarding.FirstRun.OptionWeb", "Web & Desktop");
         table.Add("Onboarding.FirstRun.QuietTip", "Scroll capsule for volume · Shift+scroll to skip · Drag to move");

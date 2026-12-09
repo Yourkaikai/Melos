@@ -31,17 +31,18 @@ public sealed class NativeVideoSelectionTests
     }
 
     [TestMethod]
-    public void DedicatedMusicAndUnknownAudioRemainEligibleWithBrowserFollowOff()
+    public void OnlyKnownMusicRemainsEligibleEvenWhenOtherAppsClaimMusic()
     {
         var video = Candidate("QuarkCloudDrive", MediaPlaybackType.Video, plays: true, focused: true);
         var appleMusic = Candidate("MSEdge.music.apple.com", MediaPlaybackType.Video, plays: true, focused: false);
         var unknownAudio = Candidate("Example.AudioApp", MediaPlaybackType.Music, plays: true, focused: false);
         var untypedAudio = Candidate("Example.UntypedAudio", null, plays: true, focused: false);
-        foreach (var player in new[] { appleMusic, unknownAudio, untypedAudio })
+        foreach (var player in new[] { appleMusic, Candidate("Spotify.exe", MediaPlaybackType.Music, plays: true, focused: false) })
             Assert.AreEqual(1, ResolveAutomaticIndex([video, player], allowBrowserAutoFollow: false));
 
         var browser = Candidate("chrome.exe", MediaPlaybackType.Video, plays: true, focused: false);
-        Assert.AreEqual(1, ResolveAutomaticIndex([video, browser], allowBrowserAutoFollow: false));
+        foreach (var rejected in new[] { browser, unknownAudio, untypedAudio })
+            Assert.AreEqual(-1, ResolveAutomaticIndex([video, rejected], allowBrowserAutoFollow: true));
     }
 
     [TestMethod]
@@ -58,9 +59,9 @@ public sealed class NativeVideoSelectionTests
     }
 
     [TestMethod]
-    public async Task QuarkIsNeverOfferedAllowedOrTargetedByTransport()
+    public async Task UnintegratedSourcesAreNeverOfferedOrTargetedByTransport()
     {
-        foreach (var source in new[] { "QuarkCloudDrive", "quark_cloud_drive.exe", "QuarkBrowser", "quark.exe" })
+        foreach (var source in new[] { "QuarkCloudDrive", "quark_cloud_drive.exe", "QuarkBrowser", "quark.exe", "chrome.exe", "firefox.exe", "GenericMusicApp", "VLC.exe", "PotPlayerMini64.exe" })
         {
             Assert.IsTrue(MediaSourceKindPolicy.IsBlockedSource(source));
             Assert.IsTrue(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(source, MediaPlaybackType.Music));
@@ -70,7 +71,7 @@ public sealed class NativeVideoSelectionTests
             CollectionAssert.AreEqual(new[] { "Tencent.QQMusic" }, saved.AllowedSourceIds!.ToArray());
             Assert.AreEqual(0, (await NativeMediaTransport.FindCurrentAsync(source)).Length);
         }
-        foreach (var source in new[] { "Tencent.QQMusic", "cloudmusic.exe", "AppleMusic", "Spotify.exe", "chrome.exe" })
+        foreach (var source in new[] { "Tencent.QQMusic", "cloudmusic.exe", "AppleMusic", "Spotify.exe", "YouTubeMusic.Web.chrome", "MusicBee.exe", "MusicPlayer2.exe" })
         {
             Assert.IsFalse(MediaSourceKindPolicy.IsBlockedSource(source));
             Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(source, new SmtcSourceFilterSettings(true, [source])));

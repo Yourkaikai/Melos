@@ -118,6 +118,8 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 
 ## Supported Music Players
 
+Melos connects only to recognized music players and supported music web apps. Ordinary browser tabs and general-purpose video players do not appear as Melos sources.
+
 > After changing a player's media-control setting, **skip to a new track** and click **Reconnect** in Melos. Avoid launching music players "As Administrator", as elevated processes block standard-privilege volume control and local reads.
 
 | Player | Connection | Setup & Notes | Title | Skip | Seek | Lyrics |
@@ -125,7 +127,6 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 | **Spotify** | Windows SMTC | Settings -> Display -> enable *Show desktop overlay when using media keys*. | ✅ | ✅ | ✅ | Online synced |
 | **Apple Music (Windows)** | Windows SMTC | Microsoft Store app works out of the box; V1.3 fixes clock-drift lyric lag, pause/resume stalls, and adds Favorites. | ✅ | ✅ | ✅ | Online synced |
 | **YouTube Music (PWA / Desktop)** | Windows SMTC (first-class) | Auto-detected; strips `- YouTube` / `Official MV` / `- Topic` noise, supports Favorites and manual source selection. | ✅ | ✅ | ✅ | Online synced |
-| **Chrome / Edge / Firefox / Brave / Arc** | Windows SMTC | Auto-follows when no desktop player is active; click **Follow browser** when a desktop player is paused. Check `chrome://flags/#hardware-media-key-handling` if silent. | ✅ | ✅ | ✅ | Online synced (cleaned) |
 | **NetEase Cloud Music** | Windows SMTC (preferred) / caption fallback | In v3.x: Settings -> System -> check *Enable SMTC* and skip tracks. Silent SMTC transport + local Favorites & QR login. | ✅ | With SMTC | With SMTC | Online synced |
 | **QQ Music** | Windows SMTC | Settings -> General / Hotkeys -> enable *System Media Controls (SMTC)*; QR Favorites, 4-state repeat, and seek. | ✅ | ✅ | ✅ | QQ / Online synced |
 | **Kugou Music** | Windows SMTC + desktop bridge | Windows **20.1+ standard desktop** (not Concept/mini mode); supports skip, Favorites, and 5 repeat modes; progress bar is view-only. | ✅ | ✅ | View-only | Kugou / Online synced |
@@ -135,7 +136,7 @@ Get-FileHash .\Melos-Setup-V1.4.2.exe -Algorithm SHA256
 | **foobar2000** | Built-in SMTC + DUI bar / `foo_beefweb` | Plugin-free transport + Default UI status-bar timeline & lyric sync; install official `foo_beefweb` (`127.0.0.1:8880`) for full timeline, absolute seek, repeat/shuffle sync, artwork, and tray-minimized support. | ✅ | ✅ | View-only / `foo_beefweb` ✅ | Online matched |
 | **LX Music (`lx-music-desktop`)** | SMTC / Official OpenAPI | Installer supports SMTC; portable builds or native LX lyrics can enable Settings -> Open API (port `23330`) and reconnect. | ✅ | ✅ | ✅ | LX / Online synced |
 | **AIMP** | Official Remote SDK | **No plugin required** (supports official AIMP 5.40 Remote API shared-memory layout). | ✅ | ✅ | ✅ | Online matched |
-| **AnyListen / MusicBee / Salt / PotPlayer / VLC** | Windows SMTC / plugin SMTC | Keep SMTC / media-key integration enabled (MusicBee uses `mb_MediaControl`); strips filename extensions automatically. | ✅ | ✅ | ✅ | Online matched |
+| **AnyListen / MusicBee / Salt** | Windows SMTC / plugin SMTC | Keep SMTC / media-key integration enabled (MusicBee uses `mb_MediaControl`); strips filename extensions automatically. | ✅ | ✅ | ✅ | Online matched |
 
 Uninstall via Windows Installed Apps, or exit and delete the folder for portable builds. Settings and cache live in `%LOCALAPPDATA%\AFMediaBar`. Open **Settings -> About & updates -> Check for updates** inside Melos to upgrade seamlessly, or run the latest `Setup` installer over older versions to preserve all settings. Report issues on [GitHub Issues](https://github.com/Yourkaikai/Melos/issues).
 

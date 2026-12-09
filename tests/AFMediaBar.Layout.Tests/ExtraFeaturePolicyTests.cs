@@ -11,12 +11,12 @@ public sealed class ExtraFeaturePolicyTests
     [TestMethod]
     public void SourceAllowListIsApplicationScopedAndCaseInsensitive()
     {
-        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("anything", SmtcSourceFilterSettings.Default));
-        var enabled = new SmtcSourceFilterSettings(true, [" Chrome.EXE "]).Normalize();
-        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("chrome.exe", enabled));
-        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("msedge.exe", enabled));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("anything", SmtcSourceFilterSettings.Default));
+        var enabled = new SmtcSourceFilterSettings(true, [" QQMusic.EXE "]).Normalize();
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("qqmusic.exe", enabled));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("Spotify.exe", enabled));
         Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(null, enabled));
-        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("chrome.exe", new SmtcSourceFilterSettings(true, [])));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("qqmusic.exe", new SmtcSourceFilterSettings(true, [])));
     }
 
     [TestMethod]
