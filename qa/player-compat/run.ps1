@@ -333,14 +333,21 @@ function RunAimpComparison([int]$ownedId,[string]$exe,[string]$fixtureA,[string]
     $all=($head | ForEach-Object {$_.Line.Trim()}) -join [Environment]::NewLine
     $snippet=@($head|ForEach-Object{[ordered]@{header=[IO.Path]::GetFileName($_.Path); line=$_.LineNumber; text=$_.Line.Trim()}})
     $snippet|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $Evidence 'official-remote-sdk-evidence.json') -Encoding utf8
-    $publishedExpectations=[ordered]@{
-        'PLAY'='(?:13|0[xX]0*[dD])'; 'PLAY_?PAUSE'='(?:14|0[xX]0*[eE])'; 'PAUSE'='(?:15|0[xX]0*[fF])'
-        'NEXT'='(?:17|0[xX]0*11)'; 'PREV(?:IOUS)?'='(?:18|0[xX]0*12)'
-    }
+    $assignments=[regex]::Matches($all,'(?m)\b(AIMP_RA_CMD_\w+)\s*=\s*([0-9]+|AIMP_RA_CMD_BASE\s*\+\s*[0-9]+)\s*;')
+    $baseCommand=@($assignments|Where-Object {$_.Groups[1].Value -eq 'AIMP_RA_CMD_BASE'}|ForEach-Object {[int]$_.Groups[2].Value}|Select-Object -Unique)
+    if($baseCommand.Count -ne 1 -or $baseCommand[0] -ne 10) { throw 'Official AIMP SDK command base was not uniquely verified as 10' }
+    $publishedExpectations=[ordered]@{PLAY=13; PLAYPAUSE=14; PAUSE=15; NEXT=17; PREV=18}
     foreach($entry in $publishedExpectations.GetEnumerator()) {
-        if($all -notmatch ('\bAIMP_RA_CMD_'+$entry.Key+'\s*(?:[:=]\s*)?'+$entry.Value+'\b')) {
-            throw "Published SDK does not match the probe command definition for $($entry.Key); refusing to call an unverified control."
+        $macro='AIMP_RA_CMD_'+$entry.Key
+        $values=@($assignments|Where-Object {$_.Groups[1].Value -eq $macro}|ForEach-Object{
+            $rhs=$_.Groups[2].Value
+            if($rhs -match '^AIMP_RA_CMD_BASE\s*\+\s*([0-9]+)$') { $baseCommand[0]+[int]$Matches[1] }
+            else { [int]$rhs }
+        }|Select-Object -Unique)
+        if($values.Count -ne 1 -or $values[0] -ne $entry.Value) {
+            throw "Published SDK does not verify $macro=$($entry.Value); refusing unverified control."
         }
+        Say "$macro resolved to $($values[0]) in the publisher-pinned SDK."
     }
     $resume=@($snippet|Where-Object {$_.text -match '\bAIMP_RA_CMD_\w*RESUME\b'})
     if($resume.Count -gt 0) { throw 'Found a separately named official Remote Resume command; inspect that header before testing more.' }
