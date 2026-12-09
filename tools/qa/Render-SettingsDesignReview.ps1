@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference='Stop'
 $root=Join-Path $env:RUNNER_TEMP 'settings-design-evidence'
 $required=@(
-    '04-capsule.jpg','05-lyrics.jpg','07-search-target.jpg','10-narrow-lyrics.jpg','16-native-media-text-size.jpg'
+    '04-capsule.jpg','05-lyrics.jpg','07-search-target.jpg','10-narrow-lyrics.jpg','16-native-media-text-size.jpg','04b-native-short-capsule.jpg'
 )
 foreach($name in $required) { if(!(Test-Path (Join-Path $root $name))) { throw "Cannot build before/after without the native screenshot $name" } }
 $review=@'
@@ -18,7 +18,7 @@ button,input,select{font:inherit;color:inherit}button,a,summary,select{cursor:po
 .reviewbar{max-width:1704px;margin:0 auto;min-height:51px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}.reviewtitle{font-weight:650}.viewmenu{display:flex;flex-wrap:wrap;gap:4px}
 .viewmenu button,.sourcecmp button{font-weight:550;padding:4px 7px;white-space:nowrap;border-radius:4px}.viewmenu button[aria-pressed=true],.sourcecmp button[aria-pressed=true]{background:#fff;border-color:#d2d2d2}
 .board{max-width:1704px;margin:auto;padding:0;display:grid;justify-content:center;gap:16px}.board.compare{grid-template-columns:minmax(0,840px) minmax(0,840px)}.board:not(.compare){grid-template-columns:minmax(0,840px)}.pane{min-width:0}
-.specimen-label{font:550 12px/1.55 var(--font);color:#555;margin:0 0 5px 4px}.frame{min-width:0;overflow:hidden}.sourcecmp{min-height:29px;margin:0 0 4px;display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:12px;flex-wrap:wrap}.beforeimg{width:100%;display:block}.beforetext,.outerfoot{color:#545454;font-size:12px}.beforetext{padding:5px 4px}.outerfoot{max-width:840px;margin:8px auto 12px;padding:0 4px}
+.specimen-label{font:550 12px/1.55 var(--font);color:#555;margin:0 0 5px 4px}.frame{min-width:0;overflow:hidden}.specimen-head{min-height:33px;display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}.specimen-head .specimen-label{margin-bottom:0}.sourcecmp{min-height:26px;margin:0;display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:12px;flex-wrap:wrap}.beforeimg{width:100%;display:block}.beforetext,.outerfoot{color:#545454;font-size:12px}.beforetext{padding:5px 4px}.outerfoot{max-width:840px;margin:8px auto 12px;padding:0 4px}
 .mock-window{position:relative;width:100%;height:640px;background:var(--surface);border-radius:11px}.appbar{height:58px;position:relative;display:block}.native-title{position:absolute;left:18px;top:12px;width:86px;height:36px}.native-window-buttons{position:absolute;right:17px;top:12px;width:118px;height:36px}
 .approws{height:calc(100% - 58px);display:grid;grid-template-columns:186px minmax(0,1fr);min-height:0}
 .rail{padding:4px 0 0 18px;min-width:0}.searchwrap{height:36px;width:152px;display:flex;gap:5px;align-items:center;border:1px solid #e3e3e3;border-radius:11px;padding:0 7px 0 10px;position:relative;background:#fafafa;z-index:4}.searchwrap input{min-width:0;width:100%;border:0;background:transparent;padding:0;color:#151515;outline:0}.searchwrap:focus-within{border-color:#959595}.searchwrap input::placeholder{color:#4c4c4c;opacity:1}.search-icon{display:block;width:15px;height:15px;flex:none}
@@ -26,16 +26,16 @@ button,input,select{font:inherit;color:inherit}button,a,summary,select{cursor:po
 .rail nav{margin-top:14px;display:grid;grid-template-rows:repeat(8,36px);gap:4px;width:152px;height:316px;background-size:152px 316px;background-repeat:no-repeat;background-image:url("data:image/png;base64,__RAIL_CAPSULE__")}
 .rail nav[data-active=lyrics]{background-image:url("data:image/png;base64,__RAIL_LYRICS__")}.rail nav[data-active=appearance]{background-image:url("data:image/png;base64,__RAIL_APPEARANCE__")}
 .rail nav>button,.rail .native-inert{height:36px;min-width:0;padding:0;border:0;border-radius:11px;text-align:left;position:relative}.rail nav>button:focus-visible{outline-offset:-2px}
-.page{padding:4px 20px 22px 0;overflow-y:scroll;min-width:0;scrollbar-width:auto;scrollbar-color:#838383 transparent}
-.page::-webkit-scrollbar{width:17px}.page::-webkit-scrollbar-track{background:transparent}.page::-webkit-scrollbar-thumb{background:#838383;border-radius:13px;border:6px solid var(--surface)}
+.page{padding:4px 19px 22px 0;overflow-y:scroll;min-width:0}
+.page::-webkit-scrollbar{width:19px}.page::-webkit-scrollbar-track{background:transparent;margin-top:19px;margin-bottom:3px}.page::-webkit-scrollbar-thumb{background:#838383;background-clip:content-box;border-radius:13px;border-inline:8px solid transparent}.page::-webkit-scrollbar-button{display:none}
 .panel-entry{display:block;width:101px;height:34px;margin:0 0 9px}
 .section,.group-card{background:var(--tile);border:0;border-radius:17px;margin:0 0 13px}
 .section{padding:17px 18px 16px 19px}.section h2{font-size:14px;font-weight:650;line-height:1.4;margin:0 0 10px}
 .preview{height:95px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 18px;background:#e5e5e5;border-radius:13px;margin:0 0 8px;overflow:hidden}.preview small{color:var(--muted);font-size:12px}
-.hero,.native-lyrics-preview{padding:0}.hero{height:112px;margin-bottom:10px}.hero img,.native-lyrics-preview img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}.native-lyrics-preview picture{width:100%;height:100%}
+.hero,.native-lyrics-preview{padding:0}.hero{height:112px;margin-bottom:10px}.hero img,.native-lyrics-preview img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}.hero img{object-fit:none}.native-lyrics-preview picture{width:100%;height:100%}
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;align-items:center;padding:9px 0;min-height:43px;scroll-margin-top:9px}.row>label,.row .name{font-weight:600;line-height:1.4}.row small,.detailtext{color:var(--muted);font-size:12px;line-height:1.48;grid-column:1/-1}
-.rowassist{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;grid-column:1/-1}.size-control{display:flex;align-items:center;gap:8px}.size-control input{width:clamp(80px,16vw,146px);accent-color:#383838}.size-control output{min-width:41px;text-align:right;font-variant-numeric:tabular-nums}.font-preview{margin:9px 0 0}
-.choice{display:flex;align-items:center;gap:1px;border-radius:12px;padding:4px;background:#e4e4e4;white-space:nowrap}.choice label{position:relative}.choice input{position:absolute;opacity:0;width:0;margin:0}.choice span{min-width:62px;text-align:center;padding:4px 8px;display:block;border-radius:8px;cursor:pointer;color:#343434}.choice input:checked+span{background:#fff;color:#151515;box-shadow:0 1px 4px #0002}.choice input:focus-visible+span{outline:2px solid #555}
+.rowassist{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;grid-column:1/-1}.size-control{display:flex;align-items:center;gap:8px}.size-control input{appearance:none;width:clamp(80px,16vw,146px);height:16px;margin:0;background:transparent}.size-control input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,#444 0%,#444 var(--progress,100%),#d2d2d2 var(--progress,100%),#d2d2d2 100%)}.size-control input::-webkit-slider-thumb{appearance:none;margin-top:-5px;width:6px;height:14px;border-radius:4px;border:1px solid #c8c8c8;background:#fff;box-shadow:0 1px 2px #0002}.size-control output{min-width:41px;text-align:right;font-variant-numeric:tabular-nums}.font-preview{margin:9px 0 0}
+.choice{display:flex;align-items:center;gap:1px;border-radius:12px;padding:4px;background:#e4e4e4;white-space:nowrap}.choice label{position:relative}.choice input{position:absolute;opacity:0;width:0;margin:0}.choice span{min-width:80px;text-align:center;padding:4px 8px;display:block;border-radius:8px;cursor:pointer;color:#343434}.choice input:checked+span{background:#fff;color:#151515;box-shadow:0 1px 4px #0002}.choice input:focus-visible+span{outline:2px solid #555}
 details{scroll-margin-top:6px}.group-card>details>summary{padding:13px 18px}
 summary{display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:center;list-style:none;padding:9px 0}summary::-webkit-details-marker{display:none}.summarytitle{font-weight:650}.summaryhint{display:inline-block;margin-top:3px;color:var(--muted);font-size:12px}.chev::before{content:"⌄";font:18px/1 Arial,sans-serif;color:#494949}details[open]>summary .chev::before{content:"⌃"}.subgroup{padding:0 18px 10px}.section .subgroup{padding:0}
 .switch{appearance:none;width:36px;height:20px;border-radius:10px;border:1px solid #ababab;background:#d9d9d9;position:relative;margin:0;cursor:pointer}.switch::before{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}.switch:checked{background:#383838;border-color:#383838}.switch:checked::before{left:18px}
@@ -43,17 +43,18 @@ summary{display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:cent
 .appearance-theme{margin:0 0 13px}.appearance-theme img{display:block;width:100%;height:auto;border-radius:17px}.font-samples{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:10px}.font-sample{height:66px;display:flex;flex-direction:column;justify-content:space-between;padding:10px 12px;border-radius:12px;color:#efefef;background:#151618}.font-sample.light{background:#e9eaeb;color:#222}.font-sample small{font-size:11px}.plain-select{display:inline-block;padding:5px 9px;min-width:160px;background:#f9f9f9;border:1px solid #e3e3e3;border-radius:8px}.group-card .detailtext{padding:0 18px 12px}.section .detailtext{padding:0}
 :root[data-short=true] .mock-window{height:496px}
 @media(max-width:1695px){.board.compare{grid-template-columns:minmax(0,840px)}}
-@media(max-width:810px){.mock-window{height:496px}.page{padding-right:20px}.choice span{min-width:54px;padding-inline:7px}}
+@media(min-width:1456px){.board.compare.short{grid-template-columns:repeat(2,minmax(0,720px))}}
+@media(max-width:810px){.mock-window{height:496px}.page{padding-right:20px} .choice span{min-width:80px;padding-inline:7px}}
 @media(max-width:590px){.approws{grid-template-columns:165px minmax(0,1fr)}.rail{padding-left:8px}.section,.group-card{border-radius:13px}.section{padding-inline:9px}.page{padding-right:5px}.choice{flex-wrap:wrap;white-space:normal}.choice span{min-width:0}.row{grid-template-columns:1fr}.row .switch{grid-row:1;grid-column:1;justify-self:end}.row:has(.switch)>label{margin-right:40px}.rowassist{grid-column:1}}
 @media(max-width:430px){.hero{overflow-x:auto;justify-content:center}.hero img{min-width:190px}.reviewbar{padding-inline:6px}}
 @media(max-height:585px){.mock-window{height:496px}}
 </style>
 <header class="reviewbar"><div class="reviewtitle">Melos 设置前后对照</div><div class="viewmenu" aria-label="对照方式"><button type="button" data-view="after">建议稿</button><button type="button" data-view="before">正式版截图</button><button type="button" data-view="compare">前后并排</button></div></header>
 <main class="board" id="board">
-<section id="beforePane" class="pane" hidden><div class="specimen-label">实拍 · 正式 V1.4.2 · 96 DPI</div>
-<div class="sourcecmp"><button data-shot="capsule" aria-pressed="true">胶囊</button><button data-shot="lyrics" aria-pressed="false">歌词</button><button data-shot="search" aria-pressed="false">搜索落点</button><button data-shot="narrow" aria-pressed="false">窄窗</button><button data-shot="font" aria-pressed="false">字号</button></div>
+<section id="beforePane" class="pane" hidden><header class="specimen-head"><div class="specimen-label">实拍 · 正式 V1.4.2 · 96 DPI</div>
+<div class="sourcecmp"><button data-shot="capsule" aria-pressed="true">胶囊</button><button data-shot="lyrics" aria-pressed="false">歌词</button><button data-shot="search" aria-pressed="false">搜索落点</button><button data-shot="narrow" aria-pressed="false">窄窗歌词</button><button data-shot="shortcapsule" aria-pressed="false">窄窗胶囊</button><button data-shot="font" aria-pressed="false">字号</button></div></header>
 <figure class="frame"><img class="beforeimg" id="beforeimg" src="data:image/jpeg;base64,__BEFORE_CAPSULE__" alt="正式发布版胶囊设置的 Windows 实拍"><figcaption id="beforetext" class="beforetext">840×640；材质的四种说明同时占据左列，常用位置与内容组排到第一屏底部。</figcaption></figure></section>
-<section id="afterPane" class="pane"><div class="specimen-label">修订建议 · 原版侧栏与卡片</div>
+<section id="afterPane" class="pane"><header class="specimen-head"><div class="specimen-label">修订建议 · 原版侧栏与卡片</div></header>
 <div class="frame mock-window" id="mock-window" aria-label="Melos 设置演示">
 <header class="appbar"><img class="native-title" alt="设置" src="data:image/png;base64,__NATIVE_TITLE__"><img class="native-window-buttons" alt="" src="data:image/png;base64,__NATIVE_WINCTRL__"></header>
 <div class="approws">
@@ -110,7 +111,8 @@ const shots={
  lyrics:{src:"data:image/jpeg;base64,__BEFORE_LYRICS__",text:"840×640；系统限制已提示，但开关的「设定已开」和「当前有效」没有就地分开。"},
  search:{src:"data:image/jpeg;base64,__BEFORE_SEARCH__",text:"字号命中胶囊内容后可自动展开，但落点先出现间距、对齐等其他控件。"},
  narrow:{src:"data:image/jpeg;base64,__BEFORE_NARROW__",text:"720×496；系统提示多换一行，首屏只露出语言设置的开头。"},
- font:{src:"data:image/jpeg;base64,__BEFORE_FONT__",text:"正式版只有这一处「媒体文字大小」，滑杆读取 125%，范围 80%–125%。"}
+ font:{src:"data:image/jpeg;base64,__BEFORE_FONT__",text:"正式版只有这一处「媒体文字大小」，滑杆读取 125%，范围 80%–125%。"},
+ shortcapsule:{src:"data:image/jpeg;base64,__BEFORE_SHORT_CAPSULE__",text:"真实 720×496；大预览保留原位，下面的材质说明在左列换行。"}
 };
 function showView(name){const cmp=name==='compare';el('beforePane').hidden=name==='after';el('afterPane').hidden=name==='before';el('board').classList.toggle('compare',cmp);
  by('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===name)));}
@@ -219,12 +221,14 @@ function updateFont(){
  const percent=$font.value+'%';
  el('font-value-readout').value=percent;
  $font.setAttribute('aria-valuetext',percent);
+ $font.style.setProperty('--progress',((Number($font.value)-80)/45*100)+'%');
  const size=(13*Number($font.value)/100)+'px';
  el('font-sample').style.fontSize=el('font-sample-light').style.fontSize=size;
 }
 $font.addEventListener('input',updateFont);updateFont();
 const params=new URLSearchParams(location.search);
-if(params.get('window')==='short')document.documentElement.dataset.short='true';
+if(params.get('window')==='short'){document.documentElement.dataset.short='true';el('board').classList.add('short');}
+if(params.has('base')){const choice=by('[data-shot]').find(b=>b.dataset.shot===params.get('base'));if(choice)choice.click();}
 showPage('display');showView(['before','compare'].includes(params.get('view'))?params.get('view'):'after');
 if(['lyrics','appearance'].includes(params.get('page')))showPage(params.get('page'));
 if(params.has('qa')){
@@ -266,7 +270,7 @@ if(params.has('qa')){
  showView('compare');assert(!el('beforePane').hidden&&!el('afterPane').hidden,'对照可切换');
  showView('after');assert(document.documentElement.scrollWidth<=innerWidth,'页面无水平溢出');
  showPage('display');assert(el('navigation').dataset.active==='display'&&el('navigation').childElementCount===8&&Math.round(el('navigation').getBoundingClientRect().width)===152,'原版导航保持八项、宽度和当前项');
- const hero=el('capsule-hero');assert(Math.round(hero.getBoundingClientRect().height)===112&&getComputedStyle(hero).objectFit==='cover','完整胶囊预览保留 112 高，窄窗不压缩胶囊');
+ const hero=el('capsule-hero');assert(Math.round(hero.getBoundingClientRect().height)===112&&getComputedStyle(hero).objectFit==='none','完整胶囊预览保留 112 高，窄窗不压缩胶囊');
  assert(by('.section,.group-card',el('page-display')).length===3&&by('.section,.group-card',el('page-display')).every(n=>getComputedStyle(n).borderTopWidth==='0px'&&parseInt(getComputedStyle(n).borderTopLeftRadius,10)>=13),'保留原版圆角分块，不画横分割线');
  const out=document.createElement('div');out.id='ci-audit';out.dataset.result=checks.every(x=>x.ok)?'pass':'fail';out.textContent=JSON.stringify(checks);document.body.append(out);
 }
@@ -274,7 +278,7 @@ if(params.has('qa')){
 </html>
 '@
 for($i=0;$i -lt $required.Count;$i++) {
-    $token=@('__BEFORE_CAPSULE__','__BEFORE_LYRICS__','__BEFORE_SEARCH__','__BEFORE_NARROW__','__BEFORE_FONT__')[$i]
+    $token=@('__BEFORE_CAPSULE__','__BEFORE_LYRICS__','__BEFORE_SEARCH__','__BEFORE_NARROW__','__BEFORE_FONT__','__BEFORE_SHORT_CAPSULE__')[$i]
     $b64=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root $required[$i])))
     $review=$review.Replace($token,$b64)
 }
@@ -390,7 +394,8 @@ foreach($shot in @(
     @{Tag='15-review-comparison';Suffix='?view=compare';Geometry='1740,780'},
     @{Tag='17-review-font-slider';Suffix='?page=appearance';Geometry='930,768'},
     @{Tag='18-review-short-capsule';Suffix='?window=short';Geometry='720,640'},
-    @{Tag='19-review-short-lyrics';Suffix='?window=short&page=lyrics';Geometry='720,640'}
+    @{Tag='19-review-short-lyrics';Suffix='?window=short&page=lyrics';Geometry='720,640'},
+    @{Tag='20-review-short-comparison';Suffix='?view=compare&window=short&base=shortcapsule';Geometry='1470,640'}
 )) {
     $tmp=Join-Path $env:RUNNER_TEMP ($shot.Tag+'.png')
     RunBrowser $shot.Tag $shot.Suffix @(("--window-size="+$shot.Geometry),("--screenshot="+$tmp)) | Out-Null

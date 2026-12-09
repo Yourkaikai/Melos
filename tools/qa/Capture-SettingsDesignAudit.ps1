@@ -224,6 +224,16 @@ if (!$capsule) { UiNames $node 'unmatched navigation'; throw 'Capsule navigation
 ClickUI $capsule
 Capture '04-capsule' (WindowRect $window.H)
 UiNames $node 'capsule'
+# The official capsule is still at its initial offset here; grab the true short-window hero
+# before any search or scroll interaction, then return to the exact normal geometry.
+$wideCapsule=WindowRect $window.H
+$nativeNW=[int](720*$dpi/96.0);$nativeNH=[int](496*$dpi/96.0)
+if($screen.Width -lt $nativeNW -or $screen.Height -lt $nativeNH){throw 'Runner cannot show official short capsule window.'}
+[SettingsLab]::Resize($window.H,[int](($screen.Width-$nativeNW)/2),[int](($screen.Height-$nativeNH)/2),$nativeNW,$nativeNH) | Out-Null
+Start-Sleep -Milliseconds 650
+Capture '04b-native-short-capsule' (WindowRect $window.H)
+[SettingsLab]::Resize($window.H,$wideCapsule.Left,$wideCapsule.Top,$wideCapsule.Width,$wideCapsule.Height) | Out-Null
+Start-Sleep -Milliseconds 650
 $lyrics=Named $node @('Lyrics','歌词','歌詞')
 if (!$lyrics) { throw 'Lyrics navigation not visible.' }
 ClickUI $lyrics
@@ -266,13 +276,6 @@ if ($fold) {
         Capture '09b-narrow-capsule-collapsed' (WindowRect $window.H)
     }
 }
-# Supplement the narrow baseline with the real large capsule preview at the top.
-$smallWindow=WindowRect $window.H
-for ($i=0;$i -lt 3;$i++) {
-    [SettingsLab]::Wheel($smallWindow.Right-142,$smallWindow.Top+209,520)
-    Start-Sleep -Milliseconds 250
-}
-Capture '09c-native-short-capsule-hero' (WindowRect $window.H)
 $lyrics = Named $node @('Lyrics','歌词','歌詞')
 if ($lyrics) { ClickUI $lyrics; Capture '10-narrow-lyrics' (WindowRect $window.H) }
 $area=WindowRect $window.H
