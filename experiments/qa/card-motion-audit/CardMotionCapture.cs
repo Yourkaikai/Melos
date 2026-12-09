@@ -62,7 +62,7 @@ public sealed class CardMotionCapture
         Attempt("01-capsule-component-rest-and-hover", () =>
         {
             var ctl = new TaskBarMediaControl();
-            var plate = new Border { Width = 560, Height = 54, ClipToBounds = true,
+            var plate = new System.Windows.Controls.Border { Width = 560, Height = 54, ClipToBounds = true,
                 Background = (Brush)new BrushConverter().ConvertFromString("#EEF1F4")!, Child = ctl };
             var host = new Window
             {

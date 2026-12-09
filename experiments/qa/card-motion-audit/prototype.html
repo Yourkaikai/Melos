@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Melos · 卡片动效对照</title>
+<style>
+:root{color-scheme:light;--paper:#f3f1ed;--ink:#1d232b;--muted:#555d68;--line:#dbd6ce;--accent:#395474}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+button{font:inherit;cursor:pointer}
+main{max-width:1500px;margin:auto;padding:32px clamp(14px,4vw,62px) 48px}
+header{margin:0 0 21px;display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;}
+.eyebrow,.kicker{letter-spacing:.14em;font-size:10px;font-weight:740;color:#4f5661}
+h1{margin:3px 0 0;font-size:clamp(31px,4vw,50px);line-height:1.2;letter-spacing:-.052em}
+h2{margin:0 0 5px;font-size:17px;letter-spacing:-.02em}
+p{margin:0}
+.lede{max-width:38em;color:var(--muted);margin:5px 0 0}
+.tags{display:flex;gap:7px;flex-wrap:wrap;}
+.tag{border:1px solid var(--line);border-radius:12px;padding:3px 9px;font-size:11px;color:var(--muted)}
+nav,.labline{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+nav{padding-block:11px;border-top:1px solid var(--line);}
+.pill{border:1px solid var(--line);border-radius:5px;padding:6px 10px;color:var(--ink);background:#fbfaf8;transition:background-color .10s}
+.pill[aria-pressed=true]{background:#28354a;color:#fff;border-color:#28354a}
+.pill:focus-visible{outline:2px solid #386793;outline-offset:2px}
+img{display:block;max-width:100%;height:auto}
+.views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+.proof{border:1px solid var(--line);overflow:hidden;border-radius:8px;background:#fcfbfa;min-width:0;}
+.label{display:flex;gap:8px;align-items:baseline;justify-content:space-between;padding:9px 12px;background:#fcfbfa;flex-wrap:wrap}
+.label strong{font-size:12px}.label span{font-size:10px;color:var(--muted)}
+.board{min-height:305px;display:grid;place-items:center;background:#21262d;padding:8px;overflow:auto}
+.paneNote{font-size:11px;color:var(--muted);padding:9px 12px;min-height:42px;}
+.sample{--dark:#111922;--mid:#252a3d;--high:#485064;--bright:#fcfcff;--soft:#c9cfdd;--less:#a3adbd;--fill:#5b7fbb;--pending:#a3b7d8;position:relative;isolation:isolate;width:min(100%,540px);min-height:243px;container-type:inline-size;border-radius:14px;box-shadow:0 6px 24px #11121a80;overflow:visible;background:radial-gradient(ellipse at 90% 10%,var(--high) 0%,var(--mid) 43%,var(--dark) 100%);color:var(--bright)}
+.sample > .content{display:grid;grid-template-columns:minmax(116px,1fr) minmax(0,1.35fr);grid-template-rows:1fr auto;gap:15px;min-height:inherit;padding:17px 16px 12px}
+.art{align-self:start;position:relative;aspect-ratio:1;border-radius:11px;overflow:hidden;background:linear-gradient(151deg,#334776,#273547 43%,#773f41 44%,#aa5359 70%,#222c3d 72%);box-shadow:0 2px 12px #10172142;grid-row:1/3}
+.art svg{display:block;width:100%;height:100%}
+.meta b{font-size:14px;font-weight:650;display:block;color:var(--bright)}
+.meta small{font-size:10px;color:var(--soft);display:block}
+.lyric{align-self:center}
+.lyric span{display:block;color:var(--less);font-size:10px}
+.lyric strong{font-size:clamp(13px,2.4vw,20px);font-weight:650;display:block;line-height:1.5;margin:5px 0}
+.time{height:2px;background:#c9d0dc24;margin-top:14px;border-radius:2px;position:relative}
+.time::before{content:"";position:absolute;inset:0 80% 0 0;background:#efedf0;border-radius:inherit}
+.under{display:flex;justify-content:space-between;align-items:center;gap:5px}
+.trans,.tools{display:flex;gap:4px;align-items:center;}
+.tools{position:relative;justify-content:end;justify-self:end;margin-left:auto;gap:4px}
+.trans button,.icon{width:26px;height:26px;display:grid;place-items:center;position:relative;border:0;border-radius:7px;padding:0;background:transparent;color:var(--bright)}
+.trans button:focus-visible,.icon:focus-visible{outline:2px solid #d3e5ff;outline-offset:2px;z-index:2}
+.trans button:hover,.icon:hover{background-color:#ffffff17;}
+.trans button.play{width:33px;height:33px;border-radius:50%;color:#263951;background:#e0e6ed;box-shadow:0 1px 4px #10172c60;}
+.trans svg,.icon svg{width:14px;height:14px;display:block;position:relative;z-index:1;pointer-events:none}
+.trans button:not(.play) svg{width:13px;}
+.icon::before{content:"";display:block;pointer-events:none;position:absolute;inset:1px;border-radius:6px;z-index:0;opacity:0;transform-origin:0% 50%;background:var(--pending);}
+.icon[data-confirmed=true]::before{background:var(--fill);opacity:.68}
+.icon[data-stage=pending]::before,.icon[data-stage=tap]::before{animation:ink-on 136ms cubic-bezier(.2,.8,.35,1) both}
+.icon[data-confirmed=true][data-stage=pending]::before{background:var(--fill);animation:old-on 136ms ease-out both}
+.icon[data-stage=pending]{box-shadow:inset 0 0 0 1px #b7c8e476;}
+.icon[data-stage=failure]{animation:fail-outline 220ms ease-out both}
+.icon[data-stage=failure][data-confirmed=false]::before{opacity:0}
+.icon[data-stage=tap]:not([data-confirmed=true])::before{animation:ink-tap 180ms ease-out both}
+@keyframes ink-on{0%{opacity:.02;transform:scaleX(.04)}100%{opacity:.16;transform:scaleX(1)}}
+@keyframes old-on{0%{opacity:.68} 100%{opacity:.68}}
+@keyframes ink-tap{0%{transform:scaleX(.04);opacity:.15} 52%{transform:scaleX(1);opacity:.45} 100%{transform:scaleX(1);opacity:0}}
+@keyframes fail-outline{0%,60%{box-shadow:inset 0 0 0 1.5px #ffabab}100%{box-shadow:none}}
+.sample[data-mode=compact]{width:min(100%,383px);min-height:203px;}
+.sample[data-mode=compact] > .content{grid-template-columns:minmax(75px,1fr) minmax(0,1.48fr);gap:12px}
+.sample[data-mode=compact] .tools{gap:2px}
+.sample[data-mode=portrait]{max-width:252px;min-height:335px}
+.sample[data-mode=portrait] > .content,.sample[data-mode=square] > .content{display:flex;flex-direction:column;justify-content:end;gap:8px;}
+.sample[data-mode=portrait] .art{width:100%;max-height:144px;aspect-ratio:auto;}
+.sample[data-mode=portrait] .art svg,.sample[data-mode=square] .art svg{height:100%;aspect-ratio:2}
+.sample[data-mode=portrait] .under,.sample[data-mode=square] .under{flex-wrap:wrap;}
+.sample[data-mode=portrait] .tools,.sample[data-mode=square] .tools{margin-inline-start:auto;}
+.sample[data-mode=portrait] .tools .icon,.sample[data-mode=square] .tools .icon{width:25px}
+.sample[data-mode=wide]{min-height:186px;}
+.sample[data-mode=wide] > .content{grid-template-columns:minmax(85px,1fr) minmax(0,2.25fr);}
+.sample[data-mode=wide] .tools{gap:2px}
+.sample[data-mode=square]{max-width:255px;min-height:235px;}
+.sample[data-mode=square] .art{height:77px;width:100%;aspect-ratio:auto}
+.sample[data-mode=float]{max-width:450px;min-height:73px;border-radius:14px}
+.sample[data-mode=float]>.content{display:flex;align-items:center;gap:9px;min-height:73px;padding:8px;}
+.sample[data-mode=float] .art{width:42px;flex:none}
+.sample[data-mode=float] .mainInfo{min-width:0;flex:1}
+.sample[data-mode=float] .meta small,.sample[data-mode=float] .lyric span,.sample[data-mode=float] .time{display:none}
+.sample[data-mode=float] .meta b,.sample[data-mode=float] .lyric strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sample[data-mode=float] .lyric strong{font-size:12px;}
+.sample[data-mode=float] .under{align-self:end}
+.sample[data-mode=capsule]{max-width:435px;min-height:44px;border-radius:22px;background:#171d26;}
+.sample[data-mode=capsule]>.content{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 8px;}
+.sample[data-mode=capsule] .art{width:28px;flex:none;align-self:center;border-radius:50%;}
+.sample[data-mode=capsule] .meta b,.sample[data-mode=capsule] .meta small,.sample[data-mode=capsule] .lyric span,.sample[data-mode=capsule] .time{display:none}
+.sample[data-mode=capsule] .lyric{white-space:nowrap}
+.sample[data-mode=capsule] .lyric strong{font-size:11px}
+.sample[data-mode=capsule] .mainInfo{flex:1;min-width:0;}
+.sample[data-mode=capsule] .under{position:relative;top:0}
+.sample[data-mode=focus]{min-height:260px;border-radius:12px;background:radial-gradient(ellipse at 65% 0,#484458 0%,#281f37 64%,#1e1d2b);}
+.sample[data-mode=focus]>.content{display:block;padding:28px 16px 15px;}
+.sample[data-mode=focus] .art{display:none}
+.sample[data-mode=focus] .lyric{margin:24px 0 18px;padding-inline:16px}
+.sample[data-mode=focus] .lyric strong{font-size:25px;font-weight:650}
+.sample[data-mode=focus] .lyric span{font-size:14px}
+.sample[data-mode=focus] .under{margin-top:14px}
+@container (max-width:420px){.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .art{grid-row:1;}
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .under{grid-column:1/3;}.trans{gap:2px}.tools{gap:2px}
+}
+@container (max-width:243px){.sample:is([data-mode=float],[data-mode=capsule]) .meta{display:none}.sample:is([data-mode=float],[data-mode=capsule]) .art{display:none}
+.sample[data-mode=wide] .under{flex-wrap:wrap}}
+@container (max-width:178px){.under{flex-wrap:wrap}.tools{margin-left:auto}}
+@media(max-width:850px){.views{grid-template-columns:minmax(0,1fr)}.board{min-height:0;padding:10px}.paneNote{min-height:0}}
+.lab{border-bottom:1px solid var(--line);border-top:1px solid var(--line);margin:10px 0 0;padding:8px 0;display:flex;align-items:center;gap:7px 16px;justify-content:space-between;flex-wrap:wrap;color:#434e60;}
+.lab p{font-size:12px}
+.role{color:#4c5c70;font-weight:650;font-size:11px}
+#feeling{margin:8px 0 9px}
+#rail-dialog{display:none;position:absolute;z-index:8;right:7px;bottom:48px;border:1px solid #cbd3ea50;background:#242b3b;color:#f5f6fb;min-width:153px;max-width:min(290px,95%);padding:8px 10px;border-radius:9px;box-shadow:0 11px 22px #0c101d90}
+#rail-dialog[data-open=true]{display:block}
+#rail-dialog .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:3px}
+#rail-dialog [data-close]{border:0;padding:3px;background:transparent;color:white}
+#rail-dialog [data-close]:focus-visible{outline:2px solid white}
+#rail-dialog [data-menu]{display:block;width:100%;background:transparent;border:0;color:#f5f6fb;text-align:left;padding:4px 6px}
+#rail-dialog [data-menu]:is(:hover,:focus-visible){background:#ffffff20}
+#rail-dialog p{color:#cbd3e6;font-size:11px}
+.clean{margin:25px 0 0}.sub{color:var(--muted);font-size:12px;margin-bottom:9px}
+.ruleCols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px;}
+.ruleCols article{border-top:1px solid var(--line);padding:10px 7px}
+.ruleCols h3{font-size:13px;margin:0 0 4px}
+.ruleCols p{font-size:12px;color:var(--muted)}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,252px),1fr));gap:9px}
+.gallery figure{padding:8px;background:#f9f8f5;border:1px solid var(--line);margin:0}
+.gallery .thumb{min-height:75px;background:#272a30;display:grid;place-items:center;overflow:hidden}
+.gallery figcaption{padding:6px 0 2px;font-size:11px;color:var(--muted)}
+footer{margin-top:21px;letter-spacing:.05em;font-size:10px;color:var(--muted)}
+body[data-reduce=true] .icon::before,body[data-reduce=true] .icon{animation:none}
+body[data-reduce=true] .icon[data-stage=pending]:not([data-confirmed=true])::before{opacity:.16}
+body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #ffabab}
+@media(prefers-reduced-motion:reduce){.icon,.icon::before,.pill{animation:none!important;transition:none!important}
+ .icon[data-stage=pending]:not([data-confirmed=true])::before{opacity:.16}.icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #ffabab}}
+@media(forced-colors:active){.sample{border:1px solid CanvasText}
+ .icon[data-confirmed=true]{background:Highlight;color:HighlightText;forced-color-adjust:none}
+ .icon[data-stage=pending]{border:1px dashed ButtonText}
+ .icon[data-stage=failure]{border:1px dashed Mark}
+ .icon:focus-visible,.trans button:focus-visible{outline-color:Highlight}}
+
+/* Trace the baseline's composition from the cloud Windows pixels; do not edit raster originals. */
+.sample{--dark:#0e1924;--mid:#162332;--high:#37212c;--fill:#627ca8;--pending:#a4bde0;--soft:#c4cdd6;--less:#a0aebf;}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:0;aspect-ratio:2.82;border:1px solid #64708745;max-width:636px;}
+.sample[data-mode=compact]{max-width:508px;width:100%;}
+.sample[data-mode=wide]{aspect-ratio:2.61;}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide])>.content{display:block;padding:0;min-height:0}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .art{position:absolute;left:0;top:0;bottom:0;width:35%;border-radius:13px 0 0 13px;aspect-ratio:auto;box-shadow:none}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .art svg{height:100%;object-fit:cover}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .art::after,.sample[data-mode=square] .art::after{content:"";position:absolute;inset:53% 0 0;background:linear-gradient(transparent,#0c1525a8 82%,#0c1525d9)}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .meta{position:absolute;left:2.4%;bottom:7.5%;width:31%;}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .lyric{position:absolute;top:16%;left:38.5%;right:4%;}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .under{position:absolute;left:38.3%;right:2.5%;bottom:6.6%;}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .time{position:absolute;left:0;right:4%;bottom:0;margin:0}
+.sample[data-mode=wide] .time{left:38.5%;bottom:25%}
+.sample[data-mode=wide] .lyric{top:25%}
+.clock{font-variant-numeric:tabular-nums;color:#c4cad5;white-space:nowrap;font-size:9px;margin-right:4px;opacity:.84;}
+@container (max-width:390px){.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .under{right:2%;gap:0}.clock{display:none}
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .tools{gap:0}
+}
+@container (max-width:405px){.wideOnly{display:none!important}.compactMenu{display:inline-grid!important}.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .trans button.secondary{display:none}
+}
+.compactMenu{display:none}
+.sample[data-mode=portrait]{max-width:306px;min-height:0;aspect-ratio:.58;}
+.sample[data-mode=portrait]>.content{position:absolute;inset:0;display:flex;justify-content:space-between;gap:6px;padding:11px 20px 17px}
+.sample[data-mode=portrait] .art{height:auto;max-height:none;width:100%;aspect-ratio:1;}
+.sample[data-mode=portrait] .art svg{width:100%;height:100%;aspect-ratio:1}
+.sample[data-mode=portrait] .source{font-size:10px;color:var(--soft);margin-bottom:0;}
+.sample[data-mode=portrait] .lyric{text-align:center;margin-top:12px}
+.sample[data-mode=portrait] .lyric strong{font-size:15px;}
+.sample[data-mode=portrait] .time{margin-top:10px}
+.sample[data-mode=portrait] .under{display:flex;flex-direction:column;gap:6px;align-items:center}
+.sample[data-mode=portrait] .tools{align-self:end}
+.sample[data-mode=square]{max-width:231px;min-height:0;aspect-ratio:1;}
+.sample[data-mode=square]>.content{position:absolute;inset:0;display:block;padding:13px 13px 8px}
+.sample[data-mode=square] .art{position:absolute;inset:0;height:100%;z-index:-1;border-radius:inherit;box-shadow:none;}
+.sample[data-mode=square] .art svg{height:100%;width:100%;aspect-ratio:1;}
+.sample[data-mode=square] .meta{position:absolute;bottom:26%;left:5.6%;}
+.sample[data-mode=square] .lyric{position:absolute;bottom:17.5%;left:5.6%;}
+.sample[data-mode=square] .lyric strong{font-size:11px;margin:0;}
+.sample[data-mode=square] .lyric span{display:none;}
+.sample[data-mode=square] .time{position:absolute;left:5.6%;right:6%;bottom:12%;margin:0;}
+.sample[data-mode=square] .source{font-size:10px;color:var(--soft);}
+.sample[data-mode=square] .under{position:absolute;bottom:0;right:5%;left:5%;gap:1px;}
+.sample[data-mode=square] .trans{visibility:hidden;}
+.sample[data-mode=square]:is(:hover,:focus-within) .trans{visibility:visible;}
+.sample[data-mode=float]{max-width:470px;}
+.sample[data-mode=capsule]{border:1px solid #b2bbc7;background:#e8ecf2;color:#212939;--bright:#232c3b;--soft:#333b47;--fill:#537da9;--pending:#688ab5;box-shadow:none;}
+.sample[data-mode=capsule] .trans button.play{background:transparent;box-shadow:none;color:#232c3b;}
+.sample[data-mode=capsule] .icon:focus-visible,.sample[data-mode=capsule] .trans button:focus-visible{outline-color:#193b64}
+.sample[data-mode=capsule] .trans button:hover,.sample[data-mode=capsule] .icon:hover{background:#31496818}
+.sample[data-mode=capsule] .lyric strong{overflow:hidden;text-overflow:ellipsis;}
+.sample[data-mode=focus]{min-height:0;aspect-ratio:1.69;background:radial-gradient(ellipse at 52% 55%,#392735 0%,#211f2b 65%,#141923);max-width:848px;}
+.sample[data-mode=focus]>.content{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:10px 15px;}
+.sample[data-mode=focus] .under{position:absolute;bottom:5%;left:3%;right:3%;}
+.sample[data-mode=focus] .lyric strong{font-size:clamp(15px,3.0vw,26px);}
+
+.sample[data-lyrics-on=false]:not([data-mode=focus]):not([data-mode=capsule]):not([data-mode=float]) .lyric{visibility:hidden;}
+.sample[data-translated=false] .translation{display:none;}
+.sample .translation{font:400 11px/1.4 "Segoe UI","Noto Sans",sans-serif;color:#cbd6e5;margin-top:7px;}
+.compactMenu{display:none}
+.sample .icon.compactMenu{display:none}
+@container (max-width:405px){.sample .icon.wideOnly{display:none!important}.sample .icon.compactMenu{display:grid!important;}}
+</style>
+<main>
+<header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
+<nav id="variants" aria-label="选择卡片"></nav>
+<div class="views">
+ <section class="proof" aria-labelledby="beforeTitle"><div class="label"><strong id="beforeTitle">01 · 原界面</strong><span>云 Windows · 原始截图</span></div><div class="board" id="before"></div><p class="paneNote" id="originalNote"></p></section>
+ <section class="proof" aria-labelledby="afterTitle"><div class="label"><strong id="afterTitle">02 · 建议布局</strong><span>离线可点 · 同内容合成</span></div><div class="board" id="after"></div><p class="paneNote" id="designNote"></p></section>
+</div>
+<div id="feeling"><div class="lab"><div class="labline"><span class="role">模拟持久动作</span><select id="result" aria-label="模拟请求结果"><option value="ok">相符：约 0.7 秒后生效</option><option value="fail">失败：回到上次确认</option><option value="wait">悬而未决：请手动回读</option></select><button type="button" class="pill" id="resolve">模拟回读完成</button><button type="button" class="pill" id="reduce" aria-pressed="false">减弱动效</button></div><p id="status" role="status" aria-live="polite">提示：点右下的歌词、置顶或译，试试回读前后的区别。</p></div></div>
+<section class="clean"><h2>这次只动三件事</h2><p class="sub">源码固定 87de4b108e84。原图与设计样品分开；没有改 Melos，也没有做性能通过声明。</p>
+<div class="ruleCols">
+<article><h3>01 &nbsp; 播放层锁住</h3><p>产品落地保留原有布局容器、形状、点击区和键盘顺序；样品为独立仿绘，不能算作 WPF 像素一致验证。窄窗先折叠辅助动作，不挪播放三键。</p></article>
+<article><h3>02 &nbsp; 回读才持久</h3><p>一次性操作只闪约 180 ms；持久态先在同一按钮内短填约 136 ms，等待时轻描边。确认成功才保持色块；失败用明文提示并保留上次确认。减弱动效直接切换。</p></article>
+<article><h3>03 &nbsp; 不靠光点找信息</h3><p>将「有更新」和「打开设置」分开。出现更新才在设置按钮上显示不闪动的通知轮廓，并保留可读名称；不把通知当成已开启的开关，不新增空闲动效。</p></article>
+</div></section>
+<section class="clean"><h2>未裁原图</h2><p class="sub">同一合成曲目。任务栏控件由独立 WPF 宿主承载，并非 Explorer 实机；Focus 只捕获 WebView 内容。</p><div class="gallery" id="gallery"></div></section>
+<footer>QA CONCEPT &nbsp; / &nbsp; 完整验证见附带验收说明 &nbsp; / &nbsp; 不需要网络</footer>
+</main>
+<script type="application/json" id="capture-data">@@CAPTURES@@</script>
+<script>
+
+(() => {
+  "use strict";
+  const caps = JSON.parse(document.querySelector("#capture-data").textContent);
+  const modes = {
+    expanded:["展开 · 标准","07-expanded-player","顶部齿轮悬浮；右下已有时间、歌词、音量。","主控与时间按原位置锁定，歌词 / 音量 / 设置成一组。"],
+    compact:["展开 · 0.80","08-expanded-compact","实际 0.80 倍，辅助入口仍分在两个角。","实际支持 0.80 倍应保留同组三键。此手机样品在比它更窄时才折叠辅助项。"],
+    wide:["桌面 · 横卡","04-desktop-wide","外观、置顶、专注、关闭压在封面上缘；右下另有歌词。","歌词、置顶、专注、更多。卡片外观和关闭保留在菜单，曲目区只承载内容。"],
+    portrait:["桌面 · 竖卡","03-desktop-portrait","大封面旁的四个小入口抢标题位置；底部播放组完整。","歌词、置顶、更多。利用卡片已有底部安静位置；若最低原生尺寸挤到播放区，保留一个更多入口，不增改播放区。"],
+    square:["桌面 · 方卡","06-desktop-square","标题和歌词压在图上，顶边四个图标挤在一起。","给封面上缘留白。优先置顶和更多，更多中含外观、专注、关闭。"],
+    float:["极简 · 浮窗","05-floating-minimal","三枚辅助图标仅有很浅的对比，紧挨播放控件。","只留下一个右下更多。其余不是删除：外观、置顶、关闭都仍有入口。"],
+    capsule:["任务栏 · 胶囊","01-capsule-rest","真实 TaskBarMediaControl，独立窗口宿主；不能代替 Explorer 的实机验收。","任务栏默认不加按钮、不加宽，不改现有播放组；只在现有悬浮或键盘可进入区域暴露更多。"],
+    focus:["专注","09-focus-controls","真实 Focus WebView；内容原图不含外部宿主与显示器纹理。","右下固定译、氛围、全屏、更多。Esc 退出、L 试一句、多屏切换等已有动作不变。"]
+  };
+  const icons = {
+    previous:'<path d="M6 6v12"/><path d="M17 6 8 12l9 6Z" fill="currentColor" stroke="none"/>',
+    next:'<path d="M18 6v12"/><path d="m7 6 9 6-9 6Z" fill="currentColor" stroke="none"/>',
+    play:'<path d="m8 4 13 8-13 8Z" fill="currentColor" stroke="none"/>',
+    again:'<path d="M4 9a3 3 0 0 1 3-3h12m-3-3 3 3-3 3m4 6a3 3 0 0 1-3 3H5m3-3-3 3 3 3"/>',
+    heart:'<path d="M12 19.9 4.7 12.7C1 9 6.8 4 12 8.1c5.2-4.1 11 0.9 7.3 4.6Z"/>',
+    lyrics:'<path d="M5 5h14a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-8l-4 3v-3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/><path d="M7 10h10m-10 3h6"/>',
+    audio:'<path d="M4 10h4l4-4v12l-4-4H4zm12-1a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
+    settings:'<circle cx="12" cy="12" r="3"/><path d="m9 3-.7 3.1-2 .9-2.7-1.3L2 9.2l2.6 1.8v2l-2.5 1.7 1.4 3.5 3-.9 1.8 1 .7 2.7h4.3l.9-2.7 1.6-1 3 .9 1.5-3.5-2.6-1.7v-2l2.6-1.8L18.9 6l-2.7 1-2.2-.9-.7-3.1z"/>',
+    pin:'<path d="m14 4 6 6-3 1-2.2 3.8v2L13 18l-3-3-4.4 5M6 7l1.4-1.4 2 .3 3.9-.8zM8 9l7 7"/>',
+    focus:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
+    more:'<circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>',
+    translate:'<path d="M3 6h12M9 4v2m3 0c-.8 5-3.8 8-8 10m2-6c1 2.8 3 5 6 6m2 4 3.5-8 3.5 8m-6-2h5"/>',
+    ambient:'<path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
+  };
+  const words = {
+    previous:"上一首", play:"播放或暂停", next:"下一首", again:"循环方式", heart:"收藏",
+    lyrics:"歌词显示", audio:"音量", settings:"设置", pin:"卡片置顶", focus:"进入专注",
+    more:"更多卡片操作", compactMore:"更多", translate:"双语译文", ambient:"视觉氛围", full:"全屏"
+  };
+  const lists = {
+    expanded:["lyrics","audio","settings","compactMore"],
+    compact:["lyrics","audio","settings","compactMore"],
+    wide:["lyrics","pin","focus","more"],
+    portrait:["lyrics","pin","more"],
+    square:["pin","more"],
+    float:["more"],
+    capsule:["more"],
+    focus:["translate","ambient","full","more"]
+  };
+  const versions = Object.keys(modes);
+  const sourceLabels = {
+    "01-capsule-rest":"01 · 胶囊静态 · 独立宿主",
+    "02-capsule-hover":"02 · 胶囊悬浮调用 · 独立宿主（见捕获备注）",
+    "03-desktop-portrait":"03 · 竖向桌面卡 · 340 × 582",
+    "04-desktop-wide":"04 · 横向桌面卡 · 672 × 274",
+    "05-floating-minimal":"05 · 极简浮窗 0.80 · 491 × 91",
+    "06-desktop-square":"06 · 方形桌面卡 · 261 × 262",
+    "07-expanded-player":"07 · 展开标准 · 672 × 264",
+    "08-expanded-compact":"08 · 展开 0.80 · 539 × 212",
+    "09-focus-controls":"09 · 专注 · WebView 内容"
+  };
+  const readback = new Map();
+  const txs = new Map();
+  let epoch = 0, mode = "expanded", restore = null;
+  const get = selector => document.querySelector(selector);
+  const status = get("#status");
+  const note = x => {status.textContent=x};
+  const toggles = new Set(["lyrics","pin","translate","full"]);
+  const omitted = new Set(["audio","settings","focus"]);
+  const art = `<svg viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <rect width="512" height="512" fill="#131f30"/><circle cx="252" cy="183" r="133" fill="#9f3d3c"/>
+    <rect width="512" height="230" y="282" fill="#233e58"/>
+    <path d="M52 302l411 -6m-402 24 391 -6m-382 24 371 -6m-362 24 351 -6m-342 24 331 -6m-322 24 311 -6" stroke="#d3deda" stroke-opacity=".64" stroke-width="3"/>
+    <rect x="25" y="25" width="462" height="462" fill="none" stroke="#e2e6e2" stroke-opacity=".44" stroke-width="2"/>
+    </svg>`;
+  const svg = glyph => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[glyph]||icons.more}</svg>`;
+  const item = (name, key, classes="") => {
+    const value = toggles.has(key) ? String(isConfirmed(key)) : null;
+    const icon = key==="full" ? "focus" : key==="compactMore" ? "more" : key;
+    return `<button type="button" class="icon ${classes}" id="a-${key}" data-which="${key}" title="${name}" aria-label="${name}" ${value !== null ? `aria-pressed="${value}" data-confirmed="${value}"`: `aria-expanded="false" aria-controls="rail-dialog"`}>${svg(icon)}</button>`;
+  };
+  const transItem = (key, cls="") => `<button type="button" class="${cls}" data-trans="${key}" title="${words[key]}" aria-label="${words[key]}">${svg(key)}</button>`;
+  const openImage = (key, loading="eager") => {
+    const img = document.createElement("img");
+    img.src=caps[key];img.alt=sourceLabels[key]||key;img.loading=loading;
+    return img;
+  };
+  function isConfirmed(key) {
+    return readback.get(mode+":"+key) ?? (key==="lyrics");
+  }
+  function build() {
+    closeDialog(false);
+    get("#before").replaceChildren();
+    if (caps[modes[mode][1]]) get("#before").append(openImage(modes[mode][1]));
+    else {
+      const absent=document.createElement("p");absent.style.color="#f8f8fa";
+      absent.textContent="此窗口没有可用原图；右侧仍是提案。";get("#before").append(absent);
+    }
+    get("#originalNote").textContent=modes[mode][2];
+    get("#designNote").textContent=modes[mode][3];
+    document.querySelectorAll("[data-mode-select]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.modeSelect===mode)));
+    let transport = ((mode==="expanded"||mode==="compact"||mode==="wide"||mode==="portrait")?transItem("again","secondary"):"")+transItem("previous")+transItem("play","play")+transItem("next")+((mode==="expanded"||mode==="compact"||mode==="wide"||mode==="float")?transItem("heart","secondary"):"");
+    let keyList = lists[mode].map(k=>item(words[k],k,(k==="compactMore" ? "compactMenu" : ((mode==="expanded"||mode==="compact") && (k==="audio"||k==="settings"))||(mode==="wide"&&k==="focus") ? "wideOnly" : ""))).join("");
+    const src = ["portrait","square"].includes(mode)?'<div class="source">Spotify</div>':"";
+    get("#after").innerHTML=`<section class="sample" data-mode="${mode}" aria-label="可点击设计样品">
+      <div class="content">${src}<div class="art" aria-label="合成曲目封面" role="img">${art}</div><div class="mainInfo">
+      <div class="meta"><b>潮汐备忘录</b><small>暮港声像</small></div>
+      <div class="lyric"><span>沿海慢慢亮起来</span><strong>潮声落在窗沿</strong><span>夜还替我留着一盏灯</span></div>
+      <div class="time" aria-label="播放至 32 秒，总时长 3 分 16 秒" role="img"></div></div>
+      <div class="under"><div class="trans" role="group" aria-label="播放控件（不改）">${transport}</div>
+      <div class="tools" role="group" aria-label="右下辅助动作">${(mode==="expanded"||mode==="compact"||mode==="wide")?'<span class="clock" aria-label="32 秒，3 分 16 秒">0:32 / 3:16</span>':""}${keyList}</div>
+      </div></div><div id="rail-dialog" role="dialog" aria-labelledby="rail-name" data-open="false"></div></section>`;
+    get(".sample").dataset.lyricsOn=String(isConfirmed("lyrics"));
+    get(".sample").dataset.translated=String(isConfirmed("translate"));
+    if (mode==="focus") get(".sample .lyric").insertAdjacentHTML("beforeend",'<span class="translation">The tide washes against the window.</span>');
+  }
+  function extraChoices(key) {
+    if (key==="audio") return ["输出设备","音量滑条"];
+    if (key==="settings") return ["打开主设置","检查更新"];
+    if (key==="focus") return ["打开专注窗口","返回原卡片"];
+    if (key==="ambient") return ["环境","颜色","减少动效"];
+    if (key==="compactMore") return ["音量","设置"];
+    const perMode = {
+      wide:["卡片外观","关闭卡片","进入专注"],
+      portrait:["卡片外观","进入专注","关闭卡片"],
+      square:["卡片外观","进入专注","关闭卡片"],
+      float:["卡片外观","卡片置顶","关闭卡片"],
+      capsule:["展开播放器","设置"],
+      focus:["试一句","切换显示器（有多屏时）","退出专注（Esc）"]
+    };
+    return perMode[mode]||["设置"];
+  }
+  function closeDialog(focusBack=true){
+    const d=get("#rail-dialog");
+    if (!d) return;
+    d.dataset.open="false";
+    if (restore?.isConnected) {
+      restore.setAttribute("aria-expanded","false");
+      if (focusBack) restore.focus();
+    }
+    restore=null;
+  }
+  function openDialog(btn,key) {
+    if (restore===btn) {closeDialog();return;}
+    closeDialog(false);
+    const d=get("#rail-dialog");
+    d.innerHTML=`<div class="head"><strong id="rail-name">${words[key]}</strong><button type="button" data-close aria-label="关闭动作面板">×</button></div><p>只演示入口与焦点位置。</p>`+
+      extraChoices(key).map(x=>`<button type="button" data-menu>${x}</button>`).join("");
+    restore=btn;btn.setAttribute("aria-expanded","true");d.dataset.open="true";d.querySelector("[data-menu], [data-close]").focus();
+  }
+  function request(key,btn){
+    if (txs.has(key)) {note(words[key]+"：还没回读，不重复发送。");return;}
+    const req={token:++epoch,key,variant:mode,btn,expected:!isConfirmed(key),outcome:get("#result").value};
+    txs.set(key,req);
+    btn.dataset.stage="pending";
+    note(words[key]+"：已发出请求，等待回读；当前状态不变。");
+    if (req.outcome!=="wait") setTimeout(()=>settle(req,req.outcome==="ok"),690);
+  }
+  function settle(req,ok) {
+    if (txs.get(req.key)?.token!==req.token||req.variant!==mode||!req.btn.isConnected) return;
+    txs.delete(req.key);
+    const {key,btn}=req;
+    if (!ok) {
+      btn.dataset.stage="failure";
+      note(words[key]+"：未收到相符状态，保留上次确认的"+(isConfirmed(key)?"「开」":"「关」")+"。");
+      setTimeout(()=>{if(btn.dataset.stage==="failure") delete btn.dataset.stage;},235);
+      return;
+    }
+    readback.set(mode+":"+key,req.expected);
+    btn.dataset.confirmed=String(req.expected);
+    btn.setAttribute("aria-pressed",String(req.expected));
+    delete btn.dataset.stage;
+    if(key==="lyrics") get(".sample").dataset.lyricsOn=String(req.expected);
+    if(key==="translate") get(".sample").dataset.translated=String(req.expected);
+    note(words[key]+"：已回读确认「"+(req.expected?"开":"关")+"」。");
+  }
+  get("#after").addEventListener("click",e=>{
+    const btn=e.target.closest("button"); if(!btn) return;
+    if(btn.hasAttribute("data-close")){closeDialog();return;}
+    if(btn.hasAttribute("data-menu")){note(btn.textContent+"：只完成样品动作，不调用 Melos。");closeDialog();return;}
+    const key=btn.dataset.which;
+    if(!key){if(btn.dataset.trans)note(words[btn.dataset.trans]+"：样品不更改布局，不连接实际播放器。");return;}
+    if(toggles.has(key)){closeDialog(false);request(key,btn);return;}
+    btn.dataset.stage="tap";
+    setTimeout(()=>{if(btn.dataset.stage==="tap")delete btn.dataset.stage;},185);
+    note(words[key]+"：一次性反馈，不保存亮态。");
+    openDialog(btn,key);
+  });
+  get("#resolve").addEventListener("click",()=> {
+    const req=Array.from(txs.values()).find(r=>r.outcome==="wait");
+    if(req) settle(req,true);
+    else note("目前没有等待手动回读的操作。");
+  });
+  get("#reduce").addEventListener("click",e=>{
+    const val=e.currentTarget.getAttribute("aria-pressed")!=="true";
+    e.currentTarget.setAttribute("aria-pressed",String(val));
+    document.body.dataset.reduce=String(val);
+    note(val?"减弱动效：状态直接出现或消失，没有扫描填色。":"还原短填色；系统的减弱动效设置始终优先。");
+  });
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&restore){e.preventDefault();closeDialog();}
+  });
+  const nav=get("#variants");
+  for(const name of versions){
+    const b=document.createElement("button");
+    b.type="button";b.className="pill";b.dataset.modeSelect=name;b.textContent=modes[name][0];
+    b.addEventListener("click",()=>{if(mode===name)return;txs.clear();mode=name;build();note("切到「"+modes[name][0]+"」。点右下按钮体验。");});
+    nav.append(b);
+  }
+  for (const k of Object.keys(sourceLabels)) {
+    if(!caps[k]) continue;
+    const f=document.createElement("figure");
+    const a=document.createElement("a");
+    a.className="thumb";a.href=caps[k];a.title="查看未缩放原图";a.download=k+".png";a.append(openImage(k,"lazy"));
+    const c=document.createElement("figcaption");c.textContent=sourceLabels[k];f.append(a,c);get("#gallery").append(f);
+  }
+  build();
+})();
+</script>
+</html>

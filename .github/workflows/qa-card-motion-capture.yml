@@ -3,7 +3,7 @@ on:
   push:
     branches: [qa/design-card-motion-audit-20261209]
     paths:
-      - 'experiments/qa/card-motion-audit/CardMotionCapture.cs'
+      - 'experiments/qa/card-motion-audit/**'
       - '.github/workflows/qa-card-motion-capture.yml'
 permissions:
   contents: read
@@ -61,5 +61,40 @@ jobs:
         with:
           name: melos-v142-card-visuals
           path: ${{ runner.temp }}/melos-stable-card-visuals
+          if-no-files-found: warn
+          retention-days: 7
+
+  prototype:
+    needs: stable-visual
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: melos-v142-card-visuals
+          path: ${{ runner.temp }}/original-card-images
+      - name: Run the offline sample in an isolated Windows Chromium profile
+        shell: pwsh
+        run: |
+          $chrome = @(
+            (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe')
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$chrome) { throw 'No Chromium browser executable installed on the disposable runner.' }
+          node 'experiments/qa/card-motion-audit/prototype-check.mjs' (Join-Path $env:RUNNER_TEMP 'original-card-images') (Join-Path $env:RUNNER_TEMP 'melos-card-prototype') $chrome
+          if ($LASTEXITCODE -ne 0) { throw 'Prototype check failed.' }
+      - name: Upload the prototype and sampled states (not a Melos build)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: melos-card-motion-prototype
+          path: ${{ runner.temp }}/melos-card-prototype
           if-no-files-found: warn
           retention-days: 7
