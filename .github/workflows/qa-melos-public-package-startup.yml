@@ -1,0 +1,32 @@
+name: QA public Melos release package entry points on Server proxies
+on:
+  push:
+    branches: [qa/win10-release-package-startup-20261209]
+    paths:
+      - '.github/workflows/qa-melos-public-package-startup.yml'
+      - 'qa/win10-release-package-startup/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-official-release-entrypoint:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact portable, fresh per-user install, and older-to-newer overlay
+        shell: pwsh
+        run: qa/win10-release-package-startup/ServerProxy.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'melos-public-package-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: official-release-package-entrypoints-${{ matrix.label }}
+          path: ${{ runner.temp }}/melos-public-package-evidence/
+          if-no-files-found: warn
+          retention-days: 7
