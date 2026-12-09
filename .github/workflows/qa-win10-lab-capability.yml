@@ -1,0 +1,29 @@
+name: QA - identify an isolated Windows 10 client lab
+on:
+  push:
+    branches: [qa/win10-release-package-startup-20261209]
+    paths: ['.github/workflows/qa-win10-lab-capability.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  x64-linux-hardware-guest-capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record CPU, available space and actual KVM admission (no install, no VM or accounts)
+        shell: bash
+        run: |
+          set -eu
+          uname -sm
+          df -hT "$RUNNER_TEMP"
+          nproc
+          sudo -n python3 - <<'PY'
+          import fcntl,glob,os
+          try:
+              with open('/dev/kvm','r+b',buffering=0) as k:
+                  print('KVM_API_VERSION',fcntl.ioctl(k,0xAE00,0))
+          except OSError as exc:
+              print('KVM_UNAVAILABLE',exc.errno)
+          print('QEMU_PRESENT',bool(glob.glob('/usr/bin/qemu-system-x86_64')))
+          PY
