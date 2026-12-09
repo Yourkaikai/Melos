@@ -63,17 +63,32 @@ function Summarize($case,$data,$ob,$secondary=$null){
  [PSCustomObject]@{case=$case;os=[Environment]::OSVersion.Version.ToString();processIs64=[Environment]::Is64BitProcess;host=$env:ImageOS;envelope=$ob;secondary=$secondary;appLog=(Test-Path $apath);crashLog=(Test-Path $cpath);crashSummary=$select}
 }
 $results=@()
-foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompleteClr')){
+foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompletePE')){
  $data=Join-Path $root $case
  New-Item -ItemType Directory $data | Out-Null
  $modified=$null;$from=$null;$to=$null;$app=$null;$second=$null
  try{
-   if($case -eq 'invalidHostConfig'){
+   if($case -eq 'incompletePE'){
+      # Only a truncated throwaway copy, like an incomplete download. The validated release remains untouched.
+      $badDir=Join-Path $root 'partial-download'
+      New-Item -ItemType Directory $badDir | Out-Null
+      $partial=Join-Path $badDir 'AFMediaBar.exe'
+      $prefix=[byte[]]::new(512);$stream=[IO.File]::OpenRead($exe)
+      try{[void]$stream.Read($prefix,0,$prefix.Length)}finally{$stream.Dispose()}
+      [IO.File]::WriteAllBytes($partial,$prefix)
+      $pi=[Diagnostics.ProcessStartInfo]::new($partial);$pi.UseShellExecute=$false;$pi.Environment['AFMEDIABAR_DATA_DIR']=$data
+      try{$app=[Diagnostics.Process]::Start($pi);$obs=Observe $app 5000 $data}catch{
+         $cause=$_.Exception.GetBaseException()
+         $obs=[pscustomobject]@{started=$false;errorType=$cause.GetType().FullName;nativeError=if($cause -is [ComponentModel.Win32Exception]){$cause.NativeErrorCode}else{$null}}
+      }
+      $results+=Summarize $case $data $obs
+      continue
+   } elseif($case -eq 'invalidHostConfig'){
       $modified=Join-Path $payload 'appsettings.json'
       if(Test-Path $modified){throw 'Refusing to replace pre-existing config'}
       [IO.File]::WriteAllText($modified,'{ deliberate synthetic invalid QA document')
-   } elseif($case -eq 'incompleteWpf' -or $case -eq 'incompleteClr'){
-      $name=if($case -eq 'incompleteWpf'){'PresentationNative_cor3.dll'}else{'coreclr.dll'}
+   } elseif($case -eq 'incompleteWpf'){
+      $name='PresentationNative_cor3.dll'
       $from=Join-Path $payload $name;$to=$from+'.qa-held'
       if(!(Test-Path $from)){throw "Expected packaged file missing: $name"}
       [IO.File]::Move($from,$to)
