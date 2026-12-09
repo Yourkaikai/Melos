@@ -69,6 +69,18 @@ try {
   const geometry=()=>evalJs(`(()=>{const s=document.querySelector('.sample').getBoundingClientRect(); const rects=Array.from(document.querySelectorAll('.tools button')).filter(e=>e.getBoundingClientRect().width>0).map(e=>{const b=e.getBoundingClientRect(); return [b.left,b.right,b.top,b.bottom,b.width,b.height]});
     const o=document.querySelector('.trans [data-trans=next]').getBoundingClientRect();return rects.length<=4&&rects.every(b=>b[0]>=s.left-1&&(b[0]>=o.right-1||b[2]>=o.bottom+1)&&b[1]<=s.right+1&&b[2]>=s.top-1&&b[3]<=s.bottom+1&&b[4]>=24&&b[5]>=24)&&document.documentElement.scrollWidth<=innerWidth;})()`);
   const checkStatus=str=>evalJs(sel("#status")+".textContent.includes("+JSON.stringify(str)+")");
+  const inside=str=>evalJs(`document.querySelector("#card-feedback").textContent.includes(${JSON.stringify(str)})
+    && document.querySelector("#card-live").textContent.includes(${JSON.stringify(str)})`);
+  const clearText=()=>evalJs(`(()=>{
+    const shape=e=>e.getBoundingClientRect();
+    const no=(a,b)=>a.left>=b.right+2||b.left>=a.right+2||a.bottom+2<=b.top||b.bottom+2<=a.top;
+    const visible=e=>e&&e.getBoundingClientRect().width>0&&getComputedStyle(e).visibility!=='hidden';
+    const sample=document.querySelector(".sample"), lyric=sample.querySelector(".lyric"), clock=sample.querySelector(".clock");
+    const status=sample.querySelector(".card-feedback"), controls=Array.from(sample.querySelectorAll(".under button")).filter(visible);
+    if(!visible(clock)||!clock.textContent.includes("/")) return false;
+    const pieces=[lyric,clock,status].filter(visible);
+    return pieces.every((a,i)=>controls.every(b=>no(shape(a),shape(b)))&&pieces.slice(i+1).every(b=>no(shape(a),shape(b))));
+  })()`);
   const seqDesktop=["lyrics","audio","settings"];
   assert.deepEqual(await utility(),seqDesktop);
   assert(await geometry(),"standard rail geometry");
@@ -76,7 +88,7 @@ try {
   await screenshot("01-标准-原图与可点样品");
   try{await cdp("Page.startScreencast",{format:"jpeg",quality:89,maxWidth:1280,maxHeight:920,everyNthFrame:1});record=true;}catch{}
   await choose("wait");await click("#a-lyrics");
-  assert.equal(await stage("lyrics"),"pending");assert.equal(await pressed("lyrics"),"true");
+  assert.equal(await stage("lyrics"),"pending");assert.equal(await pressed("lyrics"),"true");assert(await inside("等待确认"));
   await delay(580);
   assert.equal(await pressed("lyrics"),"true");assert(await checkStatus("等待回读"));
   await screenshot("02-请求关闭-仍保留确认态");
@@ -95,8 +107,12 @@ try {
   await delay(380);await screenshot("05-回读确认打开-只亮本按钮");
   assert.deepEqual(await transport(),baseline);
   await choose("fail");await click("#a-lyrics");await delay(730);
-  assert.equal(await pressed("lyrics"),"true");assert((await fill("lyrics"))>.60);assert(await checkStatus("未收到相符状态"));
+  assert.equal(await pressed("lyrics"),"true");assert((await fill("lyrics"))>.60);assert(await checkStatus("未收到相符状态"));assert(await inside("未生效"));
   await screenshot("06-失败保留状态与文本");
+  await choose("wait");await click("#a-lyrics");await click("#resolve");assert.equal(await pressed("lyrics"),"false");
+  await choose("fail");await click("#a-lyrics");await delay(730);
+  assert.equal(await pressed("lyrics"),"false");assert.equal(await fill("lyrics"),0);assert(await inside("未生效"));
+  await screenshot("06-未开启时失败-保持无常亮");
   await delay(550);
   await evalJs("document.querySelector('[data-trans=heart]').focus()");
   await key("Tab",9);
@@ -127,8 +143,13 @@ try {
     await click("[data-mode-select="+mode+"]");
     assert(await geometry(),"viewport 320 rule failed "+mode+" "+JSON.stringify(await utility()));
     if(["expanded","compact","wide"].includes(mode)){
-      assert(await evalJs(`(()=>{const lyric=document.querySelector(".sample .lyric").getBoundingClientRect(); const controls=document.querySelector(".sample .under").getBoundingClientRect();
-        return lyric.bottom+4<=controls.top;})()`),"mobile lyrics must not overlap controls "+mode);
+      assert(await clearText(),"mobile lyric/time rectangles must not overlap controls "+mode);
+      await choose("wait");await click("#a-lyrics");
+      assert(await inside("等待确认"));
+      assert(await clearText(),"mobile lyric/time/status rectangles must not overlap controls "+mode);
+      await click("#resolve");
+      // Restore the confirmed-on baseline so comparisons all show the exact same lyric content.
+      if(await pressed("lyrics")==="false"){await click("#a-lyrics");await click("#resolve");}
     }
   }
   assert.deepEqual(await utility(),["lyrics","compactMore"]);
@@ -136,7 +157,9 @@ try {
   assert(await evalJs("document.querySelector('#rail-dialog').innerText.includes('设置')"));
   await key("Escape",27);
   assert.equal(await evalJs("document.activeElement.id"),"a-compactMore");
-  await screenshot("08-手机320-折叠仍可访问设置");
+  await choose("wait");await click("#a-lyrics");assert(await clearText());
+  await screenshot("08-手机320-主句时间和卡片内反馈");
+  await click("#resolve");
   await view(1280,920);
   await click("[data-mode-select=focus]");assert.equal((await utility()).length,4);
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"forced-colors",value:"active"}]});
@@ -147,7 +170,7 @@ try {
   await click("#resolve");assert.equal(await pressed("translate"),"true");
   await cdp("Emulation.setEmulatedMedia",{features:[{name:"forced-colors",value:"none"}]});
   await screenshot("09-专注-原图与可点样品");
-  notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
+  notes.push("PASS 320px H overflow: eight modes, >24px rail controls, at most four; all lyric/clock/inline cue/transport rectangles are separate; folded settings stays reachable; physical Space pressed translate and checked platform forced-colors media.");
   if(frames.length>=5){
     const videoDir=join(out,"../motion-frames");mkdirSync(videoDir,{recursive:true});
     let concat="";

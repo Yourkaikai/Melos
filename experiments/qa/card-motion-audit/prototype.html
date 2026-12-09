@@ -249,6 +249,26 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:126px;aspect-ratio:2.3;}
   .sample[data-mode=wide] .lyric{top:16%;}
 }
+
+/* Time and feedback have their own reading rail, never space taken from the transport. */
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]){min-height:126px;}
+.card-feedback{pointer-events:none;position:absolute;right:3%;bottom:calc(6.6% + 37px);
+ color:#f0f4ff;background:#162335ec;box-shadow:inset 0 0 0 1px #c6d0e458;
+ max-width:75%;padding:1px 6px;border-radius:5px;font-size:10px;font-weight:550;line-height:1.6;white-space:nowrap;z-index:3}
+.card-feedback:empty{display:none}
+.card-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.sample[data-mode=portrait] .card-feedback{top:12px;right:20px;bottom:auto;}
+.sample[data-mode=square] .card-feedback{right:6%;bottom:38%;}
+.sample[data-mode=focus] .card-feedback{right:3%;bottom:calc(5% + 33px);color:#eff5fb;background:#153e54;}
+@container (max-width:390px){
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .lyric span{display:none}
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .tools .clock{
+   display:inline-block;position:absolute;right:2px;bottom:calc(100% + 3px);margin:0;
+ }
+ .sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .card-feedback{bottom:calc(6.6% + 48px);}
+ .sample[data-mode=wide] .lyric{top:16%;}
+}
+@media(forced-colors:active){.card-feedback{border:1px solid CanvasText;background:Canvas;color:CanvasText}}
 </style>
 <main>
 <header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
@@ -257,11 +277,11 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
  <section class="proof" aria-labelledby="beforeTitle"><div class="label"><strong id="beforeTitle">01 · 原界面</strong><span>云 Windows · 原始截图</span></div><div class="board" id="before"></div><p class="paneNote" id="originalNote"></p></section>
  <section class="proof" aria-labelledby="afterTitle"><div class="label"><strong id="afterTitle">02 · 建议布局</strong><span>离线可点 · 同内容合成</span></div><div class="board" id="after"></div><p class="paneNote" id="designNote"></p></section>
 </div>
-<div id="feeling"><div class="lab"><div class="labline"><span class="role">模拟持久动作</span><select id="result" aria-label="模拟请求结果"><option value="ok">相符：约 0.7 秒后生效</option><option value="fail">失败：回到上次确认</option><option value="wait">悬而未决：请手动回读</option></select><button type="button" class="pill" id="resolve">模拟回读完成</button><button type="button" class="pill" id="reduce" aria-pressed="false">减弱动效</button></div><p id="status" role="status" aria-live="polite">提示：点右下的歌词、置顶或译，试试回读前后的区别。</p></div></div>
+<div id="feeling"><div class="lab"><div class="labline"><span class="role">模拟持久动作</span><select id="result" aria-label="模拟请求结果"><option value="ok">相符：约 0.7 秒后生效</option><option value="fail">失败：回到上次确认</option><option value="wait">悬而未决：请手动回读</option></select><button type="button" class="pill" id="resolve">模拟回读完成</button><button type="button" class="pill" id="reduce" aria-pressed="false">减弱动效</button></div><p id="status">提示：点右下的歌词、置顶或译，试试回读前后的区别。</p></div></div>
 <section class="clean"><h2>这次只动三件事</h2><p class="sub">源码固定 87de4b108e84。原图与设计样品分开；没有改 Melos，也没有做性能通过声明。</p>
 <div class="ruleCols">
 <article><h3>01 &nbsp; 播放层锁住</h3><p>产品落地保留原有布局容器、形状、点击区和键盘顺序；样品为独立仿绘，不能算作 WPF 像素一致验证。窄窗先折叠辅助动作，不挪播放三键。</p></article>
-<article><h3>02 &nbsp; 回读才持久</h3><p>一次性操作只闪约 180 ms；持久态先在同一按钮内短填约 136 ms，等待时轻描边。确认成功才保持色块；失败用明文提示并保留上次确认。减弱动效直接切换。</p></article>
+<article><h3>02 &nbsp; 回读才持久</h3><p>一次性操作只闪约 180 ms；持久态先在同一按钮内短填约 136 ms，等待时轻描边。确认成功才保持色块；等待／失败在卡片内有短文字，保留上次确认。减弱动效直接切换。</p></article>
 <article><h3>03 &nbsp; 不靠光点找信息</h3><p>将「有更新」和「打开设置」分开。出现更新才在设置按钮上显示不闪动的通知轮廓，并保留可读名称；不把通知当成已开启的开关，不新增空闲动效。</p></article>
 </div></section>
 <section class="clean"><h2>未裁原图</h2><p class="sub">同一合成曲目。任务栏控件由独立 WPF 宿主承载，并非 Explorer 实机；Focus 只捕获 WebView 内容。</p><div class="gallery" id="gallery"></div></section>
@@ -275,7 +295,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   const caps = JSON.parse(document.querySelector("#capture-data").textContent);
   const modes = {
     expanded:["展开 · 标准","07-expanded-player","顶部齿轮悬浮；右下已有时间、歌词、音量。","主控、进度按原位置锁定；时间仍是文字，歌词 / 音量 / 设置成一组。"],
-    compact:["展开 · 0.80","08-expanded-compact","实际 0.80 倍，辅助入口仍分在两个角。","实际支持 0.80 倍应保留同组三键。此手机样品在比它更窄时才折叠辅助项。"],
+    compact:["展开 · 0.80","08-expanded-compact","实际 0.80 倍，辅助入口仍分在两个角。","实际支持 0.80 倍应保留同组三键。更窄的手机样品才折叠辅助项，只留主句和时间文字。"],
     wide:["桌面 · 横卡","04-desktop-wide","外观、置顶、专注、关闭压在封面上缘；右下另有歌词。","歌词、置顶、专注、更多。卡片外观和关闭保留在菜单，曲目区只承载内容。"],
     portrait:["桌面 · 竖卡","03-desktop-portrait","大封面旁的四个小入口抢标题位置；底部播放组完整。","歌词、置顶、更多。利用卡片已有底部安静位置；若最低原生尺寸挤到播放区，保留一个更多入口，不增改播放区。"],
     square:["桌面 · 方卡","06-desktop-square","标题和歌词压在图上，顶边四个图标挤在一起。","给封面上缘留白。优先置顶和更多，更多中含外观、专注、关闭。"],
@@ -329,7 +349,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   };
   const readback = new Map();
   const txs = new Map();
-  let epoch = 0, mode = "expanded", restore = null;
+  let epoch = 0, inlineEpoch = 0, mode = "expanded", restore = null;
   const get = selector => document.querySelector(selector);
   const status = get("#status");
   const note = x => {status.textContent=x};
@@ -377,7 +397,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
       <div class="time" aria-label="播放至 32 秒，总时长 3 分 16 秒" role="img"></div></div>
       <div class="under"><div class="trans" role="group" aria-label="播放控件（不改）">${transport}</div>
       <div class="tools" role="group" aria-label="右下辅助动作">${(mode==="expanded"||mode==="compact"||mode==="wide")?'<span class="clock" aria-label="32 秒，3 分 16 秒">0:32 / 3:16</span>':""}${keyList}</div>
-      </div></div><div id="rail-dialog" role="dialog" aria-labelledby="rail-name" data-open="false"></div></section>`;
+      </div></div><span id="card-feedback" class="card-feedback" aria-hidden="true"></span><span id="card-live" class="card-live" role="status" aria-live="polite" aria-atomic="true"></span><div id="rail-dialog" role="dialog" aria-labelledby="rail-name" data-open="false"></div></section>`;
     get(".sample").dataset.lyricsOn=String(isConfirmed("lyrics"));
     get(".sample").dataset.translated=String(isConfirmed("translate"));
     if (mode==="focus") get(".sample .lyric").insertAdjacentHTML("beforeend",'<span class="translation">The tide washes against the window.</span>');
@@ -416,11 +436,22 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
       extraChoices(key).map(x=>`<button type="button" data-menu>${x}</button>`).join("");
     restore=btn;btn.setAttribute("aria-expanded","true");d.dataset.open="true";d.querySelector("[data-menu], [data-close]").focus();
   }
+  function inline(req, shown, spoken, expires=0) {
+    if(req.variant!==mode||req.token<inlineEpoch) return;
+    const ink=get("#card-feedback"), spokenLine=get("#card-live");
+    inlineEpoch=req.token;
+    ink.textContent=shown;
+    spokenLine.textContent=spoken;
+    if(expires) setTimeout(()=>{
+      if(inlineEpoch===req.token&&ink.isConnected) ink.textContent="";
+    },expires);
+  }
   function request(key,btn){
     if (txs.has(key)) {note(words[key]+"：还没回读，不重复发送。");return;}
     const req={token:++epoch,key,variant:mode,btn,expected:!isConfirmed(key),outcome:get("#result").value};
     txs.set(key,req);
     btn.dataset.stage="pending";
+    inline(req,"等待确认",words[key]+"：等待确认，先保留原状态。");
     note(words[key]+"：已发出请求，等待回读；当前状态不变。");
     if (req.outcome!=="wait") setTimeout(()=>settle(req,req.outcome==="ok"),690);
   }
@@ -430,6 +461,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     const {key,btn}=req;
     if (!ok) {
       btn.dataset.stage="failure";
+      inline(req,"未生效",words[key]+"：没有生效，仍是上一次确认的状态。",1600);
       note(words[key]+"：未收到相符状态，保留上次确认的"+(isConfirmed(key)?"「开」":"「关」")+"。");
       setTimeout(()=>{if(btn.dataset.stage==="failure") delete btn.dataset.stage;},235);
       return;
@@ -440,6 +472,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
     delete btn.dataset.stage;
     if(key==="lyrics") get(".sample").dataset.lyricsOn=String(req.expected);
     if(key==="translate") get(".sample").dataset.translated=String(req.expected);
+    inline(req,"",words[key]+"：已确认"+(req.expected?"开启。":"关闭。"));
     note(words[key]+"：已回读确认「"+(req.expected?"开":"关")+"」。");
   }
   get("#after").addEventListener("click",e=>{
