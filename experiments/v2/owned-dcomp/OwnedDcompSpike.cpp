@@ -378,7 +378,7 @@ Pixels grab_only_host(int x,int y) {
     need(ok!=0,"actual screen BitBlt of only the owned host rectangle");
     return result;
 }
-bool near(std::uint32_t p,std::uint32_t q,int slack=9) {
+bool rgbClose(std::uint32_t p,std::uint32_t q,int slack=9) {
     for(unsigned shift:{0u,8u,16u}) if(std::abs(int((p>>shift)&255u)-int((q>>shift)&255u))>slack) return false;
     return true;
 }
@@ -394,10 +394,10 @@ bool palette_only(Pixels const& screen,std::uint32_t body,std::uint32_t stripe) 
     // Fail closed: never save any pixels if there is an unexpected color in the owned rectangle.
     // Accepted shades include blending at the hard-clipped capsule edges, not another window.
     for(const auto p:screen) {
-        if(near(p,body) || near(p,jade) || near(p,stripe)) continue;
+        if(rgbClose(p,body) || rgbClose(p,jade) || rgbClose(p,stripe)) continue;
         bool blended=false;
         for(int i=1;i<16 && !blended;i++)
-            blended=near(p,blend(body,jade,i))||near(p,blend(body,stripe,i))||near(p,blend(jade,stripe,i));
+            blended=rgbClose(p,blend(body,jade,i))||rgbClose(p,blend(body,stripe,i))||rgbClose(p,blend(jade,stripe,i));
         if(!blended) return false;
     }
     return true;
@@ -444,8 +444,8 @@ void own_capture(Host const& owner,HWND overlay,std::uint32_t hostColor,std::uin
         px=grab_only_host(host.left,host.top);
         auto at=[&](int x,int y){return px.at(y*hostW+x)&0xffffffu;};
         sample={at(15,25),at(cx+1,cy+1),at(cx+capW/2,cy+18),at(cx+capW/2,hostH-2),at(cx+capW+2,cy+22)};
-        if(near(sample[0],hostColor) && near(sample[1],hostColor) && near(sample[2],jade) &&
-           near(sample[3],stripe) && near(sample[4],hostColor) && palette_only(px,hostColor,stripe)) {
+        if(rgbClose(sample[0],hostColor) && rgbClose(sample[1],hostColor) && rgbClose(sample[2],jade) &&
+           rgbClose(sample[3],stripe) && rgbClose(sample[4],hostColor) && palette_only(px,hostColor,stripe)) {
             save_png(px,path);
             std::printf("PASS %s actual composed crop (no fallback/pixel simulation): host=#%06X clippedCorner=#%06X capsule=#%06X flushBottom=#%06X adjacentOutside=#%06X geometry=(rightInset=%d, bottomInset=0)\n",
                 label,sample[0],sample[1],sample[2],sample[3],sample[4],rightInset);
