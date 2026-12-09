@@ -479,6 +479,7 @@
 
     <!-- One-click lyric visibility beside the playback clock: crisp filled luminous glyph when active vs quiet outline when off (zero dot). -->
     <Style x:Key="HiFiLyricsToggle" TargetType="CheckBox">
+        <Setter Property="AutomationProperties.Name" Value="{DynamicResource Loc.Common.Page.Lyrics}" />
         <Setter Property="ToolTipService.Placement" Value="Top" /><Setter Property="ToolTipService.VerticalOffset" Value="-6" /><Setter Property="ToolTipService.InitialShowDelay" Value="350" />
         <Setter Property="components:GlassControlMotion.Enabled" Value="True" /><Setter Property="components:GlassControlMotion.HoverScale" Value="1.07" /><Setter Property="components:GlassControlMotion.PressedScale" Value="0.94" />
         <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" />
