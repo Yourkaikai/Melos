@@ -25,7 +25,7 @@ try {
   }
   if(!$msu -or !(Test-Path -LiteralPath $msu -PathType Leaf)){throw 'Microsoft optical fixture absent.'}
   if((Get-Item -LiteralPath $msu).Length -ne 726217795 -or (Get-FileHash -LiteralPath $msu -Algorithm SHA1).Hash -ine '00bbf75a829a2cb4f37e4a2b876ea9503acfaf4d'){throw 'Exact file does not match public Microsoft Catalog digest/size.'}
-  $null=New-Item -ItemType File -LiteralPath (Join-Path $folder 'attempt.marker') -Force
+  $null=New-Item -ItemType File -Path (Join-Path $folder 'attempt.marker') -Force
   $wusa=Join-Path $env:windir 'System32\wusa.exe'
   if((Get-AuthenticodeSignature -LiteralPath $wusa).Status -ne 'Valid'){throw 'Built-in Windows Update installer trust could not be verified.'}
   Emit 'stock_wusa_running' 'No test signing, policy override, altered service config, or guest network.'
