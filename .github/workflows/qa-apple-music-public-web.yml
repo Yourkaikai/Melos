@@ -1,0 +1,33 @@
+name: QA Apple Music public signed-out preview (no account)
+on:
+  push:
+    branches: [qa/melos-apple-public-web-20261209]
+    paths:
+      - 'qa/apple-music-public-web/**'
+      - '.github/workflows/qa-apple-music-public-web.yml'
+permissions:
+  contents: read
+jobs:
+  public-preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - name: Visit the public Apple Music page in a dedicated Chrome profile and observe exact Melos if it plays
+        shell: pwsh
+        run: qa/apple-music-public-web/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'apple-preview-evidence')
+      - name: Upload clock, UI and native-session receipts only, no music or installers
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-apple-preview-${{ matrix.host }}
+          path: ${{ runner.temp }}/apple-preview-evidence/
+          retention-days: 14
+          if-no-files-found: warn
