@@ -29,8 +29,14 @@ internal static class Program
 
         try
         {
-            var app = new ResourceOnlyApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            app.InitializeComponent(); // Load real styles, but never start the application-level host, update check or shell tray.
+            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            // The generated application registers ordinary WPF event delegates. Resources are
+            // already loaded; remove the app-wide startup and exit handlers before pumping.
+            app.Startup -= (StartupEventHandler)typeof(App).GetMethod("OnStartup", BindingFlags.Instance | BindingFlags.NonPublic,
+                null, [typeof(object), typeof(StartupEventArgs)], null)!.CreateDelegate(typeof(StartupEventHandler), app);
+            app.Exit -= (ExitEventHandler)typeof(App).GetMethod("OnExit", BindingFlags.Instance | BindingFlags.NonPublic,
+                null, [typeof(object), typeof(ExitEventArgs)], null)!.CreateDelegate(typeof(ExitEventHandler), app);
             VerifyFramelessControl();
             VerifyBordered(args[0] == "old");
             VerifyAvoidIconsDisabled(args[0] == "old");
@@ -42,14 +48,6 @@ internal static class Program
             Console.Error.WriteLine(ex);
             return 1;
         }
-    }
-
-    private sealed class ResourceOnlyApp : App
-    {
-        // WPF may dispatch Startup before Application.Run when our positive control pumps the dispatcher.
-        // Do not raise the inherited Startup/Exit events; they run the product-wide shell host and can re-load fixture settings.
-        protected override void OnStartup(StartupEventArgs e) { }
-        protected override void OnExit(ExitEventArgs e) { }
     }
 
     private static void VerifyFramelessControl()
@@ -183,7 +181,7 @@ internal static class Program
             Check(Child != IntPtr.Zero && GetParent(Child) == Parent.Handle, "The real WPF taskbar child did not dock");
             Window.ApplySnapshot(MediaSnapshot.Disconnected with
             {
-                IsConnected = true, CanPlayPause = true, SourceId = "melos-local-geometry-fixture",
+                IsConnected = true, IsPlaying = true, CanPlayPause = true, SourceId = "melos-local-geometry-fixture",
                 SourceName = "Melos isolated fixture", Title = "Native visible test session",
                 Artist = "Generated QA metadata"
             });
