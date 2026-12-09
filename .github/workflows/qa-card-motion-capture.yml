@@ -7,8 +7,10 @@ on:
       - '.github/workflows/qa-card-motion-capture.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
   stable-visual:
+    if: ${{ !startsWith(github.event.head_commit.message, 'QA replay:') }}
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -66,6 +68,7 @@ jobs:
 
   prototype:
     needs: stable-visual
+    if: ${{ always() && (needs.stable-visual.result == 'success' || (needs.stable-visual.result == 'skipped' && startsWith(github.event.head_commit.message, 'QA replay:'))) }}
     runs-on: windows-2025
     timeout-minutes: 9
     steps:
@@ -76,9 +79,18 @@ jobs:
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
+        if: needs.stable-visual.result == 'success'
         with:
           name: melos-v142-card-visuals
           path: ${{ runner.temp }}/original-card-images
+      - name: Reuse the pinned, already inspected V1.4.2 capture from the isolated runner
+        if: needs.stable-visual.result == 'skipped'
+        uses: actions/download-artifact@v4
+        with:
+          name: melos-v142-card-visuals
+          path: ${{ runner.temp }}/original-card-images
+          run-id: 48196033221
+          github-token: ${{ github.token }}
       - name: Run the offline sample in an isolated Windows Chromium profile
         shell: pwsh
         run: |

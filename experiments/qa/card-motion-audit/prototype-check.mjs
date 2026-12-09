@@ -50,7 +50,14 @@ try {
     await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...r,button:"left",clickCount:1});
     await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...r,button:"left",clickCount:1});
   };
-  const key=async(k,v)=>{await cdp("Input.dispatchKeyEvent",{type:"rawKeyDown",key:k,code:k===" "?"Space":k,windowsVirtualKeyCode:v});await cdp("Input.dispatchKeyEvent",{type:"keyUp",key:k,code:k===" "?"Space":k,windowsVirtualKeyCode:v});};
+  const key=async(k,v)=>{
+    const code=k===" "?"Space":k;
+    const basics={key:k,code,windowsVirtualKeyCode:v,nativeVirtualKeyCode:v};
+    const text=k==="Enter"?"\r":k===" "?" ":"";
+    await cdp("Input.dispatchKeyEvent",{type:text?"keyDown":"rawKeyDown",...basics,...(text?{text,unmodifiedText:text}:{})});
+    await cdp("Input.dispatchKeyEvent",{type:"keyUp",...basics});
+    await delay(75);
+  };
   const choose=val=>evalJs(sel("#result")+".value="+JSON.stringify(val));
   const pressed=k=>evalJs(sel("#a-"+k)+".getAttribute('aria-pressed')");
   const fill=k=>evalJs("Number(getComputedStyle("+sel("#a-"+k)+",'::before').opacity)");
@@ -118,7 +125,7 @@ try {
   await view(320,850);
   for(const mode of ["compact","wide","portrait","square","float","capsule","focus","expanded"]){
     await click("[data-mode-select="+mode+"]");
-    assert(await geometry(),"viewport 320 rule failed "+mode);
+    assert(await geometry(),"viewport 320 rule failed "+mode+" "+JSON.stringify(await utility()));
   }
   assert.deepEqual(await utility(),["lyrics","compactMore"]);
   await click("#a-compactMore");

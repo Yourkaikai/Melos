@@ -215,6 +215,29 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
 .sample[data-mode=capsule]:is(:hover,:focus-within) .tools{opacity:1;pointer-events:auto}
 @container (max-width:335px){.sample[data-mode=wide] .tools #a-pin{display:none}}
 @media(forced-colors:active){.sample[data-mode=focus] .icon[data-confirmed=true]{color:HighlightText;}}
+
+/* Keep the existing transport contrast; only the utility tiles receive state ink. */
+.sample:not([data-mode=capsule]):not([data-mode=focus]) .trans button.play {
+  color:#f5f6f7;
+  background:radial-gradient(ellipse at 30% 12%,#313944 0%,#2c3540 36%,#222a37 76%,#1d2633 100%);
+  box-shadow:inset 0 0 0 1px #ffffff0d;
+}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) {
+  background:radial-gradient(ellipse at 98% 1%,#3a2032 0%,transparent 49%),
+    radial-gradient(ellipse at 66% 20%,#303244 0%,transparent 58%),
+    linear-gradient(164deg,#1b2231,#0a1422 82%,#121d29);
+}
+.sample:is([data-mode=expanded],[data-mode=compact]) .lyric strong{color:#aac6df;font-size:clamp(13px,3.3cqw,20px)}
+.sample:is([data-mode=expanded],[data-mode=compact]) .lyric span{color:#8f9fb0}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .trans button {
+  width:clamp(22px,4.4cqw,28px);height:clamp(22px,4.4cqw,28px)
+}
+.sample:is([data-mode=expanded],[data-mode=compact],[data-mode=wide]) .trans button.play {
+  width:clamp(27px,5.35cqw,34px);height:clamp(27px,5.35cqw,34px)
+}
+
+.sample .icon[data-confirmed=true][data-stage=pending]::before{animation:none;opacity:.68}
+.sample[data-mode=focus] .under{left:min(36%,calc(100% - 228px));}
 </style>
 <main>
 <header><div><div class="eyebrow">MELOS &nbsp;/&nbsp; 交互审查 01</div><h1>把反馈留在按钮里</h1><p class="lede">同一曲目，不动上一首／播放／下一首。辅助动作只在右下；点下先给反馈，得到确认才亮。</p></div><div class="tags"><span class="tag">正式 V1.4.2 源码基线</span><span class="tag">右侧是未接入 Melos 的设计样品</span></div></header>
@@ -282,7 +305,7 @@ body[data-reduce=true] .icon[data-stage=failure]{box-shadow:inset 0 0 0 1.5px #f
   const versions = Object.keys(modes);
   const sourceLabels = {
     "01-capsule-rest":"01 · 胶囊静态 · 独立宿主",
-    "02-capsule-hover":"02 · 胶囊悬浮调用 · 独立宿主（见捕获备注）",
+    "02-capsule-hover":"02 · 调用悬浮 · 独立宿主中未见样式差异",
     "03-desktop-portrait":"03 · 竖向桌面卡 · 340 × 582",
     "04-desktop-wide":"04 · 横向桌面卡 · 672 × 274",
     "05-floating-minimal":"05 · 极简浮窗 0.80 · 491 × 91",
