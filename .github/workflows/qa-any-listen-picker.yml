@@ -1,0 +1,58 @@
+name: QA Any Listen genuine owned file-picker readback
+on:
+  push:
+    branches: [qa/melos-player-compat-expanded-20261209]
+    paths:
+      - 'qa/player-compat-any-picker/**'
+      - '.github/workflows/qa-any-listen-picker.yml'
+permissions:
+  contents: read
+jobs:
+  player:
+    name: '${{ matrix.player }} / ${{ matrix.image }}'
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { player: any, image: windows-latest, harness: run-local }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Validate exact tagged Melos product scope
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'QA is not based on the official V1.4.2 product' }
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Tagged production source has changed' }
+          dotnet --list-sdks
+          node --version
+          python --version
+      - name: Build evidence probe against the exact tagged source
+        run: dotnet build qa/player-compat-expanded/ExpandedProbe.csproj -c Release -o expanded-probe
+      - name: Validate fixture parser without launching an app
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'qa/player-compat-any-picker/run-local.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+          node --check qa/player-compat-any-picker/context-local.mjs
+          if ($LASTEXITCODE) { throw 'Renderer fixture did not parse' }
+      - name: Obtain official player, launch and measure offline synthetic media
+        shell: pwsh
+        run: qa/player-compat-any-picker/${{ matrix.harness }}.ps1 -Player '${{ matrix.player }}' -Probe expanded-probe/MelosExpandedQaProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP 'player-picker-evidence')
+      - name: Upload evidence only (no app, installers, media, profiles, credentials, or releases)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'owned-picker-V142-${{ matrix.player }}-${{ matrix.image }}'
+          path: ${{ runner.temp }}/player-picker-evidence/
+          if-no-files-found: warn
+          retention-days: 14
