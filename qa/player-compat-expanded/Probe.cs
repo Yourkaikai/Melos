@@ -70,6 +70,13 @@ static class ExpandedPlayerProbe
         while(watch.ElapsedMilliseconds<ms);
         return null;
     }
+    static IMediaSourceProvider TaggedInternal(string name,params object?[] args)
+    {
+        // Harness only: instantiate the exact tagged internal provider; its assembly is not modified.
+        var definition=typeof(MediaSessionService).Assembly.GetType("AFMediaBar.Classes.Services."+name,throwOnError:true)!;
+        return (IMediaSourceProvider)(Activator.CreateInstance(definition,args)
+            ??throw new InvalidOperationException("No tagged adapter: "+name));
+    }
     static async Task Run(bool observeOnly)
     {
         SettingsManager.SetLyricsEnabled(false);
@@ -80,8 +87,8 @@ static class ExpandedPlayerProbe
         {
             "lx" => [new LxMusicMediaProvider(lyrics)],
             "netease" => [new NetEaseMediaProvider(lyrics)],
-            "soda" => [new SodaMusicMediaProvider()],
-            "kuwo" => [new KuwoMusicMediaProvider(lyrics)],
+            "soda" => [TaggedInternal("SodaMusicMediaProvider")],
+            "kuwo" => [TaggedInternal("KuwoMusicMediaProvider",lyrics,null)],
             "bodian" => [new BodianMusicMediaProvider(lyrics)],
             _=>[]
         };
