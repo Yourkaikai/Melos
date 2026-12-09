@@ -1,6 +1,6 @@
 # V2 Focus quality-first QA gate
 
-QA only, forked from exact original application commit 1c2a1b4. No default, source renderer, artwork, motion, settings schema, packaged binary or release change. Windows Server 2025 x64 with an interactive disposable GitHub desktop only.
+QA only, forked from exact original application commit 1c2a1b4. No default, source renderer, artwork, motion, settings schema, packaged binary or release change. Windows Server 2025 x64 with an interactive disposable GitHub desktop only. The runner may start with reduced motion; the guarded test temporarily enables only this guest session's animation value, checks the stock browser reports motion enabled, and restores the exact former value in finally. There is no registry/profile update and no product accessibility change.
 
 ## Which A/B is here
 

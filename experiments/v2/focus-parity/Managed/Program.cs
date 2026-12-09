@@ -215,14 +215,22 @@ internal static class Program
         finally { FocusLyricsWindow.CloseCurrent(); card.Close(); }
     }
 
-    private static async Task See(WebView2 view,string line,string translation,bool playing) =>
-        await Until(async()=> {
-            var data=await State(view);
-            return data.GetProperty("visible").GetBoolean() && data.GetProperty("ink").GetBoolean() &&
-                data.GetProperty("live").GetString()?.Contains(line,StringComparison.Ordinal)==true &&
-                data.GetProperty("translation").GetString()==translation && data.GetProperty("translationVisible").GetBoolean() &&
-                data.GetProperty("playLabel").GetString()==(playing?"暂停播放":"播放");
-        },"original readable lyric + visible bilingual + matching transport: "+line);
+    private static async Task See(WebView2 view,string line,string translation,bool playing)
+    {
+        JsonElement latest=default;
+        try {
+            await Until(async()=> {
+                var data=latest=await State(view);
+                return data.GetProperty("visible").GetBoolean() && data.GetProperty("ink").GetBoolean() &&
+                    data.GetProperty("live").GetString()?.Contains(line,StringComparison.Ordinal)==true &&
+                    data.GetProperty("translation").GetString()==translation && data.GetProperty("translationVisible").GetBoolean() &&
+                    data.GetProperty("playLabel").GetString()==(playing?"暂停播放":"播放");
+            },"original readable lyric + visible bilingual + matching transport: "+line);
+        } catch(TimeoutException) {
+            if(latest.ValueKind!=JsonValueKind.Undefined)Console.Error.WriteLine("V2_LAST_READBACK "+latest.GetRawText());
+            throw;
+        }
+    }
 
     private static Task<JsonElement> State(WebView2 view) => Eval(view,"""
         (()=>{const lyric=document.querySelector('#lyric-canvas'), current=document.querySelector('#focus-bilingual'),

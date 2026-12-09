@@ -52,43 +52,9 @@ jobs:
           "@ | Set-Content build.cmd -Encoding ascii
           & cmd.exe /d /c .\build.cmd
           if($LASTEXITCODE -or !(Test-Path -LiteralPath 'NativeReplay.exe')){throw 'Native x64 build failed'}
-      - name: Real owned original card and Focus input capture; no replacement browser
+      - name: Real original → isolated native readback as one volatile motion-controlled session
         shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $PSNativeCommandUseErrorActionPreference=$false
-          $dir=Join-Path $env:RUNNER_TEMP 'focus-parity-evidence'
-          $dll=Join-Path $env:RUNNER_TEMP 'focus-parity-build/managed/FocusParityCapture.dll'
-          $log=Join-Path $env:RUNNER_TEMP 'focus-parity-original.log'
-          $env:AFMEDIABAR_DATA_DIR=Join-Path $env:RUNNER_TEMP ('focus-fixture-profile-'+[guid]::NewGuid().ToString('N'))
-          $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP ('focus-fixture-web-'+[guid]::NewGuid().ToString('N'))
-          Remove-Item Env:MELOS_FOCUS_ENTRY_COMPARE -ErrorAction SilentlyContinue
-          # Offer the override at process startup. The QA process verifies it or the exact fresh original profile.
-          & dotnet $dll $dir 2>&1 | Tee-Object -FilePath $log
-          $code=$LASTEXITCODE
-          if(Test-Path $dir){Copy-Item -LiteralPath $log (Join-Path $dir 'original.log')}
-          if($code){throw "Original proof failed with $code; do not run a replacement or offscreen fallback"}
-      - name: Verify isolation, then independent visible native DComp byte equality and negative pixel
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $PSNativeCommandUseErrorActionPreference=$false
-          $dir=Join-Path $env:RUNNER_TEMP 'focus-parity-evidence'
-          $seen=@(Get-Content -LiteralPath (Join-Path $dir 'original-resources.ndjson') | ForEach-Object {($_|ConvertFrom-Json).processes} | Sort-Object id -Unique)
-          if($seen.Count -lt 3){throw 'Original resource records did not include the actual render group'}
-          $until=[DateTime]::UtcNow.AddSeconds(15)
-          do{
-            $live=@($seen | Where-Object {
-              $proc=Get-Process -Id $_.id -ErrorAction SilentlyContinue
-              $proc -and [Math]::Abs(($proc.StartTime.ToUniversalTime()-([DateTime]$_.startedUtc).ToUniversalTime()).TotalSeconds) -lt 0.1
-            })
-            if($live.Count){Start-Sleep -Milliseconds 250}
-          }while($live.Count -and [DateTime]::UtcNow -lt $until)
-          "same original processes still alive before native receiver: $($live.Count)" | Set-Content -LiteralPath (Join-Path $dir 'phase-isolation.txt')
-          if($live.Count){throw 'Original process group still alive; no co-resident incomparable replay'}
-          $exe=Join-Path $env:RUNNER_TEMP 'focus-parity-build/NativeReplay.exe'
-          & $exe $dir 2>&1 | Tee-Object -FilePath (Join-Path $dir 'native.log')
-          if($LASTEXITCODE){throw 'Native visible exact pixel transport or negative control verification failed'}
+        run: ./experiments/v2/focus-parity/RunDesktop.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
