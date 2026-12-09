@@ -336,7 +336,7 @@ function RunAimpComparison([int]$ownedId,[string]$exe,[string]$fixtureA,[string]
     $assignments=[regex]::Matches($all,'(?m)\b(AIMP_RA_CMD_\w+)\s*=\s*([0-9]+|AIMP_RA_CMD_BASE\s*\+\s*[0-9]+)\s*;')
     $baseCommand=@($assignments|Where-Object {$_.Groups[1].Value -eq 'AIMP_RA_CMD_BASE'}|ForEach-Object {[int]$_.Groups[2].Value}|Select-Object -Unique)
     if($baseCommand.Count -ne 1 -or $baseCommand[0] -ne 10) { throw 'Official AIMP SDK command base was not uniquely verified as 10' }
-    $publishedExpectations=[ordered]@{PLAY=13; PLAYPAUSE=14; PAUSE=15; NEXT=17; PREV=18}
+    $publishedExpectations=[ordered]@{PLAY=13; PLAYPAUSE=14; PAUSE=15; STOP=16; NEXT=17; PREV=18}
     foreach($entry in $publishedExpectations.GetEnumerator()) {
         $macro='AIMP_RA_CMD_'+$entry.Key
         $values=@($assignments|Where-Object {$_.Groups[1].Value -eq $macro}|ForEach-Object{
@@ -358,7 +358,7 @@ function RunAimpComparison([int]$ownedId,[string]$exe,[string]$fixtureA,[string]
     $argsList=@('--aimp-ab',[string]$ownedId,(Quote $exe),(Quote $fixtureA),(Quote $fixtureB)) -join ' '
     $f=Start-Process -FilePath $probeExe -ArgumentList $argsList -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     $script:children.Add($f)
-    if(!$f.WaitForExit(145000) -or $f.ExitCode -ne 0) {
+    if(!$f.WaitForExit(185000) -or $f.ExitCode -ne 0) {
         if(Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out | Write-Host }
         throw 'AIMP independent transport verification did not complete successfully'
     }
@@ -366,7 +366,10 @@ function RunAimpComparison([int]$ownedId,[string]$exe,[string]$fixtureA,[string]
     $steps=@(Get-Content -LiteralPath $out | Where-Object { $_.StartsWith('{') } | ForEach-Object { $_|ConvertFrom-Json -AsHashtable })
     $verdict=@($steps|Where-Object { $_.stage -eq 'aimp-ab-result' })
     if($verdict.Count -ne 1) { throw 'AIMP A/B emitted no unique final result' }
-    return @{ sdkSha256=$sha; resumeRemoteCommandPresent=$false; actualWindowsSession=@($steps|Where-Object {$_.stage -eq 'aimp-real-smtc'}); trials=$verdict[0] }
+    $natural=@($steps|Where-Object {$_.stage -eq 'aimp-natural-result'})
+    if($natural.Count -ne 1) { throw 'The natural-playback AIMP comparison did not report a unique result' }
+    return @{ sdkSha256=$sha; resumeRemoteCommandPresent=$false; actualWindowsSession=@($steps|Where-Object {$_.stage -eq 'aimp-real-smtc'});
+        trials=$verdict[0]; naturalPlayback=$natural[0] }
 }
 function GetBrowserState([string]$profile,[string]$uri) {
     $raw= & node (Join-Path $PSScriptRoot 'edge-fixture.mjs') $profile $uri 'state'

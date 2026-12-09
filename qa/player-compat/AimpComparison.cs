@@ -20,7 +20,7 @@ static partial class PlayerProbe
     {
         const uint WmCommand=0x0400+0x75, WmProperty=0x0400+0x77;
         const int Pos=0x20, Duration=0x30, State=0x40, Set=1;
-        const int Play=13, PlayPause=14, Pause=15, Next=17, Previous=18;
+        const int Play=13, PlayPause=14, Pause=15, Stop=16, Next=17, Previous=18;
         const int Playing=2, Paused=1;
         readonly Process owned;
         readonly string exe, alpha, beta;
@@ -262,6 +262,113 @@ static partial class PlayerProbe
                 last.State==Playing && last.Position>=1000 ? "next-playing" : "next-selected-not-playing";
             return new("next",round,arm,route,before,first,last,category,samples);
         }
+        record NaturalSample(long ElapsedMs,Reading Player,Engine? Snapshot);
+        record NaturalTrial(int Round,string Action,string Route,Reading Before,Engine? BeforeSnapshot,
+            NaturalSample? FirstRealPlaying,NaturalSample? FirstTaggedPlaying,NaturalSample? FirstAgreement,
+            bool RealRestarted, bool TaggedZeroWhilePlayerNotZero, bool TaggedDelayedPlaying,
+            NaturalSample Final, NaturalSample[] Samples);
+
+        async Task<Reading> PlayAlphaNaturallyThenPause()
+        {
+            if(Same(PlayerPath(),beta)) {
+                Position(0);
+                Command(Previous);
+                await Task.Delay(220);
+                if(Same(PlayerPath(),beta)) Command(Previous);
+                await Wait(r=>Same(r.Path,alpha),3000,"naturally replaying the known first waveform");
+            }
+            Command(Stop);
+            await Wait(r=>r.State!=Playing,2300,"reset to the native stopped baseline");
+            Command(Play);
+            await Wait(r=>Same(r.Path,alpha)&&r.State==Playing&&In(r.Position,0,800),2700,"same A started from zero");
+            await Wait(r=>Same(r.Path,alpha)&&r.State==Playing&&In(r.Position,5850,6400),7500,"same A played naturally to the baseline");
+            // Reproduce the original Melos action. Do not seek once pause has been requested.
+            var acknowledged=await melos.SetPlaybackAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(acknowledged,"tagged Melos pause did not acknowledge");
+            await Wait(r=>Same(r.Path,alpha)&&r.State==Paused&&In(r.Position,5800,6750),2800,"the SDK must confirm actual unseeked pause near 6 seconds");
+            var displayed=await WaitEngine(melos,e=>Matches(e.Title)&&!e.Playing,4);
+            Check(displayed is not null,"tagged Melos did not publish the actual pause before the next action");
+            return Read();
+        }
+
+        async Task<NaturalTrial> TraceNatural(int round,string operation,string arm)
+        {
+            await PlayAlphaNaturallyThenPause();
+            string wanted=alpha,title=TrackA;
+            if(operation=="next") {
+                bool accepted=await melos.SetPlaybackAsync(true).WaitAsync(TimeSpan.FromSeconds(5));
+                Check(accepted,"natural Next setup failed to resume");
+                await Wait(r=>Same(r.Path,alpha)&&r.State==Playing,2200,"natural Next setup never resumed");
+                var confirmed=await WaitEngine(melos,e=>Matches(e.Title)&&e.Playing,4);
+                Check(confirmed is not null,"natural Next setup lacks tagged playing snapshot");
+                wanted=beta; title=TrackB;
+            }
+            var before=Read(); var tagBefore=Read(melos);
+            Check(Same(before.Path,alpha) && before.State==(operation=="next"?Playing:Paused),
+                "the pre-command player identity/state unexpectedly changed");
+            Stopwatch latency=Stopwatch.StartNew();
+            async Task<string> Issue() {
+                if(arm=="native-cli") {
+                    NativeCli(operation=="next"?"/NEXT":"/PLAYPAUSE");
+                    return "AIMP documented native CLI "+(operation=="next"?"/NEXT":"/PLAYPAUSE");
+                }
+                if(arm=="guarded-sdk") {
+                    Check(Same(PlayerPath(),alpha) && Read().State==Paused,"same-track paused state required for toggle");
+                    Command(PlayPause);
+                    return "AIMP SDK PlayPause on freshly confirmed paused fixture";
+                }
+                if(operation=="next") {
+                    await melos.SkipNextAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    return "Melos V1.4.2 provider Next";
+                }
+                bool accepted=await melos.SetPlaybackAsync(true).WaitAsync(TimeSpan.FromSeconds(5));
+                return "Melos V1.4.2 provider Play; accepted="+accepted;
+            }
+            var sending=Issue();
+            var observations=new List<NaturalSample>();
+            do {
+                var raw=Read(); var displayed=Read(melos);
+                observations.Add(new(latency.ElapsedMilliseconds,raw,displayed));
+                if(latency.ElapsedMilliseconds>=2400) break;
+                await Task.Delay(50);
+            } while(true);
+            var route=await sending;
+            var firstRaw=observations.FirstOrDefault(x=>Same(x.Player.Path,wanted)&&x.Player.State==Playing);
+            var firstTagged=observations.FirstOrDefault(x=>x.Snapshot is { Playing:true } displayed&&Matches(displayed.Title,title));
+            var agreement=observations.FirstOrDefault(x=>Same(x.Player.Path,wanted)&&x.Player.State==Playing&&
+                x.Snapshot is { Playing:true } displayed && Matches(displayed.Title,title) &&
+                Math.Abs(displayed.Position*1000-x.Player.Position)<=550);
+            bool zeroThoughNotZero=observations.Any(x=>x.Player.Position>=5000 && Same(x.Player.Path,alpha)&&x.Player.State==Playing&&
+                x.Snapshot is { Playing:true,Position:<0.20 } shown&&Matches(shown.Title,TrackA));
+            return new(round,operation,route,before,tagBefore,firstRaw,firstTagged,agreement,
+                operation=="resume"&&firstRaw?.Player.Position<1000,
+                zeroThoughNotZero,
+                firstRaw is not null && (firstTagged is null || firstTagged.ElapsedMs-firstRaw.ElapsedMs>=300),
+                observations.Last(),observations.ToArray());
+        }
+
+        async Task RunNaturalProtocol()
+        {
+            var trials=new List<NaturalTrial>();
+            string[][] arms=[["native-cli","melos","guarded-sdk"],["guarded-sdk","melos","native-cli"]];
+            for(int round=1;round<=arms.Length;round++)
+                foreach(string arm in arms[round-1]) {
+                    var trial=await TraceNatural(round,"resume",arm); trials.Add(trial);
+                    Log(new {stage="aimp-natural-samples",trial});
+                }
+            foreach(string arm in new[]{"native-cli","melos"}) {
+                var trial=await TraceNatural(1,"next",arm); trials.Add(trial);
+                Log(new {stage="aimp-natural-samples",trial});
+            }
+            Log(new {stage="aimp-natural-result",trials=trials.Select(x=>new{x.Action,x.Round,x.Route,
+                pausedOrPlayingMillis=x.Before.Position,firstRawMillis=x.FirstRealPlaying?.Player.Position,
+                firstRawLatencyMs=x.FirstRealPlaying?.ElapsedMs,firstTaggedSeconds=x.FirstTaggedPlaying?.Snapshot?.Position,
+                firstTaggedLatencyMs=x.FirstTaggedPlaying?.ElapsedMs,firstAgreementLatencyMs=x.FirstAgreement?.ElapsedMs,
+                x.RealRestarted,x.TaggedZeroWhilePlayerNotZero,x.TaggedDelayedPlaying,
+                finalRawState=x.Final.Player.State,finalRawMillis=x.Final.Player.Position,finalTaggedPlaying=x.Final.Snapshot?.Playing,
+                finalTaggedSeconds=x.Final.Snapshot?.Position})});
+        }
+
         public async Task Execute()
         {
             try { native=await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)); }
@@ -286,6 +393,7 @@ static partial class PlayerProbe
                 }
             Log(new {stage="aimp-ab-result",resume=resume.Select(x=>new{x.Round,x.Which,x.Route,pausedMs=x.Before.Position,
                 firstPlayingMs=x.FirstPlaying?.Position,lastMs=x.Last.Position,x.Result}),next=next.Select(x=>new{x.Round,x.Which,x.Route,x.Result,lastMs=x.Last.Position})});
+            await RunNaturalProtocol();
         }
         [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
         static extern nint FindWindowW(string cls,string? caption);
