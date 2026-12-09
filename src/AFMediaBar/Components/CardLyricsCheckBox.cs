@@ -59,7 +59,7 @@ public sealed class CardLyricsCheckBox : CheckBox
     }
 
     private bool CanAnimate() =>
-        IsLoaded && IsVisible && MotionPolicy.ResolveCurrent().UseTransitions &&
+        IsLoaded && IsVisible && !SystemParameters.HighContrast && MotionPolicy.ResolveCurrent().UseTransitions &&
         GlassControlMotion.GetMotionStrength(this) > 0 && (AllowConfirmAnimation?.Invoke() ?? true);
 
     private void StartGlyphFade()

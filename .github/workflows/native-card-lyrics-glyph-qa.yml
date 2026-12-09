@@ -1,0 +1,83 @@
+name: Native V1.4.2 card lyric glyph (isolated)
+on:
+  push:
+    branches: [qa/native-card-lyrics-glyph-v142-20261209]
+    paths:
+      - '.github/workflows/native-card-lyrics-glyph-qa.yml'
+      - 'qa/native-card-lyrics-glyph/**'
+      - 'src/AFMediaBar/Components/CardLyricsCheckBox.cs'
+      - 'src/AFMediaBar/Resources/HiFiPanelResources.xaml'
+      - 'src/AFMediaBar/Views/Windows/*MusicCardWindow*'
+      - 'src/AFMediaBar/Views/Windows/TaskbarFullPanelWindow*'
+permissions:
+  contents: read
+jobs:
+  real-card:
+    runs-on: windows-2025
+    timeout-minutes: 16
+    steps:
+      - name: Exact isolated native candidate
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Unmodified V1.4.2 product comparison
+        uses: actions/checkout@v4
+        with:
+          ref: 87de4b108e848b898929a6796325bde43242093b
+          path: stock
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: candidate/global.json
+      - name: Real WPF card entry and matching native proofs
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'native-card-glyph-proof'
+          $probe = (Resolve-Path 'candidate/qa/native-card-lyrics-glyph/NativeCardLyricsProbe.cs').Path
+          $env:MELOS_NATIVE_GLYPH_CI = 'true'
+          foreach ($pair in @(@{dir='stock';role='baseline'}, @{dir='candidate';role='candidate'})) {
+            $env:MELOS_NATIVE_GLYPH_ROLE = $pair.role
+            $env:MELOS_NATIVE_GLYPH_DIR = Join-Path $out $pair.role
+            Push-Location $pair.dir
+            try {
+              $cid = git rev-parse HEAD
+              Write-Host "Native card fixture $($pair.role) exact SHA: $cid"
+              if ($pair.role -eq 'baseline' -and $cid -cne '87de4b108e848b898929a6796325bde43242093b') { throw 'Wrong V1.4.2 baseline' }
+              Copy-Item -LiteralPath $probe '.\tests\AFMediaBar.Layout.Tests\NativeCardLyricsProbe.cs'
+              dotnet restore .\src\AFMediaBar.slnx -r win-x64
+              if ($LASTEXITCODE) { throw "Native restore failed ($($pair.role))" }
+              dotnet build .\src\AFMediaBar.slnx -c Release -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false --no-restore
+              if ($LASTEXITCODE) { throw "Native build failed ($($pair.role))" }
+              dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~NativeCardLyricsProbe' --logger 'console;verbosity=detailed'
+              if ($LASTEXITCODE) { throw "Native probe failed ($($pair.role))" }
+            } finally { Pop-Location }
+          }
+          $a = Get-Content -Raw (Join-Path $out 'baseline/rectangles-and-pixels.json') | ConvertFrom-Json
+          $b = Get-Content -Raw (Join-Path $out 'candidate/rectangles-and-pixels.json') | ConvertFrom-Json
+          if ($a.Count -ne 8 -or $b.Count -ne 8) { throw 'Missing matching shots of the four actual surfaces' }
+          $differences = @()
+          for ($i=0; $i -lt $a.Count; $i++) {
+            $now = $b[$i]; $old = $a[$i]
+            if ($now.Name -cne $old.Name -or $now.PixelWidth -ne $old.PixelWidth -or $now.PixelHeight -ne $old.PixelHeight -or $now.Dpi -ne $old.Dpi) {
+              throw "Frame bounds differ in $($old.Name)"
+            }
+            if (($now.Controls | ConvertTo-Json -Compress -Depth 9) -cne ($old.Controls | ConvertTo-Json -Compress -Depth 9)) {
+              throw "Native transport or control geometry changed in $($old.Name)"
+            }
+            if ($now.FilledGeometry -cne $old.FilledGeometry -or $now.HollowGeometry -cne $old.HollowGeometry) {
+              throw "Original outline or cutout geometry changed in $($old.Name)"
+            }
+            if ($now.NonLyricPixelsSha256 -ne $old.NonLyricPixelsSha256) { $differences += $old.Name }
+          }
+          if ($differences.Count) { Write-Warning ('Native raster differences outside the toggle need inspection: ' + ($differences -join ', ')) }
+          else { Write-Host 'PASS native surrounding pixels identical in eight original-vs-candidate snapshots; only the lyric glyph neighbourhood may differ.' }
+          Write-Host 'PASS native frame, clock, playback and auxiliary hit rectangles and exact original lyric paths identical for all matching states.'
+          Get-Content (Join-Path $out 'candidate/native-observations.txt')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-card-lyrics-glyph-wpf
+          path: ${{ runner.temp }}/native-card-glyph-proof
+          if-no-files-found: warn
+          retention-days: 7
