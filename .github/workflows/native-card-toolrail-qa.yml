@@ -51,7 +51,7 @@ jobs:
           }
           $a = Get-Content -Raw (Join-Path $proof 'baseline/toolrail-geometry.json') | ConvertFrom-Json
           $b = Get-Content -Raw (Join-Path $proof 'candidate/toolrail-geometry.json') | ConvertFrom-Json
-          if ($a.Count -ne 9 -or $b.Count -ne 9) { throw 'Missing paired card states' }
+          if ($a.Count -ne 10 -or $b.Count -ne 10) { throw 'Missing paired card states' }
           for ($i=0; $i -lt $a.Count; $i++) {
             $old=$a[$i]; $new=$b[$i]
             if ($old.Name -cne $new.Name -or $old.Width -ne $new.Width -or $old.Height -ne $new.Height -or $old.Dpi -ne $new.Dpi) {
@@ -64,7 +64,7 @@ jobs:
             }
             Write-Host "$($new.Name): protected rectangles are identical."
           }
-          Write-Host 'PASS all nine real WPF states keep their original frame, timing and transport placement.'
+          Write-Host 'PASS all ten real WPF states keep their original frame, timing and transport placement.'
       - name: Existing WPF project regression suite, separate process
         shell: pwsh
         run: |

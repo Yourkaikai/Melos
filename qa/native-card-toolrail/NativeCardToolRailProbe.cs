@@ -15,6 +15,7 @@ using AFMediaBar;
 using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Updates;
 using AFMediaBar.Classes.Services;
+using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Settings;
 using AFMediaBar.Views.Windows;
@@ -62,6 +63,9 @@ public sealed class NativeCardToolRailProbe
             [typeof(object), typeof(StartupEventArgs)], null)!.CreateDelegate<StartupEventHandler>(app);
         app.Startup -= startup;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        // Reproduce the real composition root's language resources without starting tray, update or media workers.
+        App.Services.GetRequiredService<LocalizationService>().Apply(InterfaceLanguage.SimplifiedChinese);
+        Assert.AreEqual("关闭", app.FindResource("Loc.Common.Close"));
         var service = App.Services.GetRequiredService<MediaSessionService>();
         var property = typeof(MediaSessionService).GetProperty(nameof(MediaSessionService.CurrentSnapshot))!;
         var track = MediaSnapshot.Disconnected with
@@ -89,15 +93,17 @@ public sealed class NativeCardToolRailProbe
         {
             foreach (var (scale, noMedia, label) in new[]
             {
-                (1.00, false, "panel-100"), (0.80, false, "panel-080"), (0.80, true, "panel-080-settings-only")
+                (1.00, false, "panel-100"), (0.80, false, "panel-080"), (0.80, true, "panel-080-settings-only"),
+                (0.80, false, "panel-square-sleeve")
             })
             {
+                bool square = label == "panel-square-sleeve";
                 var exp = SettingsManager.Current.TaskbarExperience;
                 var full = exp.FullPanel;
                 SettingsManager.SetTaskbarExperienceSettings(exp with { FullPanel = full with
                     { MediaControlsVisible = !noMedia, AudioControlsVisible = !noMedia } });
                 var prefs = FullPanelPresentationSettings.Default with
-                    { LyricsVisible = true, PanelScale = scale, StayOpen = true, MotionIntensityPercent = 0 };
+                    { LyricsVisible = !square, SquareSleeve = square, PanelScale = scale, StayOpen = true, MotionIntensityPercent = 0 };
                 SettingsManager.SetFullPanelPresentationSettings(prefs);
                 Seed(track);
                 var w = App.Services.GetRequiredService<TaskbarFullPanelWindow>();
@@ -106,6 +112,10 @@ public sealed class NativeCardToolRailProbe
                     Prepare(w, track);
                     var more = Get<ButtonBase>(w, "PanelMoreButton");
                     var moreBox = Measure(w, more);
+                    var grips = new[]{"Top","Bottom","Left","Right","TopLeft","TopRight","BottomLeft","BottomRight"}
+                        .Select(edge => "PanelResizeGrip" + edge).Append("ProgressSlider");
+                    foreach (var protectedBox in Present(w, grips))
+                        Assert.IsFalse(IntersectsArea(moreBox, protectedBox), label + ": settings conflicts with " + protectedBox.Name);
                     if (noMedia)
                     {
                         TakeShot(w, label, PanelPreserve, ["PanelMoreButton"], []);
@@ -113,7 +123,7 @@ public sealed class NativeCardToolRailProbe
                     }
                     else
                     {
-                        foreach (bool lyricsOn in new[] { true, false })
+                        foreach (bool lyricsOn in square ? new[] { false } : new[] { true, false })
                         {
                             SettingsManager.SetFullPanelPresentationSettings(prefs with { LyricsVisible = lyricsOn });
                             Pump(355);
@@ -121,7 +131,7 @@ public sealed class NativeCardToolRailProbe
                             TakeShot(w, snapped, PanelPreserve, ["PanelLyricsToggle", "AudioPopoverButton", "PanelMoreButton"],
                                 ["PlaybackTimeHost"]);
                             if (_candidate) AssertRail(w, ["PanelLyricsToggle", "AudioPopoverButton", "PanelMoreButton"],
-                                PanelPreserve.Take(5).Append("PlaybackTimeHost"));
+                                PanelPreserve.Take(5).Append("PlaybackTimeHost").Append("ProgressSlider"));
                             if (!_candidate && lyricsOn)
                                 Assert.IsTrue(moreBox.Y + 60 < Measure(w, Get<ButtonBase>(w, "AudioPopoverButton")).Y,
                                     "The pre-change reference must really have the settings button in a different corner.");
@@ -183,6 +193,7 @@ public sealed class NativeCardToolRailProbe
                     var safe = wide ? WidePreserve : PortraitPreserve;
                     string[] text = wide ? ["WidePositionText", "WideDurationText"] : ["PositionText", "DurationText"];
                     var more = Get<ButtonBase>(w, wide ? "WideStyleButton" : "StyleButton");
+                    if (_candidate) Assert.AreEqual("更多卡片操作", more.ToolTip);
                     string[] tools = wide
                         ? (_candidate ? ["WideLyricsToggleButton", "WidePinButton", "WideFocusButton", "WideStyleButton"] :
                             ["WideStyleButton", "WidePinButton", "WideFocusButton", "WideCloseButton", "WideLyricsToggleButton"])
@@ -214,6 +225,9 @@ public sealed class NativeCardToolRailProbe
                     Assert.IsTrue(Get<FrameworkElement>(w, "PopFocusLaunchButton").IsVisible &&
                         Get<FrameworkElement>(w, "PopCloseCardButton").IsVisible && Get<FrameworkElement>(w, "PopPinCardButton").IsVisible,
                         "An overflowed action was lost instead of remaining in the original menu.");
+                    Assert.AreEqual("始终置顶卡片", Get<ButtonBase>(w,"PopPinCardButton").Content);
+                    Assert.AreEqual("关闭", Get<ButtonBase>(w,"PopCloseCardButton").Content);
+                    Assert.AreEqual("专注模式", Get<ButtonBase>(w,"PopFocusLaunchButton").Content);
                     Save((FrameworkElement)popup.Child, label + "-actual-menu");
                     bool keyboardInMenu = ((FrameworkElement)popup.Child).IsKeyboardFocusWithin;
                     _notes.Add($"{label}: actual menu keyboard subtree after opening={keyboardInMenu}");
@@ -289,6 +303,12 @@ public sealed class NativeCardToolRailProbe
         ids.Select(i => w.FindName(i)).OfType<FrameworkElement>().Where(x => x.IsVisible && x.ActualWidth > 0 && x.ActualHeight > 0)
             .Select(e => Measure(w,e));
 
+    private static bool IntersectsArea(Box a, Box b)
+    {
+        var r = Rect.Intersect(a.Bounds,b.Bounds);
+        return !r.IsEmpty && r.Width > 0.5 && r.Height > 0.5;
+    }
+
     private void AssertRail(Window w, string[] direct, IEnumerable<string> protectedIds)
     {
         Box[] items = Present(w,direct).ToArray();
@@ -300,7 +320,7 @@ public sealed class NativeCardToolRailProbe
                 b.Right <= w.ActualWidth && b.Y + b.Height <= w.ActualHeight,
                 $"Tool {b.Name} is not in the bottom-right card or is clipped: {b}");
             foreach (var a in keep)
-                Assert.IsTrue(Rect.Intersect(b.Bounds,a.Bounds).IsEmpty || Rect.Intersect(b.Bounds,a.Bounds).Width < 0.5,
+                Assert.IsFalse(IntersectsArea(b,a),
                     $"{b.Name} intrudes on {a.Name}: {b.Bounds} vs {a.Bounds}");
         }
         for (int i=1; i<items.Length; i++)
