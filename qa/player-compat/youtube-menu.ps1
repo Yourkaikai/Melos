@@ -72,19 +72,7 @@ try {
      $ret.dialogButtons=@($dButtons|ForEach-Object {@{name=$_.Current.Name;offscreen=$_.Current.IsOffscreen}})
      if(($identity -contains 'music.youtube.com') -and ($identity -contains 'YouTube Music')){
        $ret.installPrompt=$true
-       $confirm=$dButtons|Where-Object {$_.Current.Name -match '^(Install|Install YouTube Music|Add)
- }while([DateTime]::UtcNow -lt $deadline -and (!$title -or !$confirm))
- if(!$title -or !$confirm){throw 'Chrome did not expose an exact owned install prompt and enabled Install button'}
- $ret.installPrompt=$true
- $ret.confirmed=UseMenuItem $confirm
- if(!$ret.confirmed){throw 'Chrome install confirmation did not expose invoke'}
- Start-Sleep -Seconds 3
- $windows=@(& $roots|ForEach-Object {$_.Current.Name})
- $ret.windowTitles=$windows
- $ret.appWindow=@($windows|Where-Object {$_ -eq 'YouTube Music'}).Count -gt 0
-} catch { $ret.block=$_.Exception.Message }
-return $ret
-}|Select-Object -First 1
+       $confirm=$dButtons|Where-Object { @('Install','Install YouTube Music','Add') -contains $_.Current.Name }|Select-Object -First 1
      }
    }
    if(!$title -or !$confirm){Start-Sleep -Milliseconds 420}
