@@ -1,0 +1,67 @@
+name: MusicPlayer2 real transport through official Melos V1.4.2
+on:
+  push:
+    branches: [qa/musicplayer2-native-v142-20261209]
+    paths:
+      - '.github/workflows/musicplayer2-v142-native-qa.yml'
+      - 'qa/musicplayer2-native/**'
+permissions:
+  contents: read
+jobs:
+  real-musicplayer2:
+    name: 'Official MusicPlayer2 x64 and Melos x64 in ${{ matrix.host }}'
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout only the separate disposable QA branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 14
+          persist-credentials: false
+      - name: Check exact unchanged public product source and official tag
+        shell: pwsh
+        run: |
+          $baseline='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $baseline HEAD
+          if($LASTEXITCODE){throw 'Wrong isolated base.'}
+          git diff --quiet $baseline HEAD -- src
+          if($LASTEXITCODE){throw 'Production source differs from the official tagged tree.'}
+          Write-Host "Untouched product source from $baseline; only official release portable binaries will run."
+      - name: Fetch the other team's immutable signed audio baseline as read-only fixture
+        uses: actions/checkout@v4
+        with:
+          ref: d0435d7a10aab81ab7406e0d1ec45f72f9612dfe
+          path: verified-audio-dependency
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Probe stock Windows sound first. Reuse the exact validated signed disposable path only if no stock default
+        shell: pwsh
+        run: |
+          $sha=(git -C verified-audio-dependency rev-parse HEAD).Trim()
+          if($sha -cne 'd0435d7a10aab81ab7406e0d1ec45f72f9612dfe'){throw 'Wrong shared witness source.'}
+          $null=New-Item -ItemType Directory -Force 'qa/real-playback-endpoint/AudioWitness','qa/player-compat'
+          foreach($p in @('qa/real-playback-endpoint/VerifyEndpoint.ps1','qa/real-playback-endpoint/AudioWitness/Program.cs','qa/real-playback-endpoint/AudioWitness/AudioWitness.csproj','qa/player-compat/fixture.py')){
+            $standard=[IO.File]::ReadAllText((Resolve-Path (Join-Path 'verified-audio-dependency' $p)))
+            $scoped=$standard.Replace('refs/heads/qa/real-playback-endpoint-20261209','refs/heads/qa/musicplayer2-native-v142-20261209')
+            [IO.File]::WriteAllText((Join-Path (Get-Location) $p),$scoped,[Text.UTF8Encoding]::new($false))
+          }
+          & ./qa/real-playback-endpoint/VerifyEndpoint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'musicplayer2-endpoint')
+      - name: Stock real local playback then real Melos clicks with an independent Windows clock
+        shell: pwsh
+        run: |
+          & ./qa/musicplayer2-native/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'musicplayer2-transport') -EndpointEvidence (Join-Path $env:RUNNER_TEMP 'musicplayer2-endpoint')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: musicplayer2-native-v142-${{ matrix.host }}
+          path: |
+            ${{ runner.temp }}/musicplayer2-endpoint
+            ${{ runner.temp }}/musicplayer2-transport
+          if-no-files-found: warn
+          retention-days: 7
