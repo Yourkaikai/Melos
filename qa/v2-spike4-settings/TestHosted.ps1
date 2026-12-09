@@ -188,7 +188,11 @@ function Run-Settings([int]$Ordinal, [string]$Previous, [string]$Next, [bool]$Un
 
         $null = $shell.AppActivate($ui.Id)
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Verify ($ui.WaitForExit(4500) -and $ui.ExitCode -eq 0) "trial $Ordinal native Escape closed the settings process normally"
+        $exited = $ui.WaitForExit(4500)
+        if ($exited) {
+            Write-Host "UI_EXIT trial=$Ordinal code=$($ui.ExitCode)"
+        }
+        Verify ($exited -and $ui.ExitCode -eq 0) "trial $Ordinal native Escape closed the settings process normally"
         $trace = Get-Content -LiteralPath $traceFile -Raw
         Verify ($trace -match 'UI_READY startToUsableMs=([0-9]+\.[0-9]+) enabled=1 visible=1') "trial $Ordinal native usable milestone observed"
         $time = [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)

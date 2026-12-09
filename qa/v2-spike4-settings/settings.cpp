@@ -216,6 +216,7 @@ INT_PTR CALLBACK Dialog(HWND wnd, UINT message, WPARAM w, LPARAM l) {
         DestroyWindow(wnd);
         return TRUE;
     case WM_DESTROY:
+        Trace("window-destroy");
         SetEvent(ui->stop.value);
         PostQuitMessage(0);
         return TRUE;
@@ -268,5 +269,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     SetEvent(ui.stop.value);
     if (ui.worker.joinable()) ui.worker.join();
-    return get < 0 ? 2 : static_cast<int>(msg.wParam);
+    const auto code = get < 0 ? 2 : static_cast<int>(msg.wParam);
+    Trace("dialog-loop-exit", static_cast<DWORD>(code));
+    return code;
 }

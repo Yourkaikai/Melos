@@ -134,6 +134,7 @@ LRESULT CALLBACK MemoSubclass(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
         break;
     case WM_DESTROY:
         provider->Disconnect();
+        UiaDisconnectProvider(static_cast<IRawElementProviderSimple*>(provider));
         UiaReturnRawElementProvider(edit, 0, 0, nullptr);
         break;
     case WM_NCDESTROY:
