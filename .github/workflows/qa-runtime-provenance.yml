@@ -1,0 +1,33 @@
+name: Independent official Melos runtime evidence
+on:
+  push:
+    branches: ['qa/melos-release-runtime-fingerprint-20261209']
+    paths: ['.github/workflows/qa-runtime-provenance.yml','qa/runtime-provenance/**']
+permissions:
+  contents: read
+jobs:
+  original-runtime:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare Microsoft signed CoreCLR and native shipped packages
+        shell: pwsh
+        run: ./qa/runtime-provenance/ReleaseFingerprint.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'runtime-receipt')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-release-runtime-provenance
+          path: ${{runner.temp}}/runtime-receipt
+          retention-days: 4
+  windows-catalogue-read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check original exact official historical servicing record
+        run: python3 qa/runtime-provenance/catalogue-read.py
