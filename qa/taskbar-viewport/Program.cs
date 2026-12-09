@@ -93,6 +93,8 @@ internal static class Program
 
         Check(Near(budget, expectedClient) && visible && regionKind >= 2 && extraOuter == 0 && extraDpi == 0,
             "Expected unchanged client cache and a useful real WPF region with no native reads on the resize path");
+        int paintHalo = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * host.Dpi);
+        var measured = new List<int>();
         for (int i=0; i<16; i++)
         {
             double width = i % 2 == 0 ? 245 : 365;
@@ -100,9 +102,12 @@ internal static class Program
             Check(Near(capacity, expectedClient), "Legitimate repeated resize changed the client budget");
             Invoke(host.Window, "ApplyAnimatedBarFrame", width);
             var region = host.VisibleRegion("legitimate repeated capsule resize " + i);
-            Check(region.Left >= 0 && region.Right <= Width(host.Client), "Resize escaped the verified client");
-            Check(Math.Abs(Width(region) - width * host.Dpi) <= 16,
-                "Actual clipped region did not follow the requested WPF width");
+            Check(region.Left >= 0 && region.Right <= Width(host.Client), "This test's painted region exceeded the verified client");
+            int expectedPaint = (int)Math.Round(width * host.Dpi) + 2 * paintHalo;
+            int actualPaint = Width(region);
+            Check(actualPaint == expectedPaint,
+                $"Actual clipped width {actualPaint} != requested physical width plus both paint margins {expectedPaint}");
+            measured.Add(actualPaint);
         }
         Check(host.Dock.OuterReads == count && host.Dock.DpiReads == dpiReads, "Repeated frames queried HWND/DPI");
         Check(host.ChildRect().Equals(host.Client), "Aligned child moved during ordinary capsule resize");
@@ -117,7 +122,7 @@ internal static class Program
         Invoke(host.Window, "CalculateAndSetPosition", host.Parent.Handle, host.Child);
         host.VisibleRegion("real normal reposition after invalidation");
         Print(new { mode="bordered-repeated-candidate", frames=16, stableAligned=true, noFrameNativeReads=true,
-            noProofBudget=unresolved, noProofProbeCalls, returnedVisible=true });
+            paintHalo, measured, noProofBudget=unresolved, noProofProbeCalls, returnedVisible=true });
     }
 
     private static void VerifyAvoidIconsDisabled(bool old)
