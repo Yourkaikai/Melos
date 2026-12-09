@@ -69,10 +69,10 @@ public sealed class NativeCombinedA11yNarratorProbe
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             App.Services.GetRequiredService<LocalizationService>().Apply(InterfaceLanguage.SimplifiedChinese);
 
-            Visit("Wide form", () => VerifyCard(app));
             Visit("Settings Simplified Chinese 字号", () => VerifySettings("字号", InterfaceLanguage.SimplifiedChinese, "MediaTextSizeSlider", "媒体文字大小"));
             Visit("Settings English font size", () => VerifySettings("font size", InterfaceLanguage.English, "MediaTextSizeSlider", "Media text size"));
             Visit("Settings explicit 胶囊内容", () => VerifySettings("胶囊内容", InterfaceLanguage.SimplifiedChinese, "HeaderSite", "胶囊内容"));
+            Visit("Wide form", () => VerifyCard(app));
             if (_gaps.Count > 0) Assert.Fail(string.Join("; ",_gaps));
         }
         finally
@@ -111,6 +111,7 @@ public sealed class NativeCombinedA11yNarratorProbe
             apply.Invoke(card,[track]);Pump(390);apply.Invoke(card,[track]);Pump(300);
             var h=new WindowInteropHelper(card).Handle;
             var lyric=(CheckBox)card.FindName("WideLyricsToggleButton");
+            _facts.Add($"Live wide window available before focus: {card.ActualWidth:F0}×{card.ActualHeight:F0}, original HWND exists={h!=IntPtr.Zero}, actual foreground={h==GetForegroundWindow()}, WPF active={card.IsActive}, lyric focusable={lyric.Focusable}, visible={lyric.IsVisible}.");
             var peer=(CheckBoxAutomationPeer)(UIElementAutomationPeer.CreatePeerForElement(lyric)??throw new InvalidOperationException("Native CheckBox peer absent."));
             var controls=new[]{"WidePrevButton","WidePlayButton","WideNextButton"}.Select(n=>(ButtonBase)card.FindName(n)).ToArray();
             int transport=0;foreach(var control in controls) control.Click+=(_,_)=>transport++;
@@ -277,21 +278,72 @@ public sealed class NativeCombinedA11yNarratorProbe
         w.Left=left;w.Top=top;w.ShowActivated=true;w.Show();w.Activate();Pump(630);
         Assert.IsTrue(w.IsVisible&&GetForegroundWindow()==new WindowInteropHelper(w).Handle,"Product test could not obtain the expected input window.");
     }
-    private static void Focus(FrameworkElement e,Window owner)
+    private void Focus(FrameworkElement e,Window owner)
     {
-        Assert.IsTrue(e.IsVisible&&e.IsEnabled,"Original target not displayed.");
-        Keyboard.Focus(e);Pump(500);
-        Assert.IsTrue(e.IsKeyboardFocused,"WPF could not establish scope on the actual control.");
-        CheckInputWithin(owner,e);
+        Assert.IsTrue(e.IsVisible&&e.IsEnabled&&e.Focusable,"Original target not displayed/enabled/focusable: "+e.Name);
+        for(int attempt=0;attempt<4;attempt++)
+        {
+            if(!InScope(owner,e))
+            {
+                if(ReferenceEquals(Window.GetWindow(e),owner)) owner.Activate();
+                Pump(180);
+            }
+            if(InScope(owner,e))
+            {
+                Keyboard.Focus(e);
+                Pump(275);
+                if(e.IsKeyboardFocused&&InScope(owner,e)){
+                    _facts.Add($"Scoped WPF starting focus proven on {e.Name} after {attempt+1} attempt(s); resulting actuations below use actual keys.");
+                    return;
+                }
+            }
+        }
+
+        // The fixture can establish its own foreground with a real pointer click on a passive title,
+        // never with a synthetic click on the checkbox or a direct product handler.
+        if(owner is DesktopMusicCardWindow && owner.FindName("WideTitleText") is FrameworkElement title && title.IsVisible)
+        {
+            var p=title.PointToScreen(new Point(title.ActualWidth/2,title.ActualHeight/2));
+            var pos=new WinPoint((int)p.X,(int)p.Y);
+            var expected=new WindowInteropHelper(owner).Handle;
+            var hit=WindowFromPhysicalPoint(pos);
+            if(expected!=IntPtr.Zero&&(hit==expected||GetAncestor(hit,2)==expected)&&SetCursorPos(pos.X,pos.Y))
+            {
+                Pump(115);
+                hit=WindowFromPhysicalPoint(pos);
+                if(hit==expected||GetAncestor(hit,2)==expected){
+                    Send([new Input{Type=0,Data=new Union{Mouse=new MouseInput{Flags=2}}},
+                        new Input{Type=0,Data=new Union{Mouse=new MouseInput{Flags=4}}}]);
+                    Pump(265);
+                    if(InScope(owner,e)){
+                        _facts.Add("A checked native pointer hit on the existing display-only card title established our foreground; no product control was pressed.");
+                        Keyboard.Focus(e);Pump(260);
+                        if(e.IsKeyboardFocused&&InScope(owner,e))return;
+                    }
+                }
+            }
+        }
+
+        for(int i=0;i<22&&InScope(owner,e);i++)
+        {
+            if(e.IsKeyboardFocused){
+                _facts.Add($"Actual scoped Tab navigation reached {e.Name} after {i} key(s).");
+                return;
+            }
+            Key(0x09);Pump(145);
+        }
+        _facts.Add($"Focus setup scar on {e.Name}: desired={e.IsKeyboardFocused}; owner active={owner.IsActive}; owner/popup foreground={InScope(owner,e)}; visible/enabled/focusable={e.IsVisible}/{e.IsEnabled}/{e.Focusable}. No fallback invoked a production control.");
+        Assert.Fail("WPF could not establish scope on the actual control "+e.Name);
     }
-    private static void CheckInputWithin(Window owner,FrameworkElement visual)
+    private static bool InScope(Window owner,FrameworkElement visual)
     {
         var source=(PresentationSource.FromVisual(visual) as HwndSource)?.Handle??IntPtr.Zero;
         var root=new WindowInteropHelper(owner).Handle;
         var fore=GetForegroundWindow();
-        Assert.IsTrue(root!=IntPtr.Zero&&(fore==root||(source!=IntPtr.Zero&&fore==source)),
-            "Keyboard or clipboard shortcut would escape the exact lab windows.");
+        return root!=IntPtr.Zero&&(fore==root||(source!=IntPtr.Zero&&fore==source));
     }
+    private static void CheckInputWithin(Window owner,FrameworkElement visual) =>
+        Assert.IsTrue(InScope(owner,visual),"Keyboard or clipboard shortcut would escape the exact lab windows.");
     private static bool ReaderActive()
     {
         int session=Process.GetCurrentProcess().SessionId;
@@ -332,6 +384,10 @@ public sealed class NativeCombinedA11yNarratorProbe
         "Windows did not receive actual keyboard events.");
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int flag);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPhysicalPoint(WinPoint point);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [StructLayout(LayoutKind.Sequential)] private struct WinPoint {public int X,Y;public WinPoint(int x,int y){X=x;Y=y;}}
     [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] private static extern uint SendInput(uint count,Input[] events,int size);
     [StructLayout(LayoutKind.Sequential)] private struct Input {public uint Type;public Union Data;}
