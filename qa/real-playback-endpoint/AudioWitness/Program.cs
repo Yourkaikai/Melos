@@ -8,7 +8,7 @@ using NAudio.Wave.SampleProviders;
 // This witness uses the Windows output mix, not SMTC, Melos, a guessed UI play state, or submitted bytes.
 if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
     Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-    Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/qa/real-playback-endpoint-20261209" ||
+    Environment.GetEnvironmentVariable("GITHUB_REF") != "refs/heads/qa/melos-apple-public-web-20261209" ||
     !Environment.UserInteractive || Process.GetCurrentProcess().SessionId == 0) return 90;
 if (args.Length == 0 || args[0] is not ("inventory" or "selftest" or "observe")) return 91;
 using var enumerator = new MMDeviceEnumerator();
