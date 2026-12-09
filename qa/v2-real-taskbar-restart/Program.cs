@@ -53,10 +53,10 @@ internal static class Program
             Check(app is not null,"Exact packaged executable did not launch");
             using var continuing = Process.GetProcessById(app!.Id);
             var created=continuing.StartTime.ToUniversalTime();
-            var frame=Until(() => ReadCapsule(shell,continuing),22000) ?? throw new InvalidOperationException("No actual visible scoped Melos capsule before restart; no restart attempted.");
-            var pre=TestMenu(frame,continuing.Id);
+            var frame=WaitStableCapsule(shell,continuing,22000) ?? throw new InvalidOperationException("No actual visible scoped Melos capsule before restart; no restart attempted.");
+            var pre=TestMenu(frame,continuing.Id,shell);
             Emit(new {stage="before",variant,appPid=continuing.Id,appCreated=created,shell=Describe(shell),capsule=Describe(frame),menu=pre});
-            Check(pre.Opened&&pre.Dismissed,"No direct mouse + real Melos menu positive control; no restart attempted.");
+            int menuOpens=0,menuDismissals=0;
 
             for(int cycle=1;cycle<=cycles;cycle++)
             {
@@ -88,20 +88,25 @@ internal static class Program
                         "New Explorer did not confirm requested auto-hide off");
                 }
                 Check(!continuing.HasExited&&continuing.StartTime.ToUniversalTime()==created,"Melos did not remain the same process.");
-                frame=Until(() => ReadCapsule(shell,continuing),24000)??throw new InvalidOperationException("New Explorer exists, but the same Melos process did not yield a proven visible new capsule.");
+                frame=WaitStableCapsule(shell,continuing,24000)??throw new InvalidOperationException("New Explorer exists, but the same Melos process did not yield a proven visible new capsule.");
                 int verifiedFrames=0;
                 for(int i=0;i<8;i++){Pump(85);if(ReadCapsule(shell,continuing) is { } again&&again.Child==frame.Child)verifiedFrames++;}
-                var post=TestMenu(frame,continuing.Id);
+                var post=TestMenu(frame,continuing.Id,shell);
+                if(post.Opened)menuOpens++;
+                if(post.Dismissed)menuDismissals++;
                 Pump(350);
                 Emit(new {stage="after",variant,cycle,prior=Describe(prior),shell=Describe(shell),oldTrayGone,restartedManually,
                     oldCapsuleHwnd=priorApp.Child.ToInt64(),appPid=continuing.Id,sameMelosProcess=continuing.StartTime.ToUniversalTime()==created,
                     capsule=Describe(frame),frameCount=verifiedFrames,menu=post,shellReadyMs,totalMs=Clock.ElapsedMilliseconds-started,
                     ordinaryRealTaskbarCreated=ordinary.Count-beforeNormal,messageOnlyRealTaskbarCreated=msg.Count-beforeOnly});
-                Check(verifiedFrames>=7&&post.Opened&&post.Dismissed&&Native.Responsive(shell.Tray)&&Native.Responsive(shell.Desktop),
-                    "Visible rebinding, real popup or Shell responsiveness failed after restart.");
+                Check(verifiedFrames>=7&&Native.Responsive(shell.Tray)&&Native.Responsive(shell.Desktop),
+                    "Visible rebinding or Shell responsiveness failed after restart.");
             }
-            Emit(new{stage="passed",variant,cycles,ordinaryTotal=ordinary.Count,messageOnlyTotal=msg.Count});
-            return 0;
+            bool directClickCompared=pre.Opened&&pre.Dismissed&&menuOpens==cycles&&menuDismissals==cycles;
+            Emit(new{stage=directClickCompared?"passed":"geometry-only",variant,cycles,
+                menuBefore=pre.Opened,menuDismissedBefore=pre.Dismissed,menuOpens,menuDismissals,
+                ordinaryTotal=ordinary.Count,messageOnlyTotal=msg.Count});
+            return directClickCompared?0:4;
         }
         catch(Exception e){Emit(new{stage="blocked-or-failed",variant,issue=e.Message,type=e.GetType().Name}); return 3;}
         finally
@@ -180,23 +185,74 @@ internal static class Program
         return new Frame(child,viewport,rect,paint,center);
     }
 
-    private static Menu TestMenu(Frame app,int pid)
+    private static Frame? WaitStableCapsule(Shell shell,Process app,int deadline)
     {
-        var before=MenuEvidence(pid);
-        if(before is not null) return new(false,false,0,0,"A Melos popup was already present");
-        if(Native.Move(app.Center)!=1) return new(false,false,0,0,"Normal pointer input failed");
-        Pump(140);
-        if(Native.Pid(Native.WindowFromPoint(app.Center))!=pid) return new(false,false,0,0,"Actual hit window was not Melos");
-        int clicks=Native.RightClick();
-        if(clicks!=2) return new(false,false,clicks,0,"Right-button input was incomplete");
-        var seen=Until(() => MenuEvidence(pid),3200);
-        if(seen is null) return new(false,false,clicks,0,"No new scoped WPF menu matched actual menu items");
-        int escape=Native.Escape();
-        bool dismissed=escape==2 && Until(() => MenuEvidence(pid) is null ? new object() : null,2000)!=null;
-        return new(true,dismissed,clicks,escape,seen);
+        Frame? previous=null;
+        long kept=0;
+        return Until(() =>
+        {
+            var next=ReadCapsule(shell,app);
+            if(next!=previous){previous=next;kept=Clock.ElapsedMilliseconds;}
+            return next is not null&&Clock.ElapsedMilliseconds-kept>=480?next:null;
+        },deadline);
     }
 
-    private static string? MenuEvidence(int pid)
+    private static Menu TestMenu(Frame app,int pid,Shell shell)
+    {
+        var before=FindMenu(pid);
+        if(before is not null) return new(false,false,0,0,"A Melos popup was already present");
+        string hitFailure="No sampled interior point hit the same Melos taskbar child";
+        bool openedInput=false;
+        int clicks=0;
+        // Retry independent interior points only through genuine normal pointer movement, guarded by
+        // the actual point and owning HWND. A paint region alone is not an input receipt.
+        foreach(int percent in new[]{50,64,36,75,25,86,14})
+        {
+            int x=app.Bounds.Left+app.Paint.Left+app.Paint.Width*percent/100;
+            var target = new Point(x,app.Center.Y);
+            if(target.X<=app.Viewport.Left||target.X>=app.Viewport.Right||Native.Move(target)!=1) continue;
+            Pump(95);
+            if(!Native.GetCursorPos(out var actual)||Math.Abs(actual.X-target.X)>2||Math.Abs(actual.Y-target.Y)>2)
+            {
+                hitFailure="Pointer movement was not observed at the requested point";
+                continue;
+            }
+            var hit=Native.WindowFromPoint(actual);
+            if(hit!=app.Child||Native.Pid(hit)!=pid)continue;
+            clicks=Native.RightClick();
+            openedInput=clicks==2;
+            break;
+        }
+        if(!openedInput)return new(false,false,clicks,0,hitFailure);
+        var seen=Until(() => FindMenu(pid),4000);
+        if(seen is null)return new(false,false,clicks,0,"No new scoped WPF popup matched actual menu items");
+        int escape=Native.Escape();
+        bool dismissed=escape==2&&Until(() => !Native.IsWindowVisible(seen.Hwnd) ? new object() : null,1100)!=null;
+        if(!dismissed)
+        {
+            // Some no-activate child hosts do not own keyboard focus. An ordinary single click
+            // on unobstructed Explorer desktop, outside both taskbar and popup, is the fallback.
+            if(Native.GetWindowRect(shell.Desktop,out var screen))
+            {
+                foreach(var part in new[]{3,5,7})
+                {
+                    var target=new Point(screen.Left+screen.Width*part/10,screen.Top+screen.Height/4);
+                    if(seen.Bounds.Contains(target)||app.Viewport.Contains(target)||Native.Move(target)!=1)continue;
+                    Pump(90);
+                    if(!Native.GetCursorPos(out var actual)||Math.Abs(actual.X-target.X)>2||Math.Abs(actual.Y-target.Y)>2)continue;
+                    var under=Native.WindowFromPoint(actual);
+                    var cls=Native.Class(under);
+                    if(Native.Pid(under)!=shell.Pid||cls is not ("WorkerW" or "Progman" or "SHELLDLL_DefView" or "SysListView32"))continue;
+                    if(Native.LeftClick()!=2)break;
+                    dismissed=Until(() => !Native.IsWindowVisible(seen.Hwnd) ? new object() : null,2000)!=null;
+                    break;
+                }
+            }
+        }
+        return new(true,dismissed,clicks,escape,seen.Ids);
+    }
+
+    private static MenuWindow? FindMenu(int pid)
     {
         var own=new List<IntPtr>();
         Native.EnumWindows((h,unused)=>{if(Native.Pid(h)==pid&&Native.IsWindowVisible(h)) own.Add(h); return true;},0);
@@ -204,6 +260,9 @@ internal static class Program
         {
             try
             {
+                if(!Native.GetWindowRect(h,out var bounds)||bounds.Width<45||bounds.Height<70)continue;
+                var center=new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
+                if(Native.Pid(Native.WindowFromPoint(center))!=pid)continue;
                 var window=AutomationElement.FromHandle(h);
                 if(window is null||window.Current.ProcessId!=pid) continue;
                 var menulist=window.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.MenuItem));
@@ -217,7 +276,7 @@ internal static class Program
                     else if(name is "Settings" or "设置" or "Exit" or "退出" or "Reload taskbar host" or "重新加载任务栏宿主")
                         ids.Add(name);
                 }
-                if(ids.Count>=2) return string.Join(",",ids.Order());
+                if(ids.Count>=2) return new(h,bounds,string.Join(",",ids.Order()));
             }
             catch(ElementNotAvailableException){}
             catch(InvalidOperationException){}
@@ -246,6 +305,7 @@ internal static class Program
     private sealed record Shell(int Pid,DateTime Since,IntPtr Tray,IntPtr Desktop);
     private sealed record Frame(IntPtr Child,Box Viewport,Box Bounds,Box Paint,Point Center);
     private sealed record Menu(bool Opened,bool Dismissed,int PointerEvents,int EscapeEvents,string Witness);
+    private sealed record MenuWindow(IntPtr Hwnd,Box Bounds,string Ids);
     private sealed class Receipt : Forms.NativeWindow, IDisposable
     {
         private readonly uint message;
@@ -265,6 +325,7 @@ internal static class Program
 {
     public int Width=>Right-Left;
     public int Height=>Bottom-Top;
+    public bool Contains(Point p)=>p.X>=Left&&p.Y>=Top&&p.X<Right&&p.Y<Bottom;
 }
 internal static class Native
 {
@@ -277,6 +338,7 @@ internal static class Native
     [DllImport("user32")] private static extern uint SendInput(uint count,Input[] inputs,int size);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
     [DllImport("user32",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder text,int max);
+    [DllImport("user32",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,StringBuilder text,int max);
     [DllImport("user32",SetLastError=true)] private static extern IntPtr SendMessageTimeoutW(IntPtr h,uint m,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr r);
     [DllImport("user32",CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessage(string text);
     [DllImport("user32",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string? title);
@@ -300,6 +362,7 @@ internal static class Native
     public static bool Responsive(IntPtr h)=>h!=0&&SendMessageTimeoutW(h,0,UIntPtr.Zero,IntPtr.Zero,3,160,out _)!=0;
     public static uint Pid(IntPtr h){_=GetWindowThreadProcessId(h,out uint p);return p;}
     public static string Title(IntPtr h){var b=new StringBuilder(70);_=GetWindowText(h,b,b.Capacity);return b.ToString();}
+    public static string Class(IntPtr h){var b=new StringBuilder(70);_=GetClassName(h,b,b.Capacity);return b.ToString();}
     public static bool ReadAutoHide(){var d=new AppBar{Size=(uint)Marshal.SizeOf<AppBar>()};return (SHAppBarMessage(4,ref d)&1)!=0;}
     public static void SetAutoHide(IntPtr tray,bool enabled){var d=new AppBar{Size=(uint)Marshal.SizeOf<AppBar>(),Handle=tray,Param=enabled?1:0};_=SHAppBarMessage(10,ref d);}
     private static int Send(params Input[] a)=>(int)SendInput((uint)a.Length,a,Marshal.SizeOf<Input>());
@@ -312,5 +375,6 @@ internal static class Native
         return Send(MouseEvent(0xc001,(int)Math.Round((double)(p.X-x)*65535/(w-1)),(int)Math.Round((double)(p.Y-y)*65535/(h-1))));
     }
     public static int RightClick()=>Send(MouseEvent(8),MouseEvent(16));
+    public static int LeftClick()=>Send(MouseEvent(2),MouseEvent(4));
     public static int Escape()=>Send(KeyEvent(0x1b,0),KeyEvent(0x1b,2));
 }
