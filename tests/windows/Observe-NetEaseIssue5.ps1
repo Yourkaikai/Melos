@@ -1,4 +1,5 @@
 ﻿# Disposable CI only. Pin the official package and do not sign in, update, or upload anything.
+param([string]$MelosPath)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Use an isolated GitHub-hosted Windows VM, not a personal computer.'
@@ -152,8 +153,8 @@ function Bounds {
     [Drawing.Rectangle]::Intersect([System.Windows.Forms.SystemInformation]::VirtualScreen,
         [Drawing.Rectangle]::FromLTRB($rect.Left,$rect.Top,$rect.Right,$rect.Bottom))
 }
-function Save-ClientScreenshot([string]$stage) {
-    $r = Bounds
+function Save-ClientScreenshot([string]$stage, $region = $null) {
+    $r = if ($region) { $region } else { Bounds }
     $image = [Drawing.Bitmap]::new($r.Width, $r.Height)
     $g = [Drawing.Graphics]::FromImage($image)
     try {
@@ -220,6 +221,21 @@ foreach ($session in $live) {
 '@ | Set-Content -LiteralPath $probePath -Encoding utf8BOM
         & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File $probePath
         if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows SMTC catalog diagnostic did not run to completion.' }
+        if ($MelosPath) {
+            # Normal process entry point, fresh runner settings, actual old player still open.
+            $melos = Start-Process -FilePath $MelosPath -WorkingDirectory (Split-Path $MelosPath) -PassThru
+            Start-Sleep -Seconds 10
+            Write-Host "Melos process after launch: alive=$(!$melos.HasExited)"
+            $folder = Join-Path $env:LOCALAPPDATA 'AFMediaBar\logs'
+            $log = Join-Path $folder 'app.log'
+            if (Test-Path -LiteralPath $log) {
+                Get-Content -LiteralPath $log | Where-Object { $_ -match '(session start|NetEase|SMTC|source|异常|exception)' } |
+                    Select-Object -Last 18
+            }
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            Save-ClientScreenshot 'TASKBAR' ([Drawing.Rectangle]::new($screen.Left,$screen.Bottom-92,$screen.Width,92))
+        }
+        [Issue5]::SetForegroundWindow($main.Handle) | Out-Null
         [Issue5]::Click($r.Left+890,$r.Top+46) # Gear → Settings, from the screenshot.
         Start-Sleep -Seconds 2
         [Issue5]::Click($r.Left+372,$r.Top+159) # 系统 / System, anchored to the observed settings navigation.
