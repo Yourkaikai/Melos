@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Evidence)
+param([Parameter(Mandatory)][string]$Evidence,[ValidateSet('Chrome','Firefox')][string]$Engine='Chrome')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -17,7 +17,9 @@ $os=Get-CimInstance Win32_OperatingSystem
 $tag='87de4b108e848b898929a6796325bde43242093b'
 $expectedSong='Get Lucky'
 $approvedUrl='https://music.apple.com/us/song/get-lucky/617154366'
-$browserName='Chrome'
+$browserName=$Engine
+$script:driverSessionRoot=$null
+. (Join-Path $PSScriptRoot 'HostedBrowser.ps1')
 $summary=[ordered]@{os=$os.Caption;build=$os.BuildNumber;arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();
        baseline=$tag; browser=$null; publicPreview=$null; native=$null; packaged=$null; audioDevices=@(); block=$null}
 function Note([string]$head,$data){Write-Host ($head+' '+($data|ConvertTo-Json -Depth 15 -Compress))}
@@ -38,7 +40,7 @@ function FileSignature([string]$file,[string]$expected){
     return @{status=[string]$sig.Status;subject=$name}
 }
 function Clock([string]$mode){
-    $stdout=& node (Join-Path $PSScriptRoot 'public-page.mjs') $profile $mode
+    $stdout=& node (Join-Path $PSScriptRoot 'public-page.mjs') $profile $mode ($Engine.ToLowerInvariant())
     if($LASTEXITCODE){throw "Ordinary Apple browser read failed ($mode)"}
     return ($stdout|ConvertFrom-Json -AsHashtable)
 }
@@ -56,7 +58,7 @@ function IsCurrentPlaying($state){
 }
 function NativeTrack($state){
     return @((TryField $state 'sessions') | Where-Object {(TryField $_ 'isTargetBrowser') -eq $true -and
-        (TryField $_ 'id') -match '(?i)chrome' -and (TryField $_ 'title') -eq $expectedSong})|Select-Object -First 1
+        (TryField $_ 'id') -match [Regex]::Escape($Engine) -and (TryField $_ 'title') -eq $expectedSong})|Select-Object -First 1
 }
 function OwnWindows([int]$procId){
     $ae=[Windows.Automation.AutomationElement]
@@ -77,7 +79,7 @@ function Card([Diagnostics.Process]$m,[int]$seconds=5){
             $label=FindUia $w ($ae::NameProperty) $expectedSong
             if($null -eq $label -or $label.Current.IsOffscreen){continue}
             $buttons=[ordered]@{}
-            foreach($id in @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton','PrevButton','WidePrevButton','SquarePrevButton','BarPrevButton',
+            foreach($id in @('PlayButton','WidePlayButton','SquarePlayButton','BarPlayButton','PreviousButton','PrevButton','WidePrevButton','SquarePrevButton','BarPrevButton',
                 'NextButton','WideNextButton','SquareNextButton','BarNextButton','ProgressSlider','WideProgressSlider','SquareProgressSlider','BarProgressSlider')){
                 $c=FindUia $w ($ae::AutomationIdProperty) $id
                 if($c -and !$c.Current.IsOffscreen -and $c.Current.ProcessId -eq $m.Id){$buttons[$id]=$c}
@@ -105,6 +107,30 @@ function InvokePlay($card){
     }
     return $null
 }
+function SendPackagedSeek($card,[int]$melosId,[double]$ratio){
+    if($ratio -le .15 -or $ratio -ge .75){return @{clicked=$false;note='Target must be well inside the public preview'}}
+    foreach($id in @('ProgressSlider','WideProgressSlider','SquareProgressSlider','BarProgressSlider')){
+        $slider=$card.buttons[$id]
+        if(!$slider -or !$slider.Current.IsEnabled){continue}
+        $r=$slider.Current.BoundingRectangle
+        if($r.Width -le 10 -or $r.Height -le 2){continue}
+        $x=[int][Math]::Round($r.Left+$r.Width*$ratio)
+        $y=[int][Math]::Round($r.Top+$r.Height/2)
+        if([AppleWpCardClick]::OwnerAt($x,$y) -ne $melosId){
+            return @{clicked=$false;note='Original Melos progress rectangle not the actual topmost owned window at the target point'}
+        }
+        $hit=[Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($x,$y))
+        $tree=[Windows.Automation.TreeWalker]::RawViewWalker
+        $owned=$false
+        for($h=0;$hit -and $h -lt 9;$h++){
+            if($hit.Current.ProcessId -eq $melosId -and $hit.Current.AutomationId -eq $id){$owned=$true;break}
+            $hit=$tree.GetParent($hit)
+        }
+        if(!$owned){return @{clicked=$false;note='UIA point did not belong to the verified same-track slider'}}
+        return @{clicked=([AppleWpCardClick]::Click($x,$y));id=$id;ratio=$ratio}
+    }
+    return @{clicked=$false;note='No enabled original-package slider was visible'}
+}
 try {
     Note 'HOST' @{os=$summary.os;build=$summary.build;architecture=$summary.arch;interactive=[Environment]::UserInteractive}
     if(![Environment]::UserInteractive){throw 'No interactive Windows guest'}
@@ -114,15 +140,9 @@ try {
     if($LASTEXITCODE){throw 'QA branch must use the unmodified V1.4.2 product'}
     node --check (Join-Path $PSScriptRoot 'public-page.mjs')
     if($LASTEXITCODE){throw 'Public preview observation script parsing failed'}
-    $candidates=@(
-        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
-    )
-    $p86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-    if($p86){$candidates+=(Join-Path $p86 'Google\Chrome\Application\chrome.exe')}
-    $browser=@($candidates|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})|Select-Object -First 1
-    if(!$browser){throw 'No preinstalled genuine Google Chrome in the hosted guest'}
-    $summary.browser=@{name=$browserName;version=(Get-Item -LiteralPath $browser).VersionInfo.ProductVersion;publisher=(FileSignature $browser '(?i)Google')}
+    $verifiedBrowser=ResolvePublicBrowser $Engine
+    $browser=$verifiedBrowser.path
+    $summary.browser=@{name=$Engine;version=$verifiedBrowser.version;publisher=$verifiedBrowser.publisher;driver=$null}
     Note 'BROWSER' $summary.browser
     $dist=Join-Path $work 'original-melos'
     $zip=Join-Path $work 'MelosOfficial.zip'
@@ -138,11 +158,12 @@ try {
     $script:rules.Add($rule)
     $p=Join-Path $work 'melos-profile'
     $null=New-Item -ItemType Directory -Force $p
-    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"left":40,"top":40}}}' | 
+    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"topmost":true,"lyricsVisible":false,"left":40,"top":40}}}' | 
         Set-Content -LiteralPath (Join-Path $p 'settings.json') -Encoding utf8
     $env:AFMEDIABAR_DATA_DIR=$p
     $melos=StartOwned $melosExe '--startup' (Split-Path -Parent $melosExe)
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    Add-Type -Path (Join-Path $PSScriptRoot 'automation/VerifiedCardPointer.cs')
     dotnet build (Join-Path $PSScriptRoot 'ObserveAppleWebSmtc.csproj') -c Release -o (Join-Path $work 'observer')
     if($LASTEXITCODE){throw 'Native Windows observation did not build'}
     $probe=Join-Path $work 'observer/ObserveAppleWebSmtc.exe'
@@ -150,9 +171,7 @@ try {
     $profile=Join-Path $work 'chrome-profile'
     $null=New-Item -ItemType Directory -Force $profile
     # Load the verified publicly advertised Apple song page using normal browser security and codec policies.
-    $argsList=@('--no-first-run','--no-default-browser-check','--disable-sync','--remote-debugging-address=127.0.0.1',
-       '--remote-debugging-port=0',"--user-data-dir=$(Quote $profile)",(Quote $approvedUrl)) -join ' '
-    $chrome=StartOwned $browser $argsList (Split-Path -Parent $browser)
+    $summary.browser.driver=OpenPublicBrowser $Engine $browser $profile $approvedUrl
     $summary.publicPreview=Clock 'start'
     Note 'PUBLIC_PREVIEW' $summary.publicPreview
     $last=TryField $summary.publicPreview 'last'
@@ -164,7 +183,7 @@ try {
 
     $summary.native=[ordered]@{playing=(NativeSession 'SMTC_WHILE_PLAYING');pause=$null;resume=$null}
     $card=Card $melos
-    $summary.packaged=[ordered]@{title=$null;sha256=$sha;controls=$null;pause=$null;resume=$null;next=$null;previous=$null;seek=$null;note=$null}
+    $summary.packaged=[ordered]@{title=$null;sha256=$sha;controls=$null;pause=$null;resume=$null;next=$null;previous=$null;seek=$null;applePageQueueSignals=$null;note=$null}
     if(!$card){
         $summary.packaged.note='No currently visible exact Apple preview title inside the original Melos desktop card'
         return
@@ -210,11 +229,45 @@ try {
     $reason='This is one signed-out sample preview with no verified next or previous queue; no click'
     $summary.packaged.next=@{advertised=(TryField $exact 'next');verified=$false;note=$reason}
     $summary.packaged.previous=@{advertised=(TryField $exact 'previous');verified=$false;note=$reason}
-    $summary.packaged.seek=@{advertised=(TryField $exact 'seek');verified=$false;note='Only a supported seek inside the public preview would count; not inferred from the slider'}
+
+    $summary.packaged.seek=[ordered]@{advertised=(TryField $exact 'seek');verified=$false;input=$null;before=$null;after=$null;expected=$null;note=$null}
+    if($summary.packaged.seek.advertised -eq $true -and (TryField $summary.packaged.resume 'realClockAdvanced') -eq $true){
+        $ratio=.42
+        $beforeSeek=Clock 'state'
+        $sliderCard=Card $melos 2
+        $raw=TryField $beforeSeek 'clock'
+        if($sliderCard -and $raw -and (IsCurrentPlaying $beforeSeek) -and $raw.time -lt $raw.duration*$ratio-7){
+            $summary.packaged.seek.before=$beforeSeek
+            $summary.packaged.seek.expected=$raw.duration*$ratio
+            $seekPress=SendPackagedSeek $sliderCard $melos.Id $ratio
+            $summary.packaged.seek.input=$seekPress
+            if($seekPress.clicked){
+                for($i=0;$i -lt 5;$i++){
+                    Start-Sleep -Milliseconds 270
+                    $afterSeek=Clock 'state'
+                    $summary.packaged.seek.after=$afterSeek
+                    $read=TryField $afterSeek 'clock'
+                    if($read -and (IsCurrentPlaying $afterSeek) -and $read.time-$raw.time -gt 7 -and
+                      [Math]::Abs($read.time-$summary.packaged.seek.expected) -le 3){
+                        $summary.packaged.seek.verified=$true
+                        break
+                    }
+                }
+                $summary.native.seek=NativeSession 'SMTC_AFTER_PACKAGED_SEEK'
+            } else { $summary.packaged.seek.note=(TryField $seekPress 'note') }
+        }else {$summary.packaged.seek.note='Same-track card or early live preview baseline unavailable before the interior seek'}
+    }else {$summary.packaged.seek.note='A verified running baseline and an advertised seek capability are both required'}
+    $view=Clock 'inventory'
+    $summary.packaged.applePageQueueSignals=@((TryField $view 'visibleControls')|Where-Object{
+           $_.label -match '^(?i)(Previous|Next|Up Next|Playing Next|Queue)(?: Track| Song)?$' }|
+        Select-Object -Property label,disabled,actualHit)
 }catch{
     $summary.block=$_.Exception.Message
     Note 'BLOCKED' @{reason=$summary.block}
 }finally{
+    if($script:driverSessionRoot){
+        try{$null=Invoke-RestMethod -Uri $script:driverSessionRoot -Method Delete -TimeoutSec 6}catch{}
+    }
     $summary|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding utf8
     Note 'RESULT' $summary
     foreach($app in $script:children){
