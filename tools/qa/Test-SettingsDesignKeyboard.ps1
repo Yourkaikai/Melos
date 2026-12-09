@@ -67,6 +67,12 @@ function Test-Keyboard([int]$width,[int]$height){
         Cdp 'Emulation.setDeviceMetricsOverride' @{width=$width;height=$height;deviceScaleFactor=1;mobile=$false;screenWidth=$width;screenHeight=$height} | Out-Null
         $actual=JS 'JSON.stringify([innerWidth,innerHeight])'
         Assert-Browser "innerWidth===$width && innerHeight===$height" "requested CSS viewport, observed $actual"
+        $mockWidth=[Math]::Min($width,840)
+        $mockHeight=if($width -le 810 -or $height -le 585){496}else{640}
+        Assert-Browser "Math.round(document.getElementById('mock-window').getBoundingClientRect().width)===$mockWidth && Math.round(document.getElementById('mock-window').getBoundingClientRect().height)===$mockHeight" "actual reviewed Melos window $mockWidth x $mockHeight"
+        Assert-Browser "document.getElementById('capsule-hero').naturalWidth===578 && document.getElementById('capsule-hero').naturalHeight===112 && Math.round(document.getElementById('capsule-hero').getBoundingClientRect().height)===112 && getComputedStyle(document.getElementById('capsule-hero')).objectFit==='cover'" 'original hero 578 x 112 remains 112 high; narrow only crops sides'
+        Assert-Browser "getComputedStyle(document.getElementById('navigation')).backgroundImage.startsWith('url(') && document.getElementById('navigation').dataset.active==='display' && document.getElementById('navigation').childElementCount===8" 'untouched native rail art and eight labels'
+
         # Record only trusted keys delivered through Chrome's input domain.
         JS "window.keyAudit=[];document.addEventListener('keydown',e=>{if(e.isTrusted)window.keyAudit.push(e.key)},true);true" | Out-Null
         Key 'f' 70 'KeyF' 2
@@ -101,3 +107,4 @@ function Test-Keyboard([int]$width,[int]$height){
 }
 Test-Keyboard 930 768
 Test-Keyboard 720 640
+Test-Keyboard 840 550

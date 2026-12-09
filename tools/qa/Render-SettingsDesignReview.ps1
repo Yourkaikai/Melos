@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference='Stop'
 $root=Join-Path $env:RUNNER_TEMP 'settings-design-evidence'
 $required=@(
-    '04-capsule.jpg','05-lyrics.jpg','07-search-target.jpg','10-narrow-lyrics.jpg'
+    '04-capsule.jpg','05-lyrics.jpg','07-search-target.jpg','10-narrow-lyrics.jpg','16-native-media-text-size.jpg'
 )
 foreach($name in $required) { if(!(Test-Path (Join-Path $root $name))) { throw "Cannot build before/after without the native screenshot $name" } }
 $review=@'
@@ -11,72 +11,96 @@ $review=@'
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Melos 设置 · 前后对照</title>
 <style>
-:root{color-scheme:light;--paper:#fbfaf7;--ink:#262321;--muted:#625b54;--edge:#e1dbd2;--rail:#f3f0eb;--accent:#92352d;--accent-bg:#f2e7e2;--font:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif}
-*{box-sizing:border-box}body{margin:0;background:#ebe7e0;color:var(--ink);font:14px/1.55 var(--font)}
-button,input,select{font:inherit;color:inherit}button,a,summary,select{cursor:pointer}button{border:1px solid transparent;background:none}button:focus-visible,input:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+:root{color-scheme:light;--surface:__NATIVE_BG__;--tile:__NATIVE_CARD__;--ink:#191919;--muted:#474747;--edge:#e3e3e3;--select:#e2e2e2;--font:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#f7f7f7;color:var(--ink);font:13px/1.48 var(--font);scrollbar-width:none}html{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}
+button,input,select{font:inherit;color:inherit}button,a,summary,select{cursor:pointer}button{border:1px solid transparent;background:none}button:focus-visible,input:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid #585858;outline-offset:2px}
 [hidden]{display:none!important}p,h1,h2,h3,figure{margin:0}.only-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
-.reviewbar{max-width:1720px;margin:0 auto;min-height:67px;padding:12px 25px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.reviewtitle{display:flex;align-items:center;gap:10px;color:#423b36;font-weight:550}.tag{font:600 11px/1 var(--font);letter-spacing:.10em;padding:5px 7px;border:1px solid #c7b6aa;border-radius:3px;color:#554237}
-.viewmenu{display:flex;flex-wrap:wrap;gap:5px}.viewmenu button,.sourcecmp button{font-weight:550;padding:4px 8px;white-space:nowrap;border-radius:4px}.viewmenu button[aria-pressed=true],.sourcecmp button[aria-pressed=true]{background:#fff;border-color:#c7b9ad}
-.board{max-width:1720px;margin:auto;padding:0 18px 25px;display:grid;justify-content:center;gap:18px}.board.compare{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.board:not(.compare){grid-template-columns:minmax(0,840px)}.pane{min-width:0}.specimen-label{font:600 12px/1.5 var(--font);letter-spacing:.03em;color:#5d5148;margin:0 0 7px 2px}.frame{background:var(--paper);border:1px solid #c9c2b9;min-width:0;border-radius:11px;overflow:hidden}
-.sourcecmp{margin:0 0 7px;color:var(--muted);display:flex;align-items:center;gap:5px;font-size:12px}.sourcecmp button:first-child{margin-left:auto}.beforeimg{width:100%;display:block}.beforetext,.outerfoot{color:#5e534b;font-size:12px}.beforetext{padding:7px 10px;background:#f8f4ef}.outerfoot{max-width:840px;margin:0 auto 18px;padding:0 20px}
-.appbar{height:55px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 19px;border-bottom:1px solid var(--edge);position:relative;z-index:3;background:var(--paper)}
-.brand{display:flex;gap:9px;align-items:center;white-space:nowrap;font-weight:650;font-size:15px}.mark{width:17px;height:17px;border:1.5px solid #3e3530;border-radius:50%;display:grid;place-items:center}.mark::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
-.searchwrap{display:flex;gap:7px;align-items:center;border:1px solid #cfc6bc;border-radius:6px;padding:4px 7px 4px 9px;position:relative;background:#fff;max-width:294px;min-width:140px;width:42%}.searchwrap input{min-width:0;width:100%;border:0;background:transparent;padding:1px 0;outline:0}.searchwrap:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}kbd{white-space:nowrap;font:11px/1.4 var(--font);padding:1px 4px;border:1px solid var(--edge);border-radius:3px;color:var(--muted)}
-.searchpanel{position:absolute;top:calc(100% + 7px);right:0;z-index:5;width:min(332px,calc(100vw - 88px));border:1px solid #d4c6ba;border-radius:7px;background:#fff;box-shadow:0 8px 24px #21181116;padding:5px}
-.results{display:grid}.result{border-radius:3px;padding:7px 9px;display:grid;text-align:left}.result[aria-selected=true]{background:var(--accent-bg);border-color:#e4cbc1}.result strong{font-weight:650}.result small{color:var(--muted);font-size:12px}.empty{padding:8px;color:var(--muted)}.empty button{border:1px solid var(--edge);display:block;padding:3px 8px;margin-top:8px;border-radius:4px;background:#fff}
-.approws{display:grid;grid-template-columns:151px minmax(0,1fr);min-height:0;height:567px}
-.rail{padding:16px 9px;background:var(--rail);border-right:1px solid var(--edge)}.rail nav{display:grid;gap:2px}.rail button,.rail .staticlink{width:100%;text-align:left;min-height:36px;padding:6px 11px 6px 12px;border:0;border-left:2px solid transparent;border-radius:3px}.rail button[aria-current=page]{border-left-color:var(--accent);background:var(--accent-bg);font-weight:650}.rail .staticlink{color:var(--muted);white-space:nowrap}.railhint{font-size:11px;color:var(--muted);margin:12px 0 0 14px}
-.page{min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:17px 22px 26px;scrollbar-gutter:stable}
-.pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}.page h1{font-size:25px;letter-spacing:-.025em;line-height:1.28;font-weight:650}.pagehead p{margin-top:3px;color:var(--muted)}
-.state{display:inline-flex;flex:none;align-items:center;gap:6px;white-space:nowrap;color:#56483e;font-size:12px;padding:4px 0 3px}.state::before{content:"";width:6px;height:6px;background:var(--accent);border-radius:50%}
-.section{margin:11px 0 17px}.section h2{font-size:15px;line-height:1.4;font-weight:680;margin-bottom:6px}.preview{height:55px;display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 10px;color:var(--muted);background:#ede8e1;border:1px solid #e1d9ce;border-radius:6px;margin-bottom:5px;overflow:hidden}.preview small{white-space:nowrap;font-size:11px}.capsule{display:flex;align-items:center;gap:7px;padding:5px 11px;background:#fffaf4;border:1px solid #d9c9b6;border-radius:15px;color:#292223;font-weight:600;white-space:nowrap}.capsule .bars{letter-spacing:.08em;color:var(--accent);font-size:11px}.lyricspan{font-weight:650;color:#372f2f}.lyricspan span{color:#6f665c;font-weight:500}
-.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:7px 0;border-bottom:1px solid var(--edge);min-height:41px;scroll-margin-top:8px}.row>label,.row .name{font-weight:600;line-height:1.3}.row small,.detailtext{color:var(--muted);font-size:12px;line-height:1.5;grid-column:1/-1}.rowassist{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;grid-column:1/-1}.size-control{display:flex;align-items:center;gap:8px}.size-control input{width:clamp(80px,15vw,142px);accent-color:#784a3e}.size-control output{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}.font-preview{margin-top:10px}.row.is-target{background:#f8eee8;outline:1px solid #c99481;outline-offset:3px;border-radius:4px}
-.choice{display:flex;align-items:center;gap:1px;border:1px solid #cfc5b9;background:#f6f1ea;border-radius:5px;padding:2px;white-space:nowrap}.choice label{position:relative}.choice input{position:absolute;opacity:0;width:0;margin:0}.choice span{padding:3px 7px;display:block;border-radius:3px;cursor:pointer;line-height:1.5;color:#514a45;font-size:12px}.choice input:checked+span{background:#fff;color:#28221f;font-weight:650;box-shadow:0 0 0 1px #d2c7bc}.choice input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
-details{border-bottom:1px solid var(--edge);scroll-margin-top:7px}summary{display:grid;grid-template-columns:1fr auto;gap:1px 7px;align-items:center;list-style:none;padding:8px 0;min-height:40px}.summarytitle{font-weight:650}.summaryhint{color:var(--muted);font-size:12px}.chev::before{content:"›";display:block;font:20px/1 var(--font);color:var(--muted);transform:rotate(90deg)}details[open] .chev::before{transform:rotate(-90deg)}summary::-webkit-details-marker{display:none}.detailtext{padding:6px 0 9px}.subgroup{margin:0 0 8px 10px;padding-left:10px;border-left:1px solid #e2d3c8}
-.switch{appearance:none;width:36px;height:20px;border-radius:10px;border:1px solid #9a8e80;background:#dbd1c5;position:relative;margin:0;cursor:pointer}.switch::before{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}.switch:checked{background:#44352c;border-color:#44352c}.switch:checked::before{left:18px}
-.jump{display:flex;gap:6px;margin-top:8px}.jump button,.quiet{border:1px solid #d8cbbf;border-radius:4px;padding:3px 7px;background:#fff8f1;color:#4e4037;font-size:12px;font-weight:550}.callout{margin:0 0 12px;border-left:2px solid #a07657;background:#f5ede3;padding:6px 8px;display:flex;align-items:center;gap:8px;justify-content:space-between;color:#594238;font-size:12px}.callout strong{font-weight:650}.hint{color:var(--muted);font-size:12px;margin-top:9px}
-@media(max-width:1070px){.board.compare{display:grid;grid-template-columns:minmax(0,840px)}}
-@media(max-width:750px){.board{padding:0 8px 15px}.reviewbar{padding:7px 12px;min-height:43px}.approws{grid-template-columns:133px minmax(0,1fr);height:448px}.page{padding:13px 15px 20px}.pagehead{margin-bottom:10px}.callout{align-items:flex-start}.choice span{padding:3px 5px}.row{gap:4px 10px}.appbar{height:48px}.preview{height:43px}.section{margin:8px 0 13px}}
-@media(max-width:530px){.approws{grid-template-columns:1fr;height:510px}.rail{padding:4px 8px;border:0;border-bottom:1px solid var(--edge)}.rail nav{display:flex;gap:3px}.rail button{width:auto;white-space:nowrap}.rail .staticlink,.railhint{display:none}.page{padding:10px 11px 20px}.appbar{padding:0 11px}.page h1{font-size:23px}.row{grid-template-columns:1fr}.row small{grid-column:1}.choice{width:max-content;max-width:100%;white-space:normal;flex-wrap:wrap}.choice span{font-size:12px}.callout{flex-wrap:wrap}.specimen-label{margin-top:4px}}
+.reviewbar{max-width:1704px;margin:0 auto;min-height:51px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}.reviewtitle{font-weight:650}.viewmenu{display:flex;flex-wrap:wrap;gap:4px}
+.viewmenu button,.sourcecmp button{font-weight:550;padding:4px 7px;white-space:nowrap;border-radius:4px}.viewmenu button[aria-pressed=true],.sourcecmp button[aria-pressed=true]{background:#fff;border-color:#d2d2d2}
+.board{max-width:1704px;margin:auto;padding:0;display:grid;justify-content:center;gap:16px}.board.compare{grid-template-columns:minmax(0,840px) minmax(0,840px)}.board:not(.compare){grid-template-columns:minmax(0,840px)}.pane{min-width:0}
+.specimen-label{font:550 12px/1.55 var(--font);color:#555;margin:0 0 5px 4px}.frame{min-width:0;overflow:hidden}.sourcecmp{min-height:29px;margin:0 0 4px;display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:12px;flex-wrap:wrap}.beforeimg{width:100%;display:block}.beforetext,.outerfoot{color:#545454;font-size:12px}.beforetext{padding:5px 4px}.outerfoot{max-width:840px;margin:8px auto 12px;padding:0 4px}
+.mock-window{position:relative;width:100%;height:640px;background:var(--surface);border-radius:11px}.appbar{height:58px;position:relative;display:block}.native-title{position:absolute;left:18px;top:12px;width:86px;height:36px}.native-window-buttons{position:absolute;right:17px;top:12px;width:118px;height:36px}
+.approws{height:calc(100% - 58px);display:grid;grid-template-columns:186px minmax(0,1fr);min-height:0}
+.rail{padding:4px 0 0 18px;min-width:0}.searchwrap{height:36px;width:152px;display:flex;gap:5px;align-items:center;border:1px solid #e3e3e3;border-radius:11px;padding:0 7px 0 10px;position:relative;background:#fafafa;z-index:4}.searchwrap input{min-width:0;width:100%;border:0;background:transparent;padding:0;color:#151515;outline:0}.searchwrap:focus-within{border-color:#959595}.searchwrap input::placeholder{color:#4c4c4c;opacity:1}.search-icon{display:block;width:15px;height:15px;flex:none}
+.searchpanel{position:absolute;top:calc(100% + 5px);left:0;z-index:5;width:min(322px,calc(100vw - 34px));border:1px solid #d9d9d9;border-radius:9px;background:#fff;box-shadow:0 7px 20px #0002;padding:5px}.results{display:grid}.result{border-radius:5px;padding:7px 9px;display:grid;text-align:left}.result[aria-selected=true]{background:#ebebeb;border-color:#ddd}.result strong{font-weight:650}.result small{color:#4d4d4d;font-size:12px}.empty{padding:8px;color:#4d4d4d}.empty button{border:1px solid #dedede;display:block;padding:3px 8px;margin-top:8px;border-radius:4px;background:#fff}
+.rail nav{margin-top:14px;display:grid;grid-template-rows:repeat(8,36px);gap:4px;width:152px;height:316px;background-size:152px 316px;background-repeat:no-repeat;background-image:url("data:image/png;base64,__RAIL_CAPSULE__")}
+.rail nav[data-active=lyrics]{background-image:url("data:image/png;base64,__RAIL_LYRICS__")}.rail nav[data-active=appearance]{background-image:url("data:image/png;base64,__RAIL_APPEARANCE__")}
+.rail nav>button,.rail .native-inert{height:36px;min-width:0;padding:0;border:0;border-radius:11px;text-align:left;position:relative}.rail nav>button:focus-visible{outline-offset:-2px}
+.page{padding:4px 20px 22px 0;overflow-y:scroll;min-width:0;scrollbar-width:auto;scrollbar-color:#838383 transparent}
+.page::-webkit-scrollbar{width:17px}.page::-webkit-scrollbar-track{background:transparent}.page::-webkit-scrollbar-thumb{background:#838383;border-radius:13px;border:6px solid var(--surface)}
+.panel-entry{display:block;width:101px;height:34px;margin:0 0 9px}
+.section,.group-card{background:var(--tile);border:0;border-radius:17px;margin:0 0 13px}
+.section{padding:17px 18px 16px 19px}.section h2{font-size:14px;font-weight:650;line-height:1.4;margin:0 0 10px}
+.preview{height:95px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 18px;background:#e5e5e5;border-radius:13px;margin:0 0 8px;overflow:hidden}.preview small{color:var(--muted);font-size:12px}
+.hero,.native-lyrics-preview{padding:0}.hero{height:112px;margin-bottom:10px}.hero img,.native-lyrics-preview img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}.native-lyrics-preview picture{width:100%;height:100%}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;align-items:center;padding:9px 0;min-height:43px;scroll-margin-top:9px}.row>label,.row .name{font-weight:600;line-height:1.4}.row small,.detailtext{color:var(--muted);font-size:12px;line-height:1.48;grid-column:1/-1}
+.rowassist{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;grid-column:1/-1}.size-control{display:flex;align-items:center;gap:8px}.size-control input{width:clamp(80px,16vw,146px);accent-color:#383838}.size-control output{min-width:41px;text-align:right;font-variant-numeric:tabular-nums}.font-preview{margin:9px 0 0}
+.choice{display:flex;align-items:center;gap:1px;border-radius:12px;padding:4px;background:#e4e4e4;white-space:nowrap}.choice label{position:relative}.choice input{position:absolute;opacity:0;width:0;margin:0}.choice span{min-width:62px;text-align:center;padding:4px 8px;display:block;border-radius:8px;cursor:pointer;color:#343434}.choice input:checked+span{background:#fff;color:#151515;box-shadow:0 1px 4px #0002}.choice input:focus-visible+span{outline:2px solid #555}
+details{scroll-margin-top:6px}.group-card>details>summary{padding:13px 18px}
+summary{display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:center;list-style:none;padding:9px 0}summary::-webkit-details-marker{display:none}.summarytitle{font-weight:650}.summaryhint{display:inline-block;margin-top:3px;color:var(--muted);font-size:12px}.chev::before{content:"⌄";font:18px/1 Arial,sans-serif;color:#494949}details[open]>summary .chev::before{content:"⌃"}.subgroup{padding:0 18px 10px}.section .subgroup{padding:0}
+.switch{appearance:none;width:36px;height:20px;border-radius:10px;border:1px solid #ababab;background:#d9d9d9;position:relative;margin:0;cursor:pointer}.switch::before{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}.switch:checked{background:#383838;border-color:#383838}.switch:checked::before{left:18px}
+.quiet{border:1px solid #e1e1e1;border-radius:9px;padding:4px 9px;background:#fdfdfd;color:#262626;white-space:nowrap}.hint{color:var(--muted);font-size:12px}.is-target{background:#eee;outline:1px solid #c8c8c8;outline-offset:3px}
+.appearance-theme{margin:0 0 13px}.appearance-theme img{display:block;width:100%;height:auto;border-radius:17px}.font-samples{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:10px}.font-sample{height:66px;display:flex;flex-direction:column;justify-content:space-between;padding:10px 12px;border-radius:12px;color:#efefef;background:#151618}.font-sample.light{background:#e9eaeb;color:#222}.font-sample small{font-size:11px}.plain-select{display:inline-block;padding:5px 9px;min-width:160px;background:#f9f9f9;border:1px solid #e3e3e3;border-radius:8px}.group-card .detailtext{padding:0 18px 12px}.section .detailtext{padding:0}
+:root[data-short=true] .mock-window{height:496px}
+@media(max-width:1695px){.board.compare{grid-template-columns:minmax(0,840px)}}
+@media(max-width:810px){.mock-window{height:496px}.page{padding-right:20px}.choice span{min-width:54px;padding-inline:7px}}
+@media(max-width:590px){.approws{grid-template-columns:165px minmax(0,1fr)}.rail{padding-left:8px}.section,.group-card{border-radius:13px}.section{padding-inline:9px}.page{padding-right:5px}.choice{flex-wrap:wrap;white-space:normal}.choice span{min-width:0}.row{grid-template-columns:1fr}.row .switch{grid-row:1;grid-column:1;justify-self:end}.row:has(.switch)>label{margin-right:40px}.rowassist{grid-column:1}}
+@media(max-width:430px){.hero{overflow-x:auto;justify-content:center}.hero img{min-width:190px}.reviewbar{padding-inline:6px}}
+@media(max-height:585px){.mock-window{height:496px}}
 </style>
-<header class="reviewbar"><div class="reviewtitle"><span class="tag">MELOS · REVIEW</span> 设置面板前后对照</div><div class="viewmenu" aria-label="对照方式"><button type="button" data-view="after">建议稿</button><button type="button" data-view="before">正式版截图</button><button type="button" data-view="compare">前后并排</button></div></header>
+<header class="reviewbar"><div class="reviewtitle">Melos 设置前后对照</div><div class="viewmenu" aria-label="对照方式"><button type="button" data-view="after">建议稿</button><button type="button" data-view="before">正式版截图</button><button type="button" data-view="compare">前后并排</button></div></header>
 <main class="board" id="board">
 <section id="beforePane" class="pane" hidden><div class="specimen-label">实拍 · 正式 V1.4.2 · 96 DPI</div>
-<div class="sourcecmp">切换截图<button data-shot="capsule" aria-pressed="true">胶囊</button><button data-shot="lyrics" aria-pressed="false">歌词</button><button data-shot="search" aria-pressed="false">搜索落点</button><button data-shot="narrow" aria-pressed="false">窄窗</button></div>
+<div class="sourcecmp"><button data-shot="capsule" aria-pressed="true">胶囊</button><button data-shot="lyrics" aria-pressed="false">歌词</button><button data-shot="search" aria-pressed="false">搜索落点</button><button data-shot="narrow" aria-pressed="false">窄窗</button><button data-shot="font" aria-pressed="false">字号</button></div>
 <figure class="frame"><img class="beforeimg" id="beforeimg" src="data:image/jpeg;base64,__BEFORE_CAPSULE__" alt="正式发布版胶囊设置的 Windows 实拍"><figcaption id="beforetext" class="beforetext">840×640；材质的四种说明同时占据左列，常用位置与内容组排到第一屏底部。</figcaption></figure></section>
-<section id="afterPane" class="pane"><div class="specimen-label">结构建议稿 · 可操作演示，主题待定，不修改应用设置</div>
-<div class="frame">
-<header class="appbar"><div class="brand"><span class="mark" aria-hidden="true"></span>Melos 设置</div><div class="searchwrap" id="searchwrap"><span aria-hidden="true">⌕</span><input id="query" type="text" role="combobox" aria-controls="resultlist" aria-autocomplete="list" aria-expanded="false" aria-label="搜索设置" placeholder="搜索设置，如：字号"><kbd aria-hidden="true">Ctrl+F</kbd><div class="searchpanel" id="searchpanel" hidden><div class="results" id="resultlist" role="listbox" aria-label="搜索结果"></div><div class="empty" id="empty" hidden><span id="emptytext"></span><button id="clear" type="button">清空搜索</button></div></div></div></header>
-<div class="approws" id="appRows">
-<aside class="rail"><nav aria-label="设置分区" id="navigation">
-<button data-page="display" aria-current="page">显示与布局</button><button data-page="lyrics">歌词</button><button data-page="appearance">外观</button><span class="staticlink">交互</span><span class="staticlink">媒体与通知</span><span class="staticlink">应用</span><span class="staticlink">关于与更新</span><span class="staticlink">请喝奶茶</span>
-</nav><p class="railhint">其余入口仍保留</p></aside>
-<div class="page" id="page-display"><header class="pagehead"><div><h1>显示与布局</h1><p>决定任务栏上显示什么，以及放在哪里。</p></div><span class="state">当前：任务栏</span></header>
+<section id="afterPane" class="pane"><div class="specimen-label">修订建议 · 原版侧栏与卡片</div>
+<div class="frame mock-window" id="mock-window" aria-label="Melos 设置演示">
+<header class="appbar"><img class="native-title" alt="设置" src="data:image/png;base64,__NATIVE_TITLE__"><img class="native-window-buttons" alt="" src="data:image/png;base64,__NATIVE_WINCTRL__"></header>
+<div class="approws">
+<aside class="rail">
+<div class="searchwrap" id="searchwrap"><img class="search-icon" alt="" src="data:image/png;base64,__NATIVE_SEARCH_ICON__"><input id="query" type="text" role="combobox" aria-controls="resultlist" aria-autocomplete="list" aria-expanded="false" aria-label="搜索设置" placeholder="搜索设置"><div class="searchpanel" id="searchpanel" hidden><div class="results" id="resultlist" role="listbox" aria-label="搜索结果"></div><div class="empty" id="empty" hidden><span id="emptytext"></span><button id="clear" type="button">清空搜索</button></div></div></div>
+<nav aria-label="设置分区" id="navigation" data-active="display"><button type="button" data-page="display" aria-current="page"><span class="only-sr">胶囊</span></button><button type="button" data-page="lyrics"><span class="only-sr">歌词</span></button><button type="button" data-page="appearance"><span class="only-sr">外观</span></button><div class="native-inert"><span class="only-sr">交互（非本次演示范围）</span></div><div class="native-inert"><span class="only-sr">媒体与通知（非本次演示范围）</span></div><div class="native-inert"><span class="only-sr">应用（非本次演示范围）</span></div><div class="native-inert"><span class="only-sr">关于与更新（非本次演示范围）</span></div><div class="native-inert"><span class="only-sr">请喝奶茶（非本次演示范围）</span></div></nav></aside>
+<div class="page" id="page-display" aria-label="胶囊">
+<img class="panel-entry" alt="面板设置，保留原入口" src="data:image/png;base64,__NATIVE_PANEL__">
 <section class="section"><h2>任务栏胶囊</h2>
-<div class="preview"><small>样式预览</small><span class="capsule">◉　沿着长街 <span class="bars">▥</span></span></div>
-<div class="row" id="width" tabindex="-1"><span class="name">胶囊宽度</span><div class="choice" role="group" aria-label="胶囊宽度"><label><input type="radio" name="width" value="auto" checked><span>自动宽度</span></label><label><input type="radio" name="width" value="fixed"><span>固定宽度</span></label></div></div>
+<div class="preview hero"><img id="capsule-hero" alt="正式版预览：沿着长街，带封面、歌名和频谱的任务栏胶囊" src="data:image/png;base64,__NATIVE_HERO__"></div>
+<div class="row" id="width" tabindex="-1"><span class="name">宽度</span><div class="choice" role="group" aria-label="胶囊宽度"><label><input type="radio" name="width" value="auto" checked><span>自动宽度</span></label><label><input type="radio" name="width" value="fixed"><span>固定宽度</span></label></div></div>
 <div class="row" id="material" tabindex="-1"><span class="name">胶囊材质</span><div class="choice" role="group" aria-label="胶囊材质" aria-describedby="materialhint"><label><input type="radio" name="material" value="clear" checked><span>全透明</span></label><label><input type="radio" name="material" value="matte"><span>哑光磨砂</span></label><label><input type="radio" name="material" value="album"><span>封面取色</span></label><label><input type="radio" name="material" value="solid"><span>纯色</span></label></div><small id="materialhint">不另外绘制底色，保留任务栏原有背景。</small></div></section>
-<section class="section"><h2>位置与内容</h2>
-<details id="position" tabindex="-1"><summary><span><span class="summarytitle">位置</span><br><span class="summaryhint">显示器、停靠、锁定与偏移</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><p class="detailtext">保留现有显示器、任务栏停靠和偏移设置；此演示不切换显示器。</p></div></details>
-<details id="content"><summary><span><span class="summarytitle">胶囊内容</span><br><span class="summaryhint">组件顺序、文字与对齐</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><div class="row"><span class="name">胶囊文字大小</span><button type="button" class="quiet" id="font-jump">去外观调整</button><small>同一项设置在「外观 › 媒体栏文字」，不用调两次。</small></div><div class="row" id="hidecover" tabindex="-1"><span class="name">隐藏专辑封面</span><input type="checkbox" class="switch" role="switch" aria-label="隐藏专辑封面"></div></div></details>
-<details><summary><span><span class="summarytitle">更多任务栏设置</span><br><span class="summaryhint">空闲、悬停、动效与其他形态</span></span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">只调整折叠和入口层级，保留现有选项、依赖和已保存的值。</p></details>
+<div class="group-card">
+<details id="position" tabindex="-1"><summary><span><span class="summarytitle">位置</span><br><span class="summaryhint">显示器、位置锁定与偏移</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><p class="hint">保留现有显示器、任务栏停靠和偏移设置；演示不切换显示器。</p></div></details>
+<details id="content"><summary><span><span class="summarytitle">胶囊内容</span><br><span class="summaryhint">组件、顺序、间距与对齐</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><div class="row"><span class="name">胶囊文字大小</span><button type="button" class="quiet" id="font-jump">去外观调整</button></div><div class="row" id="hidecover" tabindex="-1"><label for="hide-cover-value">隐藏专辑封面</label><input id="hide-cover-value" type="checkbox" class="switch" role="switch"></div></div></details>
+<details><summary><span><span class="summarytitle">悬停控件</span><br><span class="summaryhint">鼠标移入时的快捷控件</span></span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">保留当前悬停控件。</p></details>
+<details><summary><span><span class="summarytitle">展开播放器</span><br><span class="summaryhint">点击媒体栏时是否展开</span></span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">保留当前展开设置。</p></details>
+</div>
+<div class="group-card"><details><summary><span><span class="summarytitle">其他显示模式</span><br><span class="summaryhint">任务栏胶囊与独立桌面音乐卡片</span></span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">演示不切换显示模式。</p></details></div>
+</div>
+<div class="page" id="page-lyrics" hidden aria-label="歌词">
+<section class="section"><h2 id="lyricshow" tabindex="-1">显示</h2>
+<div class="preview native-lyrics-preview"><picture><source media="(max-width:810px)" srcset="data:image/png;base64,__NATIVE_LYRIC_SHORT_PREVIEW__"><img alt="正式版歌词预览，示例文字和播放进度" src="data:image/png;base64,__NATIVE_LYRIC_PREVIEW__"></picture></div>
+<div class="row" id="showrow" tabindex="-1"><label for="showlyrics">显示歌词</label><input id="showlyrics" type="checkbox" class="switch" role="switch" checked><small>关闭后显示歌名和歌手。</small></div>
+<div class="row" id="word" tabindex="-1"><label for="highlight">逐字高亮</label><input id="highlight" type="checkbox" class="switch" role="switch" checked aria-describedby="highlightstate"><div class="rowassist"><small id="highlightstate">已开启，但当前不生效。Windows 系统动画已关闭。</small><button type="button" class="quiet" id="winbtn">打开视觉效果设置</button></div></div>
+<div class="row" id="language" tabindex="-1"><span class="name">歌词语言显示</span><div class="choice" role="group" aria-label="歌词语言显示"><label><input type="radio" name="language" value="bilingual" checked><span>双语</span></label><label><input type="radio" name="language" value="original"><span>仅原文</span></label><label><input type="radio" name="language" value="chinese"><span>优先中文</span></label></div></div>
+<div class="row"><label for="dswitch">展开卡片 3D 歌词滚轮</label><input id="dswitch" class="switch" type="checkbox" role="switch" checked><small>关闭后平面滚动。</small></div>
+<div class="row" id="nextline" tabindex="-1"><label for="nextswitch">任务栏胶囊下句预告</label><input id="nextswitch" class="switch" type="checkbox" role="switch" checked><small>胶囊足够宽时，显示下一句。</small></div>
 </section>
+<section class="section"><h2>歌词对齐</h2><div class="row"><div class="choice" role="group" aria-label="歌词对齐"><label><input type="radio" name="alignment" value="left" checked><span>靠左</span></label><label><input type="radio" name="alignment" value="center"><span>居中</span></label><label><input type="radio" name="alignment" value="right"><span>靠右</span></label></div></div></section>
+<section class="section"><h2 id="sources" tabindex="-1">歌词来源</h2><p class="hint">沿用原版词源顺序和匹配设置。</p></section>
 </div>
-<div class="page" id="page-lyrics" hidden><header class="pagehead"><div><h1>歌词</h1><p>选择歌词怎样显示，以及从哪里获取。</p><div class="jump"><button data-go="lyricshow">显示</button><button data-go="sources">来源与匹配</button></div></div></header>
-<section class="section"><h2 id="lyricshow" tabindex="-1">歌词显示</h2><div class="preview"><small>歌词预览</small><span class="lyricspan">晚风吹过<span>安静的街道</span></span></div>
-<div class="row" id="showrow" tabindex="-1"><label for="showlyrics">显示歌词</label><input id="showlyrics" type="checkbox" class="switch" role="switch" checked></div>
-<div class="row" id="word" tabindex="-1"><label for="highlight">逐字高亮</label><input id="highlight" type="checkbox" class="switch" role="switch" checked aria-describedby="highlightstate"><div class="rowassist"><small id="highlightstate">已开启，但当前不生效。Windows 系统动画已关闭。</small><button type="button" class="quiet" id="winbtn">Windows 视觉效果</button></div></div>
-<div class="row" id="language" tabindex="-1"><span class="name">语言显示</span><div class="choice" role="group" aria-label="歌词语言显示"><label><input type="radio" name="language" checked><span>双语</span></label><label><input type="radio" name="language"><span>仅原文</span></label><label><input type="radio" name="language"><span>优先中文</span></label></div></div>
-<details id="lyricadvanced"><summary><span><span class="summarytitle">更多歌词选项</span><br><span class="summaryhint">展开卡片 3D 歌词、下一句、署名、双行</span></span><span class="chev" aria-hidden="true"></span></summary><div class="subgroup"><div class="row" id="nextline" tabindex="-1"><label for="nextswitch">任务栏胶囊下句预告</label><input id="nextswitch" class="switch" type="checkbox" role="switch" checked></div><div class="row"><label for="dswitch">展开卡片 3D 歌词滚轮</label><input id="dswitch" class="switch" type="checkbox" role="switch" checked></div><p class="detailtext">未演示的署名、第二行内容与排序全部保留。</p></div></details>
-</section><section class="section"><h2 id="sources" tabindex="-1">来源与匹配</h2><p class="hint">词源顺序、启用状态和匹配策略沿用已有设置。本稿仅展示入口位置。</p></section></div>
-<div class="page" id="page-appearance" hidden><header class="pagehead"><div><h1>外观</h1><p>改主题、媒体文字和字体，不更改歌词的来源。</p></div></header>
-<section class="section"><h2>媒体栏文字</h2><div class="row" id="globalfont" tabindex="-1"><label for="font-size-value">媒体文字大小</label><div class="size-control"><input type="range" id="font-size-value" data-target-focus min="80" max="125" step="5" value="125" aria-describedby="scope-font"><output id="font-value-readout" for="font-size-value">125%</output></div><small id="scope-font">只调整静置任务栏胶囊的标题、歌手和歌词。80%–125%，只在此页演示。</small></div><div class="preview font-preview"><small>字号预览 · 仅演示</small><span id="font-sample">沿着长街 · 示例歌手</span></div></section></div>
+<div class="page" id="page-appearance" hidden aria-label="外观">
+<figure class="appearance-theme"><img alt="正式版的三个主题选项：跟随系统、浅色、深色" src="data:image/png;base64,__NATIVE_THEME_CARD__"></figure>
+<section class="section"><h2>媒体栏文字</h2>
+<div class="row"><span class="name">文字颜色</span><span class="plain-select">自动（根据背景）</span><small>按任务栏背景选择深色或浅色文字。</small></div>
+<div class="row" id="globalfont" tabindex="-1"><label for="font-size-value">媒体文字大小</label><div class="size-control"><input type="range" id="font-size-value" data-target-focus min="80" max="125" step="5" value="125" aria-describedby="scope-font"><output id="font-value-readout" for="font-size-value">125%</output></div><small id="scope-font">按百分比缩放任务栏胶囊静置时的标题、歌手与歌词（80%–125%）。</small></div>
+<div class="font-samples" aria-label="字号预览，仅演示"><div class="font-sample"><span id="font-sample">Melos</span><small>深色壁纸</small></div><div class="font-sample light"><span id="font-sample-light">Melos</span><small>浅色壁纸</small></div></div>
+</section>
+<div class="group-card"><details><summary><span class="summarytitle">字体</span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">保留现有设定。</p></details></div>
+<div class="group-card"><details><summary><span class="summarytitle">颜色、材质与动效</span><span class="chev" aria-hidden="true"></span></summary><p class="detailtext">保留现有设定。</p></details></div>
 </div>
-</div>
+</div></div>
 <p class="only-sr" id="live" role="status" aria-live="polite"></p>
 </section>
 </main>
-<footer class="outerfoot">此稿只演示设置的结构、搜索与选项。示例主题不代表定稿；不会写入 Melos 配置或打开系统设置。</footer>
+<footer class="outerfoot">仅演示胶囊、歌词与外观的改动；不会写入 Melos 配置或打开系统设置。</footer>
 <script>
 const el=id=>document.getElementById(id);
 const by=(sel,root=document)=>Array.from(root.querySelectorAll(sel));
@@ -85,7 +109,8 @@ const shots={
  capsule:{src:"data:image/jpeg;base64,__BEFORE_CAPSULE__",text:"840×640；材质的四种说明同时占据左列，常用位置与内容组排到第一屏底部。"},
  lyrics:{src:"data:image/jpeg;base64,__BEFORE_LYRICS__",text:"840×640；系统限制已提示，但开关的「设定已开」和「当前有效」没有就地分开。"},
  search:{src:"data:image/jpeg;base64,__BEFORE_SEARCH__",text:"字号命中胶囊内容后可自动展开，但落点先出现间距、对齐等其他控件。"},
- narrow:{src:"data:image/jpeg;base64,__BEFORE_NARROW__",text:"720×496；系统提示多换一行，首屏只露出语言设置的开头。"}
+ narrow:{src:"data:image/jpeg;base64,__BEFORE_NARROW__",text:"720×496；系统提示多换一行，首屏只露出语言设置的开头。"},
+ font:{src:"data:image/jpeg;base64,__BEFORE_FONT__",text:"正式版只有这一处「媒体文字大小」，滑杆读取 125%，范围 80%–125%。"}
 };
 function showView(name){const cmp=name==='compare';el('beforePane').hidden=name==='after';el('afterPane').hidden=name==='before';el('board').classList.toggle('compare',cmp);
  by('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===name)));}
@@ -94,14 +119,14 @@ by('[data-shot]').forEach(b=>b.addEventListener('click',()=>{const shot=shots[b.
  by('[data-shot]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));}));
 const index=[
  ['媒体文字大小','外观 › 媒体栏文字','appearance','globalfont','字号 字級 字体大小 字體大小 font size 缩放 文字大小 胶囊字号 膠囊字級 胶囊 膠囊 任务栏胶囊字号'],
- ['胶囊宽度','显示与布局 › 任务栏胶囊','display','width','自动宽度 固定宽度 width 胶囊 膠囊'],
- ['胶囊材质','显示与布局 › 任务栏胶囊','display','material','透明 哑光 磨砂 封面 纯色 透明度 material 胶囊 膠囊'],
- ['任务栏位置','显示与布局 › 位置与内容','display','position','胶囊位置 膠囊位置 工作列膠囊位置 屏幕 停靠 显示器 dock position 边缘偏移'],
+ ['宽度','胶囊 › 任务栏胶囊','display','width','自动宽度 固定宽度 width 胶囊 膠囊'],
+ ['胶囊材质','胶囊 › 任务栏胶囊','display','material','透明 哑光 磨砂 封面 纯色 透明度 material 胶囊 膠囊'],
+ ['任务栏位置','胶囊 › 位置','display','position','胶囊位置 膠囊位置 工作列膠囊位置 屏幕 停靠 显示器 dock position 边缘偏移'],
  ['歌词语言显示','歌词 › 显示','lyrics','language','语言 双语 原文 繁体 language bilingual'],
  ['逐字高亮','歌词 › 显示','lyrics','word','逐字 实时歌词 karaoke 显示 歌詞'],
- ['任务栏胶囊下句预告','歌词 › 更多歌词选项','lyrics','nextline','下一句 下一行 双行 歌詞 翻译 preview'],
- ['歌词来源与匹配','歌词 › 来源与匹配','lyrics','sources','来源 詞源 词源 歌詞 來源 source match 平台 获取'],
- ['隐藏专辑封面','显示与布局 › 胶囊内容','display','hidecover','隐藏封面 隱藏封面 hide artwork'],
+ ['任务栏胶囊下句预告','歌词 › 显示','lyrics','nextline','下一句 下一行 双行 歌詞 翻译 preview'],
+ ['歌词来源','歌词 › 歌词来源','lyrics','sources','来源 詞源 词源 歌詞 來源 source match 平台 获取'],
+ ['隐藏专辑封面','胶囊 › 胶囊内容','display','hidecover','隐藏封面 隱藏封面 hide artwork'],
  ['未纳入演示的原跳转','正式版：保留原来入口','display','not-demo','开源许可 其他模式']
 ];
 let active=-1,hits=[],skipFocusRefresh=false;
@@ -121,6 +146,7 @@ function hideSearch(refocus=false){
 function showPage(page){
  ['display','lyrics','appearance'].forEach(id=>{el('page-'+id).hidden=id!==page;});
  by('button[data-page]').forEach(b=>b.dataset.page===page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+ el('navigation').dataset.active=page;
  hideSearch();
 }
 function searchMessage(message,refocus=false){
@@ -172,7 +198,6 @@ document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLower
 document.addEventListener('pointerdown',e=>{if(!el('searchwrap').contains(e.target))hideSearch();});
 el('clear').onclick=()=>{$query.value='';hideSearch();$query.focus();};
 by('button[data-page]').forEach(b=>b.onclick=()=>{showPage(b.dataset.page);el('page-'+b.dataset.page).scrollTop=0;});
-by('[data-go]').forEach(b=>b.onclick=()=>go('lyrics',b.dataset.go));
 const material={
  clear:'不另外绘制底色，保留任务栏原有背景。',
  matte:'给胶囊加一层均匀的磨砂。',
@@ -194,10 +219,12 @@ function updateFont(){
  const percent=$font.value+'%';
  el('font-value-readout').value=percent;
  $font.setAttribute('aria-valuetext',percent);
- el('font-sample').style.fontSize=(13*Number($font.value)/100)+'px';
+ const size=(13*Number($font.value)/100)+'px';
+ el('font-sample').style.fontSize=el('font-sample-light').style.fontSize=size;
 }
 $font.addEventListener('input',updateFont);updateFont();
 const params=new URLSearchParams(location.search);
+if(params.get('window')==='short')document.documentElement.dataset.short='true';
 showPage('display');showView(['before','compare'].includes(params.get('view'))?params.get('view'):'after');
 if(['lyrics','appearance'].includes(params.get('page')))showPage(params.get('page'));
 if(params.has('qa')){
@@ -229,44 +256,98 @@ if(params.has('qa')){
  input('开源许可');key($query,'Enter');
  assert(!el('page-lyrics').hidden&&$query.value==='开源许可'&&!$query.hasAttribute('aria-activedescendant')&&el('live').textContent.includes('已保留查询'),'未演示入口不跳空、不清查询、不保留失效焦点');
  el('clear').click();assert(!$query.value&&document.activeElement===$query,'清空动作回到输入框');
- input('下一句');el('hit-0').click();assert(el('lyricadvanced').open&&document.activeElement===el('nextline'),'高级项能从搜索打开');
+ input('下一句');el('hit-0').click();assert(!el('page-lyrics').hidden&&document.activeElement===el('nextline'),'原版显示卡中的下一句能直接定位');
+ showPage('display');el('content').open=false;
+ input('隐藏封面');el('hit-0').click();assert(el('content').open&&document.activeElement===el('hidecover'),'折叠的原版胶囊内容可由搜索展开');
  showPage('display');const matte=by('input[name="material"]').find(x=>x.value==='matte');matte.click();
  assert(el('materialhint').textContent===material.matte,'材质帮助随当前选择');
  const clearMaterial=document.querySelector('[name="material"][value="clear"]');clearMaterial.click();
  assert(el('materialhint').textContent==='不另外绘制底色，保留任务栏原有背景。','透明只解释底色，不承诺第三方兼容');
  showView('compare');assert(!el('beforePane').hidden&&!el('afterPane').hidden,'对照可切换');
  showView('after');assert(document.documentElement.scrollWidth<=innerWidth,'页面无水平溢出');
+ showPage('display');assert(el('navigation').dataset.active==='display'&&el('navigation').childElementCount===8&&Math.round(el('navigation').getBoundingClientRect().width)===152,'原版导航保持八项、宽度和当前项');
+ const hero=el('capsule-hero');assert(Math.round(hero.getBoundingClientRect().height)===112&&getComputedStyle(hero).objectFit==='cover','完整胶囊预览保留 112 高，窄窗不压缩胶囊');
+ assert(by('.section,.group-card',el('page-display')).length===3&&by('.section,.group-card',el('page-display')).every(n=>getComputedStyle(n).borderTopWidth==='0px'&&parseInt(getComputedStyle(n).borderTopLeftRadius,10)>=13),'保留原版圆角分块，不画横分割线');
  const out=document.createElement('div');out.id='ci-audit';out.dataset.result=checks.every(x=>x.ok)?'pass':'fail';out.textContent=JSON.stringify(checks);document.body.append(out);
 }
 </script>
 </html>
 '@
-for($i=0;$i -lt 4;$i++) {
-    $token=@('__BEFORE_CAPSULE__','__BEFORE_LYRICS__','__BEFORE_SEARCH__','__BEFORE_NARROW__')[$i]
+for($i=0;$i -lt $required.Count;$i++) {
+    $token=@('__BEFORE_CAPSULE__','__BEFORE_LYRICS__','__BEFORE_SEARCH__','__BEFORE_NARROW__','__BEFORE_FONT__')[$i]
     $b64=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root $required[$i])))
     $review=$review.Replace($token,$b64)
 }
+# Use real release pixels for navigation, its states and large previews; no icon redraws.
+Add-Type -AssemblyName System.Drawing
+function CropNative([string]$shot,[int]$x,[int]$y,[int]$w,[int]$h) {
+    $source=[Drawing.Bitmap]::new((Join-Path $root $shot))
+    $rect=[Drawing.Rectangle]::new($x,$y,$w,$h)
+    $bounds=[Drawing.Rectangle]::new(0,0,$source.Width,$source.Height)
+    if(!$bounds.Contains($rect)) {
+        $source.Dispose();throw "Reference crop out of bounds: $shot $rect"
+    }
+    $surface=$null;$ms=[IO.MemoryStream]::new()
+    try {
+        $surface=$source.Clone($rect,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $surface.Save($ms,[Drawing.Imaging.ImageFormat]::Png)
+        [Convert]::ToBase64String($ms.ToArray())
+    } finally { if($surface){$surface.Dispose()};$source.Dispose();$ms.Dispose() }
+}
+$cuts=@(
+    @('__NATIVE_TITLE__','04-capsule.jpg',18,12,86,36),
+    @('__NATIVE_WINCTRL__','04-capsule.jpg',705,12,118,36),
+    @('__NATIVE_SEARCH_ICON__','04-capsule.jpg',29,74,15,15),
+    @('__NATIVE_PANEL__','04-capsule.jpg',185,62,102,34),
+    @('__RAIL_CAPSULE__','04-capsule.jpg',18,112,152,316),
+    @('__RAIL_LYRICS__','05-lyrics.jpg',18,112,152,316),
+    @('__RAIL_APPEARANCE__','16-native-media-text-size.jpg',18,112,152,316),
+    @('__NATIVE_HERO__','04-capsule.jpg',205,152,578,112),
+    @('__NATIVE_LYRIC_PREVIEW__','05-lyrics.jpg',205,202,578,95),
+    @('__NATIVE_LYRIC_SHORT_PREVIEW__','10-narrow-lyrics.jpg',205,220,458,96),
+    @('__NATIVE_THEME_CARD__','16-native-media-text-size.jpg',186,62,616,188)
+)
+foreach($cut in $cuts) {
+    $review=$review.Replace($cut[0],(CropNative $cut[1] $cut[2] $cut[3] $cut[4] $cut[5]))
+}
+$original=[Drawing.Bitmap]::new((Join-Path $root $required[0]))
+try{
+    foreach($reference in @(@('__NATIVE_BG__',14,517),@('__NATIVE_CARD__',241,278))) {
+        $pixel=$original.GetPixel($reference[1],$reference[2])
+        $color='#{0:x2}{1:x2}{2:x2}' -f $pixel.R,$pixel.G,$pixel.B
+        $review=$review.Replace($reference[0],$color)
+    }
+} finally {$original.Dispose()}
+if($review -match '__NATIVE_[A-Z_]+__|__RAIL_[A-Z_]+__|__BEFORE_[A-Z_]+__'){throw 'Unresolved release image or color token.'}
 $htmlPath=Join-Path $root 'Melos-settings-review.html'
 $review | Set-Content -LiteralPath $htmlPath -Encoding utf8
 @'
 Melos 设置面板审查 · 2026-12-09 · 正式 V1.4.2
 只看设置、侧栏、搜索和分组。目标：第一次打开能知道在哪改任务栏外观与歌词，使用搜索能直接看到命中的选项。未修改应用。
 
+先锁定 V1.4.2 的设计语言（03/04/05/16、09b/10）
+• 黑白灰底：浅灰窗口与白色组卡区隔，主次靠字重和留白，不替换主题、标题栏或加彩色状态。
+• 侧栏：左上搜索、原图标加原名称、淡灰选中块、八个入口的 36 高/40 间距节奏原样；原图尺寸直接用在建议稿。
+• 大预览：真实胶囊约 578×112 的舞台，歌名、封面和频谱组成一体；不压低高度或做成微缩。歌词预览和外观的深浅示例仍保留。
+• 圆角组卡：任务栏胶囊一张、位置/内容等一张、其他显示模式另张。沿用这个段落节奏，仅去掉组内淡横线，用上下留白让行自然区分。
+• 行对齐：左名称及必要说明，右侧分段按钮、开关或滑杆。窄窗保持左栏和右侧滚动，不牺牲预览。
+
 实拍环境
 固定官方产品包 SHA-256 5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1（正式 V1.4.2 同包）；Windows Server 2025 10.0.26100，单屏 1024×768，96 DPI，干净设置。先实拍英语，再通过应用内语言选项改为简体中文；其它选项未修改。截图文件都来自当前这条审查路径。
 
 1｜进入设置：可用。01、02。任务栏待机图标右键菜单确实有「Settings」，点击进入真实窗口。菜单项靠下，但不改控制菜单；先保留用户已熟悉的入口。
-2｜显示/胶囊：能找到，但位置次要。03、04。正常宽度时，预览下四种材质解释并在左列通读，右列提供四选一。可以把说明改成只说当前选项，保留自动宽度与透明等真实默认；把位置和胶囊内容提到首屏。点菜单标题「胶囊」看不出入口涵盖显示位置，用「显示与布局」作入口，旧名继续能搜。
-3｜歌词：有预览，第一页文字偏多。05。系统动画关了时顶部解释很长，逐字高亮设置仍为开。把系统状态和动作移到高亮那一行（已开启，但当前不生效）；高亮关闭或歌词不显示时不提示改系统动画。保留歌词开关、语言和预览；提供「来源与匹配」短入口，不把常用词源埋进高级。
+2｜胶囊。03、04 宽窗中同一行同时列四种材质说明，中文已占四行、英语更多。改为只解释当前选项；不动原名、控件、默认值、位置或胶囊内容次序；原版 578×112 预览保留。
+3｜歌词：有预览，第一页文字偏多。05。系统动画关了时顶部解释很长，逐字高亮设置仍为开。把系统状态和动作移到高亮那一行（已开启，但当前不生效）；高亮关闭或歌词不显示时不提示改系统动画。保留歌词开关、语言、3D 滚轮、下句与大预览；「歌词来源」仍是原有独立组卡。
 4｜由搜索进入：有跨页跳转，欠直接。06、07。输入「字号」可从歌词页看见两个候选；回车确实到「胶囊内容」并展开，但开头是间距／宽松度／对齐，字号并未马上出现。复查正式版后确认：旧「胶囊内容」结果来自遗留别名，唯一真实项是「外观 › 媒体栏文字 › 媒体文字大小」。建议「字号／胶囊字号」直达同一滑杆，胶囊内容保留入口。滑杆 80%–125%、每步 5 个百分点；只更改任务栏静置时的标题、歌手、歌词字号。建议稿只改当页预览。
 5｜无结果：不白屏。08。应用显示「没有找到匹配的设置」，Esc 关闭弹层。建议保留该行为，补清空操作；没有匹配或深链失效时，保留当前页与查询，取消无效结果引用并公告状态。Esc 从结果或清空按钮返回输入框。
 6｜窄窗和折叠：结构还在，字的负担变大。09、10。实际缩到 720×496 时侧栏还在，歌词系统提示多换一行，首屏语言组未完整露出。保留侧栏与滚动；让右侧控件在空间不足时下移，文字不用挤成窄柱。04→07 已证实搜索能展开默认合上的「胶囊内容」；若 09b 现于证据包，那是手动折回同一组的补证。不要由未证实的可选步骤推断每个歌词折叠项均已测试。
 
-方向：一版就够
-1. 页名、组标题、选项名、短说明四层；主标题和开关用字重与间距分工，颜色只给选择、定位与需要用户动作的状态。
-2. 留现有导航、设定键和值；改名仅是呈现。更换分组/排序前，以稳定 Page/Mode/Section/Row 标识保持旧深链与同义词，并给失效落点恢复路径。既有 #054 的许可证、桌面卡片→其他模式和隐藏封面作为独立回归基线，不改其修复。
-3. 折叠只收纳低频项，不能变更配置默认值、依赖、当前选择、禁用规则或「恢复本页默认」。搜索命中低频子项时，展开正确的祖先，再定位。原型的米色皮肤只是背景，不代表主题提案或代码落地。
-4. 互动建议稿只演示找、读与展开。原型用简中、图标与文本为演示内容；不等同 Spike4、不接入真实设置，不发布网页或候选包。
+修订：留住原版，只改信息的拥挤与入口
+1. 保留八项侧栏、搜索位置、图标和选中样式。保持现有卡片、控件与默认值；不改名称、不重分组、不使用横分割线。
+2. 原版胶囊及歌词预览直接取自同版实照，不缩成一条；外观继续保留系统/浅色/深色方案预览和深浅壁纸示例。窄窗保留大预览高度，允许滚动。
+3. 压缩当前材质说明，保留选项。逐字高亮的无效原因放在原开关下面，不另开警告卡；不宣称任意第三方工具兼容。
+4. 字号同义词直达真实控件，失效时留在当前页。原版折叠、选项依赖、保存键、默认值均不变。独立 #054 / Spike4 不做变更。
+5. 只有胶囊、歌词和外观的有限交互可试，调整字号仅更新示例；未接真实配置、未改或发布产品。
 
 实施前核验清单
 A. 真实启动、任务栏菜单／托盘菜单、默认设置、从显示进歌词；导航名称中英繁切换一致。
@@ -307,7 +388,9 @@ foreach($shot in @(
     @{Tag='13-review-display';Suffix='?view=after';Geometry='930,768'},
     @{Tag='14-review-lyrics';Suffix='?page=lyrics';Geometry='930,768'},
     @{Tag='15-review-comparison';Suffix='?view=compare';Geometry='1740,780'},
-    @{Tag='17-review-font-slider';Suffix='?page=appearance';Geometry='930,768'}
+    @{Tag='17-review-font-slider';Suffix='?page=appearance';Geometry='930,768'},
+    @{Tag='18-review-short-capsule';Suffix='?window=short';Geometry='720,640'},
+    @{Tag='19-review-short-lyrics';Suffix='?window=short&page=lyrics';Geometry='720,640'}
 )) {
     $tmp=Join-Path $env:RUNNER_TEMP ($shot.Tag+'.png')
     RunBrowser $shot.Tag $shot.Suffix @(("--window-size="+$shot.Geometry),("--screenshot="+$tmp)) | Out-Null

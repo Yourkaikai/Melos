@@ -266,6 +266,13 @@ if ($fold) {
         Capture '09b-narrow-capsule-collapsed' (WindowRect $window.H)
     }
 }
+# Supplement the narrow baseline with the real large capsule preview at the top.
+$smallWindow=WindowRect $window.H
+for ($i=0;$i -lt 3;$i++) {
+    [SettingsLab]::Wheel($smallWindow.Right-142,$smallWindow.Top+209,520)
+    Start-Sleep -Milliseconds 250
+}
+Capture '09c-native-short-capsule-hero' (WindowRect $window.H)
 $lyrics = Named $node @('Lyrics','歌词','歌詞')
 if ($lyrics) { ClickUI $lyrics; Capture '10-narrow-lyrics' (WindowRect $window.H) }
 $area=WindowRect $window.H
