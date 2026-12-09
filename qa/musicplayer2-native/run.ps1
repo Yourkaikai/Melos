@@ -53,7 +53,7 @@ function DownloadZip([string]$origin,[string]$path,[long]$size,[string]$hash){
                     $uri=[uri]::new($uri,$r.Headers.Location);continue
                 }
                 if([int]$r.StatusCode -ne 200){throw ('Official release asset HTTP '+[int]$r.StatusCode+'.')}
-                if($r.Content.Headers.ContentLength -ne $size){throw 'Official release size differs from its pinned metadata.'}
+                if($null -ne $r.Content.Headers.ContentLength -and $r.Content.Headers.ContentLength -ne $size){throw 'Official release size differs from its pinned metadata.'}
                 $in=$r.Content.ReadAsStream()
                 $out=[IO.File]::Create($path)
                 try{$in.CopyTo($out)}finally{$out.Dispose();$in.Dispose()}
@@ -148,7 +148,7 @@ function FindCard([int]$owner,[string]$song,[int]$seconds=9){
         foreach($wa in @(OwnWindows $owner)){
             try{
                 if($wa.Current.Name -notmatch '(?i)Melos.*(Music Card|音乐卡片|音樂卡片)'){continue}
-                $title=@((OnCard $wa $uia::NameProperty $song)+(OnCard $wa $uia::NameProperty ($song+'.wav')))
+                $title=@(OnCard $wa $uia::NameProperty $song) + @(OnCard $wa $uia::NameProperty ($song+'.wav'))
                 if($title.Count){return $wa}
             }catch [Windows.Automation.ElementNotAvailableException]{}
         }
