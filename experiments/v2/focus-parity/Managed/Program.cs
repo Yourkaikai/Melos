@@ -107,6 +107,10 @@ internal static class Program
         {
             await painted.Task.WaitAsync(Timeout);
             await Until(() => Task.FromResult(media.CurrentSnapshot?.Title == FixtureProvider.Title),"deterministic media provider connected");
+            // On real system motion the retail card animates its first appearance. Hit-test after that
+            // has settled instead of equating an early Windows message to a routed control click.
+            await Task.Delay(1100);
+            card.Activate();
             card.UpdateLayout();
             var control=new[]{"WideFocusButton","FocusModeButton","SquareFocusButton","BarFocusButton"}
                 .Select(n=>card.FindName(n) as ButtonBase).FirstOrDefault(b=>b is {IsVisible:true,IsEnabled:true,ActualWidth:>0});
@@ -116,16 +120,37 @@ internal static class Program
             if(control is null)
             {
                 var more=card.FindName("WideStyleButton") as ButtonBase;
-                Require(more is not null && Desktop.Click(cardHwnd,more),"real visible original card More input failed");
+                Require(more is not null && await Desktop.Click(cardHwnd,more),"real visible original card More input failed");
                 await Until(()=>Task.FromResult(card.FindName("PopFocusLaunchButton") is ButtonBase { IsVisible:true }),
                     "real original More → Focus action");
                 control=(ButtonBase)card.FindName("PopFocusLaunchButton");
             }
             var clicked=control.Name;
-            Require(Desktop.Click(cardHwnd,control),"real Windows pointer did not hit original Focus action");
-            Console.WriteLine($"FOCUS_ENTRY native_pointer={clicked}");
-            await Until(()=>Task.FromResult(app.Windows.OfType<FocusLyricsWindow>().Any(w=>w.IsVisible)),
-                "original card did not open real Focus");
+            int routed=0;
+            control.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler((_,_)=>routed++), true);
+            Require(await Desktop.Click(cardHwnd,control),"real Windows pointer did not own and hit exact Focus action");
+            for(int i=0;routed==0 && i<24;i++) await Task.Delay(50);
+            if(routed==0 && !FocusFlightTransitionWindow.IsFlightActive && !FocusLyricsWindow.IsOpen)
+            {
+                card.Activate();
+                Require(await Desktop.Click(cardHwnd,control),"same exact Focus action could not receive second attempt");
+                for(int i=0;routed==0 && i<24;i++) await Task.Delay(50);
+            }
+            Require(routed==1,"expected exactly one original WPF Focus button click readback");
+            Console.WriteLine($"FOCUS_ENTRY native_pointer={clicked}; actualWpfRoutedClick={routed}");
+            bool sawFlight=FocusFlightTransitionWindow.IsFlightActive;
+            try {
+                await Until(()=>{sawFlight|=FocusFlightTransitionWindow.IsFlightActive;
+                    return Task.FromResult(app.Windows.OfType<FocusLyricsWindow>().Any(w=>w.IsVisible) &&
+                        !FocusFlightTransitionWindow.IsFlightActive);},
+                    "real clicked card did not reveal original Focus after flight");
+            } catch(TimeoutException) {
+                Console.Error.WriteLine("FOCUS_AFTER_ROUTE "+JsonSerializer.Serialize(new {
+                    sawFlight, FocusFlightTransitionWindow.IsFlightActive, FocusLyricsWindow.IsOpen,
+                    windows=app.Windows.OfType<Window>().Select(w=>new{type=w.GetType().Name,w.IsVisible,w.IsActive}).ToArray()
+                },Json));
+                throw;
+            }
             var focus=app.Windows.OfType<FocusLyricsWindow>().Single(w=>w.IsVisible);
             long hwndMs=entryClock.ElapsedMilliseconds;
             await Until(async ()=>focus.Content is WebView2 { CoreWebView2:not null } v &&
@@ -205,7 +230,7 @@ internal static class Program
             await Task.Delay(2500);
             Observation.Tree("original card live; after close",null,output,preClose.Processes);
             File.WriteAllLines(Path.Combine(output,"frames.txt"),Images);
-            var report=new { realPointerEntry=clicked, hwndMs, firstImageMs, geometry=rect, raster=dim,
+            var report=new { realPointerEntry=clicked, sawFlight, routedFocusClicks=routed, hwndMs, firstImageMs, geometry=rect, raster=dim,
                 sameLineTopQuarterRgbChanges=motion, pause=source.PauseCount, seek=source.Seeks, resume=source.PlayCount,
                 sameCardAfterClose=card.IsVisible, frames=Images,
                 limit="original WebView2 active rendering with synthetic media; captured poses for native transport only" };

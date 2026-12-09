@@ -44,18 +44,22 @@ internal static class Desktop
         return window!=0 && GetWindowThreadProcessId(window,out var pid)!=0 && pid==Environment.ProcessId;
     }
 
-    internal static bool Click(nint owner,FrameworkElement control)
+    internal static async Task<bool> Click(nint owner,FrameworkElement control)
     {
-        if(!Owned(owner)||!control.IsVisible||!control.IsEnabled||control.ActualWidth<=3||control.ActualHeight<=3)return false;
-        var p=control.PointToScreen(new Point(control.ActualWidth/2,control.ActualHeight/2));
-        int x=(int)Math.Round(p.X),y=(int)Math.Round(p.Y);
-        var current=WindowFromPoint(new POINT(x,y));
-        if(!Owned(current)||!Owned(GetForegroundWindow())) return false;
-        // An original owned popover has its own HWND, but is never confused with another process or a non-foreground desktop.
-        if(!SetCursorPos(x,y) || !Owned(WindowFromPoint(new POINT(x,y))))return false;
-        mouse_event(2,0,0,0,0);
-        mouse_event(4,0,0,0,0);
-        return true;
+        for(int i=0;i<3;i++){
+            if(!Owned(owner)||!control.IsVisible||!control.IsEnabled||control.ActualWidth<=3||control.ActualHeight<=3)return false;
+            var p=control.PointToScreen(new Point(control.ActualWidth/2,control.ActualHeight/2));
+            int x=(int)Math.Round(p.X),y=(int)Math.Round(p.Y);
+            if(!Owned(WindowFromPoint(new POINT(x,y)))||!Owned(GetForegroundWindow())) return false;
+            if(!SetCursorPos(x,y))return false;
+            await Task.Delay(175); // dispatch real hover and let any card-hover relocation settle
+            if(!Owned(WindowFromPoint(new POINT(x,y)))||!Owned(GetForegroundWindow())||!control.IsMouseOver) continue;
+            mouse_event(2,0,0,0,0);
+            await Task.Delay(75); // observed Windows down/up are not tied together in one UI-thread tick
+            mouse_event(4,0,0,0,0);
+            return true;
+        }
+        return false;
     }
     internal static bool Key(nint root,byte key)
     {
