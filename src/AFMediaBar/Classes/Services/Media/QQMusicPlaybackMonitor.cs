@@ -25,7 +25,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     private GlobalSystemMediaTransportControlsSessionManager? _cachedManager;
     private GlobalSystemMediaTransportControlsSession? _attachedSession;
     private volatile bool _sessionsDirty = true;
-    private volatile bool _metadataDirty = true;
+    private readonly MetadataChangeStamp _metadataChange = new();
     private volatile bool _disposed;
     private object? _session;
     private MediaSnapshot _baseline = MediaSnapshot.Disconnected;
@@ -88,7 +88,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             else
             {
                 _sessionsDirty = true;
-                _metadataDirty = true;
+                _metadataChange.Invalidate();
             }
         }
         _session = session;
@@ -113,7 +113,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
     {
         _generation++;
         _lastMetadataReadAt = default;
-        _metadataDirty = true;
+        _metadataChange.Invalidate();
         _sessionsDirty = true;
         WaitingForCommandSample = true;
     }
@@ -315,7 +315,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
                     _cachedManager = created;
                     _sessionsDirty = true;
-                    _metadataDirty = true;
+                    _metadataChange.Invalidate();
                 }
 
                 return _cachedManager;
@@ -337,7 +337,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             previous = _attachedSession;
             _attachedSession = _disposed ? null : next;
-            _metadataDirty = true;
+            _metadataChange.Invalidate();
             if (_attachedSession is not null)
             {
                 try
@@ -370,7 +370,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             session = _attachedSession;
             _attachedSession = null;
             _sessionsDirty = true;
-            _metadataDirty = true;
+            _metadataChange.Invalidate();
         }
 
         UnsubscribeSessionEvents(session);
@@ -407,7 +407,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return;
 
         _sessionsDirty = true;
-        _metadataDirty = true;
+        _metadataChange.Invalidate();
         NativeStateChanged?.Invoke();
     }
 
@@ -432,7 +432,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
         if (_disposed)
             return;
 
-        _metadataDirty = true;
+        _metadataChange.Invalidate();
         NativeStateChanged?.Invoke();
     }
 
@@ -449,6 +449,7 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             GlobalSystemMediaTransportControlsSession? selected = null;
             GlobalSystemMediaTransportControlsSessionMediaProperties? matchedProps = null;
+            var scanStamp = _metadataChange.Capture();
             var recoveryTarget = recoveryCaption?.Invoke();
 
             GlobalSystemMediaTransportControlsSession? cachedSession;
@@ -546,8 +547,9 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
 
             var now = _clock.GetUtcNow();
             var previous = _fresh;
+            var readStamp = _metadataChange.Capture();
             var canReuseMetadata = matchedProps is null &&
-                                   !_metadataDirty &&
+                                   _metadataChange.IsFresh(readStamp) &&
                                    !WaitingForCommandSample &&
                                    previous is { Title.Length: > 0, MediaProperties: not null } prev &&
                                    ReferenceEquals(prev.ControlSession, selected) &&
@@ -562,12 +564,12 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
                 metadata = await selected.TryGetMediaPropertiesAsync().AsTask().ConfigureAwait(false);
                 if (metadata is null)
                     return null;
-                _metadataDirty = false;
+                _metadataChange.MarkRead(readStamp);
                 _lastMetadataReadAt = now;
             }
             else if (matchedProps is not null)
             {
-                _metadataDirty = false;
+                _metadataChange.MarkRead(scanStamp);
                 _lastMetadataReadAt = now;
             }
 
@@ -588,4 +590,22 @@ internal sealed class QQMusicPlaybackMonitor : IDisposable
             return null;
         }
     }
+
+    // MediaPropertiesChanged can arrive during the async metadata read. Only acknowledge
+    // events seen before that read, not a newer event for the next song.
+    internal sealed class MetadataChangeStamp
+    {
+        private int _eventStamp = 1;
+        private int _readStamp;
+
+        public int Capture() => Volatile.Read(ref _eventStamp);
+
+        public bool IsFresh(int captured) =>
+            captured == Volatile.Read(ref _readStamp) && captured == Capture();
+
+        public void Invalidate() => Interlocked.Increment(ref _eventStamp);
+
+        public void MarkRead(int captured) => Volatile.Write(ref _readStamp, captured);
+    }
+
 }

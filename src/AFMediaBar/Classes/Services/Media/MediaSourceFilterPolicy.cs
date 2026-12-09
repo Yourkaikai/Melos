@@ -7,6 +7,7 @@ public static class MediaSourceFilterPolicy
 {
     public static bool IsAllowed(string? sourceId, SmtcSourceFilterSettings settings)
     {
+        if (MediaSourceKindPolicy.IsBlockedSource(sourceId)) return false;
         settings = settings.Normalize();
         if (!settings.Enabled)
             return true;

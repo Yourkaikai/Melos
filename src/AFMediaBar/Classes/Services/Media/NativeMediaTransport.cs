@@ -10,9 +10,13 @@ internal static class NativeMediaTransport
     internal static bool IsAppleMusic(string? sourceId) =>
         string.Equals(sourceId, AppleMusicTimeline.SourceId, StringComparison.OrdinalIgnoreCase);
 
-    internal static async Task<Session[]> FindCurrentAsync(string sourceId)
+    internal static async Task<Session[]> FindCurrentAsync(string sourceId, CancellationToken cancellationToken = default)
     {
-        var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        if (MediaSourceKindPolicy.IsBlockedSource(sourceId)) return [];
+        var request = GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        var manager = cancellationToken.CanBeCanceled
+            ? await request.AsTask(cancellationToken).WaitAsync(cancellationToken)
+            : await request;
         return manager.GetSessions().Where(s => string.Equals(sourceId, s.SourceAppUserModelId,
             StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
     }
@@ -35,6 +39,7 @@ internal static class NativeMediaTransport
         Func<bool> stillSelected, Func<Session, Task> publish)
     {
         var source = selected.SourceAppUserModelId;
+        if (MediaSourceKindPolicy.IsBlockedSource(source)) return false;
         var apple = IsAppleMusic(source);
         var matches = await FindCurrentAsync(source);
         var session = SelectTarget(matches, apple ? null : selected);
@@ -65,6 +70,7 @@ internal static class NativeMediaTransport
         Func<Session, Task<bool>> send, Func<bool> stillSelected)
     {
         var source = session.SourceAppUserModelId;
+        if (MediaSourceKindPolicy.IsBlockedSource(source)) return (false, null);
         bool skip = name is "previous" or "next";
         var before = skip ? await session.TryGetMediaPropertiesAsync() : null;
         var position = skip ? session.GetTimelineProperties()?.Position : null;

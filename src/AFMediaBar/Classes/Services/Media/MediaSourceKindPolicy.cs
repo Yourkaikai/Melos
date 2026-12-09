@@ -138,6 +138,26 @@ public static class MediaSourceKindPolicy
     /// <summary>来源是否为浏览器（专用音乐 PWA/客户端与夸克网盘等非浏览器应用除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps and non-browser clients such as Quark Cloud Drive).</summary>
     public static bool IsBrowser(string sourceId) => GetBrowserFamily(sourceId) is not null;
 
+    // Quark can advertise a video as Music; do not offer or control Quark sessions.
+    internal static bool IsBlockedSource(string? sourceId) =>
+        sourceId?.Contains("quark", StringComparison.OrdinalIgnoreCase) == true;
+
+    // Keep established music apps (including their music-video modes) and the existing browser policy.
+    // Native video/image sessions must not obtain the desktop music priority just by not being a browser.
+    internal static bool IsExcludedFromAutomaticSelection(
+        string sourceId, Windows.Media.MediaPlaybackType? playbackType)
+    {
+        if (IsBlockedSource(sourceId)) return true;
+
+        if (IsDedicatedMusicWebApp(sourceId) || TryResolveCanonicalFamily(sourceId) is not null || IsBrowser(sourceId))
+        {
+            return false;
+        }
+
+        return playbackType is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image;
+    }
+
+
     /// <summary>浏览器的家族名（用于会话重建宽限期里的"同一浏览器"判定）；非浏览器返回 null。
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>
     public static string? GetBrowserFamily(string sourceId)

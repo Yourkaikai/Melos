@@ -219,7 +219,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
         // 单设备或循环回原设备时属性值不会变化，也必须即时刷新原生提示。
         // Refresh the native tooltip immediately even when one device or a full cycle keeps the same selection.
-        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device));
+        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device), wheelFeedback: true);
     }
 
     partial void OnSelectedOutputDeviceChanged(AudioDeviceOption? value)
@@ -244,7 +244,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
     internal async Task<bool> SelectOutputDeviceAsync(AudioDeviceOption device, bool defer, Func<bool>? stillOpen = null)
     {
         var version = ++_deviceApplyVersion;
-        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device));
+        SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(device), wheelFeedback: defer);
         try
         {
             if (defer) await Task.Delay(DeviceApplyDelay);
@@ -266,7 +266,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             if (AudioApplyPolicy.IsCurrent(_disposed, version, _deviceApplyVersion))
             {
                 StatusText = Translations.Format("Audio.Status.SwitchOutputDeviceFailed", exception.Message);
-                SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"));
+                SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"), wheelFeedback: defer);
             }
             return false;
         }
@@ -380,7 +380,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 if (OutputDevices.Count == 0)
                 {
                     _pendingTrayDeviceSteps = 0;
-                    SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(null));
+                    SetTrayTooltip(AudioTooltipPolicy.BuildOutputDevice(null), wheelFeedback: true);
                     return;
                 }
 
@@ -393,7 +393,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         {
             Debug.WriteLine($"[AudioControlViewModel] Tray device preview failed: {exception}");
             _pendingTrayDeviceSteps = 0;
-            SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"));
+            SetTrayTooltip(Translations.Get("Audio.Tooltip.SwitchOutputDeviceFailed"), wheelFeedback: true);
         }
         finally
         {
@@ -446,13 +446,13 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 if (result.VolumePercent is int next)
                     Applications.FirstOrDefault(item => string.Equals(item.ProcessName, result.ProcessName,
                         StringComparison.OrdinalIgnoreCase))?.SynchronizeVolume(next);
-                SetTrayTooltip(result.Message);
+                SetTrayTooltip(result.Message, wheelFeedback: true);
             }
         }
         catch (Exception exception)
         {
             Debug.WriteLine($"[AudioControlViewModel] Tray volume failed: {exception}");
-            SetTrayTooltip(Translations.Get("Audio.Tooltip.AdjustVolumeFailed"));
+            SetTrayTooltip(Translations.Get("Audio.Tooltip.AdjustVolumeFailed"), wheelFeedback: true);
         }
         finally
         {
@@ -565,8 +565,13 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool TrayWheelHintsEnabled => !SettingsManager.Current.Interaction.DisableWheelHints;
+
     private void OnTrayTooltipOpening(object? sender, EventArgs e)
     {
+        if (_disposed || !TrayWheelHintsEnabled)
+            return;
+
         // 每次气泡打开都从提示态开始，并启动按键轮询；指针离开图标后轮询自停。
         // Every bubble starts in the hint state and starts the key poll, which stops itself once the pointer leaves the icon.
         _appliedTrayWheelSlot = null;
@@ -577,7 +582,25 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void OnInteractionSettingsChanged(object? sender, EventArgs e)
     {
-        if (_trayTooltipTimer.IsEnabled)
+        if (!_trayTooltipTimer.Dispatcher.CheckAccess())
+        {
+            var dispatcher = _trayTooltipTimer.Dispatcher;
+            if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                dispatcher.InvokeAsync(() => OnInteractionSettingsChanged(sender, e));
+            return;
+        }
+
+        if (_disposed) return;
+        // Invalidate a pending device/volume query before replacing the Shell text.
+        _tooltipRefreshVersion++;
+        _appliedTrayWheelSlot = null;
+        _trayWheelResultShown = false;
+        if (!TrayWheelHintsEnabled)
+        {
+            _trayTooltipTimer.Stop();
+            _trayIconService.UpdateTooltip(null); // Ordinary app label, not a wheel instruction.
+        }
+        else if (_trayTooltipTimer.IsEnabled)
             QueueTrayTooltipRefresh();
         else
             ApplyLightweightTrayHint();
@@ -589,6 +612,12 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             return;
 
         var settings = SettingsManager.Current.Interaction.Normalize();
+        if (settings.DisableWheelHints)
+        {
+            _trayIconService.UpdateTooltip(null);
+            return;
+        }
+
         var hint = WheelTooltipPolicy.BuildHint(
             WheelGestureSlot.Primary,
             settings.Modifier,
@@ -600,6 +629,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     private void QueueTrayTooltipRefresh()
     {
+        if (_disposed || !TrayWheelHintsEnabled)
+            return;
+
         var version = ++_tooltipRefreshVersion;
         _ = RefreshTrayTooltipAsync(version);
     }
@@ -644,7 +676,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 : device?.DisplayName;
             var text = WheelTooltipPolicy.BuildHintWithValue(hint, currentValue);
 
-            if (!_disposed && version == _tooltipRefreshVersion)
+            if (!_disposed && version == _tooltipRefreshVersion && TrayWheelHintsEnabled)
             {
                 _trayIconService.UpdateTooltip(text);
             }
@@ -695,8 +727,11 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         QueueTrayTooltipRefresh();
     }
 
-    private void SetTrayTooltip(string text)
+    private void SetTrayTooltip(string text, bool wheelFeedback = false)
     {
+        if (wheelFeedback && !TrayWheelHintsEnabled)
+            return;
+
         _tooltipRefreshVersion++;
         // 滚轮动作的结果留在气泡上，直到按键状态变化或指针离开；否则轮询会在 120 ms 后把结果换回提示。
         // The wheel result stays on the bubble until the modifier state changes or the pointer leaves; otherwise the poll would
