@@ -167,32 +167,40 @@ static partial class PassiveAimpProbe
                     return new Surface("capsule:"+name,capsuleHost,button,Named<HiFiTransportIcon>(capsule,morph));
             return null;
         },4000,"production taskbar had no visible play button with the default fixture layout");
-        capsule.RequestOpenFullPanel();
-        var panel=await FindUi(()=>app.Windows.OfType<TaskbarFullPanelWindow>().FirstOrDefault(x=>x.IsVisible),
-            5200,"normal capsule route did not open the production full panel");
-        var fullPanel=new Surface("full panel",panel,Named<ButtonBase>(panel,"PlayButton"),
-            Named<HiFiTransportIcon>(panel,"PanelPlayPauseMorph"),panel);
-        Log(new{stage="ui-start",title=service.CurrentSnapshot?.Title,capsule=taskBar.Name,fullPanel=fullPanel.Button.IsVisible,
+        async Task<Surface> OpenOrGetFullPanel()
+        {
+            var open=app.Windows.OfType<TaskbarFullPanelWindow>().FirstOrDefault(x=>x.IsVisible);
+            if(open is null)
+            {
+                capsule.RequestOpenFullPanel();
+                open=await FindUi(()=>app.Windows.OfType<TaskbarFullPanelWindow>().FirstOrDefault(x=>x.IsVisible),
+                    5200,"normal capsule route did not open a fresh production full panel");
+            }
+            return new Surface("full panel",open,Named<ButtonBase>(open,"PlayButton"),
+                Named<HiFiTransportIcon>(open,"PanelPlayPauseMorph"),open);
+        }
+        Log(new{stage="ui-start",title=service.CurrentSnapshot?.Title,capsule=taskBar.Name,
             lyricFixture=service.CurrentSnapshot?.Lyrics?.Source,assembly=typeof(TaskBarMediaControl).Assembly.GetName().Version?.ToString(),
             mode="production App, mounted TaskbarWindow, actual WPF routed Button Click, actual AIMP, independent native state; only lyrics are synthetic"});
         var all=new List<bool>();
-        foreach(var surface in new[]{taskBar,fullPanel})
+        // All capsule gestures precede the full panel. A normal capsule gesture can dismiss that popup;
+        // never keep holding a closed panel or confuse popup replacement with a playback regression.
+        var work = new Func<Task<Surface>>[]{()=>Task.FromResult(taskBar),OpenOrGetFullPanel};
+        foreach(var getSurface in work)
         foreach(var kind in new[]{"native-quick-resume","awaken-after-observed-pause","double-click"})
         {
-            if(!surface.Host.IsVisible && surface.Panel is not null)
-            {
-                capsule.RequestOpenFullPanel();
-                await FindUi(()=>surface.Host.IsVisible?surface:null,4300,"reopen production panel");
-            }
             bool valid=false;
+            string? which=null;
             for(int attempt=1;attempt<=3&&!valid;attempt++)
             {
+                var surface=await getSurface();
+                which=surface.Name;
                 var result=await TryUi(service,surface,kind,attempt);
                 if(!result.Valid)continue;
                 valid=true;
                 all.Add(result.Passed);
             }
-            Check(valid,"No valid fixture "+surface.Name+" "+kind+"; do not count skipped race as a pass");
+            Check(valid,"No valid fixture "+which+" "+kind+"; do not count skipped race as a pass");
         }
         Log(new{stage="ui-result",tested=all.Count,passed=all.Count(x=>x),pass=all.All(x=>x)});
         return all.All(x=>x)?0:4;
