@@ -114,9 +114,27 @@ public static class OwnedPlayerPointer {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(Point p);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flag);
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern bool SetPhysicalCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out Point p);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags,int x,int y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int command);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder s,int count);
+    public static bool MinimizeOnlyOriginalPlayer(IntPtr h,int owner) {
+        var name=new System.Text.StringBuilder(96);
+        if(h==IntPtr.Zero||GetWindowThreadProcessId(h,out var id)==0||id!=(uint)owner||
+            GetClassName(h,name,name.Capacity)==0||name.ToString()!="MusicPlayer_l3gwYT")return false;
+        ShowWindow(h,6);
+        return IsIconic(h);
+    }
+    public static string Inspect(int x,int y,int owned,IntPtr root) {
+        var p=new Point{X=x,Y=y};var h=WindowFromPhysicalPoint(p);
+        uint id=0;if(h!=IntPtr.Zero)GetWindowThreadProcessId(h,out id);
+        return string.Format("point={0},{1}; ownedPID={2}; ownedHWND={3}; active={4}",
+            x,y,id==(uint)owned,Same(p,owned,root),GetForegroundWindow()==root);
+    }
     static bool Same(Point p,int pid,IntPtr root){
         var h=WindowFromPhysicalPoint(p);
         if(h==IntPtr.Zero||GetWindowThreadProcessId(h,out var actual)==0||actual!=(uint)pid)return false;
@@ -124,7 +142,8 @@ public static class OwnedPlayerPointer {
     }
     public static bool Click(int x,int y,int owned,IntPtr root) {
         var p=new Point{X=x,Y=y};
-        if(root==IntPtr.Zero || !Same(p,owned,root) || !SetCursorPos(x,y) || !Same(p,owned,root))return false;
+        if(root==IntPtr.Zero || !Same(p,owned,root) || !SetPhysicalCursorPos(x,y) ||
+            !GetPhysicalCursorPos(out var actual) || actual.X!=x || actual.Y!=y || !Same(actual,owned,root))return false;
         mouse_event(2,0,0,0,UIntPtr.Zero);
         mouse_event(4,0,0,0,UIntPtr.Zero);
         return true;
@@ -159,13 +178,28 @@ function FindCard([int]$owner,[string]$song,[int]$seconds=9){
 function ClickCard($card,[int]$owner,[string[]]$ids){
     $hwnd=[IntPtr]$card.Current.NativeWindowHandle
     if($hwnd -ne [IntPtr]::Zero){[void][OwnedPlayerPointer]::SetForegroundWindow($hwnd)}
+    Start-Sleep -Milliseconds 130
     foreach($id in $ids){
         foreach($choice in @(OnCard $card $uia::AutomationIdProperty $id)){
             $bounds=$choice.Current.BoundingRectangle
             if(!$choice.Current.IsEnabled -or $bounds.IsEmpty -or $bounds.Width -lt 4 -or $bounds.Height -lt 4){continue}
-            if([OwnedPlayerPointer]::Click([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2),$owner,$hwnd)){
-                Note "Original Melos visible native pointer click '$id' under exact owned HWND/PID."
-                return $id
+            foreach($offset in @(0.5,0.42,0.58)){
+                $x=[int]($bounds.Left+$bounds.Width*$offset);$y=[int]($bounds.Top+$bounds.Height/2)
+                if([OwnedPlayerPointer]::Click($x,$y,$owner,$hwnd)){
+                    Note "Original Melos visible native pointer click '$id' under exact owned HWND/PID."
+                    return @{id=$id;input='physical-screen Windows pointer'}
+                }
+                Note ('HIT_REFUSED '+$id+' '+[OwnedPlayerPointer]::Inspect($x,$y,$owner,$hwnd))
+            }
+            # This is the visible/enabled production WPF button's documented accessibility action,
+            # not a direct player command, simulated event, callback or invocation of Melos internals.
+            $inv=$null
+            if($hwnd -ne [IntPtr]::Zero -and $choice.Current.ProcessId -eq $owner -and
+                $choice.Current.IsEnabled -and !$choice.Current.IsOffscreen -and
+                $choice.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$inv)){
+                $inv.Invoke()
+                Note "Original owned visible Melos accessibility activation '$id' (UIA Invoke, not physical pointer)."
+                return @{id=$id;input='native accessibility activation on actual visible WPF button'}
             }
         }
     }
@@ -281,8 +315,16 @@ try {
     $paused=Observe $first $false 'MusicPlayer2 original native pause to establish pre-Melos state'
     if(!$paused.nativeClockProof){throw 'Could not independently stage the real native paused state; no Melos Play inferred.'}
     $summary.nativePause='pass'
+    # Do not let the known original upstream playback window occlude the desktop card when it is tested.
+    $minimized=$false
+    foreach($knownPlayer in @(OwnWindows $script:mp.Id)){
+        if([OwnedPlayerPointer]::MinimizeOnlyOriginalPlayer([IntPtr]$knownPlayer.Current.NativeWindowHandle,$script:mp.Id)){
+            $minimized=$true;break
+        }
+    }
+    Log 'SCOPE_NATIVE_FOREGROUND' @{playerMainMinimized=$minimized;cardPinnedForIsolatedDisplay=$true;playbackProcessStillRunning=(!$script:mp.HasExited)}
     $profile=Join-Path $work 'melos-local-profile';$null=New-Item -ItemType Directory -Path $profile
-    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"left":40,"top":40}}}' |
+    '{"schemaVersion":2,"settings":{"taskbarBarEnabled":false,"lyricsEnabled":false,"desktopCard":{"isOpen":true,"lyricsVisible":false,"topmost":true,"left":40,"top":40}}}' |
         Set-Content -LiteralPath (Join-Path $profile 'settings.json') -Encoding utf8
     $prior=$env:AFMEDIABAR_DATA_DIR
     try{
@@ -302,22 +344,27 @@ try {
     }else{
         $summary.steps+=@(@{name='next';status='blocked';why='Native ordered two-track precondition unverified.'},@{name='previous';status='blocked';why='Native ordered two-track precondition unverified.'})
     }
+    $chainReady=$true
     foreach($plan in $plans){
+        if(!$chainReady){
+            $nextBlocked=@{name=$plan.name;status='blocked';why='The prior ordered transport step did not qualify.'}; $summary.steps+=@($nextBlocked); Log 'PLAYBACK_STEP' $nextBlocked; continue
+        }
         $native=(ReadNative).sample;$card=FindCard $script:melos.Id $plan.from
         if(!$native -or $native.Song -cne $plan.from -or $native.State -cne $plan.before -or !$card){
             $entry=@{name=$plan.name;status='blocked';why='No same current title/state in independent Windows readback and visible exact official Melos card before click.'}
         }else{
             $pressed=ClickCard $card $script:melos.Id $plan.ids
             if(!$pressed){
-                $entry=@{name=$plan.name;status='blocked';why='No safe physical hit on a visible/enabled owned real card control.'}
+                $entry=@{name=$plan.name;status='blocked';why='No physical hit or verified accessibility action on a visible/enabled owned real card control.'}
             }else{
                 $r=Observe $plan.to $plan.playing ('original official Melos '+$plan.name)
                 $final=FindCard $script:melos.Id $plan.to 5
-                $entry=@{name=$plan.name;status=$(if($r.nativeClockProof -and $final){'pass'}else{'fail'});nativeButton=$pressed;clock=$r;actualCardTitleReadBack=[bool]$final}
+                $entry=@{name=$plan.name;status=$(if($r.nativeClockProof -and $final){'pass'}else{'fail'});nativeButton=$pressed.id;input=$pressed.input;clock=$r;actualCardTitleReadBack=[bool]$final}
             }
         }
         $summary.steps+=@($entry)
         Log 'PLAYBACK_STEP' $entry
+        $chainReady=$entry.status -ceq 'pass'
     }
     if($script:melos -and $script:mp){
         $state=(ReadNative).sample

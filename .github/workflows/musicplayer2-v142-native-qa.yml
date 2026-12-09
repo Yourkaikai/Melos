@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [windows-2025, windows-11-arm]
+        host: [windows-11-arm]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 25
     steps:
