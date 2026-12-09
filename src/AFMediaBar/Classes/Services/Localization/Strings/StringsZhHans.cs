@@ -1193,6 +1193,7 @@ internal static class StringsZhHans
         table.Add("DesktopCard.Settings.ResetPosition.Title", "恢复默认位置与大小");
         table.Add("DesktopCard.Settings.ResetPosition.Description", "更换屏幕、拖拽偏远或缩放过大时，一键将桌面卡片恢复默认停放位与 100% 大小。");
         table.Add("DesktopCard.Settings.ResetPosition.Action", "恢复默认");
+        table.Add("DesktopCard.CardActionsButton", "更多卡片操作");
         table.Add("DesktopCard.Style.ButtonTooltip", "切换桌面卡片形态");
         table.Add("DesktopCard.Style.PopoverTitle", "卡片形态");
         table.Add("DesktopCard.Style.ResizeHint", "拖拽卡片边缘或四角自由缩放 · 双击边角恢复 100%");

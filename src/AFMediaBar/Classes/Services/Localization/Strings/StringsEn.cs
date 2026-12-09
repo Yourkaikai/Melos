@@ -1193,6 +1193,7 @@ internal static class StringsEn
         table.Add("DesktopCard.Settings.ResetPosition.Title", "Reset position & size");
         table.Add("DesktopCard.Settings.ResetPosition.Description", "Bring the floating card back to its default bottom-right spot and 100% scale.");
         table.Add("DesktopCard.Settings.ResetPosition.Action", "Reset");
+        table.Add("DesktopCard.CardActionsButton", "More card actions");
         table.Add("DesktopCard.Style.ButtonTooltip", "Switch desktop card style");
         table.Add("DesktopCard.Style.PopoverTitle", "Card Style");
         table.Add("DesktopCard.Style.ResizeHint", "Drag any edge or corner to resize · Double-click corner for 100%");

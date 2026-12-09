@@ -1320,12 +1320,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void UpdatePinVisual(bool topmost)
     {
-        PinIcon.Symbol = topmost ? SymbolRegular.Pin20 : SymbolRegular.PinOff20;
-        PinIcon.Filled = topmost;
-        PinIcon.SetResourceReference(ForegroundProperty, topmost ? "HiFiDockInkStrongBrush" : "HiFiDockInkBrush");
-        PinIcon.Opacity = topmost ? 1.0 : 0.62;
-        PinActiveBg.Opacity = topmost ? 0.48 : 0.0;
-        PinButton.SetResourceReference(ToolTipProperty, topmost ? "Loc.DesktopCard.Unpin" : "Loc.DesktopCard.Pin");
+        PopPinCardButton.SetResourceReference(ContentControl.ContentProperty,
+            topmost ? "Loc.DesktopCard.Unpin" : "Loc.DesktopCard.Pin");
         SyncMultiStylePin(topmost);
     }
 
@@ -1481,7 +1477,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         switch (_activeStyle)
         {
             case DesktopCardStyle.FlagshipWidescreen:
-                GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.98, dur, anim);
+                GlassControlMotion.Animate(WideUtilityActions, OpacityProperty, 0.98, dur, anim);
                 break;
             case DesktopCardStyle.MinimalLyricBar:
                 GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.96, dur, anim);
@@ -1494,7 +1490,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 GlassControlMotion.Animate(SquareHoverOverlay, OpacityProperty, 1.0, dur, anim);
                 break;
             default:
-                GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.96, dur, anim);
+                GlassControlMotion.Animate(StyleButton, OpacityProperty, 0.96, dur, anim);
                 break;
         }
     }
@@ -1506,7 +1502,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         switch (_activeStyle)
         {
             case DesktopCardStyle.FlagshipWidescreen:
-                GlassControlMotion.Animate(WideTopActionsHost, OpacityProperty, 0.58, dur, anim);
+                GlassControlMotion.Animate(WideUtilityActions, OpacityProperty, 0.74, dur, anim);
                 break;
             case DesktopCardStyle.MinimalLyricBar:
                 GlassControlMotion.Animate(BarUtilityActionsHost, OpacityProperty, 0.48, dur, anim);
@@ -1515,7 +1511,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 GlassControlMotion.Animate(SquareTopActionsHost, OpacityProperty, 0.56, dur, anim);
                 break;
             default:
-                GlassControlMotion.Animate(TopActionsHost, OpacityProperty, 0.56, dur, anim);
+                GlassControlMotion.Animate(StyleButton, OpacityProperty, 0.74, dur, anim);
                 break;
         }
         if (!_isResizing)
@@ -1600,8 +1596,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // A focused lyrics checkbox owns Space. Global playback shortcuts still work elsewhere.
-        if (e.Key == Key.Space && (LyricsToggleButton.IsKeyboardFocused || WideLyricsToggleButton.IsKeyboardFocused))
+        // Focused controls in the bottom rail own Space; keep global playback elsewhere.
+        if (e.Key == Key.Space && (LyricsToggleButton.IsKeyboardFocused || WideLyricsToggleButton.IsKeyboardFocused
+            || StyleButton.IsKeyboardFocused || WideStyleButton.IsKeyboardFocused || WidePinButton.IsKeyboardFocused
+            || WideFocusButton.IsKeyboardFocused || (UsesBottomCardToolRail && StyleSwitcherPopupChrome.IsKeyboardFocusWithin)))
             return;
 
         if (e.Key == Key.Space && _snapshot.IsConnected && _snapshot.CanPlayPause)
@@ -1642,8 +1640,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void FocusModeButton_Click(object sender, RoutedEventArgs e)
     {
+        // An action reached through the relocated menu anchors to its visible button, not a closed popup child.
+        var anchor = UsesBottomCardToolRail && ReferenceEquals(sender, PopFocusLaunchButton)
+            ? StyleSwitcherPopup.PlacementTarget as FrameworkElement ?? CardDeck
+            : sender as FrameworkElement ?? CardDeck;
         StyleSwitcherPopup.IsOpen = false;
-        var anchor = sender as FrameworkElement ?? FocusModeButton;
         FocusFlightTransitionWindow.ShowTargetPickerNear(
             this,
             anchor,

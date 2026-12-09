@@ -750,6 +750,29 @@ public partial class DesktopMusicCardWindow
         PopHideArtworkToggleButton.Foreground = hideArtSupported && _hideArtwork ? strongInk : mutedInk;
     }
 
+    private bool UsesBottomCardToolRail =>
+        _activeStyle is DesktopCardStyle.FlagshipWidescreen or DesktopCardStyle.PortraitVinyl;
+
+    private void WideDockFitChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_activeStyle != DesktopCardStyle.FlagshipWidescreen || WideTransportDock is null ||
+            WideTransportButtons is null || WideTimeReadout is null || WideLyricsToggleButton is null ||
+            WideUtilityActions is null || WideStyleButton is null || WidePinButton is null || WideFocusButton is null)
+            return;
+
+        static double Footprint(FrameworkElement element) => element.Width + element.Margin.Left + element.Margin.Right;
+        double occupied = Math.Max(WideTransportButtons.ActualWidth, WideTransportButtons.DesiredSize.Width)
+            + Math.Max(WideTimeReadout.ActualWidth, WideTimeReadout.DesiredSize.Width)
+            + Footprint(WideLyricsToggleButton) + WideUtilityActions.Margin.Left + Footprint(WideStyleButton);
+        double room = WideTransportDock.ActualWidth - occupied - 6;
+        bool pin = room >= Footprint(WidePinButton);
+        bool focus = pin && room >= Footprint(WidePinButton) + Footprint(WideFocusButton);
+        if ((!pin && WidePinButton.IsKeyboardFocused) || (!focus && WideFocusButton.IsKeyboardFocused))
+            WideStyleButton.Focus();
+        WidePinButton.Visibility = pin ? Visibility.Visible : Visibility.Collapsed;
+        WideFocusButton.Visibility = focus ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void StyleButton_Click(object sender, RoutedEventArgs e)
     {
         if (StyleSwitcherPopup.IsOpen)
@@ -759,13 +782,30 @@ public partial class DesktopMusicCardWindow
         }
 
         SyncStyleSwitcherVisuals();
+        bool toolRail = UsesBottomCardToolRail;
+        bool above = toolRail || _activeStyle == DesktopCardStyle.MinimalLyricBar;
+        PopBottomRailActions.Visibility = toolRail ? Visibility.Visible : Visibility.Collapsed;
+        KeyboardNavigation.SetTabNavigation(StyleSwitcherPopupChrome, toolRail ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Continue);
         StyleSwitcherPopup.PlacementTarget = sender as UIElement ?? CardDeck;
-        StyleSwitcherPopup.Placement = _activeStyle == DesktopCardStyle.MinimalLyricBar
-            ? PlacementMode.Top
-            : PlacementMode.Bottom;
+        StyleSwitcherPopup.Placement = above ? PlacementMode.Top : PlacementMode.Bottom;
         StyleSwitcherPopup.HorizontalOffset = -272;
-        StyleSwitcherPopup.VerticalOffset = _activeStyle == DesktopCardStyle.MinimalLyricBar ? -8 : 8;
+        StyleSwitcherPopup.VerticalOffset = above ? -8 : 8;
         StyleSwitcherPopup.IsOpen = true;
+
+        if (toolRail && InputManager.Current.MostRecentInputDevice is KeyboardDevice)
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (StyleSwitcherPopup.IsOpen) PopStyleWide.Focus();
+            }, DispatcherPriority.Input);
+    }
+
+    private void StyleSwitcherPopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!UsesBottomCardToolRail || e.Key != Key.Escape || !StyleSwitcherPopup.IsOpen) return;
+        var owner = StyleSwitcherPopup.PlacementTarget as Control;
+        e.Handled = true;
+        StyleSwitcherPopup.IsOpen = false;
+        if (owner is { IsVisible: true }) owner.Focus();
     }
 
     private void StyleChoice_Click(object sender, RoutedEventArgs e)

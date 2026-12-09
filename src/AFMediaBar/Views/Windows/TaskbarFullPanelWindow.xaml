@@ -848,7 +848,7 @@
 
                         <!-- Seamless Integrated Bottom Control Bar (Zero outer pill; fused directly onto the color field):
                              Left (optically aligned with X=24 lyric rail): Repeat · Prev · (Whisper Luminous Play Disc) · Next · Favorite
-                             Right: playback clock, lyric visibility and volume, aligned with the More button -->
+                             Right: playback clock and three adjacent utilities: lyrics, audio and the existing settings button. -->
                         <Grid x:Name="CantileverDockHost" VerticalAlignment="Bottom" Margin="20,0,16,16" Height="34" ClipToBounds="False">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -914,7 +914,8 @@
                             </Border>
 
                             <!-- Time and presentation controls share the right-hand rail. -->
-                            <StackPanel x:Name="DockActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- Reserve the final 28-DIP settings hit box + 2 DIP without reparenting the always-available settings button. -->
+                            <StackPanel x:Name="DockActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,30,0">
                                 <Grid x:Name="PlaybackTimeHost">
                                     <StackPanel x:Name="TimeReadoutStrip" Orientation="Horizontal" VerticalAlignment="Center"
                                                 Visibility="{Binding Visibility, ElementName=TimelineAvailable}">
@@ -1171,8 +1172,8 @@
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="PanelMoreButton" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Top"
-                            Width="28" Height="28" Margin="0,12,16,0"
+                    <Button x:Name="PanelMoreButton" Panel.ZIndex="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                            Width="28" Height="28" Margin="0,0,16,19"
                             ToolTip="{DynamicResource Loc.Panel.Utility.Settings}"
                             AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
                             PreviewMouseRightButtonUp="PanelMoreButton_RightClick"

@@ -502,7 +502,7 @@
                                 <RowDefinition Height="58" />
                             </Grid.RowDefinitions>
 
-                            <!-- Row 0: Compact Track Header (when cover hidden + lyrics on) & Whisper Top Utility Actions (Style · Pin · Focus · Close) -->
+                            <!-- Row 0: compact track text only; card actions are grouped with the lower dock. -->
                             <Grid Grid.Row="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -516,42 +516,7 @@
                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                            Visibility="Collapsed" IsHitTestVisible="False" />
 
-                                <StackPanel x:Name="WideTopActionsHost" Grid.Column="1" Orientation="Horizontal"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                                            Margin="0,6,12,0" Opacity="0.58">
-                                <ui:Button x:Name="WideStyleButton" Width="26" Height="26" Margin="0,0,2,0"
-                                           Style="{StaticResource HiFiColorFieldButton}"
-                                           ToolTip="{DynamicResource Loc.DesktopCard.Style.ButtonTooltip}"
-                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Click="StyleButton_Click">
-                                    <ui:SymbolIcon Symbol="Grid24" FontSize="12.5" Foreground="{Binding Foreground, ElementName=WideStyleButton}" />
-                                </ui:Button>
-                                <ui:Button x:Name="WidePinButton" Width="26" Height="26" Margin="0,0,2,0"
-                                           Style="{StaticResource HiFiColorFieldButton}"
-                                           ToolTip="{DynamicResource Loc.DesktopCard.Unpin}"
-                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Click="PinButton_Click">
-                                    <Grid Width="22" Height="22">
-                                        <Border x:Name="WidePinActiveBg" CornerRadius="11" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0.48" IsHitTestVisible="False" />
-                                        <ui:SymbolIcon x:Name="WidePinIcon" Symbol="Pin20" Filled="True" FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
-                                    </Grid>
-                                </ui:Button>
-                                <ui:Button x:Name="WideFocusButton" Width="26" Height="26" Margin="0,0,2,0"
-                                           Style="{StaticResource HiFiColorFieldButton}"
-                                           ToolTip="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
-                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Click="FocusModeButton_Click">
-                                    <ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="12.5" Foreground="{Binding Foreground, ElementName=WideFocusButton}" />
-                                </ui:Button>
-                                <ui:Button x:Name="WideCloseButton" Width="26" Height="26"
-                                           Style="{StaticResource HiFiColorFieldButton}"
-                                           ToolTip="{DynamicResource Loc.Common.Close}"
-                                           AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                           Click="CloseButton_Click">
-                                    <ui:SymbolIcon Symbol="Dismiss16" FontSize="11.5" Foreground="{Binding Foreground, ElementName=WideCloseButton}" />
-                                </ui:Button>
-                                </StackPanel>
+
                             </Grid>
 
                             <!-- Row 1: 3-Row Bilingual 3D Optical Cylinder Lyric Stage (or Editorial Track Showcase when lyrics hidden) -->
@@ -650,14 +615,15 @@
                                         PreviewKeyDown="ProgressSlider_PreviewKeyDown"
                                         ValueChanged="ProgressSlider_ValueChanged" />
 
-                                <Grid Height="34">
+                                <Grid x:Name="WideTransportDock" Height="34" SizeChanged="WideDockFitChanged">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel x:Name="WideTransportButtons" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                                                SizeChanged="WideDockFitChanged">
                                         <ui:Button x:Name="WideRepeatButton" Width="26" Height="26" Style="{StaticResource HiFiColorFieldButton}"
                                                    ToolTip="{DynamicResource Loc.Panel.FullPanel.RepeatMode}" Click="RepeatButton_Click">
                                             <Grid Width="22" Height="22">
@@ -685,14 +651,43 @@
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock x:Name="WidePositionText" Text="00:00" FontSize="10.5" FontWeight="Medium"
-                                                   Foreground="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.88" VerticalAlignment="Center" />
-                                        <TextBlock Text="/" FontSize="9.5" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.34" Margin="4,0" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="WideDurationText" Text="00:00" FontSize="10.5"
-                                                   Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.58" VerticalAlignment="Center" />
+                                        <StackPanel x:Name="WideTimeReadout" Orientation="Horizontal" VerticalAlignment="Center" SizeChanged="WideDockFitChanged">
+                                            <TextBlock x:Name="WidePositionText" Text="00:00" FontSize="10.5" FontWeight="Medium"
+                                                       Foreground="{DynamicResource HiFiDockInkStrongBrush}" Opacity="0.88" VerticalAlignment="Center" />
+                                            <TextBlock Text="/" FontSize="9.5" Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.34" Margin="4,0" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="WideDurationText" Text="00:00" FontSize="10.5"
+                                                       Foreground="{DynamicResource HiFiDockInkBrush}" Opacity="0.58" VerticalAlignment="Center" />
+                                        </StackPanel>
                                         <components:CardLyricsCheckBox x:Name="WideLyricsToggleButton" Width="26" Height="26" Margin="8,0,0,0"
                                                   VerticalAlignment="Center" Style="{StaticResource HiFiLyricsToggle}"
                                                   ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}" />
+                                        <StackPanel x:Name="WideUtilityActions" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,0" Opacity="0.74">
+                                            <ui:Button x:Name="WidePinButton" Width="26" Height="26" Margin="0,0,2,0" Visibility="Collapsed"
+                                                       Style="{StaticResource HiFiColorFieldButton}"
+                                                       ToolTip="{DynamicResource Loc.DesktopCard.Unpin}"
+                                                       AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                       Click="PinButton_Click">
+                                                <Grid Width="22" Height="22">
+                                                    <Border x:Name="WidePinActiveBg" CornerRadius="11" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0.48" IsHitTestVisible="False" />
+                                                    <ui:SymbolIcon x:Name="WidePinIcon" Symbol="Pin20" Filled="True" FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
+                                                </Grid>
+                                            </ui:Button>
+                                            <ui:Button x:Name="WideFocusButton" Width="26" Height="26" Margin="0,0,2,0" Visibility="Collapsed"
+                                                       Style="{StaticResource HiFiColorFieldButton}"
+                                                       ToolTip="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
+                                                       AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                       Click="FocusModeButton_Click">
+                                                <ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="12.5" Foreground="{Binding Foreground, ElementName=WideFocusButton}" />
+                                            </ui:Button>
+                                            <ui:Button x:Name="WideStyleButton" Width="26" Height="26"
+                                                       Style="{StaticResource HiFiColorFieldButton}"
+                                                       ToolTip="{DynamicResource Loc.DesktopCard.CardActionsButton}"
+                                                       AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                       Click="StyleButton_Click">
+                                                <ui:SymbolIcon Symbol="MoreHorizontal24" FontSize="12.5" Foreground="{Binding Foreground, ElementName=WideStyleButton}" />
+                                            </ui:Button>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -706,7 +701,7 @@
                          ========================================================================= -->
                     <StackPanel x:Name="PortraitVinylStage" Panel.ZIndex="1" Visibility="Visible">
 
-                        <!-- 1. Top Utility Bar (Source pill left; Style · Pin · Focus · Close right) -->
+                        <!-- 1. Source text; the existing card utilities share the lower-right rail. -->
                         <Grid x:Name="TopUtilityBar" Height="26" Margin="16,10,12,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -728,84 +723,7 @@
                                 TextTrimming="CharacterEllipsis"
                                 IsHitTestVisible="False" />
 
-                            <StackPanel
-                                x:Name="TopActionsHost"
-                                Grid.Column="1"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Opacity="0.56">
-                                <ui:Button
-                                    x:Name="StyleButton"
-                                    Width="26"
-                                    Height="26"
-                                    Margin="0,0,2,0"
-                                    Style="{StaticResource HiFiColorFieldButton}"
-                                    ToolTip="{DynamicResource Loc.DesktopCard.Style.ButtonTooltip}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                    Click="StyleButton_Click">
-                                    <ui:SymbolIcon
-                                        Symbol="Grid24"
-                                        FontSize="12.5"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Foreground="{Binding Foreground, ElementName=StyleButton}" />
-                                </ui:Button>
 
-                                <ui:Button
-                                    x:Name="PinButton"
-                                    Width="26"
-                                    Height="26"
-                                    Margin="0,0,2,0"
-                                    Style="{StaticResource HiFiColorFieldButton}"
-                                    ToolTip="{DynamicResource Loc.DesktopCard.Unpin}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                    Click="PinButton_Click">
-                                    <Grid Width="22" Height="22">
-                                        <Border x:Name="PinActiveBg" CornerRadius="11" Background="{DynamicResource HiFiDockHoverBrush}" Opacity="0.48" IsHitTestVisible="False" />
-                                        <ui:SymbolIcon
-                                            x:Name="PinIcon"
-                                            Symbol="Pin20"
-                                            Filled="True"
-                                            FontSize="12.5"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            Foreground="{DynamicResource HiFiDockInkStrongBrush}" />
-                                    </Grid>
-                                </ui:Button>
-
-                                <ui:Button
-                                    x:Name="FocusModeButton"
-                                    Width="26"
-                                    Height="26"
-                                    Margin="0,0,2,0"
-                                    Style="{StaticResource HiFiColorFieldButton}"
-                                    ToolTip="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                    Click="FocusModeButton_Click">
-                                    <ui:SymbolIcon
-                                        Symbol="FullScreenMaximize20"
-                                        FontSize="12.5"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Foreground="{Binding Foreground, ElementName=FocusModeButton}" />
-                                </ui:Button>
-
-                                <ui:Button
-                                    x:Name="CloseButton"
-                                    Width="26"
-                                    Height="26"
-                                    Style="{StaticResource HiFiColorFieldButton}"
-                                    ToolTip="{DynamicResource Loc.Common.Close}"
-                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
-                                    Click="CloseButton_Click">
-                                    <ui:SymbolIcon
-                                        Symbol="Dismiss16"
-                                        FontSize="11.5"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Foreground="{Binding Foreground, ElementName=CloseButton}" />
-                                </ui:Button>
-                            </StackPanel>
                         </Grid>
 
                         <!-- 2. Hero Album Cover Stage (256 x 256 DIP, zero-VRAM layered drop shadow) -->
@@ -1202,6 +1120,16 @@
                                     ToolTip="{DynamicResource Loc.DesktopCard.LyricsHide}"
                                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
                             </StackPanel>
+
+                            <!-- Overlay the existing trailing free slot; do not re-centre the transport group. -->
+                            <ui:Button x:Name="StyleButton" Width="26" Height="26"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0.74"
+                                       Style="{StaticResource HiFiColorFieldButton}"
+                                       ToolTip="{DynamicResource Loc.DesktopCard.CardActionsButton}"
+                                       AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                       Click="StyleButton_Click">
+                                <ui:SymbolIcon Symbol="MoreHorizontal24" FontSize="12.5" Foreground="{Binding Foreground, ElementName=StyleButton}" />
+                            </ui:Button>
                         </Grid>
                     </StackPanel>
 
@@ -1795,7 +1723,8 @@
                    VerticalOffset="8"
                    HorizontalOffset="-272"
                    PopupAnimation="Fade">
-                <Grid Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
+                <Grid x:Name="StyleSwitcherPopupChrome" Margin="10,8,10,12" TextOptions.TextFormattingMode="Ideal"
+                      TextOptions.TextRenderingMode="Grayscale" PreviewKeyDown="StyleSwitcherPopup_PreviewKeyDown">
                     <!-- Zero-VRAM layered popover shadow -->
                     <Border Margin="-2,5,-2,-5" CornerRadius="18" Background="#14000000" IsHitTestVisible="False" />
                     <Border Margin="0,3,0,-3" CornerRadius="17" Background="#20000000" IsHitTestVisible="False" />
@@ -1924,6 +1853,20 @@
                             <Button x:Name="PopFocusLaunchButton" Margin="0,6,0,0" Height="28" Style="{StaticResource SizePillButton}"
                                     Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
                                     Content="{DynamicResource Loc.Panel.Utility.FocusLyrics}" Click="FocusModeButton_Click" />
+                            <!-- These are the same actions that formerly occupied the top row of the wide and portrait cards. -->
+                            <Grid x:Name="PopBottomRailActions" Margin="0,6,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="PopPinCardButton" Grid.Column="0" Height="28" Style="{StaticResource SizePillButton}"
+                                        Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
+                                        Content="{DynamicResource Loc.DesktopCard.Pin}" Click="PinButton_Click" />
+                                <Button x:Name="PopCloseCardButton" Grid.Column="2" Height="28" Style="{StaticResource SizePillButton}"
+                                        Background="{DynamicResource CardPopoverTileBgBrush}" Foreground="{DynamicResource CardPopoverInkStrongBrush}"
+                                        Content="{DynamicResource Loc.Common.Close}" Click="CloseButton_Click" />
+                            </Grid>
 
                             <TextBlock Text="{DynamicResource Loc.DesktopCard.Style.ResizeHint}"
                                        Margin="2,8,2,0"
