@@ -1,0 +1,52 @@
+name: QA documented local music import in LX and Any Listen
+on:
+  push:
+    branches: [qa/melos-player-compat-expanded-20261209]
+    paths:
+      - 'qa/player-compat-import/**'
+      - '.github/workflows/qa-player-compat-import.yml'
+permissions:
+  contents: read
+jobs:
+  player:
+    name: '${{ matrix.player }} / ${{ matrix.image }}'
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { player: lx, image: windows-latest }
+          - { player: any, image: windows-latest }
+          - { player: lx, image: windows-11-arm }
+          - { player: any, image: windows-11-arm }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Validate exact tagged Melos product scope
+        shell: pwsh
+        run: |
+          $tag='87de4b108e848b898929a6796325bde43242093b'
+          git merge-base --is-ancestor $tag HEAD
+          if ($LASTEXITCODE) { throw 'QA is not based on the official V1.4.2 product' }
+          git diff --quiet $tag HEAD -- src/
+          if ($LASTEXITCODE) { throw 'Tagged production source has changed' }
+          dotnet --list-sdks
+          node --version
+          python --version
+      - name: Build evidence probe against the exact tagged source
+        run: dotnet build qa/player-compat-expanded/ExpandedProbe.csproj -c Release -o expanded-probe
+      - name: Obtain official player, launch and measure offline synthetic media
+        shell: pwsh
+        run: qa/player-compat-import/run.ps1 -Player '${{ matrix.player }}' -Probe expanded-probe/MelosExpandedQaProbe.exe -Evidence (Join-Path $env:RUNNER_TEMP 'player-import-evidence')
+      - name: Upload evidence only (no app, installers, media, profiles, credentials, or releases)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'official-local-flow-V142-${{ matrix.player }}-${{ matrix.image }}'
+          path: ${{ runner.temp }}/player-import-evidence/
+          if-no-files-found: warn
+          retention-days: 14
