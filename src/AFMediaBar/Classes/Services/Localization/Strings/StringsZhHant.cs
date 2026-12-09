@@ -504,7 +504,11 @@ internal static class StringsZhHant
         table.Add("DisplayModes.Rhythm.Title", "靜謐模式的鼓點邊光");
         table.Add("DisplayModes.Rhythm.Description", "低音鼓點讓邊緣的柔光短暫亮起。");
         table.Add("DisplayModes.CapsuleBackground.Title", "膠囊材質");
-        table.Add("DisplayModes.CapsuleBackground.Description", "全透明相容 TranslucentTB 等透明工作列；啞光磨砂提供均勻霧面與可調濃度；封面取色隨歌曲封面平滑著色；純色可自訂底色與不透明度");
+        table.Add("DisplayModes.CapsuleBackground.Description", "選擇工作列膠囊的背景樣式。");
+        table.Add("DisplayModes.CapsuleBackground.Help.Transparent", "讓工作列原本的背景透出。");
+        table.Add("DisplayModes.CapsuleBackground.Help.Frosted", "加入均勻霧面，濃度可調。");
+        table.Add("DisplayModes.CapsuleBackground.Help.Album", "有封面時，用封面顏色為背景著色。");
+        table.Add("DisplayModes.CapsuleBackground.Help.Solid", "自訂底色與不透明度。");
         table.Add("DisplayModes.CapsuleBackground.Transparent", "全透明");
         table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "啞光磨砂");
         table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "磨砂濃度");
@@ -1252,7 +1256,7 @@ internal static class StringsZhHant
         table.Add("About.PerformanceMode.Option.Minimal", "極簡低配 (30 Hz)");
         table.Add("About.PerformanceMode.StatusWithHardware", "目前生效：{0}（上限 {1} Hz）· {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "目前生效：{0}（動畫上限 {1} Hz）");
-        table.Add("Lyrics.SystemAnimationDisabled.Message", "系統已關閉 Windows「動畫效果」，工作列流光與逐字高亮將被系統自動停用。可在 Windows 設定 → 協助工具 → 視覺效果 → 開啟「動畫效果」恢復。");
+        table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows 動畫效果已關閉，工作列流光和逐字高亮不會播放。");
         table.Add("Lyrics.SystemAnimationDisabled.Action", "開啟視覺效果設定");
         table.Add("About.Action.OpenLogFolder", "開啟診斷日誌資料夾");
 

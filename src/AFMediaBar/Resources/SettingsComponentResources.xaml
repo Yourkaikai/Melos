@@ -396,6 +396,13 @@
                             <Setter TargetName="ExpandDivider" Property="Visibility" Value="Visible" />
                             <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible" />
                         </Trigger>
+                        <Trigger Property="Tag" Value="JoinedUnruled">
+                            <Setter TargetName="ExpanderCard" Property="Background" Value="Transparent" />
+                            <Setter TargetName="ExpanderCard" Property="BorderThickness" Value="0" />
+                            <Setter TargetName="ExpanderCard" Property="CornerRadius" Value="0" />
+                            <Setter TargetName="ExpanderCardSheen" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ExpandDivider" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -494,6 +501,12 @@
     <Style x:Key="AfSettingsJoinedFoldoutStyle" TargetType="{x:Type components:SettingsGroup}" BasedOn="{StaticResource AfSettingsFoldoutStyle}">
         <Setter Property="Margin" Value="0" />
         <Setter Property="Tag" Value="Joined" />
+    </Style>
+
+    <!-- The taskbar's original rounded card uses gaps instead of internal rules. -->
+    <Style x:Key="AfSettingsJoinedUnruledFoldoutStyle" TargetType="{x:Type components:SettingsGroup}" BasedOn="{StaticResource AfSettingsFoldoutStyle}">
+        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Tag" Value="JoinedUnruled" />
     </Style>
 
     <Style x:Key="AfSettingsJoinedFoldoutLastStyle" TargetType="{x:Type components:SettingsGroup}" BasedOn="{StaticResource AfSettingsFoldoutStyle}">

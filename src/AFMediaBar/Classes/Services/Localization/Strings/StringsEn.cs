@@ -504,7 +504,11 @@ internal static class StringsEn
         table.Add("DisplayModes.Rhythm.Title", "Beat lighting in Quiet mode");
         table.Add("DisplayModes.Rhythm.Description", "Bass hits briefly brighten the rim.");
         table.Add("DisplayModes.CapsuleBackground.Title", "Capsule material");
-        table.Add("DisplayModes.CapsuleBackground.Description", "Clear stays transparent for TranslucentTB; Matte adds a clean uniform frosted finish; Album tints smoothly from cover art; Solid lets you pick a custom color and opacity");
+        table.Add("DisplayModes.CapsuleBackground.Description", "Choose a background for the taskbar capsule.");
+        table.Add("DisplayModes.CapsuleBackground.Help.Transparent", "Lets the taskbar background show through.");
+        table.Add("DisplayModes.CapsuleBackground.Help.Frosted", "Adds an even matte finish with adjustable frost.");
+        table.Add("DisplayModes.CapsuleBackground.Help.Album", "Uses the cover color when available.");
+        table.Add("DisplayModes.CapsuleBackground.Help.Solid", "Choose a background color and opacity.");
         table.Add("DisplayModes.CapsuleBackground.Transparent", "Clear");
         table.Add("DisplayModes.CapsuleBackground.FrostedGlass", "Matte");
         table.Add("DisplayModes.CapsuleBackground.FrostedIntensity", "Matte density");
@@ -1252,7 +1256,7 @@ internal static class StringsEn
         table.Add("About.PerformanceMode.Option.Minimal", "Minimal (30 Hz)");
         table.Add("About.PerformanceMode.StatusWithHardware", "Active: {0} (up to {1} Hz) · {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "Active: {0} (up to {1} Hz)");
-        table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows \"Animation effects\" is turned off, so taskbar ambient glow and syllable highlighting are automatically disabled. Turn on \"Animation effects\" in Windows Settings → Accessibility → Visual effects to restore them.");
+        table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows animation effects are off. Taskbar glow and syllable highlighting are disabled.");
         table.Add("Lyrics.SystemAnimationDisabled.Action", "Open Visual Effects");
         table.Add("About.Action.OpenLogFolder", "Open Diagnostic Logs Folder");
 
