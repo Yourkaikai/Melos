@@ -968,7 +968,10 @@ public partial class TaskbarWindow : Window
 
             // Guard against invalid DPI (e.g. stale handle during explorer restart)
             if (dpiScale <= 0)
+            {
+                RetryUnconfirmedTaskbarPlacement();
                 return;
+            }
 
             if (!_taskBarService.TryGetTaskbarRect(taskbarHandle, out RECT taskbarRect) ||
                 !ConfirmNativeTaskbarPlacement(taskbarHandle, taskbarWindowHandle, taskbarRect))
@@ -1503,9 +1506,11 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var resolved = _hasSafePlacement && TryGetConfirmedTaskbarViewport(out _)
-            ? TaskbarHostVisibilityPolicy.Resolve(_taskbarMotionState, MediaControl.ShouldHideTaskbarWindow)
-            : TaskbarHostVisibility.Collapsed;
+        var resolved = TaskbarHostVisibilityPolicy.ResolveForPlacement(
+            _taskbarMotionState,
+            MediaControl.ShouldHideTaskbarWindow,
+            _hasSafePlacement,
+            TryGetConfirmedTaskbarViewport(out _));
         var target = resolved == TaskbarHostVisibility.Collapsed ? Visibility.Collapsed : Visibility.Visible;
         if (Visibility == target)
         {
@@ -1557,6 +1562,7 @@ public partial class TaskbarWindow : Window
             return;
 
         _isEnvironmentSuspended = true;
+        InvalidateNativeTaskbarPlacement();
         UnregisterTaskbarLocationHook();
         _fullscreenProbeTimer.Stop();
         _timer.Stop();
