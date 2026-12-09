@@ -35,7 +35,7 @@ jobs:
         run: |
           dotnet --info
           if ($LASTEXITCODE) { throw ".NET environment unavailable" }
-          & ./candidate/qa/artwork-stream-lifetime/Invoke-ArtworkStreamProbe.ps1 -Stock ./stock -Candidate ./candidate -Results "$env:RUNNER_TEMP/artwork-stream-lifetime" -ControlOnly
+          & ./candidate/qa/artwork-stream-lifetime/Invoke-ArtworkStreamProbe.ps1 -Stock ./stock -Candidate ./candidate -Results "$env:RUNNER_TEMP/artwork-stream-lifetime"
       - name: Save raw numerical and pixel witnesses (synthetic only)
         if: always()
         uses: actions/upload-artifact@v4
