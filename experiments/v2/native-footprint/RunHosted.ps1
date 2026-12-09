@@ -66,8 +66,8 @@ $native = Join-Path $work 'MelosV2Native.dll'
 Push-Location $work
 try {
     $clargs = @('/nologo','/O2','/LD','/MT','/EHsc','/std:c++20','/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00',
-        ('/I' + $projection), (Join-Path $proj 'NativeCapsule.cpp'),'/link','/INCREMENTAL:NO','/OPT:REF','/OPT:ICF','/MACHINE:X64',
-        ('/OUT:' + $native),'user32.lib','gdi32.lib','windowsapp.lib','runtimeobject.lib')
+        ('/I' + $projection), (Join-Path $proj 'NativeCapsule.cpp'),(Join-Path $proj 'NativeColor.cpp'),'/link','/INCREMENTAL:NO','/OPT:REF','/OPT:ICF','/MACHINE:X64',
+        ('/OUT:' + $native),'user32.lib','gdi32.lib','windowsapp.lib','runtimeobject.lib','dwrite.lib')
     & $cl @clargs
     CheckExit 'MSVC native shim'
 } finally { Pop-Location }
@@ -82,6 +82,9 @@ $unwanted = @(Get-ChildItem -LiteralPath $bundle -File | Where-Object {
 })
 if ($unwanted.Count -gt 0) { throw 'Unexpected JIT/runtime sidecars in the output.' }
 $pe = @($inputs | ForEach-Object { PeRecord $_ })
+if (!(($pe | Where-Object artifact -eq 'MelosV2Native.dll').directDependencies -contains 'dwrite.dll')) {
+    throw 'The native DLL lacks the intended DirectWrite import.'
+}
 $playersOnlyRuntime = (Get-ChildItem -LiteralPath $bundle -File | Where-Object Extension -ne '.pdb')
 $pdbTotal = [long]((Get-ChildItem -LiteralPath $bundle -Filter '*.pdb' -File | Measure-Object Length -Sum).Sum)
 $total = [long](($playersOnlyRuntime | Measure-Object Length -Sum).Sum)
@@ -91,15 +94,28 @@ if (@($playersOnlyRuntime).Count -ne 2 -or $total -ne ($pe | Measure-Object byte
 $record = [ordered]@{
     os=$os.Caption;osVersion=$os.Version;image=$env:ImageVersion; commit=$env:GITHUB_SHA;
     compiler=$compilerVersion;sdkWindows=$sdkVersion;sdkDotnet=$dotnet;
-    exeEntry='Program.Main'; listedNativeExports=@('melos_spike2_abi','melos_spike2_read_media','melos_spike2_capsule');
+    exeEntry='Program.Main'; listedNativeExports=@('melos_spike2_abi','melos_spike2_read_media','melos_spike2_capsule','melos_spike2_colr');
     actualPEs=$pe;runtimeBytes=$total;runtimeMiB=[Math]::Round($total/1MB,4);separatePdbBytes=$pdbTotal
 }
 $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidence 'footprint.json') -Encoding utf8
 foreach($v in $pe) { Say "$($v.artifact): $($v.bytes) bytes; $($v.machine) $($v.peKind), PE entry $($v.nativeEntryRva), CLR directory $($v.clrHeaderBytes) bytes; direct imports $($v.directDependencies -join ', ')." }
 Say "Combined probe runtime files $total bytes ($([Math]::Round($total/1MB,4)) MiB); preserved private debug symbols excluded ($pdbTotal bytes)."
+$fixtureDeps = Join-Path $work 'fixture-tools'
+$fixtures = Join-Path $work 'fixtures'
+& python -m pip install --disable-pip-version-check --no-deps --target $fixtureDeps 'fonttools==4.61.1'
+CheckExit 'install pinned font fixture generator dependency (not a runtime dependency)'
+$wasPythonPath = $env:PYTHONPATH
+try {
+    $env:PYTHONPATH = $fixtureDeps
+    & python (Join-Path $proj 'MakeColorFixtures.py') $fixtures
+    CheckExit 'generate original COLRv0 and monochrome fixtures'
+} finally { $env:PYTHONPATH = $wasPythonPath }
+$fixtureV0 = Join-Path $fixtures 'probe-v0.ttf'
+$fixtureMono = Join-Path $fixtures 'probe-mono.ttf'
+Say "Private synthetic fixtures: COLRv0 $((Get-Item -LiteralPath $fixtureV0).Length) bytes; monochrome $((Get-Item -LiteralPath $fixtureMono).Length) bytes. Test inputs only, no font install or distribution."
 Push-Location $bundle
 try {
-    & $entry | Tee-Object -FilePath (Join-Path $evidence 'runtime.txt')
+    & $entry $fixtureV0 $fixtureMono | Tee-Object -FilePath (Join-Path $evidence 'runtime.txt')
     CheckExit 'Installed-toolchain native runtime probe'
 } finally { Pop-Location }
-Say 'Measured mini-probe only, not Melos V2 product size. No production integration, package distribution, end-to-end player test, DirectWrite color font or physical GPU claim in this run.'
+Say 'Measured mini-probe only, not Melos V2 product size. No production integration, package distribution, end-to-end player test or physical GPU claim. DirectWrite covers synthetic offscreen COLRv0/CPAL, not presentation on physical screens.'

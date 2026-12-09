@@ -24,6 +24,13 @@ internal static unsafe partial class Program
     {
         internal uint Abi, OwnsHwnd, WithoutActivation, RoundedRegion, Painted, Pixel, Dpi, Clicks, Destroyed;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Color
+    {
+        internal uint Abi;
+        internal int Status;
+        internal uint ColrVersion, Cpal, Glyph, Layers, CoralPixels, TealPixels;
+    }
     private struct CallbackState
     {
         internal uint ProcessId, ThreadId, Count, Last, RejectAt, Rejected, Failure;
@@ -43,6 +50,9 @@ internal static unsafe partial class Program
         Capsule* result, uint bytes, uint hasMedia,
         delegate* unmanaged[Cdecl]<void*, uint, uint, uint, int> sink, void* context);
 
+    [LibraryImport(Shim, EntryPoint = "melos_spike2_colr")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int CheckColor(Color* result, uint bytes, char* fixture);
     [LibraryImport("kernel32.dll")]
     private static partial uint GetCurrentThreadId();
 
@@ -82,7 +92,7 @@ internal static unsafe partial class Program
         Console.WriteLine("PASS " + message);
     }
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
@@ -121,6 +131,22 @@ internal static unsafe partial class Program
             Check(canceled == Aborted && shape.Destroyed == 1 && cancelState.Count == 2 && cancelState.Last == 2
                 && cancelState.Rejected == 1 && cancelState.Failure == 0,
                 "callback rejection stays inside the ABI and still destroys the HWND, no later callback");
+            Check(args.Length == 2 && sizeof(Color) == 32, "two private DirectWrite fixtures and matching 32-byte C ABI");
+            Color pixels = default;
+            int colorStatus;
+            fixed (char* file = args[0])
+                colorStatus = CheckColor(&pixels, (uint)sizeof(Color), file);
+            Console.WriteLine($"DirectWrite COLR: hr=0x{colorStatus:X8} version={pixels.ColrVersion} cpal={pixels.Cpal} glyph={pixels.Glyph} layers={pixels.Layers} coralPixels={pixels.CoralPixels} tealPixels={pixels.TealPixels}");
+            Check(colorStatus == 0 && pixels.Status == 0 && pixels.Abi == 1 && pixels.ColrVersion == 0
+                && pixels.Cpal == 1 && pixels.Glyph != 0 && pixels.Layers == 2 && pixels.CoralPixels > 100
+                && pixels.TealPixels > 100,
+                "DirectWrite COLRv0/CPAL generated two translated layers and actually painted both colors offscreen");
+            Color noColor = default;
+            fixed (char* file = args[1])
+                colorStatus = CheckColor(&noColor, (uint)sizeof(Color), file);
+            Check(colorStatus == 1 && noColor.Status == 1 && noColor.ColrVersion == uint.MaxValue
+                && noColor.Layers == 0 && noColor.CoralPixels == 0 && noColor.TealPixels == 0,
+                "negative grayscale control without COLR cannot count as color rendering");
             return 0;
         }
         catch (Exception e)
