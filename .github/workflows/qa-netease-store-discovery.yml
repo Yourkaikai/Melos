@@ -26,12 +26,36 @@ jobs:
           try {
             $uri = 'https://storeedgefd.dsx.mp.microsoft.com/v9.0/products/9NBLGGH6G0JF?market=US&locale=en-US&deviceFamily=Windows.Desktop'
             $meta = Invoke-RestMethod -Uri $uri -TimeoutSec 18 -ErrorAction Stop
-            $receipt = @(foreach($p in $meta.Payload.Products) {
+            Write-Host ('STORE_PUBLIC_ENVELOPE '+(@{top=@($meta.PSObject.Properties.Name);payload=@($meta.Payload.PSObject.Properties.Name);hasError=[bool]$meta.Error}|ConvertTo-Json -Depth 4 -Compress))
+            $products=@(if($meta.Payload.Products){$meta.Payload.Products}elseif($meta.Products){$meta.Products}elseif($meta.Product){$meta.Product})
+            $receipt = @(foreach($p in $products) {
               $publishes = @(foreach($sku in $p.DisplaySkuAvailabilities) {foreach($package in $sku.Sku.Properties.Packages){[ordered]@{packageId=$package.PackageId;architectures=$package.Architectures;platform=$package.Platforms}}})
               @{title=@($p.LocalizedProperties.ProductTitle);publisher=@($p.LocalizedProperties.PublisherName);packages=$publishes}
             })
             Write-Host ('STORE_PUBLIC_LISTING '+($receipt|ConvertTo-Json -Depth 7 -Compress))
           } catch {
             Write-Host ('STORE_PUBLIC_LISTING_UNAVAILABLE '+$_.Exception.Message)
+          }
+          if ($store.Count -gt 0 -and [Environment]::UserInteractive) {
+            # Open only the official listing in the existing new Windows test profile. No auth, license, download or install controls.
+            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+            Start-Process 'ms-windows-store://pdp/?ProductId=9NBLGGH6G0JF'
+            $ae=[Windows.Automation.AutomationElement]
+            $limit=[DateTime]::UtcNow.AddSeconds(25)
+            do {
+              Start-Sleep -Milliseconds 750
+              $handles=@(Get-Process WinStore.App -ErrorAction SilentlyContinue|Where-Object MainWindowHandle -ne 0)
+              $labels=@(foreach($app in $handles){
+                $tree=$ae::FromHandle($app.MainWindowHandle)
+                foreach($candidate in $tree.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|Select-Object -First 220){
+                  try{
+                    $label=$candidate.Current.Name
+                    if(!$candidate.Current.IsOffscreen -and $label -match '(?i)网易云|cloud music|sign in|登录|Get|Install|安装|doesn.t work|not available|无法|不可用|error|sorry|出错|Retry|重试|free|Terms|协议|更多信息|privacy'){ $label -replace '\s+',' ' }
+                  }catch{}
+                }
+              }|Select-Object -Unique)
+              if($labels.Count -gt 2 -or ($labels -match '(?i)not available|sorry|error|出错')){break}
+            }while([DateTime]::UtcNow -lt $limit)
+            Write-Host ('STORE_LISTING_OBSERVED '+(@{processCount=$handles.Count;recognized=$labels;clicked=$false}|ConvertTo-Json -Depth 4 -Compress))
           }
           exit 0
