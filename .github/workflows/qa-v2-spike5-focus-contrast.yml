@@ -1,0 +1,38 @@
+name: Melos V2 Spike 5 released Focus contrast (isolated)
+on:
+  push:
+    branches: ['qa/v2-spike5-no-webview-20261209']
+    paths:
+      - 'experiments/v2/focus-browser-contrast/**'
+      - '.github/workflows/qa-v2-spike5-focus-contrast.yml'
+permissions:
+  contents: read
+jobs:
+  contrast:
+    name: Official V1.4.2 Focus idle → real UI activation
+    runs-on: windows-2025
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 532caab7dad55cd17b2d8ff1805a4ad04f674ddf
+          path: known-fixture-source
+          persist-credentials: false
+      - name: Exercise the released Focus UI using synthetic media
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./experiments/v2/focus-browser-contrast/FocusHosted.ps1
+      - name: Scope output to read-only test report, never to a browser profile or raw trace
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: spike5-official-focus-contrast
+          path: |
+            ${{ runner.temp }}/melos-spike5-focus-evidence/summary.txt
+            ${{ runner.temp }}/melos-spike5-focus-evidence/contrast.json
+          if-no-files-found: warn
+          retention-days: 7
