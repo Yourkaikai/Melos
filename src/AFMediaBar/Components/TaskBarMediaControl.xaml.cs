@@ -2497,7 +2497,7 @@ namespace AFMediaBar.Components
         private readonly MediaPlaybackExpectation _transportPlayback = new();
         private int _playbackRequest;
         private MediaSnapshot EffectiveSnapshot => _transportPlayback.Present(_snapshot);
-        private bool BelievedPlaying => NativeMediaTransport.IsAppleMusic(_snapshot.SourceId)
+        private bool BelievedPlaying => _snapshot.IsAimpRemoteReadback || NativeMediaTransport.IsAppleMusic(_snapshot.SourceId)
             ? _snapshot.IsPlaying : _transportPlayback.PendingPlaying ?? _snapshot.IsPlaying;
 
         /// <summary>
@@ -3345,7 +3345,8 @@ namespace AFMediaBar.Components
             var now = DateTimeOffset.UtcNow;
             var previouslyDisplayed = EffectiveSnapshot;
             bool sameTrack = _snapshot.IsConnected && snapshot.IsConnected && _snapshot.SourceId == snapshot.SourceId &&
-                _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist;
+                _snapshot.Title == snapshot.Title && _snapshot.Artist == snapshot.Artist &&
+                _snapshot.IsAimpRemoteReadback == snapshot.IsAimpRemoteReadback;
             if (!sameTrack)
             {
                 _playbackRequest++;
@@ -4159,6 +4160,8 @@ namespace AFMediaBar.Components
                     if (!_canPlayPause)
                         return;
                     var now = DateTimeOffset.UtcNow;
+                    if (_snapshot.IsAimpRemoteReadback && _transportPlayback.HasExpired(now))
+                        _transportPlayback.Clear();
                     var displayed = EffectiveSnapshot;
                     var targetPlaying = !(_transportPlayback.PendingPlaying ?? displayed.IsPlaying);
                     _transportPlayback.Arm(displayed, targetPlaying, now);
@@ -4208,6 +4211,11 @@ namespace AFMediaBar.Components
                 Debug.WriteLine($"[TaskBarMediaControl] Playback request failed: {ex.Message}");
             }
             if (version != _playbackRequest || send != RequestPlaybackAsync || source != _snapshot.SourceId) return;
+            if (accepted && _snapshot.IsAimpRemoteReadback)
+            {
+                _transportPlayback.MarkAimpDispatchAccepted();
+                return;
+            }
             // A host may still have the confirmed native snapshot queued on its dispatcher.
             if (accepted && (!NativeMediaTransport.IsAppleMusic(source) || _snapshot.IsPlaying != target)) return;
             _transportPlayback.Clear();

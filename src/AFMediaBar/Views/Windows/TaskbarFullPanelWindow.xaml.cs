@@ -462,6 +462,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private static bool IsTimelineOnlyUpdate(MediaSnapshot previous, MediaSnapshot next) =>
         previous.IsConnected == next.IsConnected &&
         previous.IsPlaying == next.IsPlaying &&
+        previous.IsAimpRemoteReadback == next.IsAimpRemoteReadback &&
         string.Equals(previous.SourceId, next.SourceId, StringComparison.Ordinal) &&
         string.Equals(previous.SourceName, next.SourceName, StringComparison.Ordinal) &&
         string.Equals(previous.Title, next.Title, StringComparison.Ordinal) &&
@@ -484,11 +485,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (_isClosing)
             return;
         var previous = _snapshot;
-        if (snapshot.SourceId != previous.SourceId || snapshot.Title != previous.Title || snapshot.Artist != previous.Artist)
+        if (_aimpPlaybackIntent.IsActive)
+            _aimpPlaybackIntent.Apply(snapshot, _aimpPlaybackIntent.CanConfirm(snapshot.TimelineUpdatedAt), DateTimeOffset.UtcNow);
+        var sourceOrTrackChanged = snapshot.SourceId != previous.SourceId || snapshot.Title != previous.Title ||
+            snapshot.Artist != previous.Artist || snapshot.IsAimpRemoteReadback != previous.IsAimpRemoteReadback;
+        if (sourceOrTrackChanged)
             _pendingApplePlayback = null;
         var toggleLatchCleared = false;
-        if (_toggleLatched && (!snapshot.IsConnected || snapshot.SourceId != previous.SourceId ||
-                               snapshot.Title != previous.Title || snapshot.Artist != previous.Artist ||
+        if (_toggleLatched && (!snapshot.IsConnected || sourceOrTrackChanged ||
                                snapshot.IsPlaying == _latchedPlaying ||
                                DateTimeOffset.UtcNow - _lastToggleSentUtc > PanelToggleLatchTimeout))
         {
@@ -928,6 +932,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private bool _toggleLatched;
     private bool _latchedPlaying;
     private bool? _pendingApplePlayback;
+    // An in-flight AIMP click can determine the next intent, but cannot replace the native icon or lyric clock.
+    private readonly MediaPlaybackExpectation _aimpPlaybackIntent = new();
     private int _playbackRequest;
     private bool? _showingPauseAction;
 
@@ -955,10 +961,18 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             return;
         var source = _snapshot.SourceId;
         var apple = NativeMediaTransport.IsAppleMusic(source);
+        var aimp = _snapshot.IsAimpRemoteReadback;
+        var now = DateTimeOffset.UtcNow;
         var request = ++_playbackRequest;
-        var requested = apple ? _pendingApplePlayback : _toggleLatched ? _latchedPlaying : (bool?)null;
+        if (aimp && _aimpPlaybackIntent.HasExpired(now)) _aimpPlaybackIntent.Clear();
+        var requested = aimp ? _aimpPlaybackIntent.PendingPlaying
+            : apple ? _pendingApplePlayback : _toggleLatched ? _latchedPlaying : (bool?)null;
         var target = !(requested ?? _snapshot.IsPlaying);
-        if (apple)
+        if (aimp)
+        {
+            _aimpPlaybackIntent.Arm(_snapshot, target, now);
+        }
+        else if (apple)
         {
             // Keep rapid click intents ordered while Connecting; the native readback owns the icon and lyrics.
             _pendingApplePlayback = target;
@@ -971,12 +985,26 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         _lastToggleSentUtc = DateTimeOffset.UtcNow;
         var sent = _mediaSessionService.SetPlaybackAsync(target);
-        if (!apple) LatchPanelLyricPlayback(target);
+        if (!apple && !aimp) LatchPanelLyricPlayback(target);
         SyncStandbyVisualState();
         SyncPanelGlowColor();
         UpdatePanelGlowFlow();
         bool accepted = await sent;
-        if (_isClosing || request != _playbackRequest || _snapshot.SourceId != source) return;
+        if (_isClosing || request != _playbackRequest || _snapshot.SourceId != source ||
+            _snapshot.IsAimpRemoteReadback != aimp) return;
+        if (aimp)
+        {
+            if (accepted)
+            {
+                _aimpPlaybackIntent.MarkAimpDispatchAccepted();
+            }
+            else
+            {
+                _aimpPlaybackIntent.Clear();
+                ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? MediaSnapshot.Disconnected);
+            }
+            return;
+        }
         _pendingApplePlayback = null;
         if (apple || !accepted)
         {

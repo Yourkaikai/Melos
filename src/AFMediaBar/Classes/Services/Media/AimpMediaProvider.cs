@@ -335,9 +335,10 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                     continue;
                 }
 
+                var readStartedAt = Stopwatch.GetTimestamp();
                 if (TryReadSnapshot(hwnd, out var track))
                 {
-                    PublishTrack(track, DateTimeOffset.UtcNow, token);
+                    PublishTrack(track, DateTimeOffset.UtcNow, readStartedAt, token);
                     var delay = track.IsPlaying
                         ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
@@ -505,7 +506,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         return true;
     }
 
-    private void PublishTrack(AimpRuntimeTrack track, DateTimeOffset sampledAt, CancellationToken token)
+    private void PublishTrack(AimpRuntimeTrack track, DateTimeOffset sampledAt, long readStartedAt, CancellationToken token)
     {
         var trackChanged = !string.Equals(_currentTrackKey, track.Key, StringComparison.Ordinal);
         if (trackChanged)
@@ -541,7 +542,10 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             CanChangeRepeat: false,
             RepeatMode: MediaRepeatMode.Unavailable,
             PlaybackRate: 1,
-            TimelineUpdatedAt: sampledAt);
+            TimelineUpdatedAt: sampledAt)
+        {
+            AimpRemoteReadStartedAt = readStartedAt
+        };
 
         PublishSnapshot(snapshot);
 

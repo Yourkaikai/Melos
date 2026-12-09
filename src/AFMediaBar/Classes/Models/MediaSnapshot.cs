@@ -65,6 +65,11 @@ public sealed record MediaSnapshot(
     // Keep the original SMTC position and publication time for transport acknowledgements.
     internal AppleMusicDisplayClock? AppleMusicClock { get; init; }
 
+    // The monotonic start of the independent AIMP Remote read, not a similarly named SMTC session.
+    // Artwork/lyrics updates keep this stamp and cannot act as an independent transport read.
+    internal long? AimpRemoteReadStartedAt { get; init; }
+    internal bool IsAimpRemoteReadback => AimpRemoteReadStartedAt.HasValue;
+
     /// <summary>
     /// 断开状态的快照：表示没有可用的媒体会话。
     /// Disconnected snapshot: indicates no available media session.

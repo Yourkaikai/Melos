@@ -126,7 +126,9 @@ static partial class PassiveAimpProbe
         var firstLyric=readings.Find(x=>x.LyricPresenter==AfterLyric);
         var slow=trial=="awaken-after-observed-pause";
         var authoritativePause=providerSawPause||readings.Exists(x=>x.Provider is{Playing:false} l&&l.Clock>=before);
-        bool pathProven = slow?authoritativePause:!authoritativePause;
+        // A bad second click can keep AIMP paused and subsequently generate a genuine pause.
+        // Count it as a valid failure if no provider pause had arrived before that second click.
+        bool pathProven = slow ? authoritativePause : trial=="double-click" ? !providerSawPause : !authoritativePause;
         var valid=pathProven && (trial=="double-click" || nativeRestored && firstPublished is not null);
         var steadyPaused=heldStart is null || heldEnd is not null&&
             heldStart.Native.State==Paused&&heldEnd.Native.State==Paused&&!heldStart.GlyphPlaying&&!heldEnd.GlyphPlaying&&
@@ -195,7 +197,14 @@ static partial class PassiveAimpProbe
             {
                 var surface=await getSurface();
                 which=surface.Name;
-                var result=await TryUi(service,surface,kind,attempt);
+                Outcome result;
+                try { result=await TryUi(service,surface,kind,attempt); }
+                finally
+                {
+                    // Observe each panel scenario in a newly opened instance, so a genuine persistent
+                    // stale clock in one scenario cannot block the positive control in the next.
+                    if(surface.Panel is { IsVisible:true } instance) instance.Close();
+                }
                 if(!result.Valid)continue;
                 valid=true;
                 all.Add(result.Passed);

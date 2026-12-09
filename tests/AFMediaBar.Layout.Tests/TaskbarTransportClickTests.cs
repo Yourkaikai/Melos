@@ -43,6 +43,61 @@ public sealed class TaskbarTransportClickTests
     }
 
     [STATestMethod]
+    public void AimpIntentPreservesRapidDoubleClickWithoutFakingThePlaybackGlyph()
+    {
+        var control = new TaskBarMediaControl();
+        var now = DateTimeOffset.UtcNow;
+        var current = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, CanPlayPause = true, AimpRemoteReadStartedAt = 1,
+            SourceId = "AIMP.exe", Title = "Fixture", Position = 6, Duration = 110, PlaybackRate = 1,
+            TimelineUpdatedAt = now.AddSeconds(-1)
+        };
+        var requests = new List<bool>();
+        control.RequestPlaybackAsync = (_, target) =>
+        {
+            requests.Add(target);
+            return Task.FromResult(true);
+        };
+        var button = (ButtonBase)control.FindName("TaskbarRestPlayPauseButton");
+        var icon = (HiFiTransportIcon)control.FindName("TaskbarRestPlayPauseMorph");
+        void Click() => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+        control.UpdateSongInfo(current);
+        Click();
+        Assert.IsTrue(icon.IsPlaying, "no native pause was observed");
+        // Even a late read with a newer publication timestamp cannot settle a click
+        // when its native sampling began before the command was sent.
+        control.UpdateSongInfo(current with { TimelineUpdatedAt = now.AddSeconds(1) });
+        Click();
+        CollectionAssert.AreEqual(new[] { false, true }, requests);
+
+        control.UpdateSongInfo(current with
+        {
+            IsPlaying = false, TimelineUpdatedAt = now.AddSeconds(2),
+            AimpRemoteReadStartedAt = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency
+        });
+        Assert.IsFalse(icon.IsPlaying, "even contrary evidence updates the displayed state");
+        Click();
+        CollectionAssert.AreEqual(new[] { false, true, true }, requests, "the fresh native pause replaced stale intent");
+    }
+
+    [STATestMethod]
+    public void ASourceNamedAimpDoesNotGainNativeAuthorityByName()
+    {
+        var control = new TaskBarMediaControl();
+        control.UpdateSongInfo(MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, IsPlaying = true, CanPlayPause = true,
+            SourceId = "AIMP.exe", Title = "Only a named system media session"
+        });
+        control.RequestPlaybackAsync = (_, _) => Task.FromResult(true);
+        var button = (ButtonBase)control.FindName("TaskbarRestPlayPauseButton");
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.IsFalse(((HiFiTransportIcon)control.FindName("TaskbarRestPlayPauseMorph")).IsPlaying);
+    }
+
+    [STATestMethod]
     public void AppleClicksRememberThePendingIntentAndDisplayTheReportedState()
     {
         var control = new TaskBarMediaControl();

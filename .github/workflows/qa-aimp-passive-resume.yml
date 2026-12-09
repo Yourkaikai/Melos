@@ -3,7 +3,11 @@ on:
   push:
     branches: [fix/aimp-passive-resume-20261209]
     paths:
+      - 'src/AFMediaBar/Classes/Models/MediaSnapshot.cs'
+      - 'src/AFMediaBar/Classes/Services/Media/AimpMediaProvider.cs'
+      - 'src/AFMediaBar/Classes/Services/Media/MediaPlaybackExpectationPolicy.cs'
       - 'src/AFMediaBar/Classes/Services/Media/MediaSessionService.cs'
+      - 'tests/AFMediaBar.Layout.Tests/TaskbarTransportClickTests.cs'
       - 'src/AFMediaBar/Components/TaskBarMediaControl.xaml.cs'
       - 'src/AFMediaBar/Views/Windows/TaskbarFullPanelWindow*.cs'
       - 'qa/aimp-passive-resume/**'
@@ -52,3 +56,13 @@ jobs:
           path: ${{ runner.temp }}/aimp-ui-evidence/
           if-no-files-found: warn
           retention-days: 14
+
+  click-regressions:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check AIMP provenance, rapid intent and existing other-source behavior
+        run: dotnet test tests/AFMediaBar.Layout.Tests/AFMediaBar.Layout.Tests.csproj -c Release --filter FullyQualifiedName~TaskbarTransportClickTests

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AFMediaBar.Classes.Models;
 
 namespace AFMediaBar.Classes.Services;
@@ -56,15 +57,18 @@ public static class MediaPlaybackExpectationPolicy
 internal sealed class MediaPlaybackExpectation
 {
     internal static readonly TimeSpan ConfirmationTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan AimpIntentTimeout = TimeSpan.FromSeconds(2.5);
     private MediaSnapshot? _target;
     private double _lastReportedPosition;
+    private long _aimpDispatchAcceptedAt;
     public bool IsActive => _target is not null;
     public bool? PendingPlaying => _target?.IsPlaying;
 
     public void Clear() => _target = null;
 
     public bool HasExpired(DateTimeOffset now) =>
-        _target is { } target && now - target.TimelineUpdatedAt >= ConfirmationTimeout;
+        _target is { } target && now - target.TimelineUpdatedAt >=
+            (target.IsAimpRemoteReadback ? AimpIntentTimeout : ConfirmationTimeout);
 
     // A report without a timeline has no timestamp to compare, so its playback state can still confirm.
     public bool CanConfirm(DateTimeOffset timelineUpdatedAt) =>
@@ -73,6 +77,7 @@ internal sealed class MediaPlaybackExpectation
     public void Arm(MediaSnapshot displayed, bool play, DateTimeOffset now)
     {
         _lastReportedPosition = displayed.Position;
+        _aimpDispatchAcceptedAt = long.MaxValue; // Until this command actually finishes dispatching.
         _target = displayed with
         {
             IsPlaying = play,
@@ -82,6 +87,12 @@ internal sealed class MediaPlaybackExpectation
         };
     }
 
+    public void MarkAimpDispatchAccepted()
+    {
+        if (_target is { IsAimpRemoteReadback: true })
+            _aimpDispatchAcceptedAt = Stopwatch.GetTimestamp();
+    }
+
     public MediaSnapshot Apply(MediaSnapshot reported, bool canConfirm, DateTimeOffset now)
     {
         if (_target is not { } target)
@@ -89,8 +100,12 @@ internal sealed class MediaPlaybackExpectation
 
         if (!reported.IsConnected || target.SourceId != reported.SourceId ||
             target.Title != reported.Title || target.Artist != reported.Artist ||
-            HasExpired(now) ||
-            (canConfirm && reported.IsPlaying == target.IsPlaying) || HasSeeked(target, reported))
+            HasExpired(now) || target.IsAimpRemoteReadback != reported.IsAimpRemoteReadback ||
+            (target.IsAimpRemoteReadback
+                // The read may disagree after an external pause/resume between polls.
+                // A read started before command acceptance may arrive late; it cannot settle the newer click.
+                ? reported.AimpRemoteReadStartedAt is { } observed && observed > _aimpDispatchAcceptedAt
+                : (canConfirm && reported.IsPlaying == target.IsPlaying) || HasSeeked(target, reported)))
         {
             _target = null;
             return reported;
@@ -102,7 +117,7 @@ internal sealed class MediaPlaybackExpectation
 
     public MediaSnapshot Present(MediaSnapshot reported)
     {
-        if (_target is not { } target || NativeMediaTransport.IsAppleMusic(target.SourceId))
+        if (_target is not { } target || target.IsAimpRemoteReadback || NativeMediaTransport.IsAppleMusic(target.SourceId))
             return reported;
 
         // A command during a track handover can predate its first usable timeline.
