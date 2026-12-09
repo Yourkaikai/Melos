@@ -104,7 +104,7 @@ internal static unsafe partial class Program
 
             Media movie = default;
             movie.Abi = 123;
-            Check(ReadMedia(&movie, 1, null) == InvalidArgument && movie.Abi == 223,
+            Check(ReadMedia(&movie, 1, null) == InvalidArgument && movie.Abi == 123,
                 "malformed size fails before touching the caller's memory");
             Check(args.Length is 2 or 3, "synthetic font inputs and optional owned media-fixture label supplied");
             int hr;
@@ -116,7 +116,7 @@ internal static unsafe partial class Program
             else
                 hr = ReadMedia(&movie, (uint)sizeof(Media), null);
             Console.WriteLine($"SDK GSMTC RequestAsync/GetSessions/GetCurrentSession: hr=0x{hr:X8} sessions={movie.Sessions} current={movie.Current} status={movie.Playback} props={movie.MetadataRead} nonemptyTitle={movie.TitlePresent}");
-            Check(hr == 0 && movie.Status == 0 && movie.Abi == 1, "native Windows SDK GSMTC read actually succeeded");
+            Check(hr == 0 && movie.Status == 0 && movie.Abi == 2, "native Windows SDK GSMTC read actually succeeded");
             if (args.Length == 3)
             {
                 Check(movie.Sessions > 0 && movie.FixtureMatched == 1 && movie.MetadataRead == 1 && movie.TitlePresent == 1
