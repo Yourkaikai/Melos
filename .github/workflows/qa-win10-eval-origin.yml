@@ -1,0 +1,24 @@
+name: QA confirm official Microsoft Enterprise evaluation image
+on:
+  push:
+    branches: [qa/win10-release-package-startup-20261209]
+    paths: ['.github/workflows/qa-win10-eval-origin.yml']
+permissions:
+  contents: read
+jobs:
+  signed-origin-metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Read exact official evaluation SHA and Microsoft CDN response
+        shell: bash
+        run: |
+          set -euo pipefail
+          pdf='https://download.microsoft.com/download/c/1/1/c11d2ca5-967c-45c0-bc7d-2d9ca3f1fe07/Windows10Enterprise22H2HashValues.pdf'
+          iso='https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso'
+          command -v pdftotext || sudo -n apt-get install -y --no-install-recommends poppler-utils
+          curl --proto '=https' --tlsv1.2 --fail --show-error --location --max-time 60 "$pdf" -o "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.pdf"
+          pdftotext -layout "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.pdf" "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.txt"
+          grep -Ei 'Enterprise|English|en-us' "$RUNNER_TEMP/Microsoft-Enterprise-Hashes.txt" | head -55
+          curl --proto '=https' --tlsv1.2 --fail --show-error --location --max-time 40 --head "$iso" |
+            grep -Ei '^HTTP|^content-length|^content-type|^last-modified'
