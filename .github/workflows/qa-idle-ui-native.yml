@@ -1,0 +1,49 @@
+name: QA Windows idle UI roundtrip (real Edge / SMTC)
+on:
+  push:
+    branches: [qa/idle-ui-roundtrip-benchmark-20261209]
+    paths:
+      - '.github/workflows/qa-idle-ui-native.yml'
+      - 'qa/idle-ui-native/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-idle:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify unchanged released source and build the probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $release='87de4b108e848b898929a6796325bde43242093b'
+          $base='1c2a1b4689dc63c4f9fde5924b20c535921fc425'
+          git diff --exit-code $release HEAD -- src tests installer
+          if ($LASTEXITCODE) { throw 'Not the exact official V1.4.2 product tree' }
+          git diff --exit-code $base HEAD -- src tests installer
+          if ($LASTEXITCODE) { throw 'Not the exact locked baseline product tree' }
+          dotnet build qa/idle-ui-native/NativeIdle.csproj -c Release -o native-idle-bin
+          if ($LASTEXITCODE) { throw 'Probe build failed' }
+      - name: Validate local player input and measure WPF on disposable host
+        shell: pwsh
+        run: qa/idle-ui-native/run.ps1 -Probe ./native-idle-bin/NativeIdle.exe -Evidence (Join-Path $env:RUNNER_TEMP 'native-idle-evidence')
+      - name: Attach numeric evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'melos-real-edge-idle-${{ matrix.image }}'
+          path: ${{ runner.temp }}/native-idle-evidence/
+          if-no-files-found: warn
+          retention-days: 14

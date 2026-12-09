@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Melos QA local media fixture</title>
+<button id="start" type="button" style="font-size:28px;margin:12px">Play local test tone</button>
+<button id="pause" type="button" style="font-size:28px;margin:12px">Pause local test tone</button>
+<audio id="tone" preload="metadata" controls></audio>
+<script>
+const tone = document.querySelector("#tone");
+let track = 0;
+const names = ["MelosQA-Tone-Alpha", "MelosQA-Tone-Beta"];
+function syncClock() {
+  if (Number.isFinite(tone.duration) && tone.duration > 0) {
+    navigator.mediaSession.setPositionState({
+      duration: tone.duration, playbackRate: tone.playbackRate,
+      position: Math.min(tone.duration, tone.currentTime)
+    });
+  }
+}
+function load(index) {
+  track = index;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: names[track], artist: "Melos QA Fixture", album: "Offline regression tones"
+  });
+  tone.src = names[track] + ".wav";
+}
+function play() { tone.play().catch(e => { window.playError = String(e); }); }
+load(0);
+document.querySelector("#start").onclick = play;
+document.querySelector("#pause").onclick = () => tone.pause();
+tone.onplay = () => { navigator.mediaSession.playbackState = "playing"; syncClock(); };
+tone.onpause = () => { navigator.mediaSession.playbackState = "paused"; syncClock(); };
+tone.onloadedmetadata = syncClock;
+tone.ontimeupdate = syncClock;
+tone.onseeked = syncClock;
+navigator.mediaSession.setActionHandler("play", play);
+navigator.mediaSession.setActionHandler("pause", () => tone.pause());
+navigator.mediaSession.setActionHandler("nexttrack", () => { load((track+1)%2); play(); });
+navigator.mediaSession.setActionHandler("previoustrack", () => { load((track+1)%2); play(); });
+navigator.mediaSession.setActionHandler("seekto", e => { if (Number.isFinite(e.seekTime)) tone.currentTime = Math.min(e.seekTime,tone.duration); });
+navigator.mediaSession.setActionHandler("seekbackward", e => { tone.currentTime = Math.max(0,tone.currentTime-(e.seekOffset||10)); });
+navigator.mediaSession.setActionHandler("seekforward", e => { tone.currentTime = Math.min(tone.duration,tone.currentTime+(e.seekOffset||10)); });
+</script>
