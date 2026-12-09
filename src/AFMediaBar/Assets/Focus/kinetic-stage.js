@@ -232,6 +232,9 @@
     const n = plan.glyphs.length;
     const dur = Math.max(frame.isLive ? 0.04 : 1.4, frame.duration || 4);
     const age = frame.reduced ? dur * 0.5 : clamp(frame.age, 0, dur);
+    // A paused line seek lands exactly at age zero and won't advance its entrance.
+    // Show the same settled ink at that boundary; normal play, mid-line pauses and the preview keep their own timing.
+    const showSettledCue = frame.reduced || (frame.isLive && frame.paused && age === 0);
 
     const totalEntranceBudget = airTheme ? Math.min(1.34, dur * 0.35) : Math.min(1.18, dur * 0.30);
     const attack = mode === 'letters'
@@ -263,13 +266,13 @@
       starts[i] = start;
       const enterDuration = cue ? Math.max(0.01, Math.min(attack, cue.end - cue.start))
         : Math.max(frame.isLive ? 0.01 : 0.18, attack);
-      const e = frame.reduced ? 1 : clamp((age - start) / enterDuration);
+      const e = showSettledCue ? 1 : clamp((age - start) / enterDuration);
       const leaveStart = frame.isLive
         ? Math.max(start + enterDuration, dur - release - 0.055 * s)
         : dur - release - 0.055 * s;
       const leaveDuration = frame.isLive ? Math.max(0.01, dur - leaveStart)
         : Math.max(0.16, release - 0.035 * s);
-      const l = frame.reduced ? 0 : clamp((age - leaveStart) / leaveDuration);
+      const l = showSettledCue ? 0 : clamp((age - leaveStart) / leaveDuration);
       enters[i] = e;
       leaves[i] = l;
 

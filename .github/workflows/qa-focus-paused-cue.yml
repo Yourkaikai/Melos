@@ -1,0 +1,54 @@
+name: Short real Focus paused seek regression
+on:
+  push:
+    branches: [fix/focus-paused-cue-20261209]
+    paths:
+      - 'src/AFMediaBar/Assets/Focus/kinetic-stage.js'
+      - 'tests/FocusPausedCue.Probe/**'
+      - 'tests/focus-paused-cue-timing.test.mjs'
+      - '.github/workflows/qa-focus-paused-cue.yml'
+permissions:
+  contents: read
+jobs:
+  native-cue:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [stock, patch]
+    name: real WebView2 ${{ matrix.arm }}
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 35
+      - name: Scope and fast renderer timing proof
+        shell: pwsh
+        run: |
+          $base='1c2a1b4689dc63c4f9fde5924b20c535921fc425'
+          $changed=@(git diff --name-only $base HEAD -- src/ installer/)
+          if($LASTEXITCODE -or $changed.Count -ne 1 -or $changed[0] -cne 'src/AFMediaBar/Assets/Focus/kinetic-stage.js'){throw 'Only the lyric timing visual path may differ'}
+          node --test tests/focus-paused-cue-timing.test.mjs
+          if($LASTEXITCODE){throw 'Fast timing regression failed'}
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build the exact original WPF/WebView2-probe executable
+        shell: pwsh
+        run: |
+          dotnet build 'tests/FocusPausedCue.Probe/FocusPausedCue.Probe.csproj' -c Release -o (Join-Path $env:RUNNER_TEMP 'paused-cue-build') -p:BuildInParallel=false
+          if($LASTEXITCODE){throw 'Build failed'}
+      - name: Actual card and keyboard seek at an exact paused cue
+        shell: pwsh
+        run: ./tests/FocusPausedCue.Probe/Run.ps1 -Arm '${{ matrix.arm }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: paused-cue-${{ matrix.arm }}-genuine-windows
+          path: |
+            ${{ runner.temp }}/paused-cue-evidence/*.json
+            ${{ runner.temp }}/paused-cue-evidence/*.bmp
+            ${{ runner.temp }}/paused-cue.log
+          if-no-files-found: warn
+          retention-days: 10
