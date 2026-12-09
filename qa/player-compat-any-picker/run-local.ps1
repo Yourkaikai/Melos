@@ -243,6 +243,35 @@ public static class Pod {
     public static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder b,int n);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint owner);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr Write(IntPtr h,uint msg,UIntPtr w,string s,uint flags,uint timeout,out UIntPtr answer);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr Read(IntPtr h,uint msg,UIntPtr w,System.Text.StringBuilder b,uint flags,uint timeout,out UIntPtr answer);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr Action(IntPtr h,uint msg,UIntPtr w,IntPtr value,uint flags,uint timeout,out UIntPtr answer);
+    public static string FillAndOpenOwnedPicker(IntPtr edit,IntPtr open,uint owner,string first,string second) {
+       if(edit==IntPtr.Zero||open==IntPtr.Zero|| first==null||second==null||
+          !first.EndsWith("MelosQA-Tone-Alpha.wav",StringComparison.OrdinalIgnoreCase)||
+          !second.EndsWith("MelosQA-Tone-Beta.wav",StringComparison.OrdinalIgnoreCase))return "fixture path";
+       uint e,b;
+       GetWindowThreadProcessId(edit,out e);GetWindowThreadProcessId(open,out b);
+       if(e!=owner||b!=owner)return "window owner";
+       var eClass=new System.Text.StringBuilder(32);var bClass=new System.Text.StringBuilder(32);
+       GetClassName(edit,eClass,32);GetClassName(open,bClass,32);
+       if(!eClass.ToString().Equals("Edit",StringComparison.OrdinalIgnoreCase)||
+          !bClass.ToString().Equals("Button",StringComparison.OrdinalIgnoreCase)||
+          GetDlgCtrlID(edit)!=1148||GetDlgCtrlID(open)!=1)return "control check";
+       var names="\""+first+"\" \""+second+"\"";UIntPtr result;
+       if(Write(edit,0x000C,UIntPtr.Zero,names,2,1400,out result)==IntPtr.Zero)return "set text timed out";
+       var actual=new System.Text.StringBuilder(4096);
+       if(Read(edit,0x000D,new UIntPtr(4096),actual,2,1400,out result)==IntPtr.Zero||actual.ToString()!=names)
+          return "filename field did not echo both fixture paths";
+       if(Action(open,0x00F5,UIntPtr.Zero,IntPtr.Zero,2,1800,out result)==IntPtr.Zero)return "Open click timed out";
+       return "submitted after verified field readback";
+    }
 }
 '@
 function ProcModes([Diagnostics.Process]$app) {
@@ -353,7 +382,19 @@ function Fill-RealOpenDialog([Diagnostics.Process]$p,[string]$alpha,[string]$bet
                        $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(&?Open|打开)$'} |
                        Select-Object -First 1)[0]
                 }
-                if(!$open -or !$field){continue}
+                if(!$open -or !$field){
+                    # On the hosted image the verified Edit/Open HWNDs report UIA's generic Pane role.
+                    # Send only these standard control messages to the already verified owned audio chooser.
+                    $hEdit=@($all|Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.ClassName -eq 'Edit' -and
+                        $_.Current.AutomationId -eq '1148' -and $_.Current.IsEnabled }|Select-Object -First 1)
+                    $hOpen=@($all|Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.ClassName -eq 'Button' -and
+                        $_.Current.AutomationId -eq '1' -and $_.Current.Name -eq 'Open' -and $_.Current.IsEnabled }|Select-Object -First 1)
+                    if(!$hEdit.Count -or !$hOpen.Count){continue}
+                    $e=[IntPtr]$hEdit[0].Current.NativeWindowHandle; $b=[IntPtr]$hOpen[0].Current.NativeWindowHandle
+                    $why=[Pod]::FillAndOpenOwnedPicker($e,$b,[uint32]$p.Id,$alpha,$beta)
+                    $sent=$why -eq 'submitted after verified field readback'
+                    return @{dialog='Select audio files';sent=$sent;via='verified native Edit and Open controls';result=$why;fixtureFiles=2;fields=$geometry}
+                }
                 $label=$field.Current.Name;$id=$field.Current.AutomationId
                 $value.SetValue(('"'+$alpha+'" "'+$beta+'"'))
                 $labelAfter=$value.Current.Value
