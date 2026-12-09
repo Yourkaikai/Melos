@@ -1,0 +1,65 @@
+name: V1.4.2 card design capture (isolated)
+on:
+  push:
+    branches: [qa/design-card-motion-audit-20261209]
+    paths:
+      - 'experiments/qa/card-motion-audit/CardMotionCapture.cs'
+      - '.github/workflows/qa-card-motion-capture.yml'
+permissions:
+  contents: read
+jobs:
+  stable-visual:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Verify stable tag and create a separate temporary test harness
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 origin 87de4b108e848b898929a6796325bde43242093b
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch stable tag commit.' }
+          $root = Join-Path $env:RUNNER_TEMP 'melos-design-baseline-src'
+          git worktree add --detach $root 87de4b108e848b898929a6796325bde43242093b
+          if ($LASTEXITCODE -ne 0) { throw 'Stable fixture checkout failed.' }
+          Copy-Item 'experiments\qa\card-motion-audit\CardMotionCapture.cs' (Join-Path $root 'tests\AFMediaBar.Layout.Tests\CardMotionCapture.cs')
+          Push-Location $root
+          try {
+            dotnet restore .\src\AFMediaBar.slnx -r win-x64
+            if ($LASTEXITCODE -ne 0) { throw 'Restore failed.' }
+            dotnet build .\src\AFMediaBar.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:BuildInParallel=false
+            if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+            $testOutput = Join-Path $root 'tests\AFMediaBar.Layout.Tests\bin\Release\net10.0-windows10.0.17763.0'
+            $sourceFocus = Join-Path $root 'src\AFMediaBar\Assets\Focus'
+            $destFocus = Join-Path $testOutput 'Assets\Focus'
+            if (!(Test-Path (Join-Path $destFocus 'focus.html'))) {
+              New-Item -ItemType Directory -Force (Split-Path -Parent $destFocus) | Out-Null
+              Copy-Item -Recurse -Force $sourceFocus $destFocus
+            }
+          } finally {
+            Pop-Location
+          }
+      - name: Capture original V1.4.2 WPF views and Focus WebView with generated track data
+        shell: pwsh
+        run: |
+          $env:MELOS_CARD_CAPTURE_DIR = Join-Path $env:RUNNER_TEMP 'melos-stable-card-visuals'
+          $root = Join-Path $env:RUNNER_TEMP 'melos-design-baseline-src'
+          Push-Location $root
+          try {
+            dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~CardMotionCapture' --logger 'console;verbosity=detailed'
+            if ($LASTEXITCODE -ne 0) { throw 'Stable view capture did not run successfully.' }
+          } finally {
+            Pop-Location
+          }
+      - name: Upload only synthetic-track window pixels and diagnostic notes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: melos-v142-card-visuals
+          path: ${{ runner.temp }}/melos-stable-card-visuals
+          if-no-files-found: warn
+          retention-days: 7
