@@ -65,43 +65,16 @@ if(mode==='native-choose'){
  if(item)await click(item);
  console.log(JSON.stringify({phase:mode,my,list,item,invoked:!!item}));
 }else if(mode==='select-and-play'){
- let song=await locate('^(MelosQA-Tone-Alpha|MelosQA-Tone-Alpha.wav)await click(song);await click(song,'left',2);}
- await nap(850);const first=await inspect();
- await nap(2500); const latest=await inspect();
- console.log(JSON.stringify({phase:mode,song,first,latest,clockAdvanced:first.media.some((a,i)=>
-    !a.paused&&latest.media[i]&&latest.media[i].time>=a.time+0.5&&a.duration>90)&&!!song}));
-}else{
- console.log(JSON.stringify({phase:mode,...await inspect()}));
-}
-ws.close();
-);
+ let song=await locate('^(MelosQA-Tone-Alpha|MelosQA-Tone-Alpha.wav)$');
  if(!song){
-    const target=await locate('^(This playlist is empty|Play all|此列表为空|列表为空)await click(song);await click(song,'left',2);}
- await nap(850);const first=await inspect();
- await nap(2500); const latest=await inspect();
- console.log(JSON.stringify({phase:mode,song,first,latest,clockAdvanced:first.media.some((a,i)=>
-    !a.paused&&latest.media[i]&&latest.media[i].time>=a.time+0.5&&a.duration>90)&&!!song}));
-}else{
- console.log(JSON.stringify({phase:mode,...await inspect()}));
-}
-ws.close();
-);
+    const target=await locate('^(This playlist is empty|Play all|此列表为空|列表为空)$');
     if(target){
       const second=wav.replace(/-Alpha\.wav$/i,'-Beta.wav');
       const data={items:[],files:[wav,second],dragOperationsMask:1};
       for(const type of ["dragEnter","dragOver","drop"])
             await cmd("Input.dispatchDragEvent",{type,x:target.x,y:target.y,data});
       await nap(1400);
-      song=await locate('^(MelosQA-Tone-Alpha|MelosQA-Tone-Alpha.wav)await click(song);await click(song,'left',2);}
- await nap(850);const first=await inspect();
- await nap(2500); const latest=await inspect();
- console.log(JSON.stringify({phase:mode,song,first,latest,clockAdvanced:first.media.some((a,i)=>
-    !a.paused&&latest.media[i]&&latest.media[i].time>=a.time+0.5&&a.duration>90)&&!!song}));
-}else{
- console.log(JSON.stringify({phase:mode,...await inspect()}));
-}
-ws.close();
-);
+      song=await locate('^(MelosQA-Tone-Alpha|MelosQA-Tone-Alpha.wav)$');
       console.log(JSON.stringify({phase:"local-file-drop",target:target.text,added:!!song,fixtureFiles:2}));
     }
  }
