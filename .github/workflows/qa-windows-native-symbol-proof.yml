@@ -1,0 +1,23 @@
+name: Official Microsoft .NET singlefilehost symbols only
+on:
+  push:
+    branches: ['qa/melos-release-runtime-fingerprint-20261209']
+    paths: ['.github/workflows/qa-windows-native-symbol-proof.yml','qa/public-runtime-symbols/**']
+permissions:
+  contents: read
+jobs:
+  public-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Load exact public reference and independently verify its symbol identity
+        run: bash qa/public-runtime-symbols/capture.sh "$RUNNER_TEMP/public-runtime-symbol-proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-official-singlefilehost-symbols-receipt
+          path: ${{ runner.temp }}/public-runtime-symbol-proof
+          retention-days: 3
