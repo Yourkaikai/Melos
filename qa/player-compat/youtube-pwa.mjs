@@ -41,9 +41,11 @@ try{
   const id=new URL(m.id||m.start_url,manifestBase).href;
   if(new URL(id).origin!=="https://music.youtube.com")throw Error("Unexpected manifest app identity");
   state.manifestId=id;
-  await browser.call("PWA.install",{manifestId:id,installUrlOrBundleUrl:"https://music.youtube.com/"});
+  try{await tab.call("PWA.install",{manifestId:id});state.installVia="page target";}catch(e){
+    state.pageInstallError=e.message; await browser.call("PWA.install",{manifestId:id,installUrlOrBundleUrl:"https://music.youtube.com/"});state.installVia="browser target";
+  }
   state.installed=true;
-  const launch=await browser.call("PWA.launch",{manifestId:id});
+  let launch;try{launch=await tab.call("PWA.launch",{manifestId:id});}catch{launch=await browser.call("PWA.launch",{manifestId:id});}
   state.targetId=launch.targetId||null;state.launched=Boolean(launch.targetId);
  }finally{tab.close();browser.close();}
 }catch(e){state.error=String(e.message||e);}

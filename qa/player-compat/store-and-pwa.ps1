@@ -38,7 +38,25 @@ try{
    $p=Get-AppxPackage -Name $test.data.package
    if(!$p){
     $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
-    if(!$wg){throw 'This Windows runner has no Windows Package Manager; no third-party sideload attempted'}
+    if(!$wg){
+      $test.stage='Microsoft documented App Installer / WinGet bootstrap for a clean Windows guest'
+      $e=Join-Path $Evidence 'bootstrap-errors.txt';$o=Join-Path $Evidence 'bootstrap.txt'
+      $cmd='$ErrorActionPreference="Stop"; $ProgressPreference="SilentlyContinue"; Install-PackageProvider -Name NuGet -Force | Out-Null; Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force | Out-Null; Import-Module Microsoft.WinGet.Client; Repair-WinGetPackageManager -AllUsers'
+      $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+      $boot=Start-Process powershell.exe -ArgumentList ('-NoLogo -NoProfile -NonInteractive -EncodedCommand '+$encoded) -RedirectStandardOutput $o -RedirectStandardError $e -PassThru
+      if(!$boot.WaitForExit(150000)){$boot.Kill($true);throw 'Official WinGet bootstrap did not settle in 150 seconds'}
+      $boot.Refresh();$test.data.bootstrapExit=$boot.ExitCode
+      Get-Content -LiteralPath $o | Select-Object -Last 24 | Write-Host
+      Get-Content -LiteralPath $e | Select-Object -Last 24 | Write-Host
+      $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
+      if(!$wg){
+        $package=Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller'
+        if($package -and (Test-Path -LiteralPath (Join-Path $package.InstallLocation 'winget.exe') -PathType Leaf)){
+          $wg=@{Source=(Join-Path $package.InstallLocation 'winget.exe')}
+        }
+      }
+      if(!$wg){throw 'Official WinGet bootstrap did not expose a runnable registered App Installer'}
+    }
     $test.stage='Microsoft Store native acquisition without credentials'
     $o=Join-Path $Evidence 'winget.txt';$e=Join-Path $Evidence 'winget-errors.txt'
     $job=Start-Process $wg.Source -ArgumentList 'install --id 9PFHDD62MXS1 --exact --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity' -RedirectStandardOutput $o -RedirectStandardError $e -PassThru
