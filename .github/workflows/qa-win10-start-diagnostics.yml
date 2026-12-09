@@ -1,0 +1,25 @@
+name: Isolated Melos first-start diagnostic evidence
+on:
+  push:
+    branches: ['qa/win10-start-diagnostics-probe-20261209']
+permissions:
+  contents: read
+jobs:
+  first-start:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch verified release into disposable runner temp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=Join-Path $env:RUNNER_TEMP 'melos-official.zip'
+          Invoke-WebRequest 'https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2') { throw 'V1.4.2 binary hash mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'melos-official')
+      - name: Compare untouched launch, legitimate re-open, and synthetic incomplete copies
+        shell: pwsh
+        run: ./qa/startup/start-diagnostics-smoke.ps1 -BinaryRoot (Join-Path $env:RUNNER_TEMP 'melos-official')

@@ -1,0 +1,97 @@
+param([Parameter(Mandatory=$true)][string]$BinaryRoot)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class StartupQaWindows {
+ public delegate bool Callback(IntPtr w,IntPtr lp);
+ [DllImport("user32")] static extern bool EnumWindows(Callback fn, IntPtr param);
+ [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+ [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w,out uint pid);
+ [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w,StringBuilder s,int n);
+ [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,StringBuilder s,int n);
+ [DllImport("user32")] static extern bool EnumChildWindows(IntPtr w, Callback fn,IntPtr p);
+ [DllImport("user32")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+ public static string[] Visible(int pid, bool closeDiagnostic=false) {
+  var rows=new List<string>();
+  EnumWindows((w,p)=>{ uint owner; GetWindowThreadProcessId(w,out owner);
+   if(owner!=(uint)pid || !IsWindowVisible(w)) return true;
+   var t=new StringBuilder(512); GetWindowText(w,t,512);var c=new StringBuilder(256);GetClassName(w,c,256);
+   var line=c+"|"+t;
+   if(c.ToString()=="#32770") {
+     EnumChildWindows(w,(v,y)=>{var n=new StringBuilder(128);GetClassName(v,n,128);
+      if(n.ToString()=="Static"){var b=new StringBuilder(1600);GetWindowText(v,b,1600);line+="|"+b;}return true;},IntPtr.Zero);
+     if(closeDiagnostic && (t.ToString()=="Melos could not start"||t.ToString()=="Melos 无法启动"||t.ToString()=="Melos 無法啟動"))PostMessage(w,0x0111,new IntPtr(1),IntPtr.Zero);
+   }
+   rows.Add(line);return true;},IntPtr.Zero);
+  return rows.ToArray();
+ }
+}
+'@
+$exe=(Get-ChildItem -Path $BinaryRoot -Filter AFMediaBar.exe -File -Recurse | Select-Object -First 1).FullName
+if(!$exe){throw 'No packaged AFMediaBar.exe'}
+$payload=Split-Path $exe
+$root=Join-Path $env:RUNNER_TEMP ('melos-first-start-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $root | Out-Null
+function Open-Melos([string]$data,[string[]]$arguments=@()){
+ $pi=[Diagnostics.ProcessStartInfo]::new($exe)
+ $pi.UseShellExecute=$false;$pi.WorkingDirectory=$payload
+ $pi.Environment['AFMEDIABAR_DATA_DIR']=$data
+ foreach($arg in $arguments){$pi.ArgumentList.Add($arg)}
+ [Diagnostics.Process]::Start($pi)
+}
+function Observe($app,[int]$ms,[string]$data,[switch]$waitForStartup){
+ $w=[Collections.Generic.HashSet[string]]::new();$stop=[Diagnostics.Stopwatch]::StartNew()
+ do{
+   $app.Refresh()
+   if($app.HasExited){break}
+   foreach($v in @([StartupQaWindows]::Visible($app.Id,$true))){[void]$w.Add($v)}
+   if($waitForStartup -and $stop.ElapsedMilliseconds -gt 7000 -and (Test-Path (Join-Path $data 'logs\app.log'))){break}
+   Start-Sleep -Milliseconds 125
+ }while($stop.ElapsedMilliseconds -lt $ms)
+ $app.Refresh();$code=if($app.HasExited){$app.ExitCode.ToString('X8')}else{$null}
+ [PSCustomObject]@{exited=$app.HasExited;exitHex=$code;windows=@($w);durationMs=$stop.ElapsedMilliseconds}
+}
+function Stop-Own($app){if($null -eq $app){return}try{if(!$app.HasExited){$app.Kill($true);[void]$app.WaitForExit(5000)}}catch{ }finally{$app.Dispose()}}
+function Summarize($case,$data,$ob,$secondary=$null){
+ $cpath=Join-Path $data 'logs\crash.log';$apath=Join-Path $data 'logs\app.log'
+ $cr=if(Test-Path $cpath){[IO.File]::ReadAllText($cpath)}else{''}
+ $select=@($cr -split '\r?\n' | Where-Object {$_ -match '(^\[CRASH\]|^ExceptionType:|^HResult:|^InnerException\[)' } | Select-Object -First 6)
+ [PSCustomObject]@{case=$case;os=[Environment]::OSVersion.Version.ToString();processIs64=[Environment]::Is64BitProcess;host=$env:ImageOS;envelope=$ob;secondary=$secondary;appLog=(Test-Path $apath);crashLog=(Test-Path $cpath);crashSummary=$select}
+}
+$results=@()
+foreach($case in @('healthy','incompleteWpf','invalidHostConfig','incompleteClr')){
+ $data=Join-Path $root $case
+ New-Item -ItemType Directory $data | Out-Null
+ $modified=$null;$from=$null;$to=$null;$app=$null;$second=$null
+ try{
+   if($case -eq 'invalidHostConfig'){
+      $modified=Join-Path $payload 'appsettings.json'
+      if(Test-Path $modified){throw 'Refusing to replace pre-existing config'}
+      [IO.File]::WriteAllText($modified,'{ deliberate synthetic invalid QA document')
+   } elseif($case -eq 'incompleteWpf' -or $case -eq 'incompleteClr'){
+      $name=if($case -eq 'incompleteWpf'){'PresentationNative_cor3.dll'}else{'coreclr.dll'}
+      $from=Join-Path $payload $name;$to=$from+'.qa-held'
+      if(!(Test-Path $from)){throw "Expected packaged file missing: $name"}
+      [IO.File]::Move($from,$to)
+   }
+   $app=Open-Melos $data
+   if($case -eq 'healthy'){
+     $ob=Observe $app 22000 $data -waitForStartup
+     if(!$ob.exited){
+       $second=Open-Melos $data;$s2=Observe $second 7000 $data
+       $after=Observe $app 7000 $data
+       $extra=[PSCustomObject]@{second=$s2;originalAfterManualRelaunch=$after}
+     } else {$extra=$null}
+     $results+=Summarize $case $data $ob $extra
+   } else {
+     $ob=Observe $app 15000 $data
+     $results+=Summarize $case $data $ob
+   }
+ } finally {Stop-Own $second;Stop-Own $app;if($to -and (Test-Path $to)){[IO.File]::Move($to,$from)};if($modified -and (Test-Path $modified)){[IO.File]::Delete($modified)}}
+}
+foreach($result in $results) {Write-Host ('QA_RESULT '+ ($result | ConvertTo-Json -Depth 8 -Compress))}
+if($results[0].envelope.exited -or !$results[0].appLog -or $results[0].secondary.second.exitHex -ne '00000000' -or $results[0].secondary.originalAfterManualRelaunch.exited){throw 'Healthy-control or normal second-instance behavior not established'}
