@@ -40,6 +40,8 @@ jobs:
         shell: pwsh
         run: ./qa/m0-vm/build.ps1 -Stage test
       - name: Original release and candidate installer gates on held bytes
+        id: lifecycle
+        continue-on-error: true
         shell: pwsh
         run: ./qa/m0-frozen/lifecycle.ps1 -Lane fast-gates
       - name: Upload package lifecycle evidence only
@@ -52,6 +54,8 @@ jobs:
             ${{ runner.temp }}/melos-m0-evidence/report.txt
             ${{ runner.temp }}/melos-m0-evidence/diagnostics-*.json
             ${{ runner.temp }}/melos-m0-evidence/ui-evidence.txt
+            ${{ runner.temp }}/melos-m0-evidence/installer-lifecycle-final.json
+            ${{ runner.temp }}/melos-m0-evidence/shortcut-*.json
           if-no-files-found: warn
           retention-days: 7
       - name: Independent UX and soak, using the same held package bytes
@@ -71,3 +75,7 @@ jobs:
             ${{ runner.temp }}/melos-m0-evidence/runtime-custody.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Do not hide a red lifecycle after independent logs are saved
+        if: always() && steps.lifecycle.outcome == 'failure'
+        shell: pwsh
+        run: throw 'Lifecycle has one or more failed checks; inspect the independent logs.'

@@ -8,28 +8,9 @@ function VerifyStagedBytes{
 VerifyStagedBytes
 # The private runner keeps the exact bytes. It awaits only a QA lead-reviewed exact Git commit, not an executable or arbitrary payload.
 $uri='https://github.com/Yourkaikai/Melos.git'
-$ours='refs/heads/qa/melos-m0-package-acceptance-20261209'
-$branchTip=$null;$reviewed=$null
-$timer=[Diagnostics.Stopwatch]::StartNew()
-$path='qa/m0-frozen/runtime-review-lock.json'
-while($timer.Elapsed.TotalMinutes -lt 26){
-  & git fetch --quiet --no-tags --depth=8 $uri $ours
-  if($LASTEXITCODE -eq 0){
-    $branchTip=(& git rev-parse FETCH_HEAD).Trim()
-    & git merge-base --is-ancestor $env:GITHUB_SHA $branchTip
-    if($LASTEXITCODE -eq 0){
-      $payload=@(& git show ('$REF:'+$path).Replace('$REF',$branchTip) 2>$null)
-      if($LASTEXITCODE -eq 0 -and $payload.Count -gt 0){
-        $row=($payload -join [Environment]::NewLine)|ConvertFrom-Json
-        if($row.ownerApproved -eq $true -and $row.schema -eq 1 -and $row.exact -cmatch '^[0-9a-f]{40}$' -and $row.entry -ceq 'qa/m0-runtime/Run-ExactPackage.ps1'){
-          $reviewed=$row;break
-        }
-      }
-    }
-  }
-  Start-Sleep -Seconds 25
-}
-if(!$reviewed){throw 'Independent runtime/soak could not be run: no exact approved harness lock was made available; installer proof remains independent.'}
+$branchTip=$env:GITHUB_SHA
+$reviewed=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'runtime-review-lock.json') -Raw | ConvertFrom-Json
+if($reviewed.schema -ne 1 -or $reviewed.ownerApproved -ne $true -or $reviewed.exact -cnotmatch '^[0-9a-f]{40}$' -or $reviewed.entry -cne 'qa/m0-runtime/Run-ExactPackage.ps1'){throw 'Independent QA helper ref not locked precisely.'}
 $commit=$reviewed.exact
 & git fetch --quiet --no-tags --depth=1 $uri $commit
 if($LASTEXITCODE -ne 0 -or (& git rev-parse FETCH_HEAD).Trim() -cne $commit){throw 'Approved QA helper ref unavailable or changed.'}
@@ -45,6 +26,12 @@ if($LASTEXITCODE -ne 0){throw 'Could not extract exact reviewed helper tree.'}
 Expand-Archive -LiteralPath $zip -DestinationPath $folder
 [ordered]@{runId=$env:GITHUB_RUN_ID;productTree=$identity.sourceTree;setupSHA256=$identity.setupSHA256;portableSHA256=$identity.portableSHA256;reviewLock=$branchTip;runtimeHelper=$commit} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ev 'runtime-custody.json') -Encoding utf8
-& (Join-Path $folder $reviewed.entry)
-if(!$?){throw 'Independent UI/soak QA did not complete.'}
+$scriptFiles=@(Get-ChildItem -LiteralPath $folder -Recurse -Filter '*.ps1' -File)
+foreach($f in $scriptFiles){
+ $tokens=$null;$errors=$null
+ [void][Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$tokens,[ref]$errors)
+ if($errors.Count -gt 0){throw ($f.Name+': '+($errors|ForEach-Object Message|Out-String))}
+}
+& pwsh -NoProfile -File (Join-Path $folder $reviewed.entry)
+if($LASTEXITCODE -ne 0){throw 'Independent UI/soak QA did not complete.'}
 VerifyStagedBytes

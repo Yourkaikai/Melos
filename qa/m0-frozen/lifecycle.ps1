@@ -74,27 +74,59 @@ function VerifyCandidate([string]$inst){
   })
   Check ($expects.Count -gt 10 -and $wrong.Count -eq 0) "all $($expects.Count) file payloads, native DLLs and Focus assets match the private publish"
 }
-function RealShortcut([string]$exe){
-  $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
-  $reader=New-Object -ComObject WScript.Shell
-  $wanted=@(Get-ChildItem $root -Recurse -Filter 'Melos.lnk' -File -ErrorAction SilentlyContinue | Where-Object {
-    $link=$reader.CreateShortcut($_.FullName)
-    [string]::Equals($link.TargetPath,$exe,[StringComparison]::OrdinalIgnoreCase) -and !$link.Arguments
+$script:shortcutGaps=[Collections.Generic.List[string]]::new()
+function ProgramRoots{
+  return @(
+    [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+    [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonPrograms)
+    (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')
+    (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
+  )|Where-Object {$_ -and (Test-Path -LiteralPath $_ -PathType Container)}|Sort-Object -Unique
+}
+function Normalize-ExistingPath([string]$p){
+  if(!$p){return ''}
+  $p=[Environment]::ExpandEnvironmentVariables($p).Trim('"')
+  if($p.StartsWith('\\?\')){$p=$p.Substring(4)}
+  try{return (Get-Item -LiteralPath ([IO.Path]::GetFullPath($p)) -ErrorAction Stop).FullName}catch{return $p}
+}
+function RealShortcut([string]$exe,[string]$phase){
+  $roots=@(ProgramRoots)
+  $fromLog=@(foreach($file in (Get-ChildItem $work -Filter '*-inno.log' -File)){
+      foreach($hit in (Select-String -LiteralPath $file.FullName -Pattern '([A-Za-z]:\\[^"\r\n]*\\Melos\.lnk)\s*$')){
+        [pscustomobject]@{setupLog=$file.Name;link=$hit.Matches[0].Groups[1].Value.Trim().TrimEnd('"')}
+      }
   })
-  Check ($wanted.Count -eq 1) 'actual original Start Menu shortcut resolves to verified exact executable with no alternate arguments'
-  return $wanted[0].FullName
+  $grouped=@(foreach($root in $roots){Get-ChildItem -LiteralPath $root -Recurse -Filter 'Melos.lnk' -File -ErrorAction SilentlyContinue | ForEach-Object FullName})
+  $paths=@(@($grouped)+@($fromLog|ForEach-Object link)| Where-Object {$_ -and (Test-Path -LiteralPath $_ -PathType Leaf)}|Sort-Object -Unique)
+  $reader=New-Object -ComObject WScript.Shell
+  $probe=@(foreach($file in $paths){
+    $item=$reader.CreateShortcut($file)
+    [pscustomobject]@{leaf=[IO.Path]::GetFileName($file);folder=[IO.Path]::GetFileName((Split-Path $file -Parent));
+      fullLink=$file;target=(Normalize-ExistingPath $item.TargetPath);args=[string]$item.Arguments}
+  })
+  $expected=Normalize-ExistingPath $exe
+  $matches=@($probe|Where-Object { [string]::Equals($_.target,$expected,[StringComparison]::OrdinalIgnoreCase) -and [string]::IsNullOrWhiteSpace($_.args) })
+  Say ('Shortcut check ['+$phase+']: personal/common path count='+$roots.Count+'; links confirmed by installer log='+$fromLog.Count+'; .lnk read='+$paths.Count+'; matching target='+$matches.Count)
+  [ordered]@{phase=$phase;programsLocations=$roots;installerIconRows=$fromLog;observedLinks=$probe;expected=$expected;correct=$matches.Count}|
+    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $logs ('shortcut-'+$phase+'.json')) -Encoding utf8
+  if($matches.Count -ne 1){
+    $script:shortcutGaps.Add($phase)
+    Say ('NOT PASSED: original .lnk for '+$phase+'; only direct executable will be used for independently reported remainder, no shortcut created by QA.')
+    return $null
+  }
+  Say ('PASS: actual setup-created .lnk targets verified exact executable for '+$phase)
+  return $matches[0].fullLink
 }
 function Remove-OwnedInstall([string]$inst){
   $exe=FileFor $inst
-  CleanUninstall $inst
-  $programs=[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+  $before=@(foreach($d in (ProgramRoots)){Get-ChildItem -LiteralPath $d -Recurse -Filter 'Melos.lnk' -File -ErrorAction SilentlyContinue})
   $reader=New-Object -ComObject WScript.Shell
-  $links=@(Get-ChildItem $programs -Recurse -Filter Melos.lnk -File -ErrorAction SilentlyContinue | Where-Object {
-      $reader.CreateShortcut($_.FullName).TargetPath -eq $exe
-  })
+  $known=@($before|Where-Object {$reader.CreateShortcut($_.FullName).TargetPath -eq $exe}|ForEach-Object FullName)
+  CleanUninstall $inst
   $uninstallRoot='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-  $entries=@(Get-ChildItem -LiteralPath $uninstallRoot | ForEach-Object {Get-ItemProperty $_.PSPath} | Where-Object DisplayName -eq 'Melos')
-  Check ($links.Count -eq 0 -and $entries.Count -eq 0) 'uninstaller also removed this shortcut and per-user registration'
+  $entries=@(Get-ChildItem -LiteralPath $uninstallRoot -ErrorAction SilentlyContinue | ForEach-Object {Get-ItemProperty $_.PSPath} | Where-Object DisplayName -eq 'Melos')
+  $left=@($known|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
+  Check ($left.Count -eq 0 -and $entries.Count -eq 0) 'uninstaller removed registration and any installer shortcut witnessed for this install'
 }
 function WaitOriginalRelaunch([string]$appExe,[int]$oldPid){
   $until=[DateTime]::UtcNow.AddSeconds(30)
@@ -109,7 +141,8 @@ function WaitOriginalRelaunch([string]$appExe,[int]$oldPid){
 function ShowSettings($p,[string]$appExe,[string]$phase){
   Alive $p $phase
   Check ($p.Path -eq $appExe) "$phase process runs from the verified candidate path"
-  $link=RealShortcut $appExe
+  $link=RealShortcut $appExe ('relaunch-'+$phase)
+  if(!$link){$link=$appExe}
   $duplicate=Start-Process -FilePath $link -WorkingDirectory (Split-Path $appExe) -PassThru
   Check ($duplicate.WaitForExit(20000) -and $duplicate.ExitCode -eq 0 -and !$p.HasExited) "$phase ordinary second launch exits and activates the existing instance"
   & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '..\m0-vm\uia-settings.ps1') -AppPid $p.Id -Phase $phase -Evidence $logs
@@ -226,7 +259,8 @@ if($Lane -eq 'fast-gates'){
   WaitSetup (Setup $candidate 'fresh' $fresh) 'fresh install'
   VerifyCandidate $fresh
   $exe=FileFor $fresh
-  $link=RealShortcut $exe
+  $link=RealShortcut $exe 'fresh-first'
+  if(!$link){$link=$exe}
   $first=Start-Process -FilePath $link -WorkingDirectory $fresh -PassThru
   $ap=WaitOriginalRelaunch $exe -1
   try {
@@ -275,7 +309,8 @@ if($Lane -eq 'fast-gates'){
   WaitSetup (Setup $official 'recovery-v142' $upgrade) 'recovery (clean reinstall of official prior release)'
   GetInstalled $upgrade
   Check ((Hash $exe) -ceq $original) 'rollback uses exactly the prior official executable bytes, not candidate'
-  $restoreLink=RealShortcut $exe
+  $restoreLink=RealShortcut $exe 'recovery-first'
+  if(!$restoreLink){$restoreLink=$exe}
   $restoreLaunch=Start-Process -FilePath $restoreLink -WorkingDirectory $upgrade -PassThru
   $restored=WaitOriginalRelaunch $exe -1
   try {
@@ -285,7 +320,11 @@ if($Lane -eq 'fast-gates'){
   }finally{try{Diagnostics 'recovered-official' $profile $restoreAt}finally{EndApp $restored}}
   Remove-OwnedInstall $upgrade
   Check ([string]::Equals((Hash $candidate),$proof.setupSHA256,[StringComparison]::Ordinal)) 'same freeze checksum remains fixed after all installs and uninstall/recovery'
-  Say 'Package lifecycle through real Start Menu shortcuts and recovery completed. This is not a live updater, browser-downloaded SmartScreen, or Win10/Win11 x64 client claim.'
+  [ordered]@{shortcutGaps=$script:shortcutGaps.ToArray();fullRestRecovery=$true;setupHash=$proof.setupSHA256;scope='actual single-package Server x64 lifecycle; no production feed'} |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logs 'installer-lifecycle-final.json') -Encoding utf8
+  if($script:shortcutGaps.Count -eq 0) { Say 'Package lifecycle through real Start Menu shortcuts and recovery completed.' }
+  else { Say ('Package lifecycle completed with shortcut failures: '+($script:shortcutGaps -join ', ')); throw 'Installer shortcut gate not accepted; see independent other observed cases.' }
+
 }
 }finally{
  foreach($rule in $ownedFirewall){Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue}
