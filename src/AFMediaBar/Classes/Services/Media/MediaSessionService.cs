@@ -47,7 +47,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         [TimeSpan.FromMilliseconds(1200), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6)];
     private int _systemRetryIndex;
     private bool _waitingForManualSession;
-    private int _nativeSnapshotRead;
+    private readonly NativeSnapshotReads _nativeSnapshotReads = new();
     private MediaSession? _nativeCommandSession;
     private MediaSnapshot? _netEaseNativeReadback;
     private DateTimeOffset _netEaseNativeReadAt;
@@ -308,7 +308,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
     public Task AllowSourceAndRefreshAsync(string sourceId)
     {
-        if (_isDisposed || string.IsNullOrWhiteSpace(sourceId))
+        if (_isDisposed || string.IsNullOrWhiteSpace(sourceId) || MediaSourceKindPolicy.IsBlockedSource(sourceId))
         {
             return Task.CompletedTask;
         }
@@ -1089,7 +1089,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (!IsAppleMusic(_selection.SelectedSourceId))
             _appleSnapshotTimer.Stop();
         else
-            RefreshSnapshot(refreshMetadata: true);
+            RefreshSnapshot(refreshMetadata: true, appleTimerPoll: true);
     }
 
     private void ArmPlaybackExpectation(MediaSnapshot displayed, bool play)
@@ -1410,7 +1410,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         if (_isDisposed) return;
         _sessionMetadata.Clear();
         _nativeCommandSession = null;
-        ++_nativeSnapshotRead;
+        _nativeSnapshotReads.Invalidate();
         _systemResyncTimer.Stop();
         _waitingForManualSession = _selectedProviderKey is null && _selection.IsManualSelection && _systemRetryIndex < SystemRetryDelays.Length;
         if (GetActiveDisplayedStandaloneProvider(CurrentSnapshot) is null)
@@ -1603,12 +1603,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         AppLogService.Current?.Warn("Media", $"媒体刷新异常 ({stage}) / refresh failed: {ex.GetType().Name}: {ex.Message}");
     }
 
-    private void RefreshSnapshot(bool refreshMetadata = false)
+    private void RefreshSnapshot(bool refreshMetadata = false, bool appleTimerPoll = false)
     {
         if (_catalog.TryGetSnapshot(out var sessions))
         {
             PublishDiscoveredSources(sessions);
-            RefreshSnapshot(FilterSessions(sessions), refreshMetadata);
+            RefreshSnapshot(FilterSessions(sessions), refreshMetadata, appleTimerPoll);
         }
     }
 
@@ -1619,19 +1619,22 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         return await session.TryGetMediaPropertiesAsync().AsTask(timeout.Token).WaitAsync(timeout.Token);
     }
 
-    private async Task RefreshNativeSnapshotAsync(MediaSession selected)
+    private async Task RefreshNativeSnapshotAsync(MediaSession selected, bool appleTimerPoll)
     {
-        var read = ++_nativeSnapshotRead;
+        var ticket = appleTimerPoll ? _nativeSnapshotReads.TryBeginPoll() : _nativeSnapshotReads.Begin();
+        if (ticket is not { } read) return;
         var connection = _catalog.ConnectionVersion;
         try
         {
             if (selected.ControlSession is not { } held) return;
-            var matches = await NativeMediaTransport.FindCurrentAsync(held.SourceAppUserModelId);
+            // Bound discovery too: a stalled Windows manager must not suppress all future polls.
+            using var lookupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var matches = await NativeMediaTransport.FindCurrentAsync(held.SourceAppUserModelId, lookupTimeout.Token);
             var current = NativeMediaTransport.SelectTarget(matches, IsAppleMusic(selected.Id) ? null : held);
-            if (_isDisposed || read != _nativeSnapshotRead || connection != _catalog.ConnectionVersion ||
+            if (_isDisposed || !_nativeSnapshotReads.IsCurrent(read) || connection != _catalog.ConnectionVersion ||
                 _selection.SelectedKey != selected.Id || current is null) return;
             var properties = await ReadNativePropertiesAsync(current);
-            if (_isDisposed || read != _nativeSnapshotRead || connection != _catalog.ConnectionVersion ||
+            if (_isDisposed || !_nativeSnapshotReads.IsCurrent(read) || connection != _catalog.ConnectionVersion ||
                 _selection.SelectedKey != selected.Id) return;
             if (properties is null || !BuildNativeSnapshot(selected, current, properties))
                 _catalog.TryRecoverReplacedSession(selected);
@@ -1640,6 +1643,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         {
             LogRefreshError("native-snapshot", ex);
         }
+        finally { _nativeSnapshotReads.End(read); }
     }
 
     private async Task PublishNetEaseReadbackAsync(GlobalSystemMediaTransportControlsSession fresh, Func<bool> stillSelected)
@@ -1663,23 +1667,27 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             return false;
 
         _nativeCommandSession = selected;
-        var read = ++_nativeSnapshotRead;
+        var read = _nativeSnapshotReads.Begin();
         var connection = _catalog.ConnectionVersion;
-        GlobalSystemMediaTransportControlsSessionMediaProperties? properties;
         try
         {
-            properties = await ReadNativePropertiesAsync(fresh);
+            GlobalSystemMediaTransportControlsSessionMediaProperties? properties;
+            try
+            {
+                properties = await ReadNativePropertiesAsync(fresh);
+            }
+            catch (Exception ex)
+            {
+                LogRefreshError("native-readback", ex);
+                return false;
+            }
+            if (_isDisposed || !_nativeSnapshotReads.IsCurrent(read) || connection != _catalog.ConnectionVersion ||
+                _selection.SelectedKey != selected.Id || (stillSelected is not null && !stillSelected()) ||
+                properties is null)
+                return false;
+            return BuildNativeSnapshot(selected, fresh, properties);
         }
-        catch (Exception ex)
-        {
-            LogRefreshError("native-readback", ex);
-            return false;
-        }
-        if (_isDisposed || read != _nativeSnapshotRead || connection != _catalog.ConnectionVersion ||
-            _selection.SelectedKey != selected.Id || (stillSelected is not null && !stillSelected()) ||
-            properties is null)
-            return false;
-        return BuildNativeSnapshot(selected, fresh, properties);
+        finally { _nativeSnapshotReads.End(read); }
     }
 
     private bool BuildNativeSnapshot(
@@ -1699,7 +1707,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         return true;
     }
 
-    private void RefreshSnapshot(IReadOnlyList<MediaSession> sessions, bool refreshMetadata = false)
+    private void RefreshSnapshot(IReadOnlyList<MediaSession> sessions, bool refreshMetadata = false, bool appleTimerPoll = false)
     {
         if (_isDisposed || ShouldWaitForManualSession(sessions))
         {
@@ -1745,7 +1753,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     UpdateAppleSnapshotTimer(CurrentSnapshot is { } cur && IsAppleMusic(cur.SourceId)
                         ? cur
                         : MediaSnapshot.Disconnected with { SourceId = selected.Id });
-                _ = RefreshNativeSnapshotAsync(selected);
+                _ = RefreshNativeSnapshotAsync(selected, appleTimerPoll && IsAppleMusic(selected.Id));
                 return;
             }
 
@@ -1930,7 +1938,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         var sourceIds = sessions
             .Select(MediaSessionGuard.GetSourceId)
             .Concat(GetActiveStandaloneProviders(sessions, applyFilter: false).Select(entry => entry.Snapshot.SourceId))
-            .Where(sourceId => !string.IsNullOrWhiteSpace(sourceId))
+            .Where(sourceId => !string.IsNullOrWhiteSpace(sourceId) && !MediaSourceKindPolicy.IsBlockedSource(sourceId))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(sourceId => sourceId, StringComparer.OrdinalIgnoreCase)
             .ToArray();

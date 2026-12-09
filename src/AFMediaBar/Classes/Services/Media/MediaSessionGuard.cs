@@ -18,7 +18,8 @@ internal static class MediaSessionGuard
     /// 判定会话是否仍持有可用的 SMTC 控制会话；已关闭的会话返回 <see langword="false"/>。
     /// Returns whether the session still holds a usable SMTC control session; a closed session returns <see langword="false"/>.
     /// </summary>
-    public static bool IsUsable(MediaSession? session) => session?.ControlSession is not null;
+    public static bool IsUsable(MediaSession? session) =>
+        session?.ControlSession is not null && !MediaSourceKindPolicy.IsBlockedSource(GetSourceId(session));
 
     /// <summary>
     /// 返回与 SMTC 来源标识等价的稳定字符串；<c>Id</c> 由 <c>SourceAppUserModelId</c> 在构造时写入且不再变更，

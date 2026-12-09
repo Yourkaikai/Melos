@@ -40,4 +40,12 @@ public static class TaskbarHostVisibilityPolicy
 
         return restLayerEmpty ? TaskbarHostVisibility.Collapsed : TaskbarHostVisibility.Visible;
     }
+
+    // A safe WPF layout is not a receipt for native child placement after Explorer slides in.
+    internal static TaskbarHostVisibility ResolveForPlacement(
+        in TaskbarMotionState motion,
+        bool restLayerEmpty,
+        bool hasSafeLayout,
+        bool nativePlacementVerified) =>
+        hasSafeLayout && nativePlacementVerified ? Resolve(motion, restLayerEmpty) : TaskbarHostVisibility.Collapsed;
 }

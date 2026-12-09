@@ -542,7 +542,7 @@ internal static class StringsZhHant
         table.Add("Interaction.Row.Modifier.Description", "媒體列與托盤共用同一個按鍵");
         table.Add("Interaction.Row.WheelHints.Title", "顯示滾輪操作提示");
         table.Add("Interaction.Row.Modifier.Title", "組合滾輪按鍵");
-        table.Add("Interaction.Row.WheelHints.Description", "懸停時提示當前滾輪動作；關閉後滾輪仍按設定生效，只是不再彈出氣泡");
+        table.Add("Interaction.Row.WheelHints.Description", "懸停媒體列或通知區圖示時顯示滾輪動作說明。關閉只隱藏滾輪提示，滾輪與其他說明照常。");
         table.Add("Interaction.Row.PrimaryWheel.Description", "不按組合鍵時的滾輪行為");
         table.Add("Interaction.Row.TextClick.Title", "點擊標題或歌詞");
         table.Add("Interaction.Row.TrayChordWheel.Description", "先顯示裝置候選，停止捲動約 1.2 秒後套用");
@@ -818,12 +818,12 @@ internal static class StringsZhHant
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "已設為桌面優先 · 看影片不搶歌詞，網頁播歌時也可一鍵切源");
         table.Add("Onboarding.FirstRun.AppliedWeb", "已開啟網頁跟隨 · 桌面暫停自動切網頁音樂，播回桌面即切回");
-        table.Add("Onboarding.FirstRun.Body", "播放任意音樂即可自動同步。點擊膠囊展開完整卡片，滾輪調節水波音量，Shift + 滾輪切歌；右鍵可隨時開啟設定。");
+        table.Add("Onboarding.FirstRun.Body", "在支援的音樂應用程式裡播放即可同步。點擊膠囊展開完整卡片，滾輪調節水波音量，Shift + 滾輪切歌；右鍵可隨時開啟設定。");
         table.Add("Onboarding.FirstRun.CardGestures", "點膠囊展開卡片 · 懸停滾輪水波調音量（Shift+滾輪切歌）· 按住拖曳可換位置 · 右鍵開啟設定");
         table.Add("Onboarding.FirstRun.CardTitle", "歡迎使用 Melos");
         table.Add("Onboarding.FirstRun.GotIt", "知道了");
         table.Add("Onboarding.FirstRun.ListeningTitle", "你平常怎麼聽歌？");
-        table.Add("Onboarding.FirstRun.OptionDesktop", "桌面音樂軟體");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "連接支援的音樂應用程式");
         table.Add("Onboarding.FirstRun.OptionSkip", "先略過");
         table.Add("Onboarding.FirstRun.OptionWeb", "網頁聽歌 / 都要");
         table.Add("Onboarding.FirstRun.QuietTip", "懸停膠囊滾輪調音量 · Shift+滾輪切歌 · 按住拖曳可換位");

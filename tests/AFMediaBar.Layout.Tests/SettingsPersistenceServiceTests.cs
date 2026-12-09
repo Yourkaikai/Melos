@@ -108,7 +108,7 @@ public sealed class SettingsPersistenceServiceTests
                 TrackChangeNotificationPosition.TopRight,
                 NotificationTargetMode.ForegroundWindow,
                 @"\\.\DISPLAY3"),
-            SmtcSourceFilter = new SmtcSourceFilterSettings(true, ["PLAYER.ONE", "player.two"]),
+            SmtcSourceFilter = new SmtcSourceFilterSettings(true, ["QQMusic.exe", "Spotify.exe"]),
             QuickLaunch = new QuickLaunchSettings([
                 new QuickLaunchEntry("player", "Player", QuickLaunchTargetKind.Executable, @"C:\Apps\Player.exe", "Player.One")]),
             SpectrumComponent = new SpectrumComponentSettings(7, 25, 180),
@@ -187,7 +187,7 @@ public sealed class SettingsPersistenceServiceTests
         Assert.AreEqual(@"\\.\DISPLAY3", SettingsManager.Current.TrackChangeNotification.FixedMonitorDeviceId);
         Assert.IsTrue(SettingsManager.Current.SmtcSourceFilter.Enabled);
         CollectionAssert.AreEquivalent(
-            new[] { "PLAYER.ONE", "player.two" },
+            new[] { "QQMusic.exe", "Spotify.exe" },
             SettingsManager.Current.SmtcSourceFilter.AllowedSourceIds!.ToArray());
         Assert.AreEqual("Player", SettingsManager.Current.QuickLaunch.Entries!.Single().DisplayName);
         // 柱数 7 低于新的下限 9，写入时被夹取；采样间隔 1800 ms 不在 0.5 秒网格上，被吸附到 2000 ms。

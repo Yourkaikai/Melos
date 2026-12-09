@@ -110,7 +110,6 @@ public partial class TaskbarWindow : Window
     private int _taskbarMotionEventQueued;
     private int _taskbarChildEventQueued;
     private int _foregroundSampleTickCounter;
-    private (IntPtr WindowHandle, IntPtr TaskbarHandle, int Left, int Top, int Right, int Bottom, int Width, int Height)? _lastAppliedHostPosition;
     private (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom)? _lastAppliedPaintRegion;
 
     private bool _isClosing;
@@ -268,9 +267,7 @@ public partial class TaskbarWindow : Window
             if (_isClosing || _isEnvironmentSuspended || _isDragging || IsTaskbarPresentationSuspended || _lastTaskbarHandle == IntPtr.Zero)
                 return;
 
-            // Win11 自动隐藏任务栏滑入结束后补做一次几何断言，确保子窗口精准锚定在父客户区 (0, 0)。
-            // Re-assert exact child (0, 0) anchoring once after Win11 auto-hide finishes sliding in.
-            _lastAppliedHostPosition = null;
+            // Recheck the actual child placement after reveal without forcing another move if already aligned.
             UpdatePosition();
         };
         _taskbarButtonsSettleTimer.Tick += (_, _) =>
@@ -569,6 +566,7 @@ public partial class TaskbarWindow : Window
             // 运动开始后旧几何不再有资格恢复可见；必须等稳定矩形重新完成一次 PositionBar 才能显示。
             // Once motion starts the old geometry is no longer eligible for presentation; a stable rectangle must complete PositionBar once before reveal.
             _hasSafePlacement = false;
+            InvalidateNativeTaskbarPlacement();
             _taskbarPostRevealVerifyTimer.Stop();
             StopSizeAnimation();
             _spectrumTimer.Stop();
@@ -600,7 +598,7 @@ public partial class TaskbarWindow : Window
         }
 
         _taskbarHiddenTrimTimer.Stop();
-        _lastAppliedHostPosition = null;
+        InvalidateNativeTaskbarPlacement();
         _lastAppliedPaintRegion = null;
         if (previous.IsHidden || previous.IsMoving)
         {
@@ -614,17 +612,15 @@ public partial class TaskbarWindow : Window
         // which is exactly the sliver seen stuck at the screen edge.
         ResumeOperationalTimers();
 
-        if (_pendingSizeRequest is { } request && _appliedOrientation is { } orientation)
+        if (_pendingSizeRequest is not null && _appliedOrientation is not null)
         {
             _pendingSizeRequest = null;
-            ApplyDesiredSizeRequest(request, orientation);
+            _sizeDeferredForSafeRange = true;
         }
-        else
-        {
-            // 收起期间窗口的位置、输入区域与长度夹取都没有更新；恢复前 MUST 用稳定矩形重新断言一次几何。
-            // Placement, input region, and length clamping do not update while hidden; geometry MUST be asserted against the stable rectangle before reveal.
-            UpdatePosition();
-        }
+
+        // 重显后总是先验证寄主客户区；延后的长度由 PositionBar 在安全区间可用时重放。
+        // Always verify the revealed host's client viewport; PositionBar replays deferred length once its safe range is ready.
+        UpdatePosition();
 
         ApplyMediaBarVisibility();
     }
@@ -647,6 +643,7 @@ public partial class TaskbarWindow : Window
         if (msg == 0x0084 && !_isDragging) // WM_NCHITTEST
         {
             if (_isClosing || _isEnvironmentSuspended || IsTaskbarPresentationSuspended ||
+                !TryGetConfirmedTaskbarViewport(out _) ||
                 PresentationSource.FromVisual(MediaControl) is null ||
                 MediaControl.ActualWidth <= 0 || MediaControl.ActualHeight <= 0)
             {
@@ -697,7 +694,7 @@ public partial class TaskbarWindow : Window
             _isTaskManagerClickPending = false;
             _hasDragPreviewPlacement = false;
             _hasPendingDragCursor = false;
-            _lastAppliedHostPosition = null;
+            InvalidateNativeTaskbarPlacement();
             _lastAppliedPaintRegion = null;
             _timer.Stop();
             StopSizeAnimation();
@@ -751,7 +748,7 @@ public partial class TaskbarWindow : Window
             // UI Automation probing cannot deadlock with the Shell during repeated display changes.
             _skipOccupiedAreaProbeUntilUtc = DateTime.UtcNow + EnvironmentChangeProbeCooldown;
             _occupiedAreaService.InvalidateCache();
-            _lastAppliedHostPosition = null;
+            InvalidateNativeTaskbarPlacement();
             _lastAppliedPaintRegion = null;
             StopSizeAnimation();
             if (_lastDesiredSizeRequest is { } desiredSize)
@@ -897,6 +894,7 @@ public partial class TaskbarWindow : Window
             if (taskbarHandle != _lastTaskbarHandle)
             {
                 _taskbarMotionState = default;
+                InvalidateNativeTaskbarPlacement();
                 _hasSafePlacement = false;
                 RegisterTaskbarLocationHook(taskbarHandle);
             }
@@ -928,7 +926,7 @@ public partial class TaskbarWindow : Window
 
             if (currentParent != taskbarHandle)
             {
-                _lastAppliedHostPosition = null;
+                InvalidateNativeTaskbarPlacement();
                 _lastAppliedPaintRegion = null;
                 if (!_taskBarService.DockWindow(interop.Handle, taskbarHandle))
                 {
@@ -968,32 +966,20 @@ public partial class TaskbarWindow : Window
 
             // Guard against invalid DPI (e.g. stale handle during explorer restart)
             if (dpiScale <= 0)
-                return;
-
-            if (!_taskBarService.TryGetTaskbarRect(taskbarHandle, out RECT taskbarRect))
-                return;
-
-            int taskbarWidth = taskbarRect.Right - taskbarRect.Left;
-            int taskbarHeight = taskbarRect.Bottom - taskbarRect.Top;
-            if (taskbarWidth <= 0 || taskbarHeight <= 0)
-                return;
-
-            // 仅当任务栏宿主几何实际变化，或子窗口因自动隐藏滑入/布局漂移而未对齐父任务栏时，再调用 SetWindowPos。
-            // Only invoke cross-process SetWindowPos when host geometry actually changed or the child drifted out of alignment with the taskbar.
-            var desiredHostPosition = (taskbarWindowHandle, taskbarHandle,
-                taskbarRect.Left, taskbarRect.Top, taskbarRect.Right, taskbarRect.Bottom,
-                taskbarWidth, taskbarHeight);
-            bool hostAligned = GetWindowRect(taskbarWindowHandle, out var currentChildRect) &&
-                               IsChildRectAlignedWithTaskbar(currentChildRect, taskbarRect);
-            if (_lastAppliedHostPosition != desiredHostPosition || !hostAligned)
             {
-                _taskBarService.SetWindowPosition(taskbarWindowHandle, taskbarHandle, taskbarRect,
-                    taskbarWidth, taskbarHeight);
-                _lastAppliedHostPosition = desiredHostPosition;
+                RetryUnconfirmedTaskbarPlacement();
+                return;
+            }
+
+            if (!_taskBarService.TryGetTaskbarRect(taskbarHandle, out RECT taskbarRect) ||
+                !ConfirmNativeTaskbarPlacement(taskbarHandle, taskbarWindowHandle, taskbarRect, dpiScale))
+            {
+                RetryUnconfirmedTaskbarPlacement();
+                return;
             }
 
             // Place the bar on the canvas and clip the window to it
-            RECT barRect = PositionBar(taskbarRect, dpiScale);
+            RECT barRect = PositionBar();
             ApplyCapsulePaintRegion(taskbarWindowHandle, barRect, dpiScale);
             // 首次占用区探测完成前宿主保持隐藏；发布事件会立即重跑定位并在安全几何落地后显示。
             // Keep the host hidden until its first occupancy probe completes; publication immediately repositions and reveals it after safe geometry lands.
@@ -1005,8 +991,18 @@ public partial class TaskbarWindow : Window
         }
     }
 
-    private RECT PositionBar(RECT taskbarRect, double dpiScale, bool animationFrame = false)
+    private RECT PositionBar(bool animationFrame = false)
     {
+        // Resize/replay frames cannot mark a safe layout or reveal stale geometry on their own.
+        // The canvas and occupancy budget share the verified parent-client origin, dimensions and DPI.
+        if (!TryGetConfirmedTaskbarViewport(out var viewport))
+        {
+            SetSafePlacement(false);
+            return default;
+        }
+
+        var taskbarRect = viewport.ClientOnScreen;
+        double dpiScale = viewport.DpiScale;
         int taskbarWidth = taskbarRect.Right - taskbarRect.Left;
         int taskbarHeight = taskbarRect.Bottom - taskbarRect.Top;
 
@@ -1014,7 +1010,7 @@ public partial class TaskbarWindow : Window
         double barWidth = canvas?.Width ?? 300;
         var orientation = _appliedOrientation ?? LayoutOrientation.Horizontal;
         double barHeight = canvas?.Height ?? (orientation == LayoutOrientation.Horizontal ? TaskbarHorizontalLayout.HeightDip : 44);
-        var preferredRange = GetPreferredSafeRange(taskbarRect, orientation, dpiScale, out var safePlacementResolved, animationFrame);
+        var preferredRange = GetPreferredSafeRange(viewport, orientation, out var safePlacementResolved, animationFrame);
         if (!safePlacementResolved || preferredRange.Length == 0)
         {
             SetSafePlacement(false);
@@ -1510,9 +1506,11 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var resolved = _hasSafePlacement
-            ? TaskbarHostVisibilityPolicy.Resolve(_taskbarMotionState, MediaControl.ShouldHideTaskbarWindow)
-            : TaskbarHostVisibility.Collapsed;
+        var resolved = TaskbarHostVisibilityPolicy.ResolveForPlacement(
+            _taskbarMotionState,
+            MediaControl.ShouldHideTaskbarWindow,
+            _hasSafePlacement,
+            TryGetConfirmedTaskbarViewport(out _));
         var target = resolved == TaskbarHostVisibility.Collapsed ? Visibility.Collapsed : Visibility.Visible;
         if (Visibility == target)
         {
@@ -1564,6 +1562,7 @@ public partial class TaskbarWindow : Window
             return;
 
         _isEnvironmentSuspended = true;
+        InvalidateNativeTaskbarPlacement();
         UnregisterTaskbarLocationHook();
         _fullscreenProbeTimer.Stop();
         _timer.Stop();
@@ -2454,18 +2453,11 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var taskbarHandle = _lastTaskbarHandle;
-        if (taskbarHandle == IntPtr.Zero ||
-            !_taskBarService.TryGetTaskbarRect(taskbarHandle, out var taskbarRect) ||
-            !GetCursorPos(out var cursor))
-        {
-            return;
-        }
-
-        var dpiScale = _taskBarService.GetTaskbarDpiScale(taskbarHandle);
-        if (dpiScale <= 0)
+        if (!TryGetConfirmedTaskbarViewport(out var viewport) || !GetCursorPos(out var cursor))
             return;
 
+        var taskbarRect = viewport.ClientOnScreen;
+        var dpiScale = viewport.DpiScale;
         var isVertical = _appliedOrientation == LayoutOrientation.Vertical;
         var primaryLength = isVertical
             ? taskbarRect.Bottom - taskbarRect.Top
@@ -2549,13 +2541,11 @@ public partial class TaskbarWindow : Window
             0,
             _dragPrimaryLimit);
 
-        var dragDpiScale = _taskBarService.GetTaskbarDpiScale(_lastTaskbarHandle);
-        if (dragDpiScale <= 0 ||
-            !_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var dragTaskbarRect))
-        {
+        if (!TryGetConfirmedTaskbarViewport(out var viewport))
             return;
-        }
 
+        var dragTaskbarRect = viewport.ClientOnScreen;
+        var dragDpiScale = viewport.DpiScale;
         var dragOrientation = _appliedOrientation ?? LayoutOrientation.Horizontal;
         var dragIsVertical = dragOrientation == LayoutOrientation.Vertical;
         var dragPrimaryLength = dragIsVertical
@@ -2564,7 +2554,7 @@ public partial class TaskbarWindow : Window
         var dragCanvas = MediaControl.CurrentLayout?.Canvas;
         var dragPrimarySize = (int)Math.Round(
             (dragIsVertical ? dragCanvas?.Height ?? 168 : dragCanvas?.Width ?? 300) * dragDpiScale);
-        var safeRanges = GetAvailableSafeRangesForDrag(dragTaskbarRect, dragOrientation, dragDpiScale);
+        var safeRanges = GetAvailableSafeRangesForDrag(viewport, dragOrientation);
         if (safeRanges.Count == 0) return;
         var dragEdgePadding = ResolveEdgePaddingPixels(dragDpiScale);
         var dragPlacement = TaskbarBarPlacementCalculator.ResolveDragPlacement(
@@ -2685,10 +2675,11 @@ public partial class TaskbarWindow : Window
     }
 
     private IReadOnlyList<TaskbarPrimaryRange> GetAvailableSafeRangesForDrag(
-        RECT taskbarRect,
-        LayoutOrientation orientation,
-        double dpiScale)
+        TaskbarClientViewport viewport,
+        LayoutOrientation orientation)
     {
+        var taskbarRect = viewport.ClientOnScreen;
+        double dpiScale = viewport.DpiScale;
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;
@@ -2742,25 +2733,22 @@ public partial class TaskbarWindow : Window
 
     private double GetAvailablePrimaryLengthDip(LayoutOrientation orientation)
     {
-        if (_lastTaskbarHandle == IntPtr.Zero || !_taskBarService.TryGetTaskbarRect(_lastTaskbarHandle, out var rect))
+        if (!TryGetConfirmedTaskbarViewport(out var viewport))
             return 0;
 
-        var dpi = _taskBarService.GetTaskbarDpiScale(_lastTaskbarHandle);
-        if (dpi <= 0)
-            return 0;
-
-        var range = GetPreferredSafeRange(rect, orientation, dpi, out var resolved);
-        return resolved ? range.Length / dpi : 0;
+        var range = GetPreferredSafeRange(viewport, orientation, out var resolved);
+        return resolved ? range.Length / viewport.DpiScale : 0;
     }
 
     private TaskbarPrimaryRange GetPreferredSafeRange(
-        RECT taskbarRect,
+        TaskbarClientViewport viewport,
         LayoutOrientation orientation,
-        double dpiScale,
         out bool isSafePlacement,
         bool animationFrame = false)
     {
         isSafePlacement = false;
+        var taskbarRect = viewport.ClientOnScreen;
+        double dpiScale = viewport.DpiScale;
         var primaryLength = orientation == LayoutOrientation.Horizontal
             ? taskbarRect.Right - taskbarRect.Left
             : taskbarRect.Bottom - taskbarRect.Top;

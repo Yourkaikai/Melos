@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Services;
 using System.IO;
 using System.Text.Json.Serialization;
 
@@ -137,8 +138,9 @@ public readonly record struct SmtcSourceFilterSettings(
 
     public SmtcSourceFilterSettings Normalize() => this with
     {
+        AutoFollowBrowserMedia = false,
         AllowedSourceIds = (AllowedSourceIds ?? [])
-            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Where(value => !string.IsNullOrWhiteSpace(value) && !MediaSourceKindPolicy.IsBlockedSource(value))
             .Select(value => value.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)

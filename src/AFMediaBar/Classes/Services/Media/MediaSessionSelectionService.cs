@@ -148,6 +148,7 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         {
             var usable = MediaSessionGuard.IsUsable(session);
             var sourceId = usable ? MediaSessionGuard.GetSourceId(session) : string.Empty;
+            usable = usable && !IsExcludedFromAutomaticSelection(session, sourceId);
             return new AutomaticSelectionCandidate(
                 usable,
                 usable && MediaSourceKindPolicy.IsBrowser(sourceId),
@@ -315,11 +316,14 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
         MediaSession? browserReplacement = null;
         var newestBrowserTimeline = DateTimeOffset.MinValue;
         var browsersOnly = current is not null && IsBrowserSource(MediaSessionGuard.GetSourceId(current)) &&
-            sessions.All(s => !MediaSessionGuard.IsUsable(s) || IsBrowserSource(MediaSessionGuard.GetSourceId(s)));
+            sessions.All(s => !MediaSessionGuard.IsUsable(s) ||
+                IsBrowserSource(MediaSessionGuard.GetSourceId(s)) ||
+                IsExcludedFromAutomaticSelection(s, MediaSessionGuard.GetSourceId(s)));
         foreach (var candidate in sessions)
         {
             if (!MediaSessionGuard.IsUsable(candidate) ||
                 (current is not null && ReferenceEquals(candidate, current)) ||
+                IsExcludedFromAutomaticSelection(candidate, MediaSessionGuard.GetSourceId(candidate)) ||
                 !IsPlayingClaimTrusted(candidate, now, ref activeAudioProcesses))
             {
                 continue;
@@ -640,6 +644,33 @@ public sealed class MediaSessionSelectionService : IDisposable, IMemoryPrunable
     // 浏览器识别与家族判定收敛在 MediaSourceKindPolicy（识别表含 Chromium 派生浏览器的自有 AUMId）。
     // Browser identification and family matching live in MediaSourceKindPolicy (its table covers the
     // Chromium-derived browsers' own AUMIds).
+    private static bool IsExcludedFromAutomaticSelection(MediaSession session, string sourceId)
+    {
+        if (MediaSourceKindPolicy.IsBrowser(sourceId) ||
+            MediaSourceKindPolicy.IsDedicatedMusicWebApp(sourceId) ||
+            MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId) is not null)
+        {
+            return false;
+        }
+
+        if (MediaSourceKindPolicy.IsBlockedSource(sourceId))
+        {
+            return true;
+        }
+
+        Windows.Media.MediaPlaybackType? playbackType = null;
+        try
+        {
+            playbackType = session.ControlSession.GetPlaybackInfo()?.PlaybackType;
+        }
+        catch
+        {
+            // The session can disappear mid-read; do not infer video from an unknown source.
+        }
+
+        return MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(sourceId, playbackType);
+    }
+
     private static bool IsBrowserSource(string sourceId) => MediaSourceKindPolicy.IsBrowser(sourceId);
 
     private static bool IsSameBrowserSource(string leftSourceId, string rightSourceId) =>

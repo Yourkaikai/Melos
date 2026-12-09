@@ -13,38 +13,19 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class WebMediaSyncAndPolicyTests
 {
     [TestMethod]
-    public void BrowserAutoFollowOptionPreservesDefaultAndYieldsOnlyWhenDesktopIsPaused()
+    public void LegacyBrowserFollowSwitchCannotReenableGenericBrowserSources()
     {
-        Assert.IsFalse(SmtcSourceFilterSettings.Default.AutoFollowBrowserMedia);
-        var enabled = (SmtcSourceFilterSettings.Default with { AutoFollowBrowserMedia = true }).Normalize();
-        Assert.IsTrue(enabled.AutoFollowBrowserMedia);
-
-        // Paused desktop player + fresh playing browser:
-        // - Default (false): desktop player stays selected
-        // - Enabled (true): fresh playing browser takes over
-        var pausedDesktopAndPlayingBrowser = new[]
+        var settings = (SmtcSourceFilterSettings.Default with
         {
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: true, IsPlayingTrusted: true, IsPlayingClaimed: true, IsFocused: true),
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: false, IsPlayingTrusted: false, IsPlayingClaimed: false, IsFocused: false)
-        };
-        Assert.AreEqual(1, ResolveAutomaticIndex(pausedDesktopAndPlayingBrowser, allowBrowserAutoFollow: false));
-        Assert.AreEqual(0, ResolveAutomaticIndex(pausedDesktopAndPlayingBrowser, allowBrowserAutoFollow: true));
+            AutoFollowBrowserMedia = true,
+            AllowedSourceIds = ["Chrome.exe", "Spotify.exe"]
+        }).Normalize();
 
-        // Playing desktop player ALWAYS wins over playing browser even when AutoFollowBrowserMedia is enabled.
-        var bothPlaying = new[]
-        {
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: true, IsPlayingTrusted: true, IsPlayingClaimed: true, IsFocused: true),
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: false, IsPlayingTrusted: true, IsPlayingClaimed: true, IsFocused: false)
-        };
-        Assert.AreEqual(1, ResolveAutomaticIndex(bothPlaying, allowBrowserAutoFollow: true));
-
-        // Stale 0:00 browser NEVER wins over paused desktop player even when AutoFollowBrowserMedia is enabled.
-        var pausedDesktopAndStaleBrowser = new[]
-        {
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: true, IsPlayingTrusted: false, IsPlayingClaimed: true, IsFocused: true),
-            new AutomaticSelectionCandidate(IsUsable: true, IsBrowser: false, IsPlayingTrusted: false, IsPlayingClaimed: false, IsFocused: false)
-        };
-        Assert.AreEqual(1, ResolveAutomaticIndex(pausedDesktopAndStaleBrowser, allowBrowserAutoFollow: true));
+        Assert.IsFalse(settings.AutoFollowBrowserMedia);
+        CollectionAssert.AreEqual(new[] { "Spotify.exe" }, settings.AllowedSourceIds!.ToArray());
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed("chrome.exe", settings));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Spotify.exe", settings));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed("Chrome._/music.apple.com", settings));
     }
 
     [TestMethod]

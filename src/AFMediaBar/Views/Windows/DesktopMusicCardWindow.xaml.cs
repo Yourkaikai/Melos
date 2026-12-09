@@ -275,6 +275,13 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             return new IntPtr(MaNoActivate);
         }
 
+        if (msg == NativeMethods.WM_DISPLAYCHANGE && !_isClosing && !_isAutoSecondarySession)
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (IsVisible && !_isAutoHideInFlight)
+                    EnsurePlacementOnVisibleWorkArea();
+            }, DispatcherPriority.Background);
+
         return IntPtr.Zero;
     }
 
@@ -830,20 +837,24 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void EnsurePlacementOnVisibleWorkArea()
     {
-        double cardW = ActualWidth > 0 ? ActualWidth : _activeSpec.WindowWidth;
-        double cardH = ActualHeight > 0 ? ActualHeight : _activeSpec.WindowHeight;
-        double vx = SystemParameters.VirtualScreenLeft;
-        double vy = SystemParameters.VirtualScreenTop;
-        double vw = SystemParameters.VirtualScreenWidth;
-        double vh = SystemParameters.VirtualScreenHeight;
+        if (_isClosing || _isAutoSecondarySession || WindowState != WindowState.Normal)
+            return;
 
-        if (!double.IsFinite(Left) || !double.IsFinite(Top) ||
-            Left + cardW < vx + 40 || Left > vx + vw - 40 ||
-            Top + cardH < vy + 40 || Top > vy + vh - 40)
+        // 等 HWND 创建后，再比较同一坐标系的 Win32 窗口和屏幕；不要混用 WPF DIP。
+        // Wait for the HWND, then compare native window/monitor pixels rather than mixed-DPI WPF coordinates.
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || !NativeMethods.GetWindowRect(handle, out var rect))
+            return;
+
+        var window = System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        var monitors = MonitorUtil.GetMonitors().Select(m => new DesktopCardWorkArea(
+            new System.Drawing.Rectangle((int)m.workArea.X, (int)m.workArea.Y,
+                (int)m.workArea.Width, (int)m.workArea.Height), m.dpiX, m.dpiY)).ToArray();
+        if (DesktopCardPlacementPolicy.FindRecoveryPosition(
+            window, _activeSpec.WindowWidth, _activeSpec.WindowHeight, monitors) is { } position)
         {
-            var work = SystemParameters.WorkArea;
-            Left = work.Right - cardW - 26;
-            Top = Math.Max(work.Top + 24, work.Bottom - cardH - 22);
+            NativeMethods.SetWindowPos(handle, 0, position.X, position.Y, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         }
     }
 

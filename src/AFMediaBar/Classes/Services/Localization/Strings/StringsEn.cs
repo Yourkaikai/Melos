@@ -542,7 +542,7 @@ internal static class StringsEn
         table.Add("Interaction.Row.Modifier.Description", "The media bar and the tray icon share one modifier");
         table.Add("Interaction.Row.WheelHints.Title", "Show wheel hints");
         table.Add("Interaction.Row.Modifier.Title", "Chord wheel modifier");
-        table.Add("Interaction.Row.WheelHints.Description", "Hovering announces the current wheel action; turning this off keeps the wheel working but stops the bubble");
+        table.Add("Interaction.Row.WheelHints.Description", "Show the wheel action when hovering over the media bar or tray icon. Turning this off keeps the wheel and unrelated tooltips working.");
         table.Add("Interaction.Row.PrimaryWheel.Description", "Wheel behavior while the modifier is not held");
         table.Add("Interaction.Row.TextClick.Title", "Title or lyrics click");
         table.Add("Interaction.Row.TrayChordWheel.Description", "Shows the device candidates first and applies the choice about 1.2 seconds after scrolling stops");
@@ -818,12 +818,12 @@ internal static class StringsEn
         // ---- Onboarding ----
         table.Add("Onboarding.FirstRun.AppliedDesktop", "Desktop priority · Browser videos stay quiet; switch to web anytime");
         table.Add("Onboarding.FirstRun.AppliedWeb", "Web follow on · Tracks web music when desktop players pause");
-        table.Add("Onboarding.FirstRun.Body", "Play any music to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
+        table.Add("Onboarding.FirstRun.Body", "Play music in a supported app to sync automatically. Click the capsule to open the full card, scroll for water-ripple volume, Shift + scroll to skip, or right-click for settings.");
         table.Add("Onboarding.FirstRun.CardGestures", "Click capsule for full card · Scroll for water volume (Shift+scroll skips) · Drag to reposition · Right-click for settings");
         table.Add("Onboarding.FirstRun.CardTitle", "Welcome to Melos");
         table.Add("Onboarding.FirstRun.GotIt", "Got it");
         table.Add("Onboarding.FirstRun.ListeningTitle", "How do you usually listen?");
-        table.Add("Onboarding.FirstRun.OptionDesktop", "Desktop players");
+        table.Add("Onboarding.FirstRun.OptionDesktop", "Connect supported music apps");
         table.Add("Onboarding.FirstRun.OptionSkip", "Skip");
         table.Add("Onboarding.FirstRun.OptionWeb", "Web & Desktop");
         table.Add("Onboarding.FirstRun.QuietTip", "Scroll capsule for volume · Shift+scroll to skip · Drag to move");
