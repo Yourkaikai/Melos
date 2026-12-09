@@ -1,0 +1,32 @@
+name: QA instrument panel phase boundaries in a disposable build
+on:
+  push:
+    branches: [qa/panel-open-attribution-20261209]
+    paths:
+      - '.github/workflows/qa-panel-open-stage-attribution.yml'
+      - 'qa/panel-open-stages/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  phase-attribution:
+    runs-on: windows-2025
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Time code boundaries without changing or publishing the product tree
+        shell: pwsh
+        run: qa/panel-open-stages/run.ps1 -Evidence (Join-Path $env:RUNNER_TEMP 'panel-stages-evidence')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: panel-boundary-attribution-only
+          path: ${{ runner.temp }}/panel-stages-evidence/
+          if-no-files-found: warn
+          retention-days: 14
