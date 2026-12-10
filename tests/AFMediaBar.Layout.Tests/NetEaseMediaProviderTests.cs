@@ -11,6 +11,36 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class NetEaseMediaProviderTests
 {
     [TestMethod]
+    public void APlayingCaptionCanRecoverFromMissingMemoryTrackWithoutInventingProgress()
+    {
+        var unavailableSystem = MediaSnapshot.Disconnected;
+        const string caption = "A real track - A real artist";
+        var fallback = NetEaseMediaProvider.CreateCaptionFallback(
+            unavailableSystem, caption, isActivelyPlaying: true, requireActiveAudio: true);
+        Assert.IsNotNull(fallback);
+        Assert.AreEqual("A real track", fallback.Value.Title);
+        Assert.AreEqual("A real artist", fallback.Value.Artists);
+        Assert.IsFalse(fallback.Value.Pause);
+        Assert.AreEqual(0d, Convert.ToDouble(fallback.Value.Duration));
+        Assert.AreEqual(0d, Convert.ToDouble(fallback.Value.Schedule));
+
+        Assert.IsNull(NetEaseMediaProvider.CreateCaptionFallback(
+            unavailableSystem, caption, isActivelyPlaying: false, requireActiveAudio: true));
+        Assert.IsNull(NetEaseMediaProvider.CreateCaptionFallback(
+            unavailableSystem, "网易云音乐", isActivelyPlaying: true, requireActiveAudio: true));
+
+        var shell = unavailableSystem with { IsConnected = true, SourceId = "cloudmusic.exe" };
+        Assert.IsNotNull(NetEaseMediaProvider.CreateCaptionFallback(
+            shell, caption, isActivelyPlaying: true, requireActiveAudio: true));
+        Assert.AreEqual(("A real track", "A real artist"),
+            NetEaseMediaProvider.ResolveExpectedTrackMetadata(shell, true, "A real track", "A real artist", null));
+
+        var titled = shell with { Title = "Trusted system track" };
+        Assert.IsNull(NetEaseMediaProvider.CreateCaptionFallback(
+            titled, caption, isActivelyPlaying: true, requireActiveAudio: true));
+    }
+
+    [TestMethod]
     public void AnUnrelatedLocalSampleCannotSupplyPlayingStateOrClockToTheNativeRecording()
     {
         var system = MediaSnapshot.Disconnected with { Title = "Song", Artist = "One / Two" };

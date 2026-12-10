@@ -305,6 +305,11 @@ public class TaskbarDockService : ITaskbarDockService
         if (windowHandle == IntPtr.Zero || !IsWindow(windowHandle) || !IsTargetWindowResponsive(taskbarHandle))
             return false;
 
+        // The host spans the whole taskbar; never attach an unconfirmed input region.
+        // If the initial empty region cannot be installed, leave Explorer untouched and retry later.
+        if (!ApplyInputRegion(windowHandle, []))
+            return false;
+
         int style = GetWindowLong(windowHandle, GWL_STYLE);
         int exStyle = GetWindowLong(windowHandle, GWL_EXSTYLE);
         SetWindowLong(windowHandle, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD);
@@ -433,9 +438,9 @@ public class TaskbarDockService : ITaskbarDockService
     /// never clears clipping with <see cref="IntPtr.Zero"/> on failure (which would make the full-width transparent window block all taskbar clicks),
     /// instead falling back safely to an empty 0x0 region.
     /// </summary>
-    public void ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
+    public bool ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects)
     {
-        ApplyInputRegionCore(
+        return ApplyInputRegionCore(
             windowHandle,
             rects,
             CreateRectRgn,

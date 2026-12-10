@@ -277,8 +277,10 @@ public partial class TaskbarWindow
             var emptyKey = (handle, false, 0, 0, 0, 0);
             if (_lastAppliedPaintRegion == emptyKey)
                 return;
-            _lastAppliedPaintRegion = emptyKey;
-            _taskBarService.ApplyInputRegion(handle, []);
+            // Cache only a confirmed region. A failure may have installed the empty fallback.
+            _lastAppliedPaintRegion = _taskBarService.ApplyInputRegion(handle, [])
+                ? emptyKey
+                : null;
             return;
         }
         int padding = (int)Math.Ceiling(AFMediaBar.Components.CapsuleRimLight.Extent * dpiScale);
@@ -289,7 +291,9 @@ public partial class TaskbarWindow
         var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
         if (_lastAppliedPaintRegion == regionKey)
             return;
-        _lastAppliedPaintRegion = regionKey;
-        _taskBarService.ApplyInputRegion(handle, [rect]);
+        // Cache only a confirmed region. A failure may have installed the empty fallback.
+        _lastAppliedPaintRegion = _taskBarService.ApplyInputRegion(handle, [rect])
+            ? regionKey
+            : null;
     }
 }

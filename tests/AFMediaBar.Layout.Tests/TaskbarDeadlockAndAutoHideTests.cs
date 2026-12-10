@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
@@ -19,6 +21,59 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarDeadlockAndAutoHideTests
 {
+    [STATestMethod]
+    public void DockingAHiddenNativeTaskbarHostStartsWithAnEmptyInputRegion()
+    {
+        static HwndSource Hidden(string title) => new(new HwndSourceParameters(title, 800, 40)
+        {
+            WindowStyle = WS_POPUP
+        });
+        using var mockShell = Hidden("Isolated Melos shell test parent");
+        using var host = Hidden("Isolated Melos full-width capsule child");
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        var region = CreateRectRgn(0, 0, 0, 0);
+        Assert.AreNotEqual(IntPtr.Zero, region);
+        try
+        {
+            Assert.AreEqual(0, GetWindowRgn(host.Handle, region), "An untouched HWND has no clipping.");
+            Assert.IsTrue(service.DockWindow(host.Handle, mockShell.Handle));
+            Assert.AreEqual(mockShell.Handle, GetParent(host.Handle));
+            Assert.AreEqual(1, GetWindowRgn(host.Handle, region), "An attached host without a laid-out capsule must remain click-through.");
+            Assert.IsTrue(service.ApplyInputRegion(host.Handle, [RectOf(10, 0, 75, 39)]));
+            Assert.AreEqual(2, GetWindowRgn(host.Handle, region), "A valid capsule can regain its bounded hit region.");
+            Assert.IsTrue(PtInRegion(region, 30, 20));
+            Assert.IsFalse(PtInRegion(region, 400, 20), "The host must not consume taskbar clicks well outside the capsule.");
+        }
+        finally
+        {
+            DeleteObject(region);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgn(nint window, nint region);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PtInRegion(nint region, int x, int y);
+
+    [TestMethod]
+    public void ShellDockAndPaintCacheRequireAnAcknowledgedInputRegion()
+    {
+        var root = ResolveRepositoryRoot();
+        var dock = File.ReadAllText(Path.Combine(root, "src", "AFMediaBar", "Classes", "Services", "Taskbar", "TaskbarDockService.cs"));
+        var dockStart = dock.IndexOf("public bool DockWindow(", StringComparison.Ordinal);
+        Assert.IsTrue(dockStart >= 0);
+        var gate = dock.IndexOf("if (!ApplyInputRegion(windowHandle, []))", dockStart, StringComparison.Ordinal);
+        var reparent = dock.IndexOf("SetParent(windowHandle, taskbarHandle);", dockStart, StringComparison.Ordinal);
+        Assert.IsTrue(gate >= 0 && reparent > gate, "Explorer must never receive an unclipped full-width child.");
+        StringAssert.Contains(dock[gate..reparent], "return false;");
+
+        var motion = File.ReadAllText(Path.Combine(root, "src", "AFMediaBar", "Views", "Windows", "TaskbarWindow.CapsuleMotion.cs"));
+        StringAssert.Matches(motion, new Regex(@"_lastAppliedPaintRegion = _taskBarService\.ApplyInputRegion\(handle, \[\]\)\s+\? emptyKey\s+: null;"));
+        StringAssert.Matches(motion, new Regex(@"_lastAppliedPaintRegion = _taskBarService\.ApplyInputRegion\(handle, \[rect\]\)\s+\? regionKey\s+: null;"));
+    }
+
     [TestMethod]
     public void ApplyInputRegionCore_AlwaysUsesNonBlockingRedrawFalseAndInvalidatesAsynchronously()
     {
@@ -292,7 +347,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
 
         // TaskbarDockService.SetWindowPosition must not use ScreenToClient (prevents auto-hide race upward shift).
         int setPosStart = dockServiceSource.IndexOf("public void SetWindowPosition(", StringComparison.Ordinal);
-        int applyRegionStart = dockServiceSource.IndexOf("public void ApplyInputRegion(", StringComparison.Ordinal);
+        int applyRegionStart = dockServiceSource.IndexOf("public bool ApplyInputRegion(", StringComparison.Ordinal);
         Assert.IsTrue(setPosStart >= 0 && applyRegionStart > setPosStart);
         string setPosSection = dockServiceSource[setPosStart..applyRegionStart];
         Assert.IsFalse(setPosSection.Contains("ScreenToClient(", StringComparison.Ordinal),

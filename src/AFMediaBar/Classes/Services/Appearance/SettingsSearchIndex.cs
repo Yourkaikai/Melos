@@ -371,7 +371,7 @@ public static class SettingsSearchIndex
             "Common.Group.MediaBarText",
             "Search.Appearance.MediaBarText.Description",
             language,
-            ["文字颜色", "foreground", "文字", "颜色", "自动", "浅色文字", "深色文字", "对比", "可读", "播放器文字", "媒体文字大小", "字号", "文字大小", "font size", "缩放"]),
+            ["文字颜色", "foreground", "文字", "颜色", "自动", "浅色文字", "深色文字", "对比", "可读", "播放器文字", "媒体文字大小", "字号", "文字大小", "font size", "缩放", "歌词字号", "歌詞字號", "歌词 字号", "歌詞 字號", "lyrics font size"]),
 
         Create(
             SettingsPageKey.Appearance,
