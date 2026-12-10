@@ -1927,7 +1927,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             usable = usable.Where(s => MediaSessionGuard.GetSourceId(s) != QQMusicPlaybackMonitor.SourceId);
         var settings = SettingsManager.Current.SmtcSourceFilter;
         if (!settings.Enabled)
-            return usable.ToArray();
+        {
+            // Turning off the configurable filter must not reintroduce blocked or unsupported sources.
+            return usable.Where(session => !MediaSourceKindPolicy.IsBlockedSource(
+                MediaSessionGuard.GetSourceId(session))).ToArray();
+        }
         return usable.Where(session => MediaSourceFilterPolicy.IsAllowed(
             MediaSessionGuard.GetSourceId(session),
             settings)).ToArray();
