@@ -24,7 +24,7 @@ export const MELOS_SITE_URL = 'https://yourkaikai.github.io/Melos/';
 export const MELOS_DOWNLOAD_PAGE_URL = 'https://yourkaikai.github.io/Melos/#download';
 export const MELOS_REPO_URL = 'https://github.com/Yourkaikai/Melos';
 export const MELOS_ISSUES_URL = 'https://github.com/Yourkaikai/Melos/issues/new/choose';
-export const MELOS_RELEASES_URL = 'https://github.com/Yourkaikai/Melos/releases/tag/V1.4.2';
+export const MELOS_RELEASES_URL = `https://github.com/Yourkaikai/Melos/releases/tag/${RELEASE.version}`;
 
 /**
  * Domestic high-speed mirror configuration (permanent public Quark Drive share
