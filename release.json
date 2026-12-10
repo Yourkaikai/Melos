@@ -1,37 +1,40 @@
 {
-  "version": "V1.4.2",
-  "title": "Melos V1.4.2",
-  "installerFilename": "Melos-Setup-V1.4.2.exe",
-  "portableFilename": "Melos-V1.4.2-win-x64.zip",
-  "sourceFilename": "Melos-V1.4.2-source.zip",
+  "version": "V1.4.3",
+  "title": "Melos V1.4.3",
+  "installerFilename": "Melos-Setup-V1.4.3.exe",
+  "portableFilename": "Melos-V1.4.3-win-x64.zip",
+  "sourceFilename": "Melos-V1.4.3-source.zip",
   "changelog": [
-    "展开面板与桌面卡片纯色模式恢复默认「跟随封面取色」，并新增 8 组预设色块与 RGB 自由调色微调。",
-    "QQ / 网易云 3.1.44 实机全修：消除 QQ 拖进度顿挫与白条残留；修复网易云跨屏拖动、最小化播控与「相似歌曲」8 秒切歌延迟。",
-    "酷狗音乐 20.1+ 破案修复「限时免费听」致下一首没进度、最小化与托盘静默拖动、歌词写真卡顿及跑马灯失配。",
-    "酷我音乐 9.6 全面升级：接入只读共享内存实现实时毫秒进度、在线逐字歌词与高清封面，并修好 175% DPI 识别、最小化播控、红心与 KwService 音频绑定。"
+    "胶囊只接收受支持的音乐来源，避免视频抢占音乐控制。",
+    "改进 QQ 音乐的同名版本匹配、网易云的播放识别，以及 LRCLIB 的精确歌词查找；精确查找失败时仍保留原来的搜索。",
+    "汽水音乐、酷我和酷狗新增歌曲链接手动取词；只应用可核对的录音，不支持所有分享格式和曲目。",
+    "修复任务栏自动隐藏时的部分错位、滚轮提示开关、部分多屏下的桌面歌词卡片，以及星尘专注模式暂停后跳句的歌词显示。",
+    "改进设置搜索对同义词的匹配。",
+    "修复双屏下点击一张卡片的设置，却唤起另一块屏旧设置窗口的问题。"
   ],
   "englishChangelog": [
-    "Pure Solid mode defaults to album-sampled color on Expanded Panel & Desktop Card, with 8 presets and a built-in RGB color tuner.",
-    "Live-verified QQ Music & NetEase 3.1.44 fixes: smooth QQ seek with zero white-bar residue; NetEase mixed-DPI 50ms seek, Role=57 minimized play/pause, and 0.74s Similar Songs switches.",
-    "KuGou 20.1+ fixes: promo-clock ('限时免费听') slider-percent timeline rescue, zero-flash minimized/tray seek, 3–10× faster MSAA scans, and marquee rotation fix.",
-    "KuWo 9.6 upgrade: Local\\kwplayobject.section shared-memory timeline, seeking, online syllable lyrics & HD artwork, 1.50x DPI auto-detection, minimized controls, region heart & KwService audio."
+    "Keep the capsule and source selector limited to supported music players, not ordinary video apps.",
+    "Improve matching for alternate QQ Music recordings, NetEase playback detection, and exact LRCLIB lyric lookups.",
+    "Paste supported Soda Music, Kuwo, or Kugou song links to fetch lyrics for the matching recording.",
+    "Fix some taskbar auto-hide and multi-display card issues, respect the scroll-wheel hint setting, and correct paused lyric navigation in Stardust Focus.",
+    "Settings search accepts more synonyms; card settings open beside the card that requested them."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-Setup-V1.4.2.exe",
-      "size": 125048417,
-      "sha256": "5a702d404d0a52b92c833f502c80c3fa4452a7b2ba741b3e1ad749b3dc0f5bc1"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-Setup-V1.4.3.exe",
+      "size": 125077549,
+      "sha256": "34b9219579265cf5ab43b7329217c55a3a8ed025e66bc357fa024129aa9d6152"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-win-x64.zip",
-      "size": 149991708,
-      "sha256": "61088a49a1dbb9d8907cc0ccf94961fa50f4c0c0455996efd6dc8a6bcc9a20b2"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-win-x64.zip",
+      "size": 150016760,
+      "sha256": "5488872057e73c5f39caea401f979ffd2f01e1c514588c9e0a153671c56ba62f"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/Melos-V1.4.2-source.zip",
-      "size": 77504005,
-      "sha256": "ea7a8394a5d8ed8d6fbd78225f3b2b0973de005bd74f975379fccf73e791dda6"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/Melos-V1.4.3-source.zip",
+      "size": 77539453,
+      "sha256": "80072607f67b630eb8eda94b7aab9a6b3950e959c38a122afa1883a96e1f5933"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.2/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V1.4.3/SHA256SUMS.txt"
   }
 }
