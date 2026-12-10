@@ -639,6 +639,15 @@ internal static class StringsEn
         table.Add("Lyrics.Source.SodaMusic", "Soda Music");
         table.Add("Lyrics.Source.Unknown", "Unknown source");
         table.Add("Lyrics.Sources.AllDisabled.Callout", "Every lyric source is off: no lyric request is sent at all, and the media bar shows the title and artist only.");
+        table.Add("Lyrics.SodaShare.Title", "Track link (Soda Music, Kuwo, or Kugou)");
+        table.Add("Lyrics.Source.KuwoShare", "Kuwo (track link)");
+        table.Add("Lyrics.SodaShare.Action", "Get lyrics");
+        table.Add("Lyrics.SodaShare.NeedPlayer", "First play that track in the matching app and make sure Melos has selected it.");
+        table.Add("Lyrics.SodaShare.BadLink", "Paste a supported track link. For Kugou, use the full track link, not a short link.");
+        table.Add("Lyrics.SodaShare.Loading", "Looking up synced lyrics…");
+        table.Add("Lyrics.SodaShare.NoLyrics", "No matching synced lyrics were verified. Existing lyrics were kept.");
+        table.Add("Lyrics.SodaShare.Applied", "Applied lyrics to this track.");
+        table.Add("Lyrics.SodaShare.Mismatch", "The playing track changed. Existing lyrics were kept.");
         table.Add("Lyrics.Sources.Callout", "Enabled sources are queried concurrently; QQ Music (when enabled) gets a solo first try and is adopted outright on a strong match, otherwise all results compete by match score. The playing player's native source wins, and ties fall back to the order below.");
         table.Add("Lyrics.Sources.Expander.Description", "Which sources are enabled; the order breaks score ties (QQ Music, when enabled, is always tried first)");
         table.Add("Lyrics.Sources.Expander.Title", "Source priority");

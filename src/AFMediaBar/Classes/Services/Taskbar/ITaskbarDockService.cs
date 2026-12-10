@@ -129,5 +129,5 @@ public interface ITaskbarDockService
     /// 媒体栏只占任务栏一部分，其他区域需要点击穿透，让任务栏原有控件可交互。
     /// Media bar occupies only part of taskbar; other areas need click-through so original taskbar controls remain interactive.
     /// </summary>
-    void ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects);
+    bool ApplyInputRegion(IntPtr windowHandle, IReadOnlyList<RECT> rects);
 }

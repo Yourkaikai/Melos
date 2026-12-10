@@ -1038,7 +1038,7 @@ namespace AFMediaBar.Views.Windows
 
         internal void OpenPanelPreferencesFromSettings(Window settings)
         {
-            if (_isClosing || TaskbarFullPanelWindow.TryReactivatePanelPreferences()) return;
+            if (_isClosing) return;
             var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(settings).Handle);
             var taskbar = _taskbarWindows.FirstOrDefault(window => window.IsVisible && string.Equals(window.HostMonitorDeviceId, monitor.deviceId, StringComparison.OrdinalIgnoreCase) &&
                 PresentationSource.FromVisual(window) is not null);

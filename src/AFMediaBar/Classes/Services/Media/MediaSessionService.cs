@@ -1927,7 +1927,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             usable = usable.Where(s => MediaSessionGuard.GetSourceId(s) != QQMusicPlaybackMonitor.SourceId);
         var settings = SettingsManager.Current.SmtcSourceFilter;
         if (!settings.Enabled)
-            return usable.ToArray();
+        {
+            // Turning off the configurable filter must not reintroduce blocked or unsupported sources.
+            return usable.Where(session => !MediaSourceKindPolicy.IsBlockedSource(
+                MediaSessionGuard.GetSourceId(session))).ToArray();
+        }
         return usable.Where(session => MediaSourceFilterPolicy.IsAllowed(
             MediaSessionGuard.GetSourceId(session),
             settings)).ToArray();
@@ -2299,6 +2303,30 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         CancellationTokenSource? RetiredKugouContext,
         CancellationTokenSource? RetiredFoobarTimelineContext);
 
+    private (MediaSnapshot Owner, LyricsResult Lyrics)? _sharedLyricsOverride;
+    private long _sharePlaybackGeneration;
+
+    internal (MediaSnapshot Snapshot, long Generation) CaptureSharedLyricsContext()
+    {
+        lock (_publishGate)
+            return (_lastResolvedSnapshot, _sharePlaybackGeneration);
+    }
+
+    internal bool ApplySharedLyrics(MediaSnapshot requestedFor, long generation, LyricsResult lyrics)
+    {
+        PublishDisplayResult result;
+        lock (_publishGate)
+        {
+            var live = _lastResolvedSnapshot;
+            if (_isDisposed || generation != _sharePlaybackGeneration ||
+                !SodaShareLyrics.SamePlayback(requestedFor, live)) return false;
+            _sharedLyricsOverride = (live, lyrics);
+            result = PreparePublishDisplayLocked(live);
+        }
+        FinalizePublishDisplay(result);
+        return true;
+    }
+
     private void PublishDisplay(MediaSnapshot snapshot)
     {
         PublishDisplayResult result;
@@ -2417,6 +2445,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             if (spotify && SpotifyTransport.Current.Connection?.DeviceId is not null)
                 _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
         }
+        // Raw identity comparison is allocation-free on the hot playback clock path.
+        if (_lastResolvedSnapshot.IsConnected != snapshot.IsConnected ||
+            (snapshot.IsConnected &&
+             (!string.Equals(_lastResolvedSnapshot.SourceId, snapshot.SourceId, StringComparison.OrdinalIgnoreCase) ||
+              !string.Equals(_lastResolvedSnapshot.Title, snapshot.Title, StringComparison.Ordinal) ||
+              !string.Equals(_lastResolvedSnapshot.Artist, snapshot.Artist, StringComparison.Ordinal) ||
+              Math.Abs(_lastResolvedSnapshot.Duration - snapshot.Duration) > 2)))
+            _sharePlaybackGeneration++;
         _lastResolvedSnapshot = snapshot;
         if (_nativeModeSource != snapshot.SourceId)
         {
@@ -2464,6 +2500,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             }
             else snapshot = snapshot with { RepeatMode = MediaRepeatMode.Unavailable, CanChangeRepeat = false };
         }
+        if (_sharedLyricsOverride is { } shared)
+        {
+            if (SodaShareLyrics.SamePlayback(shared.Owner, snapshot))
+                snapshot = snapshot with { Lyrics = shared.Lyrics };
+            else
+                _sharedLyricsOverride = null;
+        }
+
         int offset = snapshot.LyricTimingKey is { } key
             ? LyricTimingPolicy.ResolveEffectiveOffsetTenths(key, snapshot.SourceId, snapshot.SourceName)
             : 0;

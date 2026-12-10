@@ -324,6 +324,20 @@
                             Symbol="CloudArrowDown24"
                             Text="{DynamicResource Loc.Lyrics.Sources.Callout}" />
 
+                        <StackPanel Margin="12,0,12,12">
+                            <TextBlock Margin="0,0,0,5" Text="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
+                            <DockPanel LastChildFill="True">
+                                <ui:Button x:Name="SodaShareButton" DockPanel.Dock="Right" Margin="8,0,0,0"
+                                           Click="SodaShareButton_Click" Content="{DynamicResource Loc.Lyrics.SodaShare.Action}"
+                                           Style="{StaticResource AfSettingsButtonStyle}" />
+                                <TextBox x:Name="SodaShareLink" MaxLength="2048"
+                                         AutomationProperties.Name="{DynamicResource Loc.Lyrics.SodaShare.Title}" />
+                            </DockPanel>
+                            <TextBlock x:Name="SodaShareStatus" Margin="0,5,0,0" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+
+
                         <components:SettingsRow
                             Description="{DynamicResource Loc.Lyrics.Row.MatchStrictness.Description}"
                             Icon="{ui:SymbolIcon Filter24}"

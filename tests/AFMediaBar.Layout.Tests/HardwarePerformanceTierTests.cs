@@ -347,7 +347,21 @@ public sealed class HardwarePerformanceTierTests
 
         var resolvedTier = HardwarePerformanceTierPolicy.ResolveTier(hw, power, PerformanceTierPreference.Auto);
         var budget = HardwarePerformanceTierPolicy.ResolveBudget(resolvedTier, hw, power);
-        Assert.IsTrue(budget.MaxAnimationFrameRateHz >= 60);
+        // Minimal is a valid outcome on software-rendered or low-spec CI hosts.
+        var expectedMaxAnimationFrameRateHz = resolvedTier switch
+        {
+            HardwarePerformanceTier.Minimal => 30,
+            HardwarePerformanceTier.Efficiency => 60,
+            HardwarePerformanceTier.Balanced => 120,
+            HardwarePerformanceTier.High => 240,
+            _ => throw new System.InvalidOperationException($"Unexpected hardware tier: {resolvedTier}.")
+        };
+        Assert.AreEqual(expectedMaxAnimationFrameRateHz, budget.MaxAnimationFrameRateHz,
+            $"Auto resolved {resolvedTier}; WPF tier={hw.WpfRenderTier}, " +
+            $"software rendering={hw.IsSoftwareRendering}, software adapter={hw.IsSoftwareAdapter}, " +
+            $"PS3={hw.SupportsPixelShader3}, RAM={hw.TotalRamGiB:F2} GiB, cores={hw.LogicalCoreCount}, " +
+            $"VRAM={hw.DedicatedVramMiB} MiB, battery={power.IsOnBattery}, " +
+            $"battery saver={power.IsBatterySaverActive}, remote session={power.IsRemoteSession}.");
 
         var summary = HardwarePerformanceTierPolicy.FormatHardwareSummary(
             HighSpecDgpu,

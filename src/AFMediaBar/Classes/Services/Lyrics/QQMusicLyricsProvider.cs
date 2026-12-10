@@ -39,8 +39,14 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         var track = LyricsSearch.ToTrackMetadata(request);
         var minimumMatch = LyricsMatchPolicy.ToMinimumMatch(request.MatchStrictness);
         var nativeSession = LyricsSourcePolicy.ResolvePreferredSourceName(request.SourceAppId) == SourceName;
-        var qq = await QQMusicCatalogLookup.FindAsync(_api, request, cancellationToken);
-        if (qq is null || qq.MatchType < CompareHelper.MatchType.VeryHigh)
+        var desktop = nativeSession && !string.IsNullOrWhiteSpace(request.Album)
+            ? await QQMusicDesktopCatalog.FindAsync(request, cancellationToken)
+            : default;
+        if (desktop.Ambiguous)
+            return null;
+
+        var qq = desktop.Candidate ?? await QQMusicCatalogLookup.FindAsync(_api, request, cancellationToken);
+        if (desktop.Candidate is null && (qq is null || qq.MatchType < CompareHelper.MatchType.VeryHigh))
         {
             var searched = await LyricsSearch.MatchWithFallbackAsync(
                 track, Searchers.QQMusic, minimumMatch, cancellationToken, request.ArtistSeparators) as QQMusicSearchResult;
@@ -54,7 +60,7 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var (main, translation) = await FetchLyricAsync(qq, cancellationToken);
+        var (main, translation) = await FetchLyricAsync(qq, eagerLegacy: desktop.Candidate is not null, cancellationToken);
         if (string.IsNullOrWhiteSpace(main))
         {
             return null;
@@ -76,8 +82,14 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
 
     private async Task<(string? Main, string? Translation)> FetchLyricAsync(
         QQMusicSearchResult match,
+        bool eagerLegacy,
         CancellationToken cancellationToken)
     {
+        // For a verified native recording, prime LRC while the more precise QRC request runs.
+        using var legacyCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var legacyTask = eagerLegacy ? FetchLegacyLyricAsync(match.Mid, legacyCancellation.Token) : null;
+        LyricifyHttpTimeoutConfig.ObserveFault(legacyTask);
+
         if (!string.IsNullOrWhiteSpace(match.Id))
         {
             try
@@ -91,6 +103,7 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
                     .ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(response?.Lyrics))
                 {
+                    legacyCancellation.Cancel();
                     return (response.Lyrics, response.Trans);
                 }
             }
@@ -104,8 +117,14 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
             }
         }
 
+        return await (legacyTask ?? FetchLegacyLyricAsync(match.Mid, cancellationToken)).ConfigureAwait(false);
+    }
+
+    private async Task<(string? Main, string? Translation)> FetchLegacyLyricAsync(
+        string? mid, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(match.Mid))
+        if (string.IsNullOrWhiteSpace(mid))
         {
             return (null, null);
         }
@@ -113,7 +132,7 @@ public sealed class QQMusicLyricsProvider : ILyricsProvider
         try
         {
             var raw = await LyricifyHttpTimeoutConfig
-                .AwaitObservingFaultAsync(_api.GetLyric(match.Mid), cancellationToken)
+                .AwaitObservingFaultAsync(_api.GetLyric(mid), cancellationToken)
                 .ConfigureAwait(false);
             if (raw is not null)
             {

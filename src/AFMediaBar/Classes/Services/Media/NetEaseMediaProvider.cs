@@ -747,14 +747,20 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             // entries and as fallback metadata for 3.1.44 similar-track/Heartbeat queues absent from playingList and fmPlay.
             // When SMTC is disabled or lagging behind on the previous track while the live main-window caption has already switched,
             // prefer the live caption to eliminate multi-second stalls.
-            var hasCaption = TryParseWindowCaption(ReadWindowCaption(hwnd), out var captionTitle, out var captionArtist);
+            var caption = ReadWindowCaption(hwnd);
+            var hasCaption = TryParseWindowCaption(caption, out var captionTitle, out var captionArtist);
             var (expectedTitle, expectedArtist) = ResolveExpectedTrackMetadata(
                 _sessionSnapshot,
                 hasCaption,
                 captionTitle,
                 captionArtist,
                 _lastResolvedTitle);
-            return _memoryPlayer.GetPlayerInfo(expectedTitle, expectedArtist);
+            var memorySample = _memoryPlayer.GetPlayerInfo(expectedTitle, expectedArtist);
+            // Some player builds can open the memory reader but give no usable track. A verified
+            // caption plus active local audio can still connect this source without inventing a clock.
+            return memorySample ?? (!hasCaption || _memoryPlayer.IsAwaitingMetadataFallback
+                ? null
+                : TryReadWindowCaptionFallback(hwnd, processId, requireActiveAudio: true, knownCaption: caption));
         }
     }
 
@@ -765,7 +771,7 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
         string captionArtist,
         string? lastResolvedTitle)
     {
-        if (session.IsConnected && NetEaseTransport.IsSource(session.SourceId))
+        if (HasTitledNetEaseSession(session))
         {
             if (hasCaption &&
                 !string.IsNullOrWhiteSpace(lastResolvedTitle) &&
@@ -784,25 +790,42 @@ public sealed class NetEaseMediaProvider : IControllableMediaSourceProvider, IMe
             : (null, null);
     }
 
-    private PlayerInfo? TryReadWindowCaptionFallback(nint hwnd, int processId)
+    private PlayerInfo? TryReadWindowCaptionFallback(
+        nint hwnd, int processId, bool requireActiveAudio = false, string? knownCaption = null)
     {
-        // When an SMTC session for NetEase is already active, let SMTC handle metadata rather than overriding with caption-only info.
-        if (_sessionSnapshot.IsConnected && CanHandle(_sessionSnapshot.SourceId))
-        {
+        var session = _sessionSnapshot;
+        if (HasTitledNetEaseSession(session))
             return null;
-        }
 
-        var caption = ReadWindowCaption(hwnd);
-        if (!TryParseWindowCaption(caption, out var title, out var artist))
-        {
+        var caption = knownCaption ?? ReadWindowCaption(hwnd);
+        if (!TryParseWindowCaption(caption, out _, out _))
             return null;
-        }
+
+        var info = CreateCaptionFallback(
+            session, caption, _diagnosticService?.HasActiveAudioSession("cloudmusic") == true, requireActiveAudio);
+        if (info is null)
+            return null;
 
         _memoryPlayerId = processId;
         _canSendTransport = NetEaseTransport.CanSend(processId);
-        // Safe title-only mode: reflect real WASAPI AudioSessionStateActive instead of assuming playing,
-        // and keep Duration/Schedule at 0 so progress/syllables stay cleanly hidden.
-        var isActivelyPlaying = _diagnosticService?.HasActiveAudioSession("cloudmusic") == true;
+        return info;
+    }
+
+    private static bool HasTitledNetEaseSession(MediaSnapshot session) =>
+        session.IsConnected && NetEaseTransport.IsSource(session.SourceId) &&
+        !string.IsNullOrWhiteSpace(session.Title);
+
+    internal static PlayerInfo? CreateCaptionFallback(
+        MediaSnapshot session, string? caption, bool isActivelyPlaying, bool requireActiveAudio)
+    {
+        if (HasTitledNetEaseSession(session) || (requireActiveAudio && !isActivelyPlaying) ||
+            !TryParseWindowCaption(caption, out var title, out var artist))
+        {
+            return null;
+        }
+
+        // An empty SMTC shell is not metadata. Use the validated title and the audio state,
+        // but leave duration and position unknown rather than fabricating a timeline.
         return new PlayerInfo
         {
             Identity = $"{CaptionIdentityPrefix}{title}\u001f{artist}",

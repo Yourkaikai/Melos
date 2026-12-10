@@ -142,44 +142,123 @@ public static class LyricsSearch
         IReadOnlyList<string>? artistSeparators = null) =>
         FindAsync(track, searcher.GetSearcher().SearchForResults, minimumMatch, cancellationToken, artistSeparators);
 
+    // Leave room in a 3.5s lyric-source window for the actual lyric download.
+    private static readonly TimeSpan SearchBudget = TimeSpan.FromMilliseconds(2350);
+    private static readonly TimeSpan SearchHedgeDelay = TimeSpan.FromMilliseconds(1050);
+
     internal static async Task<ISearchResult?> FindAsync(
         TrackMetadata track, Func<string, Task<List<ISearchResult>?>> search, CompareHelper.MatchType minimumMatch,
-        CancellationToken cancellationToken, IReadOnlyList<string>? artistSeparators = null, bool includeAliases = true)
+        CancellationToken cancellationToken, IReadOnlyList<string>? artistSeparators = null, bool includeAliases = true,
+        TimeSpan? hedgeDelay = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(track.Title))
             return null;
 
-        foreach (var query in Queries(track, artistSeparators, includeAliases).Distinct(StringComparer.OrdinalIgnoreCase))
+        // Artwork intentionally uses a looser match and a separate timing budget. Do not
+        // change its behavior just to improve provider fallback during lyric retrieval.
+        var boundedRecordingSearch = includeAliases && minimumMatch >= CompareHelper.MatchType.High;
+        using var searchWindow = boundedRecordingSearch
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        searchWindow?.CancelAfter(SearchBudget);
+        var searchToken = searchWindow?.Token ?? cancellationToken;
+        var keywords = Queries(track, artistSeparators, includeAliases).Distinct(StringComparer.OrdinalIgnoreCase);
+        var tentative = new List<ISearchResult>();
+
+        async Task<List<ISearchResult>?> Read(string query)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            List<ISearchResult>? candidates;
             try
             {
-                // The SDK's keyword overload performs one catalog search. Its metadata
-                // overload reissues the same keyword on a low score, and has no cancellation API.
+                // The SDK has no transport cancellation. Observe late faults without waiting
+                // beyond our window, and never free a slot just because its hedge timer fired.
                 LyricifyHttpTimeoutConfig.EnsureConfigured();
-                candidates = await LyricifyHttpTimeoutConfig
-                    .AwaitObservingFaultAsync(search(query), cancellationToken)
+                return await LyricifyHttpTimeoutConfig.AwaitObservingFaultAsync(search(query), searchToken)
                     .ConfigureAwait(false);
             }
             catch (Exception)
             {
+                return null; // The caller checks its cancellation separately.
+            }
+        }
+
+        async IAsyncEnumerable<List<ISearchResult>?> ReadCandidates()
+        {
+            if (!boundedRecordingSearch)
+            {
+                foreach (var keyword in keywords)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return await Read(keyword).ConfigureAwait(false);
+                }
+                yield break;
+            }
+
+            using var remaining = keywords.GetEnumerator();
+            var hasNext = remaining.MoveNext();
+            var pending = new List<Task<List<ISearchResult>?>>(2);
+            void StartNext()
+            {
+                pending.Add(Read(remaining.Current));
+                hasNext = remaining.MoveNext();
+            }
+
+            while (!searchToken.IsCancellationRequested && (hasNext || pending.Count > 0))
+            {
+                if (pending.Count == 0)
+                    StartNext();
+                if (pending.Count == 1 && hasNext && !pending[0].IsCompleted)
+                {
+                    // A slow first query gets a second lane, not a shorter deadline.
+                    var hedge = Task.Delay(hedgeDelay ?? SearchHedgeDelay, searchToken);
+                    if (await Task.WhenAny(pending[0], hedge).ConfigureAwait(false) == hedge &&
+                        !searchToken.IsCancellationRequested && !pending[0].IsCompleted)
+                    {
+                        StartNext();
+                    }
+                }
+
+                var completed = await Task.WhenAny(pending).ConfigureAwait(false);
+                pending.Remove(completed);
+                yield return await completed.ConfigureAwait(false);
+            }
+        }
+
+        try
+        {
+            await foreach (var candidates in ReadCandidates().ConfigureAwait(false))
+            {
                 cancellationToken.ThrowIfCancellationRequested();
-                continue;
+                if (candidates is null)
+                    continue;
+
+                var best = SelectRecording(track, candidates, minimumMatch, out var ambiguous, artistSeparators);
+                if (ambiguous)
+                    return null;
+                if (best is null)
+                    continue;
+                if (!boundedRecordingSearch || !HasConflictingAlbum(track, best) ||
+                    best.MatchType > CompareHelper.MatchType.High)
+                    return best;
+
+                // Compilations can contain the same recording. Keep this as a Balanced fallback
+                // rather than letting it hide the actual release from a later query.
+                tentative.Add(best);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (candidates is null)
-                continue;
-
-            var best = SelectRecording(track, candidates, minimumMatch, out var ambiguous, artistSeparators);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (best is not null || ambiguous)
-                return best;
+            return SelectRecording(track, tentative, minimumMatch, out _, artistSeparators);
         }
-        return null;
+        finally
+        {
+            searchWindow?.Cancel();
+        }
     }
+
+    private static bool HasConflictingAlbum(TrackMetadata track, ISearchResult result) =>
+        !string.IsNullOrWhiteSpace(track.Album) && !string.IsNullOrWhiteSpace(result.Album) &&
+        !string.Equals(track.Album.Trim().Normalize(NormalizationForm.FormKC),
+            result.Album.Trim().Normalize(NormalizationForm.FormKC), StringComparison.OrdinalIgnoreCase);
 
     internal static ISearchResult? SelectRecording(
         TrackMetadata track, IEnumerable<ISearchResult> candidates, CompareHelper.MatchType minimumMatch,
@@ -218,21 +297,36 @@ public static class LyricsSearch
     {
         var artist = track.Artist?.Replace(", ", " ");
         var titleAndArtist = $"{track.Title} {artist}".Trim();
+        var exact = titleAndArtist.Replace(" - ", " ").Trim();
         yield return $"{titleAndArtist} {track.Album}".Replace(" - ", " ").Trim();
-        yield return titleAndArtist.Replace(" - ", " ").Trim();
         if (!includeAliases)
+        {
+            yield return exact;
             yield break;
+        }
 
         var title = LyricsMatchPolicy.WithoutTitleTranslation(CleanTitle(track.Title));
         var primary = CleanArtist(track.Artist, separators);
         var cleaned = $"{title} {primary}".Replace(" - ", " ").Trim();
-        yield return cleaned;
-        yield return cleaned.Normalize(NormalizationForm.FormKC);
-
         var firstCredit = ArtistSeparatorPolicy.PrimaryArtist(track.Artist,
             separators is { Count: > 0 } ? separators : ArtistSeparatorSettings.Default.Separators);
-        if (ExtractArtistAlias(firstCredit) is { Length: > 0 } alias)
-            yield return $"{title} {alias}".Replace(" - ", " ").Trim();
+        var alias = ExtractArtistAlias(firstCredit);
+        var aliasQuery = alias is { Length: > 0 } ? $"{title} {alias}".Replace(" - ", " ").Trim() : null;
+
+        if (!string.IsNullOrWhiteSpace(track.Album))
+        {
+            // Catalogs often index only one of the artist spellings; keep the recording's
+            // album in the cleaned and alias queries instead of broadening immediately.
+            yield return $"{cleaned} {track.Album}".Replace(" - ", " ").Trim();
+            if (aliasQuery is not null)
+                yield return $"{aliasQuery} {track.Album}".Replace(" - ", " ").Trim();
+        }
+
+        yield return exact;
+        yield return cleaned;
+        yield return cleaned.Normalize(NormalizationForm.FormKC);
+        if (aliasQuery is not null)
+            yield return aliasQuery;
     }
 
     // The SDK's keyword overload leaves MatchType unset. ISearchResult has a

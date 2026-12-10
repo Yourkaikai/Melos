@@ -354,18 +354,26 @@ public partial class TaskbarFullPanelWindow
             SettingsManager.SetFullPanelPresentationSettings(PanelPreferences with { StayOpen = false });
     }
 
-    internal static bool TryReactivatePanelPreferences()
-    {
-        if (_panelPreferencesWindow is not { } settings) return false;
-
-        settings.ReactivateSheet();
-        return true;
-    }
-
     internal void OpenPanelPreferences()
     {
-        if (TryReactivatePanelPreferences() || _preferencesDisposed || _surfaceDisposed || !IsVisible) return;
+        if (_preferencesDisposed || _surfaceDisposed || !IsVisible) return;
         if (_isClosing) ReversePanelClose();
+
+        if (_panelPreferencesWindow is { } previous)
+        {
+            if (ReferenceEquals(previous.Owner, this))
+            {
+                previous.ReactivateSheet();
+                return;
+            }
+
+            // Preferences are global, but the sheet is anchored to the card that opened it.
+            // Close the old owner's sheet without restoring focus to the other display.
+            if (previous.Owner is TaskbarFullPanelWindow previousPanel)
+                previousPanel.CloseOwnedPanelPreferences();
+            else
+                return;
+        }
 
         var settings = new FullPanelPreferencesWindow(this, _updateService);
         _panelPreferencesWindow = settings;

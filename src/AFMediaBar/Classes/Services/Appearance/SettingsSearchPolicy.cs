@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -116,6 +117,7 @@ public static class SettingsSearchPolicy
 {
     /// <summary>最多返回的命中数量；超过这个数量列表本身就变成需要再读一遍的负担。/ Maximum number of hits; beyond this the result list becomes something to read rather than to choose from.</summary>
     public const int MaxResults = 8;
+    private const int MaxFallbackTerms = 8;
 
     /// <summary>
     /// 按相关度搜索分组。空输入、只有空白的输入或空索引都返回空结果，不做“显示全部”的回退。
@@ -138,22 +140,36 @@ public static class SettingsSearchPolicy
         }
 
         var scored = new List<(int Rank, int Order, SettingsSearchHit Hit)>();
-        for (var index = 0; index < entries.Count; index++)
+        void Collect(Func<SettingsSearchEntry, int> rankEntry)
         {
-            var entry = entries[index];
-            var rank = Rank(entry, term);
-            if (rank >= 0)
+            for (var index = 0; index < entries.Count; index++)
             {
-                scored.Add((rank, index, new SettingsSearchHit(
-                    entry.Page,
-                    entry.GroupIndex,
-                    entry.PageTitle,
-                    entry.Title,
-                    entry.Description)
+                var entry = entries[index];
+                var rank = rankEntry(entry);
+                if (rank >= 0)
                 {
-                    Mode = entry.Mode,
-                }));
+                    scored.Add((rank, index, new SettingsSearchHit(
+                        entry.Page,
+                        entry.GroupIndex,
+                        entry.PageTitle,
+                        entry.Title,
+                        entry.Description)
+                    {
+                        Mode = entry.Mode,
+                    }));
+                }
             }
+        }
+
+        Collect(entry => Rank(entry, term));
+        if (scored.Count == 0)
+        {
+            // Preserve existing hits and ordering. Only rescue misses, with every
+            // word required on the same indexed group rather than a fuzzy OR search.
+            var folded = Fold(term);
+            var terms = folded.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (terms.Length is > 0 and <= MaxFallbackTerms)
+                Collect(entry => RankFallback(entry, folded, terms));
         }
 
         return scored
@@ -168,6 +184,38 @@ public static class SettingsSearchPolicy
             .Take(MaxResults)
             .Select(candidate => candidate.Hit)
             .ToArray();
+    }
+
+    private static string Fold(string value)
+    {
+        string normalized;
+        try { normalized = value.Normalize(NormalizationForm.FormKC); }
+        catch (ArgumentException) { normalized = value; }
+        return string.Join(" ", normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static int RankFallback(SettingsSearchEntry entry, string folded, string[] terms)
+    {
+        var normalized = entry with
+        {
+            Title = Fold(entry.Title),
+            PageTitle = Fold(entry.PageTitle),
+            Description = Fold(entry.Description),
+            Keywords = entry.Keywords.Select(keyword => Fold(keyword ?? string.Empty)).ToArray(),
+        };
+        var phraseRank = Rank(normalized, folded);
+        if (phraseRank >= 0 || terms.Length < 2)
+            return phraseRank;
+
+        var rank = 7;
+        foreach (var term in terms)
+        {
+            var termRank = Rank(normalized, term);
+            if (termRank < 0)
+                return -1;
+            rank += termRank;
+        }
+        return rank;
     }
 
     /// <summary>

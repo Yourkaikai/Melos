@@ -639,6 +639,15 @@ internal static class StringsZhHant
         table.Add("Lyrics.Source.SodaMusic", "汽水音樂");
         table.Add("Lyrics.Source.Unknown", "未知來源");
         table.Add("Lyrics.Sources.AllDisabled.Callout", "已關閉全部歌詞來源：不會再發出任何歌詞請求，媒體列只顯示標題與歌手。");
+        table.Add("Lyrics.SodaShare.Title", "歌曲連結（汽水、酷我、酷狗）");
+        table.Add("Lyrics.Source.KuwoShare", "酷我（歌曲連結）");
+        table.Add("Lyrics.SodaShare.Action", "取詞");
+        table.Add("Lyrics.SodaShare.NeedPlayer", "請先在對應播放器播放這首歌，再讓 Melos 選中它。");
+        table.Add("Lyrics.SodaShare.BadLink", "請貼上支援的歌曲連結。酷狗請使用歌曲直接連結，不支援短連結。");
+        table.Add("Lyrics.SodaShare.Loading", "正在尋找同步歌詞…");
+        table.Add("Lyrics.SodaShare.NoLyrics", "未找到能核對的同步歌詞，已保留原歌詞。");
+        table.Add("Lyrics.SodaShare.Applied", "已為目前歌曲套用歌詞。");
+        table.Add("Lyrics.SodaShare.Mismatch", "目前歌曲已切換，已保留原歌詞。");
         table.Add("Lyrics.Sources.Callout", "已啟用的來源會並發請求；QQ 音樂（啟用時）先單獨試一次，匹配足夠好就直接採用，否則全部結果按匹配分擇優。當前播放器的本命來源優先，分數持平按下面的順序裁決。");
         table.Add("Lyrics.Sources.Expander.Description", "啟用哪些來源；順序用於匹配分持平時的裁決（QQ 音樂啟用時總是先試）");
         table.Add("Lyrics.Sources.Expander.Title", "來源優先順序");

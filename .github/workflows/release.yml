@@ -43,6 +43,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
@@ -62,9 +64,11 @@ jobs:
           if ($releaseNotes -cnotmatch [regex]::Escape($versions.ReleaseDisplayVersion)) {
             throw "RELEASE_NOTES.md does not mention $($versions.ReleaseDisplayVersion)."
           }
-          $manifest = Get-Content .\docs\latest.json -Raw | ConvertFrom-Json
-          if ($manifest.product -cne 'melos' -or $manifest.version -cne $versions.Version) {
-            throw "docs/latest.json does not describe Melos $($versions.Version)."
+          $manifest = Get-Content .\installer\update-release.json -Raw | ConvertFrom-Json
+          if ($manifest.schemaVersion -ne 1 -or $manifest.product -cne 'melos' -or
+              $manifest.version -cne $versions.Version -or
+              @($manifest.PSObject.Properties.Name | Where-Object { $_ -in @('packages', 'releasePageUrl', 'downloads') }).Count -ne 0) {
+            throw "installer/update-release.json is not valid staged metadata for Melos $($versions.Version)."
           }
           "VERSION=$($versions.Version)" >> $env:GITHUB_ENV
           "DISPLAY_VERSION=$($versions.ReleaseDisplayVersion)" >> $env:GITHUB_ENV
@@ -156,3 +160,15 @@ jobs:
             --verify-tag `
             --title "Melos $env:DISPLAY_VERSION" `
             --notes-file ".\RELEASE_NOTES.md"
+
+      - name: Publish verified in-app update manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.MELOS_PUBLISH_TOKEN || github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          .\installer\publish-update-manifest.ps1 -Tag $env:GITHUB_REF_NAME `
+            -ExpectedVersion $env:VERSION `
+            -ExpectedInstallerSha256 $env:INSTALLER_HASH `
+            -ExpectedInstallerSize ([long]$env:INSTALLER_SIZE) -Publish

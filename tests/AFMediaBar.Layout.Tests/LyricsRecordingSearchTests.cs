@@ -1,3 +1,4 @@
+using System.Net.Http;
 using AFMediaBar.Classes.Services.Lyrics;
 using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Searchers;
@@ -184,4 +185,124 @@ public sealed class LyricsRecordingSearchTests
         finally { pending.SetResult([]); }
         Assert.AreEqual(1, calls);
     }
+
+    [TestMethod]
+    public async Task AStalledAlbumQueryCannotBlockTheNextRecordingSearch()
+    {
+        var track = new TrackMetadata { Title = "Song", Artist = "A", Album = "Album", DurationMs = 200000 };
+        var expected = Song("Song", ["A"]);
+        var stalled = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        try
+        {
+            var result = await LyricsSearch.FindAsync(track, query =>
+            {
+                calls.Add(query);
+                return query == "Song A Album" ? stalled.Task : Task.FromResult<List<ISearchResult>?>([expected]);
+            }, MatchType.High, default, hedgeDelay: TimeSpan.FromMilliseconds(40)).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.AreSame(expected, result);
+            CollectionAssert.AreEqual(new[] { "Song A Album", "Song A" }, calls);
+        }
+        finally
+        {
+            stalled.TrySetException(new HttpRequestException("Late fault from the abandoned lookup"));
+        }
+    }
+
+    [TestMethod]
+    public async Task AThirdAliasCannotStartWhileBothSearchLanesArePending()
+    {
+        var track = new TrackMetadata
+        {
+            Title = "Song", Artist = "가수 (Elaine Kim)", Album = "Album", DurationMs = 200000
+        };
+        var expected = Song("Song", ["Elaine Kim"], "Album", 200000);
+        var first = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var running = LyricsSearch.FindAsync(track, _ =>
+        {
+            var call = Interlocked.Increment(ref calls);
+            if (call == 1)
+                return first.Task;
+            if (call == 2)
+            {
+                secondStarted.TrySetResult();
+                return second.Task;
+            }
+            return Task.FromResult<List<ISearchResult>?>([expected]);
+        }, MatchType.High, default, hedgeDelay: TimeSpan.FromMilliseconds(30));
+
+        try
+        {
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await Task.Delay(150);
+            Assert.AreEqual(2, Volatile.Read(ref calls));
+            second.TrySetResult([]);
+            Assert.AreSame(expected, await running.WaitAsync(TimeSpan.FromSeconds(1)));
+            Assert.AreEqual(3, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            first.TrySetResult([]);
+            second.TrySetResult([]);
+        }
+    }
+
+    [TestMethod]
+    public async Task SlowExactReleaseCanStillWinAfterHedgeStarts()
+    {
+        var track = new TrackMetadata { Title = "Song", Artist = "A", Album = "Album", DurationMs = 200000 };
+        var album = Song("Song", ["A"], "Album", 200000);
+        var compilation = Song("Song", ["A"], "Compilation", 200000);
+        var initial = new TaskCompletionSource<List<ISearchResult>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+
+        var result = await LyricsSearch.FindAsync(track, query =>
+        {
+            calls.Add(query);
+            if (query == "Song A Album")
+                return initial.Task;
+            initial.TrySetResult([album]); // Exact result arrives only after the hedge starts.
+            return Task.FromResult<List<ISearchResult>?>([compilation]);
+        }, MatchType.High, default, hedgeDelay: TimeSpan.FromMilliseconds(40)).WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.AreSame(album, result);
+        CollectionAssert.AreEqual(new[] { "Song A Album", "Song A" }, calls);
+    }
+
+
+    [TestMethod]
+    public async Task AlbumMismatchDoesNotHideAnExactReleaseFromTheNextQuery()
+    {
+        var track = new TrackMetadata { Title = "Song", Artist = "A", Album = "Album", DurationMs = 200000 };
+        var compilation = Song("Song", ["A"], "Compilation", 200000);
+        var album = Song("Song", ["A"], "Album", 200200);
+        Assert.AreEqual(MatchType.High, LyricsMatchPolicy.Evaluate(track, compilation));
+        var match = await LyricsSearch.FindAsync(track,
+            query => Task.FromResult<List<ISearchResult>?>(query == "Song A Album" ? [compilation] : [album]),
+            MatchType.High, default);
+        Assert.AreSame(album, match);
+        var fallback = await LyricsSearch.FindAsync(track,
+            query => Task.FromResult<List<ISearchResult>?>(query == "Song A Album" ? [compilation] : []),
+            MatchType.High, default);
+        Assert.AreSame(compilation, fallback);
+    }
+
+
+    [TestMethod]
+    public async Task CatalogCanIndexTheReleaseOnlyUnderTheAlternateArtistSpelling()
+    {
+        var track = new TrackMetadata
+        {
+            Title = "Song", Artist = "김 (Elaine Kim)", Album = "Full Album", DurationMs = 200000
+        };
+        var expected = Song("Song", ["Elaine Kim"], "Full Album");
+        var result = await LyricsSearch.FindAsync(track,
+            query => Task.FromResult<List<ISearchResult>?>(query == "Song Elaine Kim Full Album" ? [expected] : []),
+            MatchType.High, default);
+        Assert.AreSame(expected, result);
+    }
+
 }

@@ -1,3 +1,5 @@
+using AFMediaBar.Classes.Services.Lyrics;
+using Microsoft.Extensions.DependencyInjection;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
@@ -112,6 +114,62 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
             AppLogService.Current?.Warn(
                 "Settings",
                 $"无法打开 Windows 视觉效果设置 / failed to open Windows visual effects settings: {ex.Message}");
+        }
+    }
+
+    private async void SodaShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        var media = App.Services.GetRequiredService<MediaSessionService>();
+        var (before, generation) = media.CaptureSharedLyricsContext();
+        var input = SodaShareLink.Text;
+        bool soda = SodaShareLyrics.TryUrl(input, out _, out _);
+        bool kuwo = KuwoShareLyrics.TryTrackId(input, out _);
+        bool kugou = KugouShareLyrics.TryGetHash(input, out _);
+        if (!soda && !kuwo && !kugou)
+        {
+            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.BadLink");
+            return;
+        }
+        if (!before.IsConnected || before.Duration <= 0 ||
+            (soda && !MediaSourceKindPolicy.MatchesSourceId(before.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments)) ||
+            (kuwo && !KuwoShareLyrics.IsSource(before.SourceId)) ||
+            (kugou && !KugouShareLyrics.IsKugouSource(before.SourceId)))
+        {
+            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.NeedPlayer");
+            return;
+        }
+        SodaShareButton.IsEnabled = false;
+        SodaShareLink.IsEnabled = false;
+        SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.Loading");
+        try
+        {
+            AFMediaBar.Classes.Models.LyricsResult? lyrics;
+            if (soda)
+            {
+                var match = await SodaShareLyrics.FetchAsync(input);
+                lyrics = match is not null && SodaShareLyrics.SameSong(before, match) ? match.Lyrics : null;
+            }
+            else if (kuwo)
+            {
+                lyrics = await KuwoShareLyrics.FetchAsync(input, before, CancellationToken.None);
+            }
+            else
+            {
+                var request = new AFMediaBar.Classes.Models.LyricsRequest(
+                    before.Title, before.Artist, "", before.Duration, null, SourceAppId: before.SourceId);
+                lyrics = await new KugouLyricsProvider().GetLyricsForShareAsync(request, input, CancellationToken.None);
+            }
+            SodaShareStatus.Text = Translations.Get(lyrics is null ? "Lyrics.SodaShare.NoLyrics" :
+                media.ApplySharedLyrics(before, generation, lyrics) ? "Lyrics.SodaShare.Applied" : "Lyrics.SodaShare.Mismatch");
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException or System.IO.IOException)
+        {
+            SodaShareStatus.Text = Translations.Get("Lyrics.SodaShare.NoLyrics");
+        }
+        finally
+        {
+            SodaShareButton.IsEnabled = true;
+            SodaShareLink.IsEnabled = true;
         }
     }
 

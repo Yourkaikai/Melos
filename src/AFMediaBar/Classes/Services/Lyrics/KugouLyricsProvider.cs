@@ -54,6 +54,56 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             return null;
         }
 
+        return await BuildResultAsync(request, kugou.Hash, candidate,
+            LyricsAdoptionPolicy.ToScore(kugou.MatchType), cancellationToken);
+    }
+
+    internal async Task<LyricsResult?> GetLyricsForShareAsync(
+        LyricsRequest request, string? link, CancellationToken cancellationToken)
+    {
+        if (!KugouShareLyrics.IsKugouSource(request.SourceAppId) ||
+            !KugouShareLyrics.TryGetHash(link, out var hash) ||
+            request.DurationSeconds is not double duration || !double.IsFinite(duration) || duration <= 0)
+            return null;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        try
+        {
+            var response = await _api.GetSearchLyrics(hash: hash).WaitAsync(deadline.Token);
+            var candidate = SelectSharedCandidate(request, response?.Candidates ?? []);
+            return candidate is null ? null :
+                await BuildResultAsync(request, hash, candidate, 100, deadline.Token);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or System.Net.Http.HttpRequestException
+                                   or Newtonsoft.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static SearchLyricsResponse.Candidate? SelectSharedCandidate(
+        LyricsRequest request, IEnumerable<SearchLyricsResponse.Candidate> candidates)
+    {
+        if (request.DurationSeconds is not double duration)
+            return null;
+        return candidates
+            .Where(c => !string.IsNullOrWhiteSpace(c.Id) && !string.IsNullOrWhiteSpace(c.AccessKey) &&
+                        KugouShareLyrics.MatchesRecording(request, c.Song, c.Singer, c.Duration))
+            .OrderBy(c => Math.Abs(duration * 1000 - c.Duration))
+            .ThenByDescending(c => c.Score)
+            .FirstOrDefault();
+    }
+
+    private async Task<LyricsResult?> BuildResultAsync(
+        LyricsRequest request, string hash, SearchLyricsResponse.Candidate candidate, int score,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         string? krc;
         try
@@ -81,9 +131,9 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             durationSeconds: request.DurationSeconds,
             filterInfoLines: request.FilterInfoLines);
         return document.Lines.Count > 0
-            ? new LyricsResult(SourceName, document, LyricsAdoptionPolicy.ToScore(kugou.MatchType))
+            ? new LyricsResult(SourceName, document, score)
             {
-                TimingKey = $"{SourceName}:{kugou.Hash}:{candidate.Id}"
+                TimingKey = $"{SourceName}:{hash}:{candidate.Id}"
             }
             : null;
     }
