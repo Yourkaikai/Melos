@@ -600,12 +600,13 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             if (!TaskbarOverlayRangePolicy.TryResolve(windowRect, taskbarRect, orientation, out var range, out _))
                 return;
 
-            // 几何只能说明“有一个窄窗口盖在任务栏带上”，无法区分 Windows 10 搜索框与截图工具的浮动工具条。
-            // 只有 Windows Shell 自己的体验进程可以进入占用区；普通应用覆盖任务栏时不应让媒体栏折叠或跳位。
-            // Geometry only says that a narrow window overlaps the taskbar band; it cannot distinguish the Windows 10 search box
-            // from a capture tool's floating toolbar. Only Windows Shell experience processes may become occupancy, because an
-            // ordinary application covering the taskbar must not collapse or move the media bar.
-            if (!TaskbarOverlayOwnerPolicy.IsShellOwned(TryGetProcessName(processId)))
+            // A quote ticker may reserve a taskbar slot as a top-level tool window.
+            // Require full containment so its settings and tooltip windows do not reserve space.
+            var processName = TryGetProcessName(processId);
+            bool isQuoteSlot = string.Equals(processName, "BtcTaskbar", StringComparison.OrdinalIgnoreCase)
+                && windowRect.Left >= taskbarRect.Left && windowRect.Right <= taskbarRect.Right
+                && windowRect.Top >= taskbarRect.Top && windowRect.Bottom <= taskbarRect.Bottom;
+            if (!isQuoteSlot && !TaskbarOverlayOwnerPolicy.IsShellOwned(processName))
             {
                 if (ShouldLogRejectedOverlay(TaskbarOverlayRejection.NotShellOwned))
                 {
