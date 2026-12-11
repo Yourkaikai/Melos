@@ -1,0 +1,46 @@
+name: Artwork lifetime A-B (isolated QA)
+on:
+  push:
+    branches: [perf/artwork-stream-lifetime-20261209]
+    paths:
+      - ".github/workflows/artwork-stream-lifetime-qa.yml"
+      - "qa/artwork-stream-lifetime/**"
+      - "src/AFMediaBar/Classes/Utils/ArtworkLoader.cs"
+
+permissions:
+  contents: read
+
+jobs:
+  x64-wpf-artwork:
+    name: x64 WPF artwork retention and pixel parity
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Candidate checkout
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Exact stock checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 1c2a1b4689dc63c4f9fde5924b20c535921fc425
+          path: stock
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Synthetic images, real production loader and independent processes
+        shell: pwsh
+        run: |
+          dotnet --info
+          if ($LASTEXITCODE) { throw ".NET environment unavailable" }
+          & ./candidate/qa/artwork-stream-lifetime/Invoke-ArtworkStreamProbe.ps1 -Stock ./stock -Candidate ./candidate -Results "$env:RUNNER_TEMP/artwork-stream-lifetime"
+      - name: Save raw numerical and pixel witnesses (synthetic only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artwork-lifetime-witness
+          path: |
+            ${{ runner.temp }}/artwork-stream-lifetime/*.log
+          if-no-files-found: ignore

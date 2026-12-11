@@ -33,6 +33,39 @@ internal static class ArtworkLoader
     private readonly record struct CachedThumbnail(BitmapImage? Image, int DecodeCap);
     private sealed record BoxedHash(int HashCode);
 
+    /// <summary>
+    /// BitmapImage keeps its StreamSource even after OnLoad; MemoryStream.Dispose does not
+    /// clear its backing array. Let WIC borrow the same seekable input during EndInit only,
+    /// then drop the reference without changing the caller's stream ownership or decoded pixels.
+    /// </summary>
+    private sealed class ThumbnailDecodeStream(Stream source) : Stream
+    {
+        private Stream? _source = source;
+        private Stream Source => _source ?? throw new ObjectDisposedException(nameof(ThumbnailDecodeStream));
+
+        // WIC's stream bridge checks seekability and writability to choose its buffering path.
+        public override bool CanRead => _source?.CanRead == true;
+        public override bool CanSeek => _source?.CanSeek == true;
+        public override bool CanWrite => _source?.CanWrite == true;
+        public override long Length => Source.Length;
+        public override long Position { get => Source.Position; set => Source.Position = value; }
+        public override long Seek(long offset, SeekOrigin origin) => Source.Seek(offset, origin);
+        public override int Read(byte[] buffer, int offset, int count) => Source.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => Source.Read(buffer);
+        public override int ReadByte() => Source.ReadByte();
+        public override void Flush() => Source.Flush();
+        public override void SetLength(long value) => Source.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => Source.Write(buffer, offset, count);
+        public override void Write(ReadOnlySpan<byte> buffer) => Source.Write(buffer);
+        public override void WriteByte(byte value) => Source.WriteByte(value);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _source = null;
+            base.Dispose(disposing);
+        }
+    }
+
     /// <summary>当前内存中缓存的缩略图条目数（仅供诊断与测试校验）。/ Number of currently cached thumbnail entries (for diagnostics and tests).</summary>
     internal static int CachedThumbnailCount
     {
@@ -186,9 +219,12 @@ internal static class ArtworkLoader
                 }
             }
 
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
+            using (var decodeSource = new ThumbnailDecodeStream(stream))
+            {
+                image.StreamSource = decodeSource;
+                image.EndInit();
+                image.Freeze();
+            }
 
             if (token.IsCancellationRequested) return null;
             RememberImageHash(image, hashCode);
