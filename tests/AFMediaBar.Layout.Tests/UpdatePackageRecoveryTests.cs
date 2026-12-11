@@ -26,15 +26,16 @@ public sealed class UpdatePackageRecoveryTests
     }
 
     [STATestMethod]
-    public void RetryAfterAllSourcesFailedDownloadsAgainAndCanRecoverACorruptReadyFile()
+    public void RetryRefreshesChangedHashAndCanRecoverACorruptReadyFile()
     {
         Directory.CreateDirectory(_directory);
         var manifestPath = Path.Combine(_directory, "latest.json");
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
+        void WriteManifest(string digest) => File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
         {
             product = "melos", version = "91.0", accelerators = Array.Empty<string>(),
-            packages = new[] { new { url = "https://example.com/Melos-Setup-V91.exe", sha256 = Digest } }
+            packages = new[] { new { url = "https://example.com/Melos-Setup-V91.exe", sha256 = digest } }
         }));
+        WriteManifest(new string('a', 64));
         var previousOverride = Environment.GetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable);
         var previousSettings = SettingsManager.Current.Update;
         try
@@ -42,9 +43,10 @@ public sealed class UpdatePackageRecoveryTests
             Environment.SetEnvironmentVariable(UpdateManifestClient.ManifestUrlOverrideVariable, manifestPath);
             var attempts = 0;
             using var client = new HttpClient(new Handler(_ =>
-                Interlocked.Increment(ref attempts) == 1
-                    ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
-                    : Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) })));
+            {
+                Interlocked.Increment(ref attempts);
+                return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(Package) });
+            }));
             var store = new UpdatePackageStore(_directory);
             using var mutex = new InstallCoordinatorMutex();
             using var service = new UpdateService(new UpdateManifestClient(), new UpdatePackageDownloader(store, client,
@@ -56,6 +58,8 @@ public sealed class UpdatePackageRecoveryTests
             service.StartDownload();
             PumpUntil(() => !service.CurrentState.IsBusy);
             Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+            Assert.IsNull(store.ReadPendingRecord());
+            WriteManifest(Digest);
             service.StartDownload();
             PumpUntil(() => !service.CurrentState.IsBusy);
             Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);
@@ -77,6 +81,24 @@ public sealed class UpdatePackageRecoveryTests
             Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
             Assert.IsFalse(File.Exists(record.Path));
             Assert.IsNull(store.ReadPendingRecord());
+
+            // An unavailable manifest must not trigger a transfer using stale metadata.
+            File.Delete(manifestPath);
+            service.StartDownload();
+            PumpUntil(() => !service.CurrentState.IsBusy);
+            Assert.AreEqual(UpdatePhase.Failed, service.CurrentState.Phase);
+            Assert.IsNull(service.CurrentState.Manifest);
+            Assert.AreEqual(UpdatePrimaryAction.Check, UpdatePresentationPolicy.ResolvePrimaryAction(service.CurrentState));
+            Assert.AreEqual(2, attempts);
+
+            WriteManifest(Digest);
+            var recheck = service.CheckAsync(manual: true);
+            PumpUntil(() => recheck.IsCompleted);
+            recheck.GetAwaiter().GetResult();
+            Assert.AreEqual(UpdatePhase.Available, service.CurrentState.Phase);
+            Assert.AreEqual(UpdatePrimaryAction.Download, UpdatePresentationPolicy.ResolvePrimaryAction(service.CurrentState));
+            Assert.AreEqual(2, attempts, "Checking must not start a new download without user input.");
+
             service.StartDownload();
             PumpUntil(() => !service.CurrentState.IsBusy);
             Assert.AreEqual(UpdatePhase.Ready, service.CurrentState.Phase);

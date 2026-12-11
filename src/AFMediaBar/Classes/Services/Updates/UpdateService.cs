@@ -278,7 +278,54 @@ public sealed class UpdateService : IDisposable
             !TryBeginOperation(state, UpdatePhase.Downloading, out var token))
             return;
 
-        _ = Task.Run(() => DownloadLoopAsync(manifest, token));
+        _ = Task.Run(() => state.Phase == UpdatePhase.Failed
+            ? RefreshManifestAndRetryAsync(manifest, token)
+            : DownloadLoopAsync(manifest, token));
+    }
+
+    private async Task RefreshManifestAndRetryAsync(UpdateManifest previousManifest, CancellationToken token)
+    {
+        // The same release URL may now point to a different official asset.
+        // A retry must consult the trusted manifest again, never waive verification.
+        UpdateManifestFetchResult fetch;
+        try
+        {
+            fetch = await _manifestClient.FetchAsync($"Melos/{CurrentVersion}", token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            PublishState(CurrentState with { Phase = UpdatePhase.Available, ActiveSource = null });
+            return;
+        }
+
+        if (_disposed)
+            return;
+        if (token.IsCancellationRequested)
+        {
+            PublishState(CurrentState with { Phase = UpdatePhase.Available, ActiveSource = null });
+            return;
+        }
+
+        if (fetch.Manifest is not { } manifest)
+        {
+            PublishState(CurrentState with
+            {
+                Phase = UpdatePhase.Failed,
+                Manifest = null,
+                FailureReason = fetch.FailureReason
+            });
+            return;
+        }
+
+        if (manifest.Version != previousManifest.Version || !manifest.HasInstallablePackage ||
+            !UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, manifest.Version))
+        {
+            ApplyManifest(manifest, manual: true);
+            return;
+        }
+
+        PublishState(CurrentState with { Manifest = manifest });
+        await DownloadLoopAsync(manifest, token).ConfigureAwait(false);
     }
 
     /// <summary>取消正在进行的下载或校验；已完成的下载不受影响。/ Cancels an in-flight download or verification; a finished download is unaffected.</summary>
