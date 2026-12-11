@@ -1,0 +1,34 @@
+name: Settings search desktop smoke (draft only)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/settings-search-context-smoke.yml'
+      - 'tests/SettingsSearch.Check/**'
+      - 'src/AFMediaBar/Classes/Services/Appearance/SettingsSearch*.cs'
+      - 'src/AFMediaBar/Views/Windows/SettingsWindow.xaml*'
+      - 'src/AFMediaBar/Views/Pages/DisplayModesPage.xaml*'
+
+permissions:
+  contents: read
+
+jobs:
+  settings-search:
+    if: github.head_ref == 'fix/settings-search-context-20261209' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build the application without shipping anything
+        run: dotnet publish .\src\AFMediaBar\AFMediaBar.csproj -c Release -r win-x64 --self-contained true -p:BuildInParallel=false -o .\artifacts\search-probe
+      - name: Open settings and check live keyboard search against the card section
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: .\tests\SettingsSearch.Check\SearchSmoke.ps1 -Application .\artifacts\search-probe\AFMediaBar.exe

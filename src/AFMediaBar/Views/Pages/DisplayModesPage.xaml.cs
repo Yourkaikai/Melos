@@ -540,6 +540,14 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
         }
     }
 
+    internal SettingsSearchMode SearchMode => ViewModel.SelectedMode switch
+    {
+        DisplayModeSelection.DynamicIsland => SettingsSearchMode.DynamicIsland,
+        DisplayModeSelection.DesktopCard => SettingsSearchMode.DesktopCard,
+        DisplayModeSelection.FloatingBall => SettingsSearchMode.FloatingBall,
+        _ => SettingsSearchMode.Taskbar
+    };
+
     private void OnDesktopCardSettingsChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(SyncDesktopCardControls);
 
