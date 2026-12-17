@@ -200,7 +200,8 @@
         </ResourceDictionary>
     </ui:FluentWindow.Resources>
 
-    <Grid x:Name="PanelRoot" Margin="18,18,18,22" Background="{x:Null}" KeyboardNavigation.TabNavigation="Cycle" RenderTransformOrigin="0.5,1" ClipToBounds="False">
+    <Grid x:Name="PanelRoot" Margin="18,18,18,22" Background="{x:Null}" KeyboardNavigation.TabNavigation="Cycle" RenderTransformOrigin="0.5,1" ClipToBounds="False"
+          MouseLeftButtonDown="PanelRoot_MouseLeftButtonDown">
         <Grid.RenderTransform>
             <TransformGroup>
                 <TranslateTransform x:Name="PanelTranslate" />

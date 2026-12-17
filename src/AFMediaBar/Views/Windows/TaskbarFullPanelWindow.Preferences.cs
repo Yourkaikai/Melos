@@ -129,6 +129,8 @@ public partial class TaskbarFullPanelWindow
             bool paletteChanged = themeChanged || focusPaletteChanged || material.FollowArtwork != oldMaterial.FollowArtwork ||
                 material.Color1 != oldMaterial.Color1 || material.Color2 != oldMaterial.Color2 || material.Color3 != oldMaterial.Color3;
             _lastPanelPreferences = next;
+            if (pinChanged && !next.StayOpen)
+                ClearPanelCustomPlacement(reposition: true);
             if (!_isResizing && !_isSpringResetting && (scaleChanged || e.PropertyName is null))
                 _activePanelScale = next.Normalize().PanelScale;
             if (themeChanged || materialChanged || focusPaletteChanged)

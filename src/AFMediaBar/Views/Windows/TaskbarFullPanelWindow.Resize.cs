@@ -393,6 +393,21 @@ public partial class TaskbarFullPanelWindow
     {
         base.OnDpiChanged(oldDpi, newDpi);
         RefreshPanelResizeCursors();
+        if (!_hasCustomPanelPlacement || _isDraggingPanel || _isReapplyingCustomPlacement || _gpuResizeActive)
+            return;
+        var current = VisualTreeHelper.GetDpi(this);
+        if (Math.Abs(current.DpiScaleX - _gpuResizeDpiX) < 0.01 && Math.Abs(current.DpiScaleY - _gpuResizeDpiY) < 0.01)
+            return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (!_hasCustomPanelPlacement || _isDraggingPanel || _isReapplyingCustomPlacement ||
+                !IsVisible || _isClosing || _gpuResizeActive)
+                return;
+            var latest = VisualTreeHelper.GetDpi(this);
+            if (Math.Abs(latest.DpiScaleX - _gpuResizeDpiX) < 0.01 && Math.Abs(latest.DpiScaleY - _gpuResizeDpiY) < 0.01)
+                return;
+            ReapplyCustomPanelPlacement();
+        }));
     }
 
     private void EnsurePanelResizeCursors()
@@ -836,6 +851,12 @@ public partial class TaskbarFullPanelWindow
         });
     }
 
+    private void InvalidateFixedPanelEnvelopeCache()
+    {
+        _lastEnvPhysX = _lastEnvPhysY = int.MinValue;
+        _lastEnvPhysW = _lastEnvPhysH = -1;
+    }
+
     private void EnsurePanelEnvelopeTransform()
     {
         if (_gpuResizeTransformGroup is not null)
@@ -964,7 +985,7 @@ public partial class TaskbarFullPanelWindow
     /// Pre-sizes a click-through fixed resize envelope HWND once on open/layout change so press, 240 Hz drag,
     /// release, and spring reset perform zero SetWindowPos calls and zero DWM/MIL layered-window flashes.
     /// </summary>
-    private bool TrySyncFixedPanelEnvelope(Rect anchorPhys, Rect workPhys, double sx, double sy)
+    private bool TrySyncFixedPanelEnvelope(Rect anchorPhys, Rect workPhys, double sx, double sy, TaskbarEdge? anchorEdgeOverride = null)
     {
         if (HeroDeck is null || PanelRoot is null || PanelStack is null || WorkAreaScale is null ||
             _isClosing || PresentationSource.FromVisual(this) is null)
@@ -979,7 +1000,7 @@ public partial class TaskbarFullPanelWindow
         double cardW = HeroDeck.Width > 0 ? HeroDeck.Width : 636.0;
         double cardH = HeroDeck.Height > 0 ? HeroDeck.Height : 224.0;
         double extraH = GetSourceFollowStripExtraHeight();
-        var resolvedEdge = TaskbarPopupPlacement.ResolveAnchorEdge(workPhys, anchorPhys, _anchorEdge);
+        var resolvedEdge = TaskbarPopupPlacement.ResolveAnchorEdge(workPhys, anchorPhys, anchorEdgeOverride ?? _anchorEdge);
         Rect workDip = new(workPhys.Left / sx, workPhys.Top / sy, workPhys.Width / sx, workPhys.Height / sy);
         Rect anchorDip = new(anchorPhys.Left / sx, anchorPhys.Top / sy, anchorPhys.Width / sx, anchorPhys.Height / sy);
         double maxFit = FullPanelResizePolicy.ComputeMaxFitScale(cardW, cardH, extraH, workDip, anchorDip, resolvedEdge);
@@ -1074,7 +1095,7 @@ public partial class TaskbarFullPanelWindow
 
     private bool TryBeginGpuPanelResizeEnvelope(double minScale, double maxScale, string edge)
     {
-        if (_gpuResizeActive || HeroDeck is null || PanelRoot is null || PanelStack is null || WorkAreaScale is null ||
+        if (_gpuResizeActive || _hasCustomPanelPlacement || HeroDeck is null || PanelRoot is null || PanelStack is null || WorkAreaScale is null ||
             !IsVisible || _isClosing || PresentationSource.FromVisual(this) is null)
         {
             return false;
@@ -1474,6 +1495,8 @@ public partial class TaskbarFullPanelWindow
 
     private void PanelResizeGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (_hasCustomPanelPlacement)
+            return;
         EnsurePanelResizeCursors();
         if (_isClosing || sender is not FrameworkElement grip || grip.Tag is not string edge)
             return;
@@ -1701,7 +1724,7 @@ public partial class TaskbarFullPanelWindow
 
     private void BeginPanelScaleSpringReset()
     {
-        if (_isClosing)
+        if (_isClosing || _hasCustomPanelPlacement)
             return;
 
         if (_isResizing)
@@ -1812,8 +1835,7 @@ public partial class TaskbarFullPanelWindow
         UnsubscribeGpuPanelDragRendering();
         _gpuResizeActive = false;
         _panelFixedEnvelopeActive = false;
-        _lastEnvPhysX = _lastEnvPhysY = int.MinValue;
-        _lastEnvPhysW = _lastEnvPhysH = -1;
+        InvalidateFixedPanelEnvelopeCache();
         if (PanelStack is not null)
             PanelStack.RenderTransform = null;
         if (_hoverLeaveDebounceTimer is not null)

@@ -474,6 +474,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     {
         if (_gpuResizeActive)
             return;
+        if (_isDraggingPanel)
+            return;
+        if (_hasCustomPanelPlacement)
+        {
+            ReapplyCustomPanelPlacement();
+            return;
+        }
         var monitor = _displayMonitorService.ResolveFixedMonitor(targetMonitorDeviceId);
         var scaleX = Math.Max(1d / 96d, (monitor?.DpiX ?? 96) / 96d);
         var scaleY = Math.Max(1d / 96d, (monitor?.DpiY ?? 96) / 96d);
@@ -1436,6 +1443,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        ClearPanelCustomPlacement(reposition: false);
+        _isDraggingPanel = false;
         RetirePendingReconnect();
         StopCloseFallbackTimer();
         DisposeSolidColorThemeHooks();
