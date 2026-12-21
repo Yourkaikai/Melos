@@ -1,34 +1,24 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.13",
+  "version": "2.0.15",
   "mandatory": false,
-  "title": "Melos V2.0.13",
+  "title": "Melos V2.0.15",
   "changelog": [
-    "减少悬停、打开和再次展开播放卡片时的卡顿。Windows 10 上胶囊默认独立停靠。Windows 11 如遇任务栏一起卡住，可在「设置 → 应用 → 常用」开启「独立停靠胶囊」，重启 Melos 生效。",
-    "改善网易云音乐最小化时的进度跳转。遇到推广遮挡时，可选择关闭推广再试。改善 QQ 音乐隐藏窗口时的跳转，拖动前已暂停的歌曲会尽量保持暂停。",
-    "在「设置 → 胶囊与卡片 → 位置」可以选择任务栏胶囊、灵动岛或悬浮球。拖出的胶囊调宽后，歌词有更多空间。改进副屏拖动、悬停预览和卡片展开动画。",
-    "专注模式支持用本地图片作背景。右键胶囊可打开听歌识曲网页，按住 Shift 再点右键可直接进入设置。托盘图标的左键和滚轮操作可以分别关闭。",
-    "改善多人合唱歌词匹配、Apple Music 封面刷新和 Spotify 播控。减少切歌时积压的封面，新增可选的「软件渲染」，用于排查显示异常。"
+    "换上蓝白音符图标，播放卡片的配色更贴近专辑封面。鼠标停在卡片上时，全屏和设置不再自动消失。有译文的歌曲可以直接在卡片上切换原文和译文。",
+    "在「设置 → 歌词 → 更换歌词」中，可以为当前歌曲挑选其他版本，也能恢复自动匹配。改善日语歌曲、多歌手合唱和同名歌曲的歌词匹配，减少歌词回跳和译文错行。",
+    "在「设置 → 交互」中，可以选择拖出悬浮胶囊后是否保留任务栏胶囊，或让桌面上的胶囊和卡片在鼠标经过时暂时隐藏。桌面卡片支持锁定位置和鼠标穿透，右键托盘图标可恢复操作。",
+    "卡片设置分为「样式」「歌词」「控制与动效」，间奏和无歌词时的旋律可以分别设置。全屏专注会记住歌词氛围，也可以选择只在全屏播放时保持亮屏。",
+    "改善 Windows 10 和独立停靠模式下胶囊被任务栏遮挡、卡片展开动画缺失、水纹和极光停住的问题。改善竖向任务栏显示，以及部分音响开启音频增强后频谱不动的情况。",
+    "改善网易云音乐切歌后封面与红心更新滞后、QQ 音乐切歌和进度读取卡顿的问题。减少切换音频设备后音量跳变，改善 Spotify 播放中歌词消失的情况。",
+    "改善应用内更新下载中断和接近完成时长时间等待的问题。手动安装时可跳过联网补装微软组件。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.13",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.15",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe",
-      "size": 127644185,
-      "sha256": "1f01fc5ce7facca56f58012a7c5d2635e9e07965371a93c490e971d0e552cda5"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.13/Melos-Setup-V2.0.13.exe",
-      "size": 127644185,
-      "sha256": "1f01fc5ce7facca56f58012a7c5d2635e9e07965371a93c490e971d0e552cda5"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe",
+      "size": 128041655,
+      "sha256": "dc482b53958a7916f15fc25f9ea09d9272ba02eeefdc11e2b1709daef3049310"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.13/Melos-V2.0.13-win-x64.zip",
-      "size": 151978144,
-      "sha256": "c81f7e997ad6effab969b413c7ca6c381299fc57f74a25516b13e24c4025155a"
-    }
-  }
+  ]
 }
