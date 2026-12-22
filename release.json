@@ -1,41 +1,43 @@
 {
-  "version": "V2.0.17",
-  "title": "Melos V2.0.17",
-  "installerFilename": "Melos-Setup-V2.0.17.exe",
-  "portableFilename": "Melos-V2.0.17-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.17-source.zip",
+  "version": "V2.0.18",
+  "title": "Melos V2.0.18",
+  "installerFilename": "Melos-Setup-V2.0.18.exe",
+  "portableFilename": "Melos-V2.0.18-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.18-source.zip",
   "changelog": [
-    "改善静置后点击胶囊时的卡顿。展开卡片不再等待后台内存回收，连续操作时也能正常展开和收起。",
-    "Windows 10 和 11 的任务栏胶囊统一独立停靠，降低 Melos 无响应时影响整条任务栏的风险。「独立停靠胶囊」开关已移除，无需手动开启。",
-    "改善点击任务栏时胶囊短暂被遮住的问题。卡片从胶囊所在位置展开，收起时沿原路缩回。",
-    "开启自动宽度后，长歌词和译文能用上任务栏的空余位置。空间不足时仍会避让其他图标。",
-    "修正更新进度中显示的下载来源。使用国内直连时会显示 CNB。"
+    "专注模式的背景会随专辑封面变色。换歌时歌词自然过渡，画面不会被放大的封面挡住。",
+    "新增对 Windows 经典版 iTunes 的支持。播放音乐后可查看歌名、封面和歌词，控制播放、切歌和拖动进度。循环和随机播放取决于当前播放列表。",
+    "改善长时间静置后点击胶囊的响应，减少连续点击任务栏时胶囊被遮住的情况。",
+    "优化高刷新率屏幕上的歌词滚动，修复双语歌词换行时文字被裁切的问题。",
+    "改进 QQ 音乐拖动进度后的判断，减少跳转成功却提示失败的情况。切换播放器或输出设备后，旧的音量操作不再覆盖新设置。",
+    "改善 Apple Music 和网易云音乐切歌后的封面显示，修复网易云同名歌曲的收藏状态可能沿用上一首的问题。汽水音乐响应慢时，其他播放器也能继续操作。"
   ],
   "englishChangelog": [
-    "Opening a card after a period of inactivity no longer waits for background memory cleanup. Cards can finish opening and closing during continuous input.",
-    "On Windows 10 and 11, the capsule now docks independently to reduce the risk of an unresponsive Melos blocking the taskbar. The separate setting has been removed.",
-    "The capsule is less likely to slip behind the taskbar when you click it. The card expands from the capsule and shrinks back to the same point.",
-    "With automatic width enabled, longer lyrics and translations can use the available taskbar space while leaving room for other icons.",
-    "The update progress indicator now shows the active download source, including CNB for direct downloads in China."
+    "Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.",
+    "Classic iTunes for Windows can now supply song details and artwork for lyrics matching, playback controls, skipping and seeking. Repeat and shuffle depend on the active playlist.",
+    "Improved responsiveness after idle periods and reduced brief interruptions when the taskbar covers the capsule after repeated clicks.",
+    "Smoother lyric scrolling on high-refresh displays. Bilingual lines no longer get clipped as they move into focus.",
+    "QQ Music is less likely to report a failed seek after a successful jump. Old volume changes no longer overwrite newer adjustments after switching players or output devices.",
+    "Improved artwork updates in Apple Music and NetEase Cloud Music. NetEase favorites now distinguish same-name recordings on different albums. A slow Soda Music response no longer holds up controls for other players."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe",
-      "size": 127718046,
-      "sha256": "62937df205e19a02db4c6c984d16c9c636996ee7ea1c53b1bfcc7277f1512551",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
+      "size": 127707661,
+      "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip",
-      "size": 152055580,
-      "sha256": "cd86300a839d130a822dc4fd1c69adb391078e87b06c1de5a32a154a8782f5ac",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip",
+      "size": 152093390,
+      "sha256": "15f199b9d40ad0979b29b48fee27e49699c0e8680be3d62a6a2899102ca57180",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-source.zip",
-      "size": 82626811,
-      "sha256": "169fcd7210fd5bce8110ce9fd598ee41c7f6a145e133cd1701d6df464d995c26"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-source.zip",
+      "size": 82689093,
+      "sha256": "db37eca4029d6f193635ebf29b6fc30c2b6b5f3b16634456b66a481a3637cc26"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/SHA256SUMS.txt"
   }
 }
