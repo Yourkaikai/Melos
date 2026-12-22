@@ -1,35 +1,41 @@
 {
-  "version": "V2.0.16",
-  "title": "Melos V2.0.16",
-  "installerFilename": "Melos-Setup-V2.0.16.exe",
-  "portableFilename": "Melos-V2.0.16-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.16-source.zip",
+  "version": "V2.0.17",
+  "title": "Melos V2.0.17",
+  "installerFilename": "Melos-Setup-V2.0.17.exe",
+  "portableFilename": "Melos-V2.0.17-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.17-source.zip",
   "changelog": [
-    "恢复原来的唱片与唱片套图标。窗口图标跟随应用主题，托盘图标跟随任务栏的深浅配色。",
-    "任务栏胶囊自动停靠时，屏幕边缘会多留一点空隙。图标变多时先收窄间距，尽量保留歌词宽度。手动位置和左下角贴边模式保持不变。"
+    "改善静置后点击胶囊时的卡顿。展开卡片不再等待后台内存回收，连续操作时也能正常展开和收起。",
+    "Windows 10 和 11 的任务栏胶囊统一独立停靠，降低 Melos 无响应时影响整条任务栏的风险。「独立停靠胶囊」开关已移除，无需手动开启。",
+    "改善点击任务栏时胶囊短暂被遮住的问题。卡片从胶囊所在位置展开，收起时沿原路缩回。",
+    "开启自动宽度后，长歌词和译文能用上任务栏的空余位置。空间不足时仍会避让其他图标。",
+    "修正更新进度中显示的下载来源。使用国内直连时会显示 CNB。"
   ],
   "englishChangelog": [
-    "Restored the original record and sleeve icon. Window icons follow the app theme, and the tray icon follows the taskbar theme.",
-    "The capsule now leaves more room at the screen edge when docked automatically. As taskbar icons fill the space, the gap narrows first to preserve room for lyrics. Manual positions and the bottom-left corner mode are unchanged."
+    "Opening a card after a period of inactivity no longer waits for background memory cleanup. Cards can finish opening and closing during continuous input.",
+    "On Windows 10 and 11, the capsule now docks independently to reduce the risk of an unresponsive Melos blocking the taskbar. The separate setting has been removed.",
+    "The capsule is less likely to slip behind the taskbar when you click it. The card expands from the capsule and shrinks back to the same point.",
+    "With automatic width enabled, longer lyrics and translations can use the available taskbar space while leaving room for other icons.",
+    "The update progress indicator now shows the active download source, including CNB for direct downloads in China."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/Melos-Setup-V2.0.16.exe",
-      "size": 127704131,
-      "sha256": "c62dfaa2ac6d353a4bd1698786a5cc287d5d2a0673813bd6718b2fff0047fa21",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.16/Melos-Setup-V2.0.16.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe",
+      "size": 127718046,
+      "sha256": "62937df205e19a02db4c6c984d16c9c636996ee7ea1c53b1bfcc7277f1512551",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/Melos-V2.0.16-win-x64.zip",
-      "size": 152063933,
-      "sha256": "4bd63c0cdd043ed4431ea0793d17046ffb532d9e2c75b99d856a5124fe0471a6",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.16/Melos-V2.0.16-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip",
+      "size": 152055580,
+      "sha256": "cd86300a839d130a822dc4fd1c69adb391078e87b06c1de5a32a154a8782f5ac",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.17/Melos-V2.0.17-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/Melos-V2.0.16-source.zip",
-      "size": 82632030,
-      "sha256": "a41d55bbc771b0c7531b60ec32ae3e3ced35cd62ab24270c3cd32532d12473eb"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-V2.0.17-source.zip",
+      "size": 82626811,
+      "sha256": "169fcd7210fd5bce8110ce9fd598ee41c7f6a145e133cd1701d6df464d995c26"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/SHA256SUMS.txt"
   }
 }
