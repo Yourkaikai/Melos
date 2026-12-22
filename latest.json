@@ -1,36 +1,19 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "mandatory": false,
-  "title": "Melos V2.0.15",
+  "title": "Melos V2.0.16",
   "changelog": [
-    "换上蓝白音符图标，播放卡片的配色更贴近专辑封面。鼠标停在卡片上时，全屏和设置不再自动消失。有译文的歌曲可以直接在卡片上切换原文和译文。",
-    "在「设置 → 歌词 → 更换歌词」中，可以为当前歌曲挑选其他版本，也能恢复自动匹配。改善日语歌曲、多歌手合唱和同名歌曲的歌词匹配，减少歌词回跳和译文错行。",
-    "在「设置 → 交互」中，可以选择拖出悬浮胶囊后是否保留任务栏胶囊，或让桌面上的胶囊和卡片在鼠标经过时暂时隐藏。桌面卡片支持锁定位置和鼠标穿透，右键托盘图标可恢复操作。",
-    "卡片设置分为「样式」「歌词」「控制与动效」，间奏和无歌词时的旋律可以分别设置。全屏专注会记住歌词氛围，也可以选择只在全屏播放时保持亮屏。",
-    "改善 Windows 10 和独立停靠模式下胶囊被任务栏遮挡、卡片展开动画缺失、水纹和极光停住的问题。改善竖向任务栏显示，以及部分音响开启音频增强后频谱不动的情况。",
-    "改善网易云音乐切歌后封面与红心更新滞后、QQ 音乐切歌和进度读取卡顿的问题。减少切换音频设备后音量跳变，改善 Spotify 播放中歌词消失的情况。",
-    "改善应用内更新下载中断和接近完成时长时间等待的问题。手动安装时可跳过联网补装微软组件。"
+    "恢复原来的唱片与唱片套图标。窗口图标跟随应用主题，托盘图标跟随任务栏的深浅配色。",
+    "任务栏胶囊自动停靠时，屏幕边缘会多留一点空隙。图标变多时先收窄间距，尽量保留歌词宽度。手动位置和左下角贴边模式保持不变。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.15",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.16",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe",
-      "size": 128041655,
-      "sha256": "dc482b53958a7916f15fc25f9ea09d9272ba02eeefdc11e2b1709daef3049310"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.15/Melos-Setup-V2.0.15.exe",
-      "size": 128041655,
-      "sha256": "dc482b53958a7916f15fc25f9ea09d9272ba02eeefdc11e2b1709daef3049310"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/Melos-Setup-V2.0.16.exe",
+      "size": 127704131,
+      "sha256": "c62dfaa2ac6d353a4bd1698786a5cc287d5d2a0673813bd6718b2fff0047fa21"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.15/Melos-V2.0.15-win-x64.zip",
-      "size": 152309385,
-      "sha256": "2803e0aa57456864c525cb0428e2c0e3256e4be6995452285c6fd053eb5520b8"
-    }
-  }
+  ]
 }
