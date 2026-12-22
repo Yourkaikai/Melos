@@ -15,9 +15,21 @@
   "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.18",
   "packages": [
     {
+      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
+      "size": 127707661,
+      "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d"
+    },
+    {
       "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
       "size": 127707661,
       "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d"
     }
-  ]
+  ],
+  "downloads": {
+    "portableMirror": {
+      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip",
+      "size": 152093390,
+      "sha256": "15f199b9d40ad0979b29b48fee27e49699c0e8680be3d62a6a2899102ca57180"
+    }
+  }
 }
