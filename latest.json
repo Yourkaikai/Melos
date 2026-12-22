@@ -1,31 +1,22 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "mandatory": false,
-  "title": "Melos V2.0.16",
+  "title": "Melos V2.0.17",
   "changelog": [
-    "恢复原来的唱片与唱片套图标。窗口图标跟随应用主题，托盘图标跟随任务栏的深浅配色。",
-    "任务栏胶囊自动停靠时，屏幕边缘会多留一点空隙。图标变多时先收窄间距，尽量保留歌词宽度。手动位置和左下角贴边模式保持不变。"
+    "改善静置后点击胶囊时的卡顿。展开卡片不再等待后台内存回收，连续操作时也能正常展开和收起。",
+    "Windows 10 和 11 的任务栏胶囊统一独立停靠，降低 Melos 无响应时影响整条任务栏的风险。「独立停靠胶囊」开关已移除，无需手动开启。",
+    "改善点击任务栏时胶囊短暂被遮住的问题。卡片从胶囊所在位置展开，收起时沿原路缩回。",
+    "开启自动宽度后，长歌词和译文能用上任务栏的空余位置。空间不足时仍会避让其他图标。",
+    "修正更新进度中显示的下载来源。使用国内直连时会显示 CNB。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.16",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.17",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.16/Melos-Setup-V2.0.16.exe",
-      "size": 127704131,
-      "sha256": "c62dfaa2ac6d353a4bd1698786a5cc287d5d2a0673813bd6718b2fff0047fa21"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.16/Melos-Setup-V2.0.16.exe",
-      "size": 127704131,
-      "sha256": "c62dfaa2ac6d353a4bd1698786a5cc287d5d2a0673813bd6718b2fff0047fa21"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.17/Melos-Setup-V2.0.17.exe",
+      "size": 127718046,
+      "sha256": "62937df205e19a02db4c6c984d16c9c636996ee7ea1c53b1bfcc7277f1512551"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.16/Melos-V2.0.16-win-x64.zip",
-      "size": 152063933,
-      "sha256": "4bd63c0cdd043ed4431ea0793d17046ffb532d9e2c75b99d856a5124fe0471a6"
-    }
-  }
+  ]
 }
