@@ -264,4 +264,143 @@ public sealed partial class SpotifyTransportTests
         Assert.IsNull(await service.SetFavoriteAsync(Song, track, true, () => true));
         Assert.AreEqual((1, 1, 1), (modeWrites, seekWrites, libraryWrites));
     }
+
+    [TestMethod]
+    public async Task LocalizedArtistAndTitle_ForwardAcceptLanguageAndAutoSwitchLocale()
+    {
+        var cjkSong = Song with { Title = "蜚蜚", Artist = "陳僖儀", Duration = 216.4 };
+        var enSong = Song with { Title = "蜚蜚", Artist = "Sita Chan", Duration = 216.4 };
+        var player = new PlayerState { Name = "蜚蜚", Position = 60000 };
+        int reads = 0, writes = 0;
+        var languages = new List<string>();
+        HttpClient MakeHttp() => new(new Handler(r =>
+        {
+            var path = r.RequestUri!.AbsolutePath;
+            if (path == "/api/token") return Task.FromResult(Json(new { access_token = "token", expires_in = 3600 }));
+            if (path == "/v1/me/player")
+            {
+                reads++;
+                var lang = r.Headers.AcceptLanguage.ToString();
+                languages.Add(lang);
+                player.Artists = lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? ["陳僖儀"] : ["Sita Chan"];
+                return Task.FromResult(Json(new
+                {
+                    device = Local, is_playing = true, repeat_state = "off", shuffle_state = false, progress_ms = 60000,
+                    currently_playing_type = "track", actions = new { },
+                    item = new { type = "track", uri = TrackUri, name = "蜚蜚", duration_ms = 216373,
+                        artists = player.Artists.Select(name => new { name }) }
+                }));
+            }
+            writes++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }));
+
+        // 1) Matching preferredLanguage succeeds on the very first GET.
+        Seed(scope: SpotifyAuthorization.Scope);
+        using (var http = MakeHttp())
+        {
+            var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "zh-CN");
+            var track = await service.ReadTrackAsync(cjkSong);
+            Assert.IsNotNull(track);
+            Assert.AreEqual(1, reads);
+            Assert.AreEqual("zh-CN", languages[0]);
+            Assert.AreEqual(true, await service.SendAsync("next", () => true, cjkSong));
+            Assert.AreEqual(1, writes);
+        }
+
+        // 2) English OS locale with Chinese Spotify auto-switches to zh-* and caches it.
+        reads = writes = 0;
+        languages.Clear();
+        using (var http = MakeHttp())
+        {
+            var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "en-US");
+            Assert.AreEqual(true, await service.SendAsync("pause", () => true, cjkSong));
+            Assert.AreEqual(2, reads);
+            Assert.AreEqual("en-US", languages[0]);
+            Assert.IsTrue(languages[1].StartsWith("zh", StringComparison.OrdinalIgnoreCase));
+            Assert.AreEqual(true, await service.SendAsync("next", () => true, cjkSong));
+            Assert.AreEqual(3, reads, "Cached locale must avoid extra retry on subsequent clicks");
+            Assert.AreEqual(2, writes);
+        }
+
+        // 3) Chinese OS locale with English Spotify auto-switches to default/unlocalized metadata.
+        reads = writes = 0;
+        languages.Clear();
+        using (var http = MakeHttp())
+        {
+            var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "zh-CN");
+            Assert.AreEqual(true, await service.SendAsync("next", () => true, enSong));
+            Assert.AreEqual(2, reads);
+            Assert.AreEqual("zh-CN", languages[0]);
+            Assert.AreEqual("", languages[1]);
+            Assert.AreEqual(1, writes);
+        }
+
+        // 4) Same-script mismatch during track transition must not issue an extra alternate-locale GET.
+        reads = writes = 0;
+        languages.Clear();
+        using (var http = MakeHttp())
+        {
+            var service = new SpotifyTransport(http, new SpotifyConnectionStore(PathName), "TEST-PC", "zh-CN");
+            var previousCjkSong = cjkSong with { Title = "海闊天空", Artist = "Beyond" };
+            Assert.IsNull(await service.ReadTrackAsync(previousCjkSong));
+            Assert.AreEqual(1, reads);
+            Assert.AreEqual("zh-CN", languages[0]);
+        }
+    }
+
+    [TestMethod]
+    public async Task Preflight204InactiveRestrictedForbiddenOrRevoked_FallsBackToSmtcWithSnapshot()
+    {
+        Seed();
+        var player = new PlayerState();
+        Func<HttpResponseMessage> readResponse = () => new(HttpStatusCode.NoContent);
+        using var http = PlayerHttp(() => readResponse(), _ => throw new AssertFailedException("Unexpected Connect write"));
+        var service = Create(http);
+
+        // Remote device still strictly blocks SMTC fallback.
+        readResponse = () => { player.Device = Device("other"); return player.Read(); };
+        Assert.AreEqual(false, await service.SendAsync("next", () => true, Song));
+
+        // HTTP 204 (no active Connect playback anywhere, e.g. paused/idle desktop Spotify) clears remote flag and falls back to SMTC.
+        readResponse = () => new(HttpStatusCode.NoContent);
+        Assert.IsNull(await service.SendAsync("play", () => true, Song));
+        Assert.IsNull(await service.SendAsync("next", () => true, Song));
+        Assert.IsNull(await service.SeekAsync(Song, 30, () => true));
+
+        // Local device inactive falls back to SMTC.
+        readResponse = () => { player.Device = Device(LocalId, active: false); return player.Read(); };
+        Assert.IsNull(await service.SendAsync("play", () => true, Song));
+        Assert.IsNull(await service.SeekAsync(Song, 30, () => true));
+
+        // Local device restricted falls back to SMTC even with non-null snapshot.
+        readResponse = () => { player.Device = Device(LocalId, restricted: true); return player.Read(); };
+        Assert.IsNull(await service.SendAsync("pause", () => true, Song));
+        Assert.IsNull(await service.SeekAsync(Song, 30, () => true));
+
+        // Explicit 403 / 429 on preflight falls back to SMTC when no remote device is active.
+        readResponse = () => new(HttpStatusCode.Forbidden);
+        Assert.IsNull(await service.SendAsync("next", () => true, Song));
+
+        readResponse = () =>
+        {
+            var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            limited.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(30));
+            return limited;
+        };
+        Assert.IsNull(await service.SendAsync("next", () => true, Song));
+        // Subsequent click during active rate-limit window also falls back to SMTC with snapshot.
+        Assert.IsNull(await service.SendAsync("pause", () => true, Song));
+
+        // Revoked refresh token (invalid_grant) disconnects and falls back to SMTC with non-null snapshot.
+        Seed();
+        using var revokedHttp = new HttpClient(new Handler(r =>
+        {
+            Assert.AreEqual("/api/token", r.RequestUri!.AbsolutePath);
+            return Task.FromResult(Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest));
+        }));
+        var revokedService = Create(revokedHttp);
+        Assert.IsNull(await revokedService.SendAsync("play", () => true, Song));
+        Assert.IsNull(revokedService.Connection);
+    }
 }
