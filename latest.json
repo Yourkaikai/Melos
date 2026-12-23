@@ -1,35 +1,23 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "mandatory": false,
-  "title": "Melos V2.0.18",
+  "title": "Melos V2.0.19",
   "changelog": [
-    "专注模式的背景会随专辑封面变色。换歌时歌词自然过渡，画面不会被放大的封面挡住。",
-    "新增对 Windows 经典版 iTunes 的支持。播放音乐后可查看歌名、封面和歌词，控制播放、切歌和拖动进度。循环和随机播放取决于当前播放列表。",
-    "改善长时间静置后点击胶囊的响应，减少连续点击任务栏时胶囊被遮住的情况。",
-    "优化高刷新率屏幕上的歌词滚动，修复双语歌词换行时文字被裁切的问题。",
-    "改进 QQ 音乐拖动进度后的判断，减少跳转成功却提示失败的情况。切换播放器或输出设备后，旧的音量操作不再覆盖新设置。",
-    "改善 Apple Music 和网易云音乐切歌后的封面显示，修复网易云同名歌曲的收藏状态可能沿用上一首的问题。汽水音乐响应慢时，其他播放器也能继续操作。"
+    "专注模式新增星尘动效。28 款背景跟随当前播放器的节奏变化，其他应用的声音不再带动画面。修复单行歌词退场后留下灰字的问题。",
+    "展开卡片和桌面卡片的背景过渡更平滑，保留专辑原有的配色，减少深色区域的弧形纹路。",
+    "桌面卡片可单独开启水纹和极光动效。在「设置 → 桌面卡片」中将材质设为「跟随」即可找到开关。默认关闭，暂停播放或息屏时停止动画。",
+    "改善绑定 Spotify Connect 后部分中文歌曲无法切歌、暂停或收藏的问题，也改善了长时间暂停后恢复播放的体验。",
+    "改进 Windows 经典版 iTunes 的歌曲识别。读取失败时，提示会说明是播放器忙、权限不足还是安装组件缺失。",
+    "音量和输出设备分开读取。其中一项响应慢时，另一项仍可使用。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.18",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.19",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
-      "size": 127707661,
-      "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
-      "size": 127707661,
-      "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.19/Melos-Setup-V2.0.19.exe",
+      "size": 127791889,
+      "sha256": "91ebd0b3118cace2c3b41c59685c39b4ce5f5aa50950de8de794de9a04300bd7"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip",
-      "size": 152093390,
-      "sha256": "15f199b9d40ad0979b29b48fee27e49699c0e8680be3d62a6a2899102ca57180"
-    }
-  }
+  ]
 }
