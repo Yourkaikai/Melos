@@ -1,43 +1,37 @@
 {
-  "version": "V2.0.18",
-  "title": "Melos V2.0.18",
-  "installerFilename": "Melos-Setup-V2.0.18.exe",
-  "portableFilename": "Melos-V2.0.18-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.18-source.zip",
+  "version": "V2.0.20",
+  "title": "Melos V2.0.20",
+  "installerFilename": "Melos-Setup-V2.0.20.exe",
+  "portableFilename": "Melos-V2.0.20-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.20-source.zip",
   "changelog": [
-    "专注模式的背景会随专辑封面变色。换歌时歌词自然过渡，画面不会被放大的封面挡住。",
-    "新增对 Windows 经典版 iTunes 的支持。播放音乐后可查看歌名、封面和歌词，控制播放、切歌和拖动进度。循环和随机播放取决于当前播放列表。",
-    "改善长时间静置后点击胶囊的响应，减少连续点击任务栏时胶囊被遮住的情况。",
-    "优化高刷新率屏幕上的歌词滚动，修复双语歌词换行时文字被裁切的问题。",
-    "改进 QQ 音乐拖动进度后的判断，减少跳转成功却提示失败的情况。切换播放器或输出设备后，旧的音量操作不再覆盖新设置。",
-    "改善 Apple Music 和网易云音乐切歌后的封面显示，修复网易云同名歌曲的收藏状态可能沿用上一首的问题。汽水音乐响应慢时，其他播放器也能继续操作。"
+    "专注模式的多句歌词也能用星尘粒子了。正在唱的这一行由粒子聚成，前后几行保持清晰，方便跟唱。",
+    "按 A 打开「歌词氛围」，就能直接选择「歌词笔触」。切换背景时会保留手选的笔触，选「自动匹配」可恢复每个场景的推荐效果。",
+    "星尘更多地聚在歌词周围，画面边缘留出更多空间。其他 27 款背景也会随音乐强弱变化，副歌时更明显。"
   ],
   "englishChangelog": [
-    "Focus mode now takes its background colors from the album artwork. Lyrics fade between tracks without a full-screen cover interrupting the view.",
-    "Classic iTunes for Windows can now supply song details and artwork for lyrics matching, playback controls, skipping and seeking. Repeat and shuffle depend on the active playlist.",
-    "Improved responsiveness after idle periods and reduced brief interruptions when the taskbar covers the capsule after repeated clicks.",
-    "Smoother lyric scrolling on high-refresh displays. Bilingual lines no longer get clipped as they move into focus.",
-    "QQ Music is less likely to report a failed seek after a successful jump. Old volume changes no longer overwrite newer adjustments after switching players or output devices.",
-    "Improved artwork updates in Apple Music and NetEase Cloud Music. NetEase favorites now distinguish same-name recordings on different albums. A slow Soda Music response no longer holds up controls for other players."
+    "Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.",
+    "Press A in Focus to choose a lyric style straight from the atmosphere menu. Your choice stays in place when you switch backgrounds. Choose Auto to use the style recommended for each scene.",
+    "Stardust now gathers closer to the lyrics, leaving more space around the edges. The other 27 backgrounds respond more strongly to the music, especially during the chorus."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe",
-      "size": 127707661,
-      "sha256": "c10f1966a71f1507382f401e990a62b1f56aa7edbf5c26a99c53e6c7b1eab44d",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-Setup-V2.0.18.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe",
+      "size": 127780059,
+      "sha256": "2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip",
-      "size": 152093390,
-      "sha256": "15f199b9d40ad0979b29b48fee27e49699c0e8680be3d62a6a2899102ca57180",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.18/Melos-V2.0.18-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip",
+      "size": 152179259,
+      "sha256": "30435b07293d0ab520b153af7a092f5281a0cb8369cefaeeacaf78f18efd48b8",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/Melos-V2.0.18-source.zip",
-      "size": 82689093,
-      "sha256": "db37eca4029d6f193635ebf29b6fc30c2b6b5f3b16634456b66a481a3637cc26"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-source.zip",
+      "size": 82785018,
+      "sha256": "d0afc1a5826fb7ddfed6321186f94254ed18baffe08e428f40dc73a76d363dc9"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.18/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/SHA256SUMS.txt"
   }
 }
