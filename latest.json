@@ -1,35 +1,20 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "mandatory": false,
-  "title": "Melos V2.0.19",
+  "title": "Melos V2.0.20",
   "changelog": [
-    "专注模式新增星尘动效。28 款背景跟随当前播放器的节奏变化，其他应用的声音不再带动画面。修复单行歌词退场后留下灰字的问题。",
-    "展开卡片和桌面卡片的背景过渡更平滑，保留专辑原有的配色，减少深色区域的弧形纹路。",
-    "桌面卡片可单独开启水纹和极光动效。在「设置 → 桌面卡片」中将材质设为「跟随」即可找到开关。默认关闭，暂停播放或息屏时停止动画。",
-    "改善绑定 Spotify Connect 后部分中文歌曲无法切歌、暂停或收藏的问题，也改善了长时间暂停后恢复播放的体验。",
-    "改进 Windows 经典版 iTunes 的歌曲识别。读取失败时，提示会说明是播放器忙、权限不足还是安装组件缺失。",
-    "音量和输出设备分开读取。其中一项响应慢时，另一项仍可使用。"
+    "专注模式的多句歌词也能用星尘粒子了。正在唱的这一行由粒子聚成，前后几行保持清晰，方便跟唱。",
+    "按 A 打开「歌词氛围」，就能直接选择「歌词笔触」。切换背景时会保留手选的笔触，选「自动匹配」可恢复每个场景的推荐效果。",
+    "星尘更多地聚在歌词周围，画面边缘留出更多空间。其他 27 款背景也会随音乐强弱变化，副歌时更明显。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.19",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.20",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.19/Melos-Setup-V2.0.19.exe",
-      "size": 127791889,
-      "sha256": "91ebd0b3118cace2c3b41c59685c39b4ce5f5aa50950de8de794de9a04300bd7"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.19/Melos-Setup-V2.0.19.exe",
-      "size": 127791889,
-      "sha256": "91ebd0b3118cace2c3b41c59685c39b4ce5f5aa50950de8de794de9a04300bd7"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe",
+      "size": 127780059,
+      "sha256": "2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.19/Melos-V2.0.19-win-x64.zip",
-      "size": 152176534,
-      "sha256": "af4a80dc0aa5f0c55afa31609de976afe4d3b816b88f81880ff062ce611b7d43"
-    }
-  }
+  ]
 }
