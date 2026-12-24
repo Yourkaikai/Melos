@@ -1,5 +1,7 @@
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Services;
 
@@ -9,6 +11,46 @@ public partial class TaskBarMediaControl
 {
     private static readonly TimeSpan ArtworkReflectionDuration = TimeSpan.FromMilliseconds(280);
     private long _artworkSwapGeneration;
+    private DispatcherTimer? _spotifyCoverWait;
+
+    // Windows publishes the new title before the thumbnail has decoded. Keep the outgoing
+    // frame only in this control, never in the shared playback or library identity.
+    private MediaSnapshot PrepareSpotifyFrame(MediaSnapshot incoming)
+    {
+        if (_currentMode != WindowMode.Taskbar || !incoming.IsConnected || !_snapshot.IsConnected ||
+            !SpotifyTransport.IsDesktopSource(incoming.SourceId) || incoming.SourceId != _snapshot.SourceId ||
+            incoming.Artwork is not null || _snapshot.Artwork is null)
+        {
+            StopSpotifyCoverWait();
+            return incoming;
+        }
+
+        // Repeated timeline notifications must not extend the wait indefinitely.
+        if (_spotifyCoverWait is null)
+        {
+            _spotifyCoverWait = new DispatcherTimer(DispatcherPriority.Render, Dispatcher)
+                { Interval = TimeSpan.FromMilliseconds(150) };
+            _spotifyCoverWait.Tick += OnSpotifyCoverTimeout;
+            _spotifyCoverWait.Start();
+        }
+        return incoming with { Artwork = _snapshot.Artwork };
+    }
+
+    private void StopSpotifyCoverWait()
+    {
+        if (_spotifyCoverWait is not { } timer) return;
+        timer.Stop();
+        timer.Tick -= OnSpotifyCoverTimeout;
+        _spotifyCoverWait = null;
+    }
+
+    private void OnSpotifyCoverTimeout(object? sender, EventArgs args)
+    {
+        if (sender is null || !ReferenceEquals(sender, _spotifyCoverWait)) return;
+        StopSpotifyCoverWait();
+        // Use the latest clock and recording even if several skips arrived while decoding.
+        ApplySongInfo(_snapshot with { Artwork = null }, spotifyTransition: true);
+    }
 
     internal void ApplyArtworkSourceWithSwap(ImageSource artwork, MotionProfile motion)
     {

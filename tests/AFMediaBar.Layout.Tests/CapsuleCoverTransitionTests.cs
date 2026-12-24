@@ -30,6 +30,56 @@ public sealed class CapsuleCoverTransitionTests
     [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void Bug720_SpotifyKeepsOutgoingFrameUntilLatestCoverOrTimeout(bool timeout)
+    {
+        var saved = SettingsManager.Current;
+        try
+        {
+            SettingsManager.Current = new AppSettings();
+            var bar = new TaskBarMediaControl();
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Horizontal);
+            var a = Track(0xFF285980) with { SourceId = "Spotify.exe", Title = "Alpha" };
+            var b = a with { Title = "Bravo", Artwork = null };
+            var c = b with { Title = "Charlie" };
+            bar.UpdateSongInfo(a);
+            var title = (TextBlock)bar.FindName("SongTitle");
+            var image = (ImageBrush)bar.FindName("SongImage");
+            bar.UpdateSongInfo(b);
+            bar.UpdateSongInfo(c);
+            StringAssert.Contains(title.Text, "Alpha");
+            Assert.AreSame(a.Artwork, image.ImageSource);
+            var final = c with { Artwork = Track(0xFFC45731).Artwork };
+            if (!timeout) bar.UpdateSongInfo(final);
+
+            // Pump the real WPF timer, including the cancelled callback window on a fast decode.
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var end = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(240) };
+            end.Tick += (_, _) => frame.Continue = false;
+            end.Start();
+            try { System.Windows.Threading.Dispatcher.PushFrame(frame); }
+            finally { end.Stop(); }
+
+            StringAssert.Contains(title.Text, "Charlie");
+            Assert.IsTrue(((FrameworkElement)bar.FindName("SongInfoStackPanel")).Opacity > 0);
+            if (timeout)
+            {
+                Assert.IsNull(image.ImageSource);
+                Assert.AreEqual(Visibility.Visible, ((FrameworkElement)bar.FindName("SongImagePlaceholder")).Visibility);
+                bar.UpdateSongInfo(final);
+            }
+            Assert.AreSame(final.Artwork, image.ImageSource);
+            Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)bar.FindName("SongImagePlaceholder")).Visibility);
+            bar.UpdateSongInfo(b);
+            bar.UpdateSongInfo(b with { SourceId = "cloudmusic.exe", Title = "Elsewhere" });
+            Assert.IsNull(image.ImageSource);
+            StringAssert.Contains(title.Text, "Elsewhere");
+        }
+        finally { SettingsManager.Current = saved; }
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void OnlyClearingTheCoverResetsTheRecordAngle(bool disconnect)
     {
         var saved = SettingsManager.Current;

@@ -228,6 +228,7 @@ namespace AFMediaBar.Components
             };
             Unloaded += (_, _) =>
             {
+                StopSpotifyCoverWait();
                 SettingsManager.InteractionSettingsChanged -= OnWheelHintSettingsChanged;
                 ApplyResizeExpression(0);
                 _progressTimer.Stop();
@@ -3332,6 +3333,14 @@ namespace AFMediaBar.Components
         /// </summary>
         public void UpdateSongInfo(MediaSnapshot snapshot)
         {
+            bool spotifyTransition = _currentMode == WindowMode.Taskbar && _snapshot.IsConnected &&
+                snapshot.IsConnected && snapshot.SourceId == _snapshot.SourceId &&
+                SpotifyTransport.IsDesktopSource(snapshot.SourceId);
+            ApplySongInfo(PrepareSpotifyFrame(snapshot), spotifyTransition);
+        }
+
+        private void ApplySongInfo(MediaSnapshot snapshot, bool spotifyTransition)
+        {
             var artworkChanged = !ReferenceEquals(_snapshot.Artwork, snapshot.Artwork);
             // Restoring a hidden capsule can change its surface without changing the artwork or the desktop sample.
             bool surfaceChanged = _currentMode == WindowMode.Taskbar && _isConnected != snapshot.IsConnected;
@@ -3456,11 +3465,14 @@ namespace AFMediaBar.Components
                     ? snapshot.Artist
                     : !string.IsNullOrWhiteSpace(snapshot.SourceName) ? snapshot.SourceName : string.Empty;
 
-                // 标题或艺术家变化时触发入场动画
-                // Trigger entrance animation when title or artist changes
-                if (_actualTitle != newTitle || _actualArtist != newArtist)
+                if (_spotifyCoverWait is null && (_actualTitle != newTitle || _actualArtist != newArtist))
                 {
-                    AnimateEntrance();
+                    if (!spotifyTransition) AnimateEntrance();
+                    else
+                    {
+                        SongInfoStackPanel.BeginAnimation(OpacityProperty, null);
+                        SongInfoStackPanel.Opacity = _isTaskbarHoverVisible ? TaskbarCoveredOpacity : 1;
+                    }
 
                     if (!BelievedPlaying && !_auroraPulsing)
                         CapsuleRimGlow.ResetToResting(resetOrbitPhase: true);
@@ -3477,7 +3489,7 @@ namespace AFMediaBar.Components
                 // 歌词可用时标题位置显示当前歌词行（随快照实时外推位置推进）
                 // Show current lyric line in title slot when lyrics are available (advances with extrapolated real-time position)
                 var currentPosition = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
-                _skipCapsuleLineEntrance = seekOrResume;
+                _skipCapsuleLineEntrance = seekOrResume || spotifyTransition && !sameTrack;
                 UpdateLyricLine(snapshot, currentPosition);
 
                 // 有媒体时封面与文字区一起构成"程序内的全局滚轮面"：曲名与歌手不再需要跟着提示走（它们已经在文字区里，
@@ -3620,6 +3632,7 @@ namespace AFMediaBar.Components
         /// <returns>当前歌词行是否发生切换。/ Whether the active lyric line changed.</returns>
         private bool UpdateLyricLine(MediaSnapshot snapshot, double position)
         {
+            if (_spotifyCoverWait is not null) return false;
             var settings = SettingsManager.Current;
             var update = _lyricPresenter.Update(snapshot.Lyrics, position);
             var languageMode = _currentMode == WindowMode.Taskbar
