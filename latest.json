@@ -1,32 +1,22 @@
 {
   "schemaVersion": 1,
   "product": "melos",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "mandatory": false,
-  "title": "Melos V2.0.20",
+  "title": "Melos V2.0.21",
   "changelog": [
-    "专注模式的多句歌词也能用星尘粒子了。正在唱的这一行由粒子聚成，前后几行保持清晰，方便跟唱。",
-    "按 A 打开「歌词氛围」，就能直接选择「歌词笔触」。切换背景时会保留手选的笔触，选「自动匹配」可恢复每个场景的推荐效果。",
-    "星尘更多地聚在歌词周围，画面边缘留出更多空间。其他 27 款背景也会随音乐强弱变化，副歌时更明显。"
+    "专注模式的 28 个背景重新调整了配色和歌词间距。打开设置时，画面会为面板让出空间，悬停就能预览字体和笔触。",
+    "专注模式的播放栏可以直接换背景、调歌词和拍照。修复单句逐字播放时，后半句提前露出灰字的问题。",
+    "长按任务栏胶囊更容易拖出，拖动时更跟手。关闭开始菜单或快速设置后，胶囊也能更快恢复。",
+    "全屏看视频或玩游戏时，任务栏胶囊会自动隐藏。开启全屏胶囊后，拖过的位置会保留，暂停音乐时它会收起。",
+    "设置里新增「感谢名单」，支持自愿署名和补登。在「关于与更新」里，升级后也能随时翻看历史更新。"
   ],
-  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.20",
+  "releasePageUrl": "https://github.com/Yourkaikai/Melos/releases/tag/V2.0.21",
   "packages": [
     {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe",
-      "size": 127780059,
-      "sha256": "2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570"
-    },
-    {
-      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe",
-      "size": 127780059,
-      "sha256": "2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570"
+      "url": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.21/Melos-Setup-V2.0.21.exe",
+      "size": 129029619,
+      "sha256": "b2e4f7065078d615553c90daed4158a16f7827add1e7c35e642daa3098bb6c4b"
     }
-  ],
-  "downloads": {
-    "portableMirror": {
-      "url": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip",
-      "size": 152179259,
-      "sha256": "30435b07293d0ab520b153af7a092f5281a0cb8369cefaeeacaf78f18efd48b8"
-    }
-  }
+  ]
 }
