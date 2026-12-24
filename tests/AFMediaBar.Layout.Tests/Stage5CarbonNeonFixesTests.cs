@@ -245,12 +245,12 @@ public sealed class Stage5CarbonNeonFixesTests
             Assert.AreEqual(Visibility.Visible, shellHost.Visibility, $"Shell host must stay visible at width {targetLength}.");
             Assert.AreEqual(
                 mainBorder.Width - 1.0,
-                rimGlow.ShellGeometry.Rect.Width,
+                rimGlow.ShellGeometry.Bounds.Width,
                 0.5,
                 $"ShellGeometry width must track MainBorder when rim light is collapsed (target={targetLength}).");
             Assert.AreEqual(
                 mainBorder.Height - 1.0,
-                rimGlow.ShellGeometry.Rect.Height,
+                rimGlow.ShellGeometry.Bounds.Height,
                 0.5,
                 $"ShellGeometry height must track MainBorder when rim light is collapsed (target={targetLength}).");
             Assert.AreEqual(

@@ -176,8 +176,12 @@ public sealed partial class QQMusicFavoriteService
         var applyFavorite = _applyPlayerFavorite;
         var token = _resolveCts!.Token;
         _clientReading = !target.HasValue;
+        var spotify = SpotifyTransport.IsDesktopSource(track.SourceId);
         if (target.HasValue)
-            PublishUnlocked(_state with { IsBusy = true });
+            PublishUnlocked(_state with
+            {
+                IsBusy = true, CanReviseSpotifyFavorite = spotify, PendingLiked = spotify ? target : null
+            });
 
         _ = Task.Run(async () =>
         {
@@ -186,15 +190,15 @@ public sealed partial class QQMusicFavoriteService
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (SpotifyTransport.IsDesktopSource(track.SourceId))
+                if (spotify)
                 {
-                    if (_mediaSessions.HasUniqueSpotifySession)
+                    bool Current() => !token.IsCancellationRequested && _mediaSessions.HasUniqueSpotifySession && IsCurrentClientSelection();
+                    if (Current())
                     {
-                        spotifyTrack = target.HasValue ? expectedSpotifyTrack : await SpotifyTransport.Current.ReadTrackAsync(track);
-                        if (spotifyTrack is not null && !token.IsCancellationRequested)
+                        spotifyTrack = target.HasValue ? expectedSpotifyTrack : await SpotifyTransport.Current.ReadTrackAsync(track, Current);
+                        if (spotifyTrack is not null && Current())
                             actual = target is bool save
-                                ? await SpotifyTransport.Current.SetFavoriteAsync(track, spotifyTrack, save,
-                                    () => !token.IsCancellationRequested && _mediaSessions.HasUniqueSpotifySession)
+                                ? await SpotifyTransport.Current.SetFavoriteAsync(track, spotifyTrack, save, Current)
                                 : await SpotifyTransport.Current.ReadFavoriteAsync(track, spotifyTrack);
                     }
                 }
@@ -215,9 +219,14 @@ public sealed partial class QQMusicFavoriteService
                 if (token.IsCancellationRequested || operation != _clientOperation)
                     return;
                 _clientReading = false;
-                if ((applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync || NetEaseTransport.IsSource(track.SourceId)) &&
+                if ((spotify || applyFavorite == MusicPlayer2ClientControls.ApplyFavoriteAsync || NetEaseTransport.IsSource(track.SourceId)) &&
                     (!SettingsManager.Current.QQMusicFavorite.Enabled || !IsCurrentClientSelection()))
                     return;
+                if (spotify && target is bool sent && _state.SpotifyFollowUp(sent, actual) is bool latest)
+                {
+                    StartClientFavoriteUnlocked(track, latest);
+                    return;
+                }
                 _clientSpotifyTrack = spotifyTrack;
                 _nextClientRead = Environment.TickCount64 + 5_000;
                 var state = new QQMusicFavoriteState(

@@ -57,8 +57,14 @@ public sealed record QQMusicFavoriteState(
     /// <summary>初始状态：功能关闭。/ The initial state: the feature is off.</summary>
     public static QQMusicFavoriteState Disabled { get; } = new(QQMusicFavoritePhase.Disabled);
 
-    /// <summary>按钮在此状态下是否可点。只有 Ready 且不在请求途中才能切换红心。/ Whether the heart is clickable in this state: only Ready, with no request in flight.</summary>
-    public bool CanToggle => Phase == QQMusicFavoritePhase.Ready && !IsBusy;
+    internal bool CanReviseSpotifyFavorite { get; init; }
+    internal bool NextFavorite => !(PendingLiked ?? Liked!.Value);
+    internal bool? SpotifyFollowUp(bool sent, bool? observed) =>
+        CanReviseSpotifyFavorite && PendingLiked is bool latest && latest != sent && observed.HasValue && observed != latest
+            ? latest : null;
+
+    /// <summary>可切换收藏，Spotify 同步时可以修改目标。/ Spotify allows revising an in-flight favorite.</summary>
+    public bool CanToggle => Phase == QQMusicFavoritePhase.Ready && (!IsBusy || CanReviseSpotifyFavorite);
 
     /// <summary>按钮在此状态下是否显示。关闭即隐藏，其余相位都显示（禁用态也要占位，否则用户找不到入口）。/ Whether the heart shows in this state: hidden when the feature is off, shown otherwise so the entry point is always findable.</summary>
     public bool IsVisible => Phase != QQMusicFavoritePhase.Disabled;

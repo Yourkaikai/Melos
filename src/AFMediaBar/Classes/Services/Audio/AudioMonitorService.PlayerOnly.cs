@@ -1,11 +1,12 @@
+using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services.Audio;
 
 namespace AFMediaBar.Classes.Services;
 
 public sealed partial class AudioMonitorService
 {
-    // A dedicated pump and sample ring: the endpoint monitor may still be used by
-    // the taskbar, but an endpoint frame can never be published to Focus.
+    // Player meters and spectra must never consume frames from the endpoint mix.
     private readonly bool _playerOnly;
     private readonly bool _processLoopbackSupported;
     private volatile string? _playerSource;
@@ -28,11 +29,9 @@ public sealed partial class AudioMonitorService
         !string.IsNullOrWhiteSpace(source) && MediaSourceKindPolicy.IsSupportedMusicSource(source) &&
         !MediaSourceKindPolicy.IsBrowser(source);
 
-    // Called on the Focus dispatcher. Reset invalidates both published frames
-    // and in-flight samples before a new player can use the same pump slot.
-    internal bool GetPlayerMusicBands(string? source, out MusicBandSample sample)
+    // Reset invalidates published and in-flight frames before another player uses the slot.
+    private bool SelectPlayer(string? source)
     {
-        sample = default;
         if (!_playerOnly || _disposed || _displaySuspended) return false;
         if (!string.Equals(_playerSource, source, StringComparison.OrdinalIgnoreCase))
         {
@@ -40,7 +39,26 @@ public sealed partial class AudioMonitorService
             if (!CanFollowPlayer(source)) return false;
             _playerSource = source;
         }
-        return _playerSource is not null && Read(AudioCapturePump.Music, [], out sample);
+        return _playerSource is not null;
+    }
+
+    internal bool GetPlayerMusicBands(string? source, out MusicBandSample sample)
+    {
+        sample = default;
+        return SelectPlayer(source) && Read(AudioCapturePump.Music, [], out sample);
+    }
+
+    internal bool GetPlayerSpectrum(MediaSnapshot? current, Span<float> bands)
+    {
+        if (bands.Length is < 1 or > SpectrumComponentSettings.MaximumBandCount)
+            throw new ArgumentOutOfRangeException(nameof(bands));
+        var source = current is { IsConnected: true, IsPlaying: true } ? current.SourceId : null;
+        // At the minimum 5 Hz the previous request is already 200 ms old.
+        if (_processLoopbackSupported && SelectPlayer(source))
+            return _pump.Read(bands.Length, bands, out _, maxAgeMs: 250);
+
+        bands.Clear();
+        return false;
     }
 
     internal void StopPlayer()
@@ -60,7 +78,7 @@ public sealed partial class AudioMonitorService
 
     private void SamplePlayer(int slot, AudioCapturePump.Frame frame)
     {
-        if (_disposed || _displaySuspended || _playerSource is not { } source || slot != AudioCapturePump.Music)
+        if (_disposed || _displaySuspended || _playerSource is not { } source)
             return;
 
         long now = Environment.TickCount64;
@@ -117,7 +135,10 @@ public sealed partial class AudioMonitorService
                     // Do not start a song with a meter peak while the first
                     // packet is filling the RMS window; peak and RMS differ.
                     if (_isStreamSilent || _sampleCount < FftSize) return;
-                    frame.Sample = MeasureMusicBands();
+                    if (slot == AudioCapturePump.Music) frame.Sample = MeasureMusicBands();
+                    else if (slot is > 0 and <= SpectrumComponentSettings.MaximumBandCount)
+                        CalculateSpectrum(frame.Bands, slot);
+                    else return;
                     frame.Available = true;
                     return;
                 }
@@ -125,6 +146,8 @@ public sealed partial class AudioMonitorService
 
             // Earlier Windows versions and unavailable process streams can
             // still follow the player's own volume transients. No mix fallback.
+            // A session peak has no frequency information. Keep the spectrum silent.
+            if (slot != AudioCapturePump.Music) return;
             float peak = sessions.Peak();
             if (peak > 0)
             {

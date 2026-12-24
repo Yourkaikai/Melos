@@ -14,7 +14,10 @@ internal static class CapsuleAlbumPreview
         int opacityPercent)
     {
         var presentation = SettingsManager.Current.FullPanelPresentation;
-        var mode = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        var experience = SettingsManager.Current.TaskbarExperience;
+        var mode = experience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode);
+        if (!experience.FollowAlbumInk && mode == PlayerForegroundMode.Automatic)
+            mode = appIsDark ? PlayerForegroundMode.LightText : PlayerForegroundMode.DarkText;
         var material = presentation.GetMaterial();
         bool useAlbumLights = presentation.VisualTheme == PlayerVisualTheme.Default;
         bool followArtwork = useAlbumLights || material.FollowArtwork;

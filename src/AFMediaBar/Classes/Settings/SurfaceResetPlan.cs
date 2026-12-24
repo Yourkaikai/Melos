@@ -68,6 +68,10 @@ internal sealed class SurfaceResetPlan
         {
             FullscreenCapsuleEnabled = b.FullscreenCapsuleEnabled,
             FullscreenCapsuleClickable = b.FullscreenCapsuleClickable,
+            FillCornerHeight = b.FillCornerHeight,
+            InkMode = b.InkMode, InkHex = b.InkHex, FollowAlbumInk = b.FollowAlbumInk,
+            Shape = b.Shape, ShapeRadius = b.ShapeRadius, AutoShapeEdges = b.AutoShapeEdges,
+            ScrollLongTitles = b.ScrollLongTitles,
             FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
@@ -79,11 +83,17 @@ internal sealed class SurfaceResetPlan
         Capsule("Settings.Capsule.Progress", (a, b) => a with
         {
             RestProgressVisible = b.RestProgressVisible, CapsuleProgressSeekEnabled = b.CapsuleProgressSeekEnabled,
+            CapsuleAction = b.CapsuleAction,
+            GapAction = b.GapAction,
+            SpectrumAction = b.SpectrumAction,
+            OpenPlayerOnCoverClick = b.OpenPlayerOnCoverClick,
+            WholeCapsuleClick = b.WholeCapsuleClick,
+            CloseOnSecondClick = b.CloseOnSecondClick,
             FullLayerEnabled = b.FullLayerEnabled, FullPanelEntryVisible = b.FullPanelEntryVisible
         });
         Capsule("Settings.Capsule.Content", (a, b) => a with
         {
-            HideCapsuleArtwork = b.HideCapsuleArtwork, MediaTextAlignment = b.MediaTextAlignment,
+            HideCapsuleArtwork = b.HideCapsuleArtwork, RoundedCapsuleArtwork = b.RoundedCapsuleArtwork, MediaTextAlignment = b.MediaTextAlignment,
             MediaControlsVisible = b.MediaControlsVisible, OutputDeviceVisible = b.OutputDeviceVisible,
             VolumeVisible = b.VolumeVisible, FavoriteVisible = b.FavoriteVisible
         });

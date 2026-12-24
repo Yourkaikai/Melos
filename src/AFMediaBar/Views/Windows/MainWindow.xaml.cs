@@ -52,6 +52,9 @@ namespace AFMediaBar.Views.Windows
         private readonly GlobalInteractionRouter _interactionRouter;
         private readonly AudioInteractionService _audioInteractionService;
         private readonly AudioMonitorService _audioMonitorService;
+        // All taskbars on this dispatcher follow the same player, including on secondary displays.
+        private readonly AudioMonitorService _taskbarSpectrum = AudioMonitorService.CreatePlayerOnly(
+            App.Services.GetRequiredService<ApplicationVolumeService>());
         private readonly MediaSourceActivationService _sourceActivationService;
         private readonly SystemMetricsMonitorService _systemMetricsMonitor;
         private readonly Func<TaskbarFullPanelWindow> _fullPanelFactory;
@@ -301,6 +304,7 @@ namespace AFMediaBar.Views.Windows
             base.OnClosed(e);
 
             _mediaSessionService.SnapshotChanged -= MediaSessionService_OnSnapshotChanged;
+            _taskbarSpectrum.Dispose();
             _trayTrackPreview.Dispose();
             _mediaSessionService.SessionsChanged -= MediaSessionService_OnSessionsChanged;
             SettingsManager.LayoutSettingsChanged -= SettingsManager_OnLayoutSettingsChanged;
@@ -932,6 +936,7 @@ namespace AFMediaBar.Views.Windows
                 _interactionRouter,
                 _audioInteractionService,
                 _audioMonitorService,
+                _taskbarSpectrum,
                 _sourceActivationService,
                 _systemMetricsMonitor,
                 _screenBackgroundSampler,

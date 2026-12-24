@@ -48,9 +48,9 @@ internal readonly record struct CapsulePreviewLayout(
         var bar = settings.TaskbarExperience;
         double height = TaskbarHorizontalLayout.HeightDip * Math.Clamp(settings.LayoutThicknessScalePercent, 70, 125) / 100;
         int bands = SpectrumPresentationPolicy.ResolveTaskbarBandCount(settings.SpectrumComponent.BandCount,
-            bar.CapsuleMotionMode == CapsuleMotionMode.KineticStage);
+            bar.CapsuleMotionMode == CapsuleMotionMode.KineticStage, settings.SpectrumComponent.CustomTaskbarSize);
         var metrics = new TaskbarRestMetrics(TaskbarRestMetrics.ResolveTaskbarDiscSize(height),
-            SpectrumPresentationPolicy.CalculateSurfaceWidthDip(bands), TaskbarDensityMetrics.From(bar.Density).ButtonSize);
+            SpectrumPresentationPolicy.CalculateSurfaceWidthDip(bands, settings.SpectrumComponent.BarGapDip), TaskbarDensityMetrics.From(bar.Density).ButtonSize);
         double gap = TaskbarExperiencePolicy.ResolveSectionGap(bar.Density, bar.ComponentSpacingDip);
         double leading = TaskbarRestMetrics.HorizontalLeadingInset(height, parts.Contains(TaskbarRestComponent.Artwork));
         return (metrics, leading, gap, height);

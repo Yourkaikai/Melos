@@ -50,6 +50,7 @@ public partial class TaskBarMediaControl
     private PolyLineSegment? _spectrumWaveformSegment;
     private SpectrumPoint[] _spectrumOutline = [];
     private int _appliedSpectrumBandCount = -1;
+    private int _appliedSpectrumGap;
 
     /// <summary>最近一次重建视觉树时使用的频谱内容区横轴尺寸（DIP）；它变了就必须重建柱子的高度。 / Cross-axis size of the spectrum content used by the last rebuild, in DIP; a change means the bars have to be rebuilt.</summary>
     private double _appliedSpectrumContentHeight;
@@ -101,12 +102,13 @@ public partial class TaskBarMediaControl
     }
 
     /// <summary>
-    /// 任务栏胶囊采用 4 柱，律动舞台采用 5 柱，为歌词留出宽度。
-    /// The capsule uses four bands, or five on the Kinetic Stage, to give lyrics room.
+    /// 默认任务栏胶囊采用 4 柱，律动舞台采用 5 柱，为歌词留出宽度。
+    /// By default the capsule uses four bands, or five on the Kinetic Stage, to give lyrics room.
     /// </summary>
     private int EffectiveBandCount =>
         _currentMode == WindowMode.Taskbar
-            ? SpectrumPresentationPolicy.ResolveTaskbarBandCount(SettingsManager.Current.SpectrumComponent.BandCount, IsKineticStageActive)
+            ? SpectrumPresentationPolicy.ResolveTaskbarBandCount(SettingsManager.Current.SpectrumComponent.BandCount, IsKineticStageActive,
+                SettingsManager.Current.SpectrumComponent.CustomTaskbarSize)
             : SettingsManager.Current.SpectrumComponent.BandCount;
 
     /// <summary>
@@ -133,7 +135,7 @@ public partial class TaskBarMediaControl
 
     /// <summary>当前柱数决定的任务栏频谱占用宽度（DIP）。 / Width the taskbar spectrum occupies for the current bar count, in DIP.</summary>
     private double SpectrumSurfaceWidth =>
-        SpectrumPresentationPolicy.CalculateSurfaceWidthDip(EffectiveBandCount);
+        SpectrumPresentationPolicy.CalculateSurfaceWidthDip(EffectiveBandCount, SettingsManager.Current.SpectrumComponent.BarGapDip);
 
     /// <summary>
     /// 让频谱与媒体文字共用同一支自动前景：柱状图、像素柱状图与波形都换成同一颜色，因此在浅色背景上一起转深、
@@ -277,7 +279,7 @@ public partial class TaskBarMediaControl
         var bandCount = EffectiveBandCount;
         var contentHeight = ResolveEffectiveSpectrumHeightDip(settings);
         if (_appliedSpectrumStyle == settings.Style &&
-            _appliedSpectrumBandCount == bandCount &&
+            _appliedSpectrumBandCount == bandCount && _appliedSpectrumGap == settings.BarGapDip &&
             Math.Abs(_appliedSpectrumContentHeight - contentHeight) < 0.01)
         {
             return;
@@ -287,6 +289,7 @@ public partial class TaskBarMediaControl
             TaskbarSpectrum.Opacity = SpectrumDimmedOpacity;
         _appliedSpectrumStyle = settings.Style;
         _appliedSpectrumBandCount = bandCount;
+        _appliedSpectrumGap = settings.BarGapDip;
         _appliedSpectrumContentHeight = contentHeight;
         if (_lastSpectrumInputForeground is not null)
             ApplySpectrumForeground(_lastSpectrumInputForeground);
@@ -304,7 +307,7 @@ public partial class TaskBarMediaControl
         Array.Clear(_targetSpectrum, 0, _targetSpectrum.Length);
         Array.Clear(_displayedSpectrum, 0, _displayedSpectrum.Length);
         TaskbarSpectrum.Children.Clear();
-        TaskbarSpectrum.Width = SpectrumPresentationPolicy.CalculateContentWidthDip(bandCount);
+        TaskbarSpectrum.Width = SpectrumPresentationPolicy.CalculateContentWidthDip(bandCount, settings.BarGapDip);
         // 横轴尺寸由设置决定；几何只保证它装得进悬停表面（表面高度取文字区悬停块与"内容 + 两侧留白"的较大者）。
         // The cross-axis size comes from the settings; the geometry only makes sure it fits inside the hover surface, whose height is the
         // larger of the text hover block and the content plus its padding.
@@ -321,7 +324,7 @@ public partial class TaskBarMediaControl
                 };
                 TaskbarSpectrum.Children.Add(_spectrumWaveform);
                 _spectrumOutline = SpectrumPresentationPolicy.CreateWaveformOutline(
-                    _displayedSpectrum.AsSpan(0, bandCount), settings.SensitivityPercent, contentHeight);
+                    _displayedSpectrum.AsSpan(0, bandCount), settings.SensitivityPercent, contentHeight, settings.BarGapDip);
                 BuildSpectrumWaveformGeometry(_spectrumOutline, settings);
                 break;
             case SpectrumStyle.PixelBars:
@@ -596,7 +599,7 @@ public partial class TaskBarMediaControl
                 RenderTransform = scale,
                 IsHitTestVisible = false
             };
-            Canvas.SetLeft(bar, SpectrumPresentationPolicy.ResolveBarLeftDip(index));
+            Canvas.SetLeft(bar, SpectrumPresentationPolicy.ResolveBarLeftDip(index, _appliedSpectrumGap));
             Canvas.SetTop(bar, 0);
             TaskbarSpectrum.Children.Add(bar);
             _spectrumBars.Add((bar, scale));
@@ -622,7 +625,7 @@ public partial class TaskBarMediaControl
                     Opacity = UnlitPixelOpacity,
                     IsHitTestVisible = false
                 };
-                Canvas.SetLeft(dot, SpectrumPresentationPolicy.ResolveBarLeftDip(index));
+                Canvas.SetLeft(dot, SpectrumPresentationPolicy.ResolveBarLeftDip(index, _appliedSpectrumGap));
                 Canvas.SetTop(dot, SpectrumPresentationPolicy.ResolvePixelDotTopDip(dotIndex, contentHeight));
                 TaskbarSpectrum.Children.Add(dot);
                 column.Add(dot);
@@ -706,7 +709,7 @@ public partial class TaskBarMediaControl
         SpectrumPresentationPolicy.FillWaveformOutline(
             _displayedSpectrum.AsSpan(0, _appliedSpectrumBandCount),
             settings.SensitivityPercent,
-            ResolveEffectiveSpectrumHeightDip(settings), outline);
+            ResolveEffectiveSpectrumHeightDip(settings), outline, _appliedSpectrumGap);
         if (outline.Length == 0)
         {
             _spectrumWaveform.Data = null;

@@ -491,7 +491,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double radius = Math.Min(ActualWidth, ActualHeight) / 2;
         if (radius <= 0 || VocalFlow == 0) return;
         double length = Math.Max(ActualWidth, ActualHeight);
-        double perimeter = 2 * (length - 2 * radius) + 2 * Math.PI * radius;
+        double perimeter = _lastPoint > 0 ? _distances[_lastPoint] : 2 * (length - 2 * radius) + 2 * Math.PI * radius;
 
         if (!IsKineticStage)
         {
@@ -607,7 +607,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
     {
         double straight = Math.Max(0, length - 2 * radius);
         double turn = Math.PI * radius;
-        double perimeter = 2 * (straight + turn);
+        double perimeter = _lastPoint > 0 ? _distances[_lastPoint] : 2 * (straight + turn);
         // Late artwork can retint the glass without moving a phrase in flight.
         double anchor = _phraseOrigin ?? SourcePosition;
         double home = double.IsFinite(anchor) ? Math.Clamp(anchor * length - radius, 0, straight) : straight / 2;
@@ -725,7 +725,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double strokeScale = _lastCometStrokeScale;
         double headOpacity = _headSpotOpacity * (IsDarkTheme ? 0.78 : 0.86);
         double span = Math.Clamp(_headFootprint.RadiusX * 1.35, 3.5, 11.0);
-        var headArc = _headArc.Update(headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
+        var headArc = _headArc.Update(this, headAlong - span, headAlong + span * 0.55, straight, radius, vertical);
         if (headArc is not null && headOpacity > 0.005)
         {
             Color headColor = IsDarkTheme ? Colors.FloralWhite : _tint.Color;
@@ -810,7 +810,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         double maxHalfLoop = straight + Math.PI * radius * 0.82;
         double primarySpan = Math.Clamp(wakeLength * (0.50 + 0.50 * open), 6.0, maxHalfLoop);
         double headLead = Math.Min(12.0, Math.Max(2.5, primarySpan * 0.2));
-        var primaryGeo = _primaryArc.Update(headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
+        var primaryGeo = _primaryArc.Update(this, headAlong - primarySpan, headAlong + headLead, straight, radius, vertical);
         var tailPoint = SampleShellEdge(headAlong - primarySpan, straight, radius, vertical, out _, out _, out _, out _);
         double tailChord = (headPoint - tailPoint).Length;
         double primaryFadeRadius = Math.Max(4.0, Math.Min(primarySpan * 0.98, Math.Max(12.0, tailChord * 0.96)));
@@ -847,7 +847,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             Color secColor = _secondaryTint.Color.A > 0 ? _secondaryTint.Color : tintColor;
             double counterSpan = Math.Clamp(counterWakeLength * (0.48 + 0.52 * open), 5.0, maxHalfLoop);
             double counterLead = Math.Min(6.0, Math.Max(2.0, counterSpan * 0.11));
-            counterGeo = _counterArc.Update(counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
+            counterGeo = _counterArc.Update(this, counterHeadAlong - counterSpan, counterHeadAlong + counterLead, straight, radius, vertical);
             var counterHeadPt = SampleShellEdge(counterHeadAlong, straight, radius, vertical, out _, out _, out _, out _);
             var counterTailPt = SampleShellEdge(counterHeadAlong - counterSpan, straight, radius, vertical, out _, out _, out _, out _);
             double counterRadius = Math.Max(4.0, Math.Min(counterSpan * 0.98, Math.Max(10.0, (counterHeadPt - counterTailPt).Length * 0.96)));
@@ -1035,7 +1035,9 @@ public sealed partial class CapsuleRimLight : FrameworkElement
         private double _lastRadius = double.NaN;
         private bool _lastVertical;
 
-        public Geometry? Update(double startAlong, double endAlong, double straight, double radius, bool vertical)
+        private int _version;
+
+        public Geometry? Update(CapsuleRimLight owner, double startAlong, double endAlong, double straight, double radius, bool vertical)
         {
             double span = endAlong - startAlong;
             if (span <= 0.25 || radius <= 0)
@@ -1045,7 +1047,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             }
 
             if (_cachedGeometry is not null &&
-                _lastVertical == vertical &&
+                _version == owner._shellVersion && _lastVertical == vertical &&
                 Math.Abs(straight - _lastStraight) < 0.05 &&
                 Math.Abs(radius - _lastRadius) < 0.05 &&
                 Math.Abs(startAlong - _lastStart) < 0.15 &&
@@ -1054,6 +1056,7 @@ public sealed partial class CapsuleRimLight : FrameworkElement
                 return _cachedGeometry;
             }
 
+            _version = owner._shellVersion;
             _lastStart = startAlong;
             _lastEnd = endAlong;
             _lastStraight = straight;
@@ -1064,11 +1067,11 @@ public sealed partial class CapsuleRimLight : FrameworkElement
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
             {
-                ctx.BeginFigure(SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _), isFilled: false, isClosed: false);
+                ctx.BeginFigure(owner.SampleShellEdge(startAlong, straight, radius, vertical, out _, out _, out _, out _), isFilled: false, isClosed: false);
                 for (int i = 1; i <= steps; i++)
                 {
                     double s = startAlong + span * (i / (double)steps);
-                    ctx.LineTo(SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _), isStroked: true, isSmoothJoin: true);
+                    ctx.LineTo(owner.SampleShellEdge(s, straight, radius, vertical, out _, out _, out _, out _), isStroked: true, isSmoothJoin: true);
                 }
             }
             geo.Freeze();

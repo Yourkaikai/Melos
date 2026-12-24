@@ -57,6 +57,16 @@ public sealed class MediaSourceActivationService
                             continue;
                         }
 
+                        if (SpotifyTransport.IsDesktopSource(sourceId) || NetEaseTransport.IsSource(sourceId))
+                        {
+                            // Avoid waiting for the player's window procedure on the taskbar thread.
+                            bool minimized = NativeMethods.IsIconic(handle);
+                            bool queued = minimized && NativeMethods.ShowWindowAsync(handle, NativeMethods.SW_RESTORE);
+                            bool activated = NativeMethods.SetForegroundWindow(handle);
+                            AppLogService.Current?.Info("PlayerWindow",
+                                $"player={processName} minimized={minimized} restoreQueued={queued} foreground={activated}");
+                            return;
+                        }
                         NativeMethods.ShowWindow(handle, NativeMethods.SW_RESTORE);
                         NativeMethods.SetForegroundWindow(handle);
                         return;

@@ -240,6 +240,11 @@ internal static class SettingsSearchLocator
         "Settings.Desktop.Secondary" => "DisplayModes.Row.DesktopCardFullscreenSecondary.Title",
         _ => hit.TargetKey switch
         {
+            "DisplayModes.Bar.Radius.Title" or "DisplayModes.Bar.AutoShapeEdges.Title" => "DisplayModes.Bar.Shape.Title",
+            "DisplayModes.Bar.InkHex.Title" or "DisplayModes.Bar.FollowAlbumInk.Title" => "DisplayModes.Bar.InkMode.Title",
+            "DisplayModes.Bar.FillCornerHeight.Title" => "DisplayModes.Corner.Title",
+            "DisplayModes.Bar.CloseOnSecondClick.Title" => "DisplayModes.Full.Row.Enable.Title",
+            "DisplayModes.Bar.CapsuleAction.Title" or "DisplayModes.Bar.GapAction.Title" or "DisplayModes.Bar.SpectrumAction.Title" => "DisplayModes.Bar.WholeCapsuleClick.Title",
             "DisplayModes.Width.Row.Fixed.Title" => "Common.Group.MediaBarWidth",
             "DisplayModes.CapsuleBackground.FrostedIntensity" => "DisplayModes.CapsuleBackground.FrostedGlass",
             "DisplayModes.CapsuleBackground.AlbumOpacity" => "DisplayModes.CapsuleBackground.AlbumColor",

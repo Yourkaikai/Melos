@@ -471,6 +471,135 @@ public partial class DisplayModesViewModel : ObservableObject
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleProgressSeekEnabled = value });
     }
 
+    public CapsuleShape Shape
+    {
+        get => SettingsManager.Current.TaskbarExperience.Shape;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { Shape = value });
+    }
+
+    public double ShapeRadius
+    {
+        get => SettingsManager.Current.TaskbarExperience.ShapeRadius;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { ShapeRadius = value });
+    }
+
+    public bool AutoShapeEdges
+    {
+        get => SettingsManager.Current.TaskbarExperience.AutoShapeEdges;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { AutoShapeEdges = value });
+    }
+
+    public CapsuleInkMode InkMode
+    {
+        get => SettingsManager.Current.TaskbarExperience.InkMode;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { InkMode = value });
+    }
+
+    public bool FollowAlbumInk
+    {
+        get => SettingsManager.Current.TaskbarExperience.FollowAlbumInk;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FollowAlbumInk = value });
+    }
+
+    public bool HasShapeRadius => Shape is CapsuleShape.Rounded or CapsuleShape.Docked;
+    public bool DockedShape => Shape == CapsuleShape.Docked;
+    public bool CustomInk => InkMode == CapsuleInkMode.Custom;
+    public bool AutomaticInk => SettingsManager.Current.TaskbarExperience.ResolveInkMode(
+        SettingsManager.Current.Appearance.PlayerForegroundMode) == PlayerForegroundMode.Automatic;
+
+    public string InkHex
+    {
+        get => SettingsManager.Current.TaskbarExperience.InkHex;
+        set
+        {
+            if (ColorHex.TryParse(value, out var color))
+                UpdateExperience(SettingsManager.Current.TaskbarExperience with { InkHex = ColorHex.Format(color) });
+            OnPropertyChanged();
+        }
+    }
+
+    public bool FillCornerHeight
+    {
+        get => SettingsManager.Current.TaskbarExperience.FillCornerHeight;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FillCornerHeight = value });
+    }
+
+    public bool SeparateClicks => !WholeCapsuleClick;
+
+    public bool OpenPlayerOnCoverClick
+    {
+        get => SettingsManager.Current.TaskbarExperience.OpenPlayerOnCoverClick;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { OpenPlayerOnCoverClick = value });
+    }
+
+    public bool WholeCapsuleClick
+    {
+        get => SettingsManager.Current.TaskbarExperience.WholeCapsuleClick;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { WholeCapsuleClick = value, FullLayerEnabled = FullLayerEnabled || (value && CapsuleAction == PlayerClickAction.OpenFullPanel) });
+    }
+
+    public bool CloseOnSecondClick
+    {
+        get => SettingsManager.Current.TaskbarExperience.CloseOnSecondClick;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CloseOnSecondClick = value });
+    }
+
+    public PlayerClickAction CapsuleAction
+    {
+        get => SettingsManager.Current.TaskbarExperience.CapsuleAction;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { CapsuleAction = value, FullLayerEnabled = FullLayerEnabled || (value == PlayerClickAction.OpenFullPanel) });
+    }
+
+    public PlayerClickAction GapAction
+    {
+        get => SettingsManager.Current.TaskbarExperience.GapAction;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { GapAction = value, FullLayerEnabled = FullLayerEnabled || (value == PlayerClickAction.OpenFullPanel) });
+    }
+
+    public PlayerClickAction SpectrumAction
+    {
+        get => SettingsManager.Current.TaskbarExperience.SpectrumAction;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { SpectrumAction = value, FullLayerEnabled = FullLayerEnabled || (value == PlayerClickAction.OpenFullPanel) });
+    }
+
+    public double CapsuleHeightPercent
+    {
+        get => SettingsManager.Current.LayoutThicknessScalePercent;
+        set
+        {
+            if (_isRefreshing || !IsTaskbarMode || !double.IsFinite(value) || value == CapsuleHeightPercent) return;
+            EditCapsule(() =>
+            {
+                var settings = SettingsManager.Current;
+                settings.LayoutThicknessScalePercent = Math.Clamp(value, 70, 125);
+                SettingsManager.RaiseLayoutSettingsChanged(settings.WindowMode, settings.LayoutOrientationMode);
+            });
+            OnPropertyChanged();
+        }
+    }
+
+    public int CapsuleFontPercent
+    {
+        get => SettingsManager.Current.TaskbarExperience.MediaFontSizePercent;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { MediaFontSizePercent = value });
+    }
+
+    public bool CenterCapsule
+    {
+        get => !TaskbarCornerEnabled && SettingsManager.Current.TaskbarDock == (TaskbarBarPosition.Center, 0, null);
+        set
+        {
+            if (value != CenterCapsule)
+                TaskbarPosition = value ? TaskbarBarPosition.Center : TaskbarBarPosition.Auto;
+        }
+    }
+
+    public bool ScrollLongTitles
+    {
+        get => SettingsManager.Current.TaskbarExperience.ScrollLongTitles;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { ScrollLongTitles = value });
+    }
+
     public bool TaskbarCornerEnabled
     {
         get => SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled;
@@ -623,6 +752,12 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         get => SettingsManager.Current.TaskbarExperience.HideCapsuleArtwork;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { HideCapsuleArtwork = value });
+    }
+
+    public bool RoundedCapsuleArtwork
+    {
+        get => SettingsManager.Current.TaskbarExperience.RoundedCapsuleArtwork;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { RoundedCapsuleArtwork = value });
     }
 
     /// <summary>静置层是否显示性能组件。 / Whether the rest layer shows the performance component.</summary>
@@ -1099,9 +1234,14 @@ public partial class DisplayModesViewModel : ObservableObject
         set
         {
             if (_isRefreshing || !IsTaskbarMode ||
-                SettingsManager.Current.TaskbarDock == (value, 0, null))
+                !TaskbarCornerEnabled && SettingsManager.Current.TaskbarDock == (value, 0, null))
                 return;
-            EditCapsule(() => SettingsManager.Current.TaskbarDock = (value, 0, null));
+            EditCapsule(() =>
+            {
+                if (TaskbarCornerEnabled)
+                    SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = false };
+                SettingsManager.Current.TaskbarDock = (value, 0, null);
+            });
         }
     }
 
@@ -1260,10 +1400,12 @@ public partial class DisplayModesViewModel : ObservableObject
     {
         EditCapsule(() =>
         {
+            SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = false };
             SettingsManager.Current.TaskbarDock = (TaskbarBarPosition.Auto, 0, null);
             SettingsManager.Current.TaskbarBarCrossAxisOffsetDip = 0;
         });
         OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+        OnPropertyChanged(nameof(CenterCapsule));
         OnPropertyChanged(nameof(TaskbarPosition));
         SettingsManager.RaiseLayoutSettingsChanged(CurrentWindowMode, Orientation);
     }
@@ -1368,6 +1510,8 @@ public partial class DisplayModesViewModel : ObservableObject
             OnPropertyChanged(nameof(IsTaskbarAvoidingIcons));
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarCrossAxisOffsetDip))
             OnPropertyChanged(nameof(TaskbarCrossAxisOffsetDip));
+        else if (e.PropertyName == nameof(AppSettings.Appearance))
+            OnPropertyChanged(nameof(AutomaticInk));
         else if (e.PropertyName == nameof(AppSettings.FullPanelPresentation))
             RaiseFullPanel();
         else if (e.PropertyName == nameof(AppSettings.LayoutOrientationMode))
@@ -1378,6 +1522,7 @@ public partial class DisplayModesViewModel : ObservableObject
         else if (e.ResetScope == SettingsResetScope.ExtraFeatures ||
                  e.PropertyName is nameof(AppSettings.SpectrumComponent) or nameof(AppSettings.LayoutThicknessScalePercent) or nameof(AppSettings.QQMusicFavorite))
         {
+            OnPropertyChanged(nameof(CapsuleHeightPercent));
             RaiseWidthPreviewProperties();
             RefreshOrderVisibility();
         }
@@ -1392,6 +1537,7 @@ public partial class DisplayModesViewModel : ObservableObject
         else if (e.PropertyName is nameof(AppSettings.Position) or nameof(AppSettings.TaskbarBarManualPadding)
                  or nameof(AppSettings.TaskbarBarSlotCenter))
         {
+            OnPropertyChanged(nameof(CenterCapsule));
             OnPropertyChanged(nameof(TaskbarPosition));
             OnPropertyChanged(nameof(TaskbarDockHint));
         }
@@ -1688,6 +1834,28 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(CapsuleSolidOpacityText));
         OnPropertyChanged(nameof(CapsuleRimLightEnabled));
         OnPropertyChanged(nameof(CapsuleRimLightInEfficiency));
+        OnPropertyChanged(nameof(Shape));
+        OnPropertyChanged(nameof(ShapeRadius));
+        OnPropertyChanged(nameof(AutoShapeEdges));
+        OnPropertyChanged(nameof(InkMode));
+        OnPropertyChanged(nameof(FollowAlbumInk));
+        OnPropertyChanged(nameof(HasShapeRadius));
+        OnPropertyChanged(nameof(DockedShape));
+        OnPropertyChanged(nameof(CustomInk));
+        OnPropertyChanged(nameof(AutomaticInk));
+        OnPropertyChanged(nameof(InkHex));
+        OnPropertyChanged(nameof(FillCornerHeight));
+        OnPropertyChanged(nameof(SeparateClicks));
+        OnPropertyChanged(nameof(OpenPlayerOnCoverClick));
+        OnPropertyChanged(nameof(WholeCapsuleClick));
+        OnPropertyChanged(nameof(CloseOnSecondClick));
+        OnPropertyChanged(nameof(CapsuleAction));
+        OnPropertyChanged(nameof(GapAction));
+        OnPropertyChanged(nameof(SpectrumAction));
+        OnPropertyChanged(nameof(CapsuleHeightPercent));
+        OnPropertyChanged(nameof(CapsuleFontPercent));
+        OnPropertyChanged(nameof(CenterCapsule));
+        OnPropertyChanged(nameof(ScrollLongTitles));
         OnPropertyChanged(nameof(TaskbarCornerEnabled));
         OnPropertyChanged(nameof(FullscreenCapsuleClickable));
         OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
@@ -1701,6 +1869,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(MediaControlsVisible));
         OnPropertyChanged(nameof(FavoriteVisible));
         OnPropertyChanged(nameof(HideCapsuleArtwork));
+        OnPropertyChanged(nameof(RoundedCapsuleArtwork));
         OnPropertyChanged(nameof(PerformanceVisible));
         OnPropertyChanged(nameof(HoverPlayPauseVisible)); OnPropertyChanged(nameof(HoverPreviousNextVisible));
         OnPropertyChanged(nameof(HoverOutputDeviceVisible)); OnPropertyChanged(nameof(HoverAudioControlVisible));

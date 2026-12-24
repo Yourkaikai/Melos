@@ -12,6 +12,46 @@ namespace AFMediaBar.Layout.Tests;
 public sealed partial class SettingsPersistenceServiceTests
 {
     [TestMethod]
+    public void Bug711_DockingKeepsWidthAndStyleIndependentWhenCentering()
+    {
+        SettingsManager.Replace(new AppSettings());
+        var limits = new TaskbarLengthConstraintsService();
+        limits.Update(150, 450);
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), limits, new LocalizationService());
+        vm.TaskbarWidthMode = TaskbarLengthMode.Fixed;
+        vm.FixedTaskbarLengthDip = 286;
+        vm.TaskbarCornerEnabled = true;
+        vm.CapsuleHeightPercent = 89;
+        vm.FillCornerHeight = true;
+        vm.CapsuleBackgroundMode = CapsuleBackgroundMode.FrostedGlass;
+        Assert.AreEqual(CapsuleBackgroundMode.FrostedGlass, vm.CapsuleBackgroundMode);
+        vm.CenterCapsule = true;
+        Assert.IsFalse(vm.TaskbarCornerEnabled);
+        Assert.AreEqual(TaskbarBarPosition.Center, vm.TaskbarPosition);
+        Assert.AreEqual(89d, vm.CapsuleHeightPercent);
+        Assert.AreEqual(286d, vm.FixedTaskbarLengthDip);
+        Assert.IsTrue(vm.UsesFixedTaskbarLength);
+    }
+
+    [TestMethod]
+    public void Bug712_WholeSurfaceHonorsPanelSwitchAndRestoresRegionBindings()
+    {
+        SettingsManager.Replace(new AppSettings());
+        var vm = new DisplayModesViewModel(new FakeDisplayMonitorService(), new TaskbarLengthConstraintsService(), new LocalizationService());
+        vm.FullLayerEnabled = false;
+        vm.GapAction = PlayerClickAction.ActivateSource;
+        vm.WholeCapsuleClick = true;
+        PlayerClickAction Click() => SettingsManager.Current.TaskbarExperience.ResolveCapsuleClick(vm.GapAction);
+        Assert.AreEqual(PlayerClickAction.OpenFullPanel, Click());
+        vm.FullLayerEnabled = false;
+        Assert.AreEqual(PlayerClickAction.Disabled, Click());
+        vm.CapsuleAction = PlayerClickAction.TogglePlayPause;
+        Assert.AreEqual(PlayerClickAction.TogglePlayPause, Click());
+        vm.WholeCapsuleClick = false;
+        Assert.AreEqual(PlayerClickAction.ActivateSource, Click());
+    }
+
+    [TestMethod]
     public void Bug201_TaskbarWidthKeyboardStepMatchesTheWholeNumberReadout()
     {
         var markup = XDocument.Load(Path.Combine(AppContext.BaseDirectory,

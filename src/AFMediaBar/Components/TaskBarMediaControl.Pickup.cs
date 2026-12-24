@@ -69,6 +69,7 @@ public partial class TaskBarMediaControl
                 edge.BeginAnimation(OpacityProperty,PickupTween(0,1,156,EasingMode.EaseIn));
             }
         }
+        if (UseRoundedCover) return;
         if (carried) StartCarrySpin(AlbumAngle);
         else
         {
@@ -84,8 +85,22 @@ public partial class TaskBarMediaControl
         }
     }
 
+    private void ResetCoverTurn()
+    {
+        _winding = false;
+        if (SongImagePressTurn.HasAnimatedProperties)
+            SongImagePressTurn.BeginAnimation(RotateTransform.AngleProperty, null);
+        SongImagePressTurn.Angle = 0;
+        SongImageSpin.Angle = 0;
+    }
+
     internal void StartCarrySpin(double angle)
     {
+        if (UseRoundedCover)
+        {
+            ResetCoverTurn();
+            return;
+        }
         _winding = false;
         double from = angle - SongImageSpin.Angle;
         double delta = CapsuleCardGesture.HeldSpeed - ArtworkSpinDegreesPerSecond;
@@ -101,7 +116,8 @@ public partial class TaskBarMediaControl
     {
         _winding = false;
         var wind = SongImagePressTurn;
-        if (wind.HasAnimatedProperties)
+        if (UseRoundedCover) ResetCoverTurn();
+        else if (wind.HasAnimatedProperties)
         {
             double angle = AlbumAngle;
             wind.BeginAnimation(RotateTransform.AngleProperty,null);

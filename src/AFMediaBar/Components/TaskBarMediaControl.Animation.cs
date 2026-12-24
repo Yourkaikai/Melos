@@ -167,6 +167,9 @@ public partial class TaskBarMediaControl
 
             bool rowEnabled = enabled && _currentMode == WindowMode.Taskbar ||
                 (enabled || progressOnly) && IsFollowMarqueeElement(state.Element);
+            if (_currentMode == WindowMode.Taskbar && !SettingsManager.Current.TaskbarExperience.ScrollLongTitles &&
+                (ReferenceEquals(state.Element, SongTitle) || ReferenceEquals(state.Element, SongArtist)))
+                rowEnabled = false;
             anyAdvancing |= ConfigureMarqueeText(state, rowEnabled && IsMarqueeRowVisible(state.Element), elementWidth);
         }
 
@@ -273,7 +276,7 @@ public partial class TaskBarMediaControl
                                     !_isVertical &&
                                     !SystemParameters.HighContrast &&
                                     overflowsRight &&
-                                    (ReferenceEquals(element, SongLyrics) || ReferenceEquals(element, SongTitle));
+                                    (ReferenceEquals(element, SongLyrics) || ReferenceEquals(element, SongTitle) && SettingsManager.Current.TaskbarExperience.ScrollLongTitles);
             // A subpixel overhang can cross the scroll threshold during a resize. Keep
             // the native lyric intact there too; an ellipsis would replace its last glyph.
             bool clipLyric = enabled && IsFollowMarqueeElement(element) && !SystemParameters.HighContrast;
@@ -296,7 +299,7 @@ public partial class TaskBarMediaControl
                     mirrored.SetCurrentValue(TextBlock.TextAlignmentProperty, state.Alignment);
             }
             ApplyMarqueeOffset(state);
-            UpdateOverflowEdgeFade(state, available, overflowsLeft: false, overflowsRight);
+            UpdateOverflowEdgeFade(state, available, overflowsLeft: false, overflowsRight && dissolveOverflow);
             return false;
         }
 
@@ -1701,7 +1704,7 @@ public partial class TaskBarMediaControl
         bool hasAlbumColorPill = bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null;
         SolidCapsuleVisualStyle? solidStyle = isSolidColor
             ? ResolveSolidCapsuleStyle(experience.CapsuleSolidColor, experience.CapsuleSolidOpacityPercent, isPlaying, isHovered,
-                SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic ? SolidCapsuleBackdrop : null)
+                EffectiveInkMode == PlayerForegroundMode.Automatic ? SolidCapsuleBackdrop : null)
             : null;
         FrostedCapsuleVisualStyle? frostedStyle = isFrostedGlass
             ? ResolveFrostedCapsuleStyle(!_isDarkAppearance, experience.CapsuleFrostedIntensityPercent, isPlaying, isHovered)
@@ -1752,7 +1755,7 @@ public partial class TaskBarMediaControl
         }
 
         SyncCapsuleShellGeometry();
-        CapsuleShellHost.Visibility = useGlassShell && !IsTaskbarCorner ? Visibility.Visible : Visibility.Collapsed;
+        CapsuleShellHost.Visibility = useGlassShell ? Visibility.Visible : Visibility.Collapsed;
         bool useGradientGlass = useGlassShell && !isSolidColor && !isFrostedGlass && (_isDarkAppearance || _capsuleField.HasValue);
         CapsuleShellFill.Fill = isFrostedGlass
             ? EnsureFrostedFillBrush()
@@ -1840,7 +1843,7 @@ public partial class TaskBarMediaControl
                     // 透明模式（默认，兼容 TranslucentTB）及无封面兜底：不铺厚重底色，仅悬停时给极轻的微光反馈；
                     // 若用户强行指定了与任务栏相反的文字极性，则仍保留可读底衬避免字迹隐身。
                     bool needsForcedInkContrast = _capsuleField is { } field &&
-                        SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic &&
+                        EffectiveInkMode != PlayerForegroundMode.Automatic &&
                         field.IsLightSurface == _taskbarBackdropIsDark;
                     glassOpacity = needsForcedInkContrast
                         ? 0.88
@@ -1930,7 +1933,7 @@ public partial class TaskBarMediaControl
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(UpdateArtworkSpin); return; }
         if (SongImageSpin is null) return;
 
-        if (!IsLoaded || !IsVisible || !_isConnected || !ArtworkSpinPolicy.ShouldSpin(
+        if (!IsLoaded || !IsVisible || !_isConnected || UseRoundedCover || !ArtworkSpinPolicy.ShouldSpin(
                 true, SongImage?.ImageSource is not null, CurrentMotion.UseContinuousMotion, IsAdvancePruned))
         {
             StopArtworkSpinForUnload();

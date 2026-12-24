@@ -23,13 +23,14 @@ public partial class TaskBarMediaControl
         ApplyTaskbarSectionGeometry(ResolveCurrentPrimaryLength());
     }
 
-    private TaskbarExperienceSettings SurfaceExperience => IsTaskbarCorner
-        ? SettingsManager.Current.TaskbarExperience with
-        {
-            CapsuleBackgroundMode = CapsuleBackgroundMode.Transparent,
-            CapsuleRimLightEnabled = false
-        }
-        : SettingsManager.Current.TaskbarExperience;
+    internal PlayerForegroundMode EffectiveInkMode => _currentMode == WindowMode.Taskbar
+        ? SurfaceExperience.ResolveInkMode(SettingsManager.Current.Appearance.PlayerForegroundMode)
+        : SettingsManager.Current.Appearance.PlayerForegroundMode;
+
+    internal event EventHandler? InkChanged;
+    internal (string Basis, bool Light, Color Color)? CurrentInk { get; private set; }
+
+    private TaskbarExperienceSettings SurfaceExperience => SettingsManager.Current.TaskbarExperience;
 
     private (ImageSource? Art, PlayerVisualTheme Theme, bool Follow, Color Accent, PlayerForegroundMode Ink, bool Focus, bool DarkBackdrop, CapsuleBackgroundMode BgMode, int AlbumOpacity)? _capsuleFieldKey;
     private bool _taskbarBackdropIsDark;
@@ -43,7 +44,7 @@ public partial class TaskBarMediaControl
     {
         if (sample is not { } decision || _currentMode != WindowMode.Taskbar || !_isConnected ||
             SystemParameters.HighContrast ||
-            SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic) return null;
+            EffectiveInkMode != PlayerForegroundMode.Automatic) return null;
 
         var mode = SurfaceExperience.CapsuleBackgroundMode;
         bool transparent = mode == CapsuleBackgroundMode.Transparent ||
@@ -72,7 +73,9 @@ public partial class TaskBarMediaControl
         // A missing cover must not borrow a stale hue. Explicit material colors still apply.
         bool useArtForCapsule = follow || (bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null);
         var art = useArtForCapsule ? _snapshot.Artwork : null;
-        var ink = SettingsManager.Current.Appearance.PlayerForegroundMode;
+        var ink = EffectiveInkMode;
+        if (ink == PlayerForegroundMode.Automatic && !experience.FollowAlbumInk && bgMode == CapsuleBackgroundMode.AlbumColor)
+            ink = _taskbarBackdropIsDark ? PlayerForegroundMode.LightText : PlayerForegroundMode.DarkText;
         var manualAccent = follow ? default : GradFlowMaterialSettings.ParseColor(preferences.GetMaterial().Color1);
         bool focus = UsesFocusPalette;
         bool album = bgMode == CapsuleBackgroundMode.AlbumColor && art is not null;

@@ -45,7 +45,11 @@ public partial class ExtraFeaturesPage
 
     private async void SpotifyBind_Click(object sender, RoutedEventArgs e) =>
         await RunSpotifySettingsAsync("Checking", async cancellation =>
-            await SpotifyTransport.Current.BindThisComputerAsync(cancellation) ? null : "DeviceMissing");
+        {
+            var result = await SpotifyTransport.Current.BindThisComputerAsync(cancellation);
+            AppLogService.Current?.Info("Spotify", $"Bind this PC: {result}");
+            return result == SpotifyTransport.BindingResult.Bound ? null : result.ToString();
+        });
 
     private async void SpotifyDisconnect_Click(object sender, RoutedEventArgs e)
     {

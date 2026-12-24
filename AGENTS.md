@@ -21,6 +21,12 @@ Enforced automatically by `.\tools\verify-architecture.ps1`:
 
 ### 1.3 Product, Copy & Security Invariants
 - **Plain user-facing Chinese**: Keep UI labels, tooltips, settings copy, and release notes in plain everyday Chinese. Never leak engineering terms (`XX层`, `SMTC/UIA 句柄`, `LUT`, `DIP`, `HWND`, `WebView2`) into user-facing copy.
+- **Spotify 本地播控优先 / Local-first Spotify controls**（BUG-718、BUG-719）
+  - 唯一选中的 Spotify 桌面会话支持操作时，播放、暂停、上下一首、拖动进度、随机和循环直接交给 Windows。不等网络、歌名、歌曲 ID 或收藏请求。已知远端、设备受限、会话不明确或已切换时停止。后台尚未发现的远端不能靠 Windows 元数据排除。
+  - 每次点击只走一条写入路径。仅 Windows 明确不支持且尚未发送时，允许 Connect 核对本机和曲目后接管。发出后即使失败、超时或暂时没看到状态变化，也不得再走另一条路径补发。用 Windows 事件和时间轴更新本地状态。
+  - 后台同步只读、只补缺。仅接受仍匹配的会话、绑定和曲目，迟到的响应不能覆盖更新的本地状态。A 的闲置确认不能给 B 使用。缺少 Connect 确认不应阻塞独立可用的 Windows 播控。
+  - 收藏和取消收藏只走 Spotify Web API，核对授权、设备和歌曲 URI。连续点击以最后意图为准，超时先查结果，不盲重试，不把 A 的结果写给 B。
+  - 回归测试要让模拟请求保持未完成，验证本地操作已经执行且仅一次。覆盖断网、空响应、旧响应、远端、受限及收藏并发。后续提交说明必须解释原因：网络延迟和缺失元数据不应让本机按键失灵，重复下发可能一次跳两首，收藏需要 Spotify 曲库的真实歌曲标识。
 - **Supported music sources (`V1.4.3+`)**: Keep capsule routing restricted to explicitly supported music players and dedicated music PWAs/apps (`MediaSourceKindPolicy.cs`). Do not re-enable generic browser tab auto-following without explicit product sign-off.
 - **Low-spec inclusivity & quiet defaults**: Preserve all 5 refresh/performance tiers (including `Minimal 30Hz` power saver and `0 Hz` idle sleep). Keep update prompts non-intrusive (badge/subtle cue, no surprise blocking popups), keep default far-left anchor on centered Win11 taskbar, vinyl idle artwork, and no default `MEM XX%` overlay.
 - **Sensitive assets & privacy**: Visually verify pixel content and ownership of any payment QR code, sponsor image, or external-facing asset before committing. Never add telemetry or unapproved network calls without explicit design approval and privacy documentation.

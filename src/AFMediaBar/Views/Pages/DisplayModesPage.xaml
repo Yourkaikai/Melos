@@ -594,6 +594,14 @@
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.TaskbarCornerEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.FillCornerHeight.Title}" IsNested="True" IsEnabled="{Binding ViewModel.TaskbarCornerEnabled}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.FillCornerHeight.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FillCornerHeight, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.Center.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.Center.Hint}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.Center.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.CenterCapsule, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
                                 Description="{DynamicResource Loc.DisplayModes.GameCapsule.Description}"
                                 Icon="{ui:SymbolIcon FullScreenMaximize24}">
@@ -633,10 +641,9 @@
                                 GotKeyboardFocus="FixedWidthRow_GotKeyboardFocus"
                                 Title="{DynamicResource Loc.DisplayModes.Width.Row.Fixed.Title}"
                                 Description="{Binding ViewModel.FixedTaskbarLengthNotice}"
-                                Visibility="{Binding ViewModel.UsesFixedTaskbarLength, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal"
-                                        Visibility="{Binding ViewModel.CanAdjustFixedTaskbarLength, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                IsEnabled="{Binding ViewModel.UsesFixedTaskbarLength}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" IsEnabled="{Binding ViewModel.CanAdjustFixedTaskbarLength}">
                                         <Slider
                                             x:Name="FixedWidthSlider"
                                             AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Width.Row.Fixed.Title}"
@@ -663,7 +670,89 @@
                                             </Style>
                                         </ui:Button.Style>
                                     </ui:Button>
-                                </Grid>
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.Height.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.Height.Hint}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.Height.Title}"
+                                        Minimum="70" Maximum="125" IsSnapToTickEnabled="True" TickFrequency="1"
+                                        Style="{StaticResource RowSliderStyle}" Value="{Binding ViewModel.CapsuleHeightPercent, Mode=TwoWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleHeightPercent, StringFormat={}{0:0}%}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.Font.Title}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.Font.Title}"
+                                        Minimum="80" Maximum="300" IsSnapToTickEnabled="True" TickFrequency="1"
+                                        Style="{StaticResource RowSliderStyle}" Value="{Binding ViewModel.CapsuleFontPercent, Mode=TwoWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.CapsuleFontPercent, StringFormat={}{0:0}%}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <components:SettingsRow
+                                Description="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Description}"
+                                Icon="{ui:SymbolIcon PaddingLeft24}"
+                                Title="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Title}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider
+                                        AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Title}"
+                                        Maximum="32"
+                                        Minimum="4"
+                                        Style="{StaticResource RowSliderStyle}"
+                                        IsSnapToTickEnabled="True"
+                                        TickFrequency="1"
+                                        Value="{Binding ViewModel.ComponentSpacingDip, Mode=TwoWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.ComponentSpacingDip, StringFormat={}{0:0}}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <components:SettingsRow x:Name="MediaAlignmentRow"
+                                Icon="{ui:SymbolIcon TextAlignLeft24}"
+                                Title="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}">
+                                <ComboBox AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}"
+                                    AutomationProperties.HelpText="{Binding Description, ElementName=MediaAlignmentRow}"
+                                    MinWidth="174"
+                                    SelectedValue="{Binding ViewModel.MediaTextAlignment, Mode=TwoWay}"
+                                    SelectedValuePath="Tag">
+                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignLeft}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Left}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignCenter}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Center}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignRight}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Right}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.ScrollLongTitles.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.ScrollLongTitles.Hint}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.ScrollLongTitles.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.ScrollLongTitles, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.Shape.Title}" >
+                                <ComboBox AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.Shape.Title}" MinWidth="188" SelectedValuePath="Tag" SelectedValue="{Binding ViewModel.Shape, Mode=TwoWay}">
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Pill}" Tag="{x:Static settings:CapsuleShape.Pill}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Rounded}" Tag="{x:Static settings:CapsuleShape.Rounded}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Docked}" Tag="{x:Static settings:CapsuleShape.Docked}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Square}" Tag="{x:Static settings:CapsuleShape.Square}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.Radius.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.Radius.Hint}" IsEnabled="{Binding ViewModel.HasShapeRadius}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.Radius.Title}" Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="1"
+                                        Style="{StaticResource RowSliderStyle}" Value="{Binding ViewModel.ShapeRadius, Mode=TwoWay}" />
+                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.ShapeRadius, StringFormat={}{0:0}}" />
+                                </StackPanel>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.AutoShapeEdges.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.AutoShapeEdges.Hint}" IsEnabled="{Binding ViewModel.DockedShape}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.AutoShapeEdges.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AutoShapeEdges, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.InkMode.Title}" x:Name="InkModeRow" Description="{DynamicResource Loc.DisplayModes.Bar.NoPlayer}">
+                                <ComboBox AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.InkMode.Title}" MinWidth="188" SelectedValuePath="Tag" SelectedValue="{Binding ViewModel.InkMode, Mode=TwoWay}">
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Inherit}" Tag="{x:Static settings:CapsuleInkMode.Inherit}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Automatic}" Tag="{x:Static settings:CapsuleInkMode.Automatic}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Dark}" Tag="{x:Static settings:CapsuleInkMode.Dark}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Light}" Tag="{x:Static settings:CapsuleInkMode.Light}" />
+                                    <ComboBoxItem Content="{DynamicResource Loc.DisplayModes.Bar.Custom}" Tag="{x:Static settings:CapsuleInkMode.Custom}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.InkHex.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.InkHex.Hint}" IsEnabled="{Binding ViewModel.CustomInk}">
+                                <TextBox AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.InkHex.Title}" Width="140" MaxLength="7" Text="{Binding ViewModel.InkHex, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.FollowAlbumInk.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.FollowAlbumInk.Hint}" IsEnabled="{Binding ViewModel.AutomaticInk}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.FollowAlbumInk.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FollowAlbumInk, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow
                                 Stacked="True"
@@ -734,7 +823,6 @@
                                             <DataTrigger Binding="{Binding ViewModel.IsFrostedCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Frost}" /></DataTrigger>
                                             <DataTrigger Binding="{Binding ViewModel.IsAlbumCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Art}" /></DataTrigger>
                                             <DataTrigger Binding="{Binding ViewModel.IsSolidCapsuleBackground}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.Settings.Preview.Solid}" /></DataTrigger>
-                                            <DataTrigger Binding="{Binding ViewModel.TaskbarCornerEnabled}" Value="True"><Setter Property="Text" Value="{DynamicResource Loc.DisplayModes.Corner.MaterialHint}" /></DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
@@ -931,6 +1019,51 @@
                                     AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Full.Row.Enable.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.FullLayerEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Hint}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.OpenPlayerOnCoverClick.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.OpenPlayerOnCoverClick, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Title}" Description="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Hint}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.WholeCapsuleClick.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.WholeCapsuleClick, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.Bar.CapsuleAction.Title}"
+                                Visibility="{Binding ViewModel.WholeCapsuleClick, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ComboBox MinWidth="174" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.CapsuleAction.Title}"
+                                    SelectedValue="{Binding ViewModel.CapsuleAction, Mode=TwoWay}" SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.Bar.GapAction.Title}"
+                                Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ComboBox MinWidth="174" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.GapAction.Title}"
+                                    SelectedValue="{Binding ViewModel.GapAction, Mode=TwoWay}" SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow IsNested="True" Title="{DynamicResource Loc.DisplayModes.Bar.SpectrumAction.Title}"
+                                Visibility="{Binding ViewModel.SeparateClicks, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ComboBox MinWidth="174" AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.SpectrumAction.Title}"
+                                    SelectedValue="{Binding ViewModel.SpectrumAction, Mode=TwoWay}" SelectedValuePath="Tag">
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.PlayPause}" Tag="{x:Static settings:PlayerClickAction.TogglePlayPause}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.ActivateSourceApplication}" Tag="{x:Static settings:PlayerClickAction.ActivateSource}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Common.OpenFullPanel}" Tag="{x:Static settings:PlayerClickAction.OpenFullPanel}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Panel.Utility.FullscreenLyrics}" Tag="{x:Static settings:PlayerClickAction.OpenFullscreenLyrics}" />
+                                <ComboBoxItem Content="{DynamicResource Loc.Interaction.Disabled}" Tag="{x:Static settings:PlayerClickAction.Disabled}" />
+                                </ComboBox>
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.Bar.CloseOnSecondClick.Title}" IsEnabled="{Binding ViewModel.FullLayerEnabled}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Bar.CloseOnSecondClick.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.CloseOnSecondClick, Mode=TwoWay}" />
+                            </components:SettingsRow>
                             <components:SettingsRow x:Name="FullPanelEntryRow"
                                 Icon="{ui:SymbolIcon ChevronUp24}"
                                 IsEnabled="{Binding ViewModel.FullLayerEnabled}" Title="{DynamicResource Loc.DisplayModes.Rest.Row.Entry.Title}">
@@ -957,18 +1090,13 @@
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.HideCapsuleArtwork, Mode=TwoWay}" />
                             </components:SettingsRow>
-                            <components:SettingsRow x:Name="MediaAlignmentRow"
-                                Icon="{ui:SymbolIcon TextAlignLeft24}"
-                                Title="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}">
-                                <ComboBox AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.Alignment.Title}"
-                                    AutomationProperties.HelpText="{Binding Description, ElementName=MediaAlignmentRow}"
-                                    MinWidth="174"
-                                    SelectedValue="{Binding ViewModel.MediaTextAlignment, Mode=TwoWay}"
-                                    SelectedValuePath="Tag">
-                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignLeft}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Left}" />
-                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignCenter}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Center}" />
-                                    <ComboBoxItem Content="{DynamicResource Loc.Common.AlignRight}" Tag="{x:Static settings:TaskbarMediaTextAlignment.Right}" />
-                                </ComboBox>
+                            <components:SettingsRow
+                                Title="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Title}"
+                                Description="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Description}">
+                                <ui:ToggleSwitch
+                                    AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Rest.Row.RoundedArtwork.Title}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsChecked="{Binding ViewModel.RoundedCapsuleArtwork, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow x:Name="PlaybackControlsRow"
                                 Icon="{ui:SymbolIcon Play24}"
@@ -1014,22 +1142,6 @@
                         Icon="{ui:SymbolIcon ArrowSort24}"
                         Style="{StaticResource AfSettingsFoldoutStyle}">
                         <StackPanel>
-                            <components:SettingsRow
-                                Description="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Description}"
-                                Icon="{ui:SymbolIcon PaddingLeft24}"
-                                Title="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Title}">
-                                <StackPanel Orientation="Horizontal">
-                                    <Slider
-                                        AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Width.Row.Spacing.Title}"
-                                        Maximum="32"
-                                        Minimum="4"
-                                        Style="{StaticResource RowSliderStyle}"
-                                        IsSnapToTickEnabled="True"
-                                        TickFrequency="1"
-                                        Value="{Binding ViewModel.ComponentSpacingDip, Mode=TwoWay}" />
-                                    <TextBlock Style="{StaticResource RowValueStyle}" Text="{Binding ViewModel.ComponentSpacingDip, StringFormat={}{0:0}}" />
-                                </StackPanel>
-                            </components:SettingsRow>
 
                             <components:SettingsRow
                                 Description="{DynamicResource Loc.DisplayModes.Rest.Row.Density.Description}"

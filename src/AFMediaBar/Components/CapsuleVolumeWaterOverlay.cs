@@ -12,6 +12,19 @@ namespace AFMediaBar.Components;
 /// </summary>
 public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 {
+    private CornerRadius? _corners;
+    private Geometry? _outline;
+    internal Geometry? WaterClip => _outline ?? _cachedShellClip;
+
+    // Share the live shell so even a change of docked side at constant size follows the bar.
+    internal void SetOutline(CornerRadius? corners, Geometry shell)
+    {
+        if (_corners == corners && (_outline is null || ReferenceEquals(_outline, shell))) return;
+        _corners = corners;
+        _outline = corners.HasValue ? shell : null;
+        if (IsWaterActive) InvalidateVisual();
+    }
+
     private const double ShellInset = 0.5;
     private const int SurfaceSamples = 96;
     private const int MaxCachedFormattedTexts = 64;
@@ -287,7 +300,10 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             : Math.Min(innerW, innerH) * 0.5;
         var shellRect = new Rect(ShellInset, ShellInset, innerW, innerH);
         EnsurePaletteResources();
-        EnsureShellGeometryCache(shellRect, radius);
+        if (_outline is null)
+            EnsureShellGeometryCache(shellRect, radius);
+        else if (_corners is { } c)
+            radius = Math.Max(0, Math.Max(Math.Max(c.TopLeft, c.TopRight), Math.Max(c.BottomLeft, c.BottomRight)) - ShellInset);
 
         double fill = Math.Clamp(_physics.DisplayFill, 0.0, 1.0);
 
@@ -304,7 +320,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             dc.Pop();
         }
 
-        dc.PushClip(_cachedShellClip!);
+        dc.PushClip(WaterClip!);
         RenderCrystalGlassWaterCapsule(dc, shellRect, radius, fill, stage, shellAlpha, waterAlpha, uiAlpha);
         dc.Pop(); // shellClip
     }
@@ -345,9 +361,10 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             var ringBrush = haloBrush.Clone();
             ringBrush.Opacity = alpha;
             ringBrush.Freeze();
-            var pen = new Pen(ringBrush, thickness) { LineJoin = PenLineJoin.Round };
+            var pen = new Pen(ringBrush, _outline is null ? thickness : thickness + 2 * expand) { LineJoin = PenLineJoin.Round };
             pen.Freeze();
-            dc.DrawRoundedRectangle(null, pen, ringRect, radius + expand, radius + expand);
+            if (_outline is not null) dc.DrawGeometry(null, pen, _outline);
+            else dc.DrawRoundedRectangle(null, pen, ringRect, radius + expand, radius + expand);
         }
     }
 
@@ -634,7 +651,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         dc.Pop();
 
         // 3. CURVED THICK-GLASS END-CAP REFRACTION ARCS (left & right semi-circular glass wall thickness highlights!).
-        DrawCurvedEndCapGlassArcs(dc, rect, radius, fill);
+        if (_outline is null) DrawCurvedEndCapGlassArcs(dc, rect, radius, fill);
 
         // 4. Blown-glass double rim keyline: crisp outer crystal glass silhouette + subtle recessed inner bevel.
         var outerRimBrush = new LinearGradientBrush
@@ -660,7 +677,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
         var outerRimPen = new Pen(outerRimBrush, 1.02);
         outerRimPen.Freeze();
-        dc.DrawRoundedRectangle(null, outerRimPen, rect, radius, radius);
+        dc.DrawGeometry(null, outerRimPen, WaterClip);
 
         var innerWallRect = new Rect(x0 + 1.5, y0 + 1.5, Math.Max(1.0, w - 3.0), Math.Max(1.0, h - 3.0));
         double innerWallR = Math.Max(0.5, radius - 1.5);
@@ -675,9 +692,10 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         innerWallBrush.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.CausticFloorBounce, (_palette.IsDarkSurface ? 0.24 : 0.46) * (0.35 + 0.65 * fill)), 1.0));
         innerWallBrush.Freeze();
 
-        var innerWallPen = new Pen(innerWallBrush, 0.85);
+        var innerWallPen = new Pen(innerWallBrush, _outline is null ? 0.85 : 3.0);
         innerWallPen.Freeze();
-        dc.DrawRoundedRectangle(null, innerWallPen, innerWallRect, innerWallR, innerWallR);
+        if (_outline is not null) dc.DrawGeometry(null, innerWallPen, _outline);
+        else dc.DrawRoundedRectangle(null, innerWallPen, innerWallRect, innerWallR, innerWallR);
     }
 
     private void DrawCurvedEndCapGlassArcs(DrawingContext dc, Rect rect, double radius, double fill)

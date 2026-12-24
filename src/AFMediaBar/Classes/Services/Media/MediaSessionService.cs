@@ -550,11 +550,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         bool qq = !standaloneMode && sourceId == QQMusicPlaybackMonitor.SourceId;
         bool apple = !standaloneMode && NativeMediaTransport.IsAppleMusic(sourceId);
-        bool nativeReadback = !standaloneMode && !qq && !netEase &&
-            !(SpotifyTransport.IsDesktopSource(sourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null);
+        bool spotifyDesktop = !standaloneMode && SpotifyTransport.IsDesktopSource(sourceId);
+        bool nativeReadback = !standaloneMode && !qq && !netEase && !spotifyDesktop;
         if (qq && CheckQQProcess()) return false;
         var ownerGeneration = _qqOwner.Generation;
         if (qq && _qqOwner.Waiting) return false;
+        bool spotifySkip = !standaloneMode && SpotifyTransport.IsDesktopSource(sourceId) && name is "next" or "previous";
+        var skip = spotifySkip ? ++_spotifySkip : 0;
+        var skipSession = spotifySkip ? _snapshotSession : null;
         int intent = _playbackIntent;
         var connectionVersion = _catalog.ConnectionVersion;
         if (expectedPlaying is { } play)
@@ -612,6 +615,51 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     "next" => MediaTransportCommand.Next,
                     _ => MediaTransportCommand.TogglePlayPause
                 };
+                if (spotifyDesktop)
+                {
+                    var spotify = SpotifyTransport.Current;
+                    bool Current() => StillSelected() && HasUniqueSpotifySession &&
+                        CanSendTransport(command, sourceVersion, intent) &&
+                        TryGetSelectedControlSession(out var live) && ReferenceEquals(live, controlSession);
+                    if (!Current() || controlSession.GetPlaybackInfo() is not { Controls: { } controls } info)
+                        return false;
+                    bool playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    if (name == "play")
+                    {
+                        spotify.CanResumeLocally(_spotifyTrack, displayed, out var evidence);
+                        AppLogService.Current?.Info("Transport", $"Spotify resume status={info.PlaybackStatus} connectEvidence={evidence}");
+                    }
+                    var action = name == "toggle" ? (playing ? "pause" : "play") : name;
+                    var restriction = action switch
+                    {
+                        "next" => "skipping_next", "previous" => "skipping_prev",
+                        "play" => "resuming", _ => "pausing"
+                    };
+                    bool enabled = action switch
+                    {
+                        "next" => controls.IsNextEnabled, "previous" => controls.IsPreviousEnabled,
+                        "play" => controls.IsPlayEnabled, _ => controls.IsPauseEnabled
+                    };
+                    bool toggle = !enabled && action is "play" or "pause" && controls.IsPlayPauseToggleEnabled;
+                    async Task<bool> WindowsCommand()
+                    {
+                        if (!Current() || !spotify.AllowsDesktopCommand(displayed, restriction)) return false;
+                        if (toggle)
+                        {
+                            var status = controlSession.GetPlaybackInfo()?.PlaybackStatus;
+                            if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && action == "play" ||
+                                status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused && action == "pause") return true;
+                            return await controlSession.TryTogglePlayPauseAsync();
+                        }
+                        if (name != "toggle") return await send(controlSession);
+                        return action == "play" ? await controlSession.TryPlayAsync() : await controlSession.TryPauseAsync();
+                    }
+                    bool ConnectCurrent() => Current() && IsDisplayedRecording(displayed);
+                    route = enabled || toggle ? "spotify-smtc" : "spotify-connect";
+                    return await spotify.DispatchDesktopAsync(displayed, restriction, Current,
+                        enabled || toggle ? () => _transportCommands.RunAsync(WindowsCommand, Current, CancellationToken.None) : null,
+                        async () => await SpotifyTransport.TrySendAsync(displayed, action, ConnectCurrent, _spotifyTrack) == true);
+                }
                 var directProvider = standaloneProvider;
                 if (directProvider is null && !SupportsTransport(_sessionSnapshot, command))
                 {
@@ -647,26 +695,6 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 {
                     route = "qq-client";
                     return forwarded;
-                }
-                if (SpotifyTransport.IsDesktopSource(sourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
-                {
-                    if (!_catalog.HasUniqueNativeSession(SpotifyTransport.IsDesktopSource))
-                    {
-                        route = "spotify-ambiguous";
-                        return false;
-                    }
-                    bool SpotifyCurrent() => StillSelected() && IsDisplayedRecording(displayed) &&
-                        CanSendTransport(command, sourceVersion, intent);
-                    if (await SpotifyTransport.TrySendAsync(displayed, name, SpotifyCurrent, _spotifyTrack) is { } spotify)
-                    {
-                        route = "spotify-connect";
-                        return spotify;
-                    }
-
-                    // Recheck the exact native session after Connect's asynchronous preflight.
-                    route = "spotify-smtc";
-                    if (!SpotifyCurrent() || !HasUniqueSpotifySession || !TryGetSelectedControlSession(out var current) ||
-                        !ReferenceEquals(current, controlSession)) return false;
                 }
                 if (!StillSelected()) return false;
                 if (nativeReadback)
@@ -704,7 +732,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         try
         {
             // Dispatch before repainting; serialize native commands through their observed state transitions.
-            var sent = _transportCommands.RunAsync(Dispatch, StillSelected, CancellationToken.None);
+            var sent = spotifyDesktop ? Dispatch() : _transportCommands.RunAsync(Dispatch, StillSelected, CancellationToken.None);
             if (qq)
             {
                 _qqPlayback.Invalidate();
@@ -735,6 +763,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         AppLogService.Current?.Info("Transport", $"{name} completed={accepted} source={sourceId} route={route} " +
             $"queueMs={Stopwatch.GetElapsedTime(startedAt, dispatchAt).TotalMilliseconds:0} " +
             $"dispatchMs={Stopwatch.GetElapsedTime(dispatchAt, replyAt).TotalMilliseconds:0}");
+        if (accepted && skipSession is not null && skip == _spotifySkip)
+        {
+            var recoveryStart = Stopwatch.GetTimestamp();
+            bool Current() => skip == _spotifySkip && Stopwatch.GetElapsedTime(recoveryStart).TotalSeconds < 4 &&
+                StillSelected() &&
+                ReferenceEquals(skipSession, _snapshotSession) && _pruneLevel < MemoryPruneLevel.DisplayOff;
+            _ = RecoverSpotifySkipAsync(skipSession, displayed, Current);
+        }
         if (qq && _qqPlayback.IsSelected)
             OnQQPlaybackTick(null, EventArgs.Empty);
         else if (accepted && !standaloneMode && ShouldRefreshAfterNativeReadback(name, publishedBrowserState))
@@ -854,10 +890,18 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         if (SpotifyTransport.IsDesktopSource(displayed.SourceId) && SpotifyTransport.Current.Connection?.DeviceId is not null)
         {
-            if (!HasUniqueSpotifySession) return SeekDispatchResult.Failed;
+            if (!HasUniqueSpotifySession || !SpotifyTransport.Current.AllowsDesktopCommand(displayed, "seeking"))
+                return SeekDispatchResult.Failed;
+            var started = Stopwatch.GetTimestamp();
+            var local = await TrySeekSpotifyLocallyAsync(displayed, positionSeconds, StillSelected);
+            if (local.HasValue) return local.Value;
+            if (!StillSelected() || !HasUniqueSpotifySession) return SeekDispatchResult.Failed;
             SpotifyTrackState? readback = null;
             var result = await SpotifyTransport.Current.SeekAsync(displayed, positionSeconds, StillSelected, _spotifyTrack,
                 sample => readback = sample);
+            AppLogService.Current?.Info("Transport",
+                $"Spotify seek route=spotify-connect target={positionSeconds:F2} confirmed={result} " +
+                $"dispatchMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:0}");
             if (result.HasValue)
             {
                 if (result != true || readback is null || !StillSelected())
@@ -869,6 +913,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     ? SeekDispatchResult.Verified
                     : SeekDispatchResult.PendingAsync;
             }
+            return SeekDispatchResult.Failed;
         }
         if (KugouClientControls.IsSource(displayed.SourceId) &&
             (standaloneProvider is KugouMusicMediaProvider || !_sessionSnapshot.CanSeek))
@@ -1021,6 +1066,25 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         !_qqOwner.Waiting && _qqPlayback.HasUniqueControlSession && _snapshotBuilder.QQTimeline.CanSeek(displayed.Duration) &&
         _qqOwner.Current is { } owner && QQMusicProgress.Supports(owner) ? owner : null;
 
+    private async Task<SeekDispatchResult?> TrySeekSpotifyLocallyAsync(
+        MediaSnapshot displayed, double seconds, Func<bool> stillSelected)
+    {
+        if (!stillSelected() || !TryGetSelectedControlSession(out var control) ||
+            control.GetPlaybackInfo()?.Controls is not { } controls) return SeekDispatchResult.Failed;
+        if (!controls.IsPlaybackPositionEnabled) return null;
+        if (control.GetTimelineProperties() is not { } timeline) return SeekDispatchResult.Failed;
+        var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
+        if (duration <= 0) duration = displayed.Duration;
+        if (duration <= 0 || !stillSelected() || !HasUniqueSpotifySession) return SeekDispatchResult.Failed;
+        var target = timeline.StartTime + TimeSpan.FromSeconds(Math.Clamp(seconds, 0, duration));
+        _spotifySeekClock = null;
+        var accepted = await control.TryChangePlaybackPositionAsync(target.Ticks);
+        AppLogService.Current?.Info("Transport", $"Spotify seek route=selected-smtc target={seconds:F2} accepted={accepted}");
+        if (!accepted || !stillSelected()) return SeekDispatchResult.Failed;
+        ScheduleRefresh();
+        return SeekDispatchResult.PendingAsync;
+    }
+
     private async Task<bool> SeekSystemAsync(double positionSeconds)
     {
         var accepted = false;
@@ -1053,12 +1117,14 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         var next = SystemPlaybackModePolicy.Next(current,
             playback.Controls?.IsRepeatEnabled == true && playback.AutoRepeatMode.HasValue,
             playback.Controls?.IsShuffleEnabled == true && playback.IsShuffleActive.HasValue);
-        if (next == current) return;
-        var accepted = SystemPlaybackModePolicy.IsShuffle(next) != SystemPlaybackModePolicy.IsShuffle(current)
+        if (next != current && await SetSystemModeAsync(controlSession, current, next)) ScheduleRefresh();
+    });
+
+    private static async Task<bool> SetSystemModeAsync(GlobalSystemMediaTransportControlsSession controlSession,
+        MediaRepeatMode current, MediaRepeatMode next) =>
+        SystemPlaybackModePolicy.IsShuffle(next) != SystemPlaybackModePolicy.IsShuffle(current)
             ? await controlSession.TryChangeShuffleActiveAsync(SystemPlaybackModePolicy.IsShuffle(next))
             : await controlSession.TryChangeAutoRepeatModeAsync(SystemPlaybackModePolicy.Repeat(next));
-        if (accepted) ScheduleRefresh();
-    });
 
     /// <summary>
     /// 尝试激活当前媒体来源对应的前台窗口，不存在可用进程时保持无操作。
@@ -2034,7 +2100,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
     }
 
     private async Task RefreshNativeSnapshotAsync(MediaSession selected, bool refreshMetadata, bool appleTimerPoll,
-        bool verifyArtwork = false)
+        bool verifyArtwork = false, Func<GlobalSystemMediaTransportControlsSessionMediaProperties, bool>? acceptSkipRead = null)
     {
         // 严格遵守 RULE-01：被动刷新与时间轴回调绝不调用 RequestAsync()，始终复用 _catalog 长生命周期会话句柄。
         // RULE-01: passive refreshes and timeline callbacks must never call RequestAsync(); reuse the long-lived catalog session handle.
@@ -2065,7 +2131,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
 
         var revision = metadata.Revision;
         var ticket = metadata.IsReading ? null :
-            _nativeSnapshotReads.TryBeginSnapshot(metadata, refreshMetadata, appleTimerPoll);
+            _nativeSnapshotReads.TryBeginSnapshot(metadata, refreshMetadata && acceptSkipRead is null, appleTimerPoll);
         if (ticket is not { } read)
         {
             // BUG-572: a coalesced metadata refresh does not carry verifyArtwork.
@@ -2086,6 +2152,12 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 _selection.SelectedKey != selected.Id ||
                 !_sessionMetadata.TryGetValue(selected, out var live) || !ReferenceEquals(live, metadata) ||
                 !metadata.IsCurrent(revision)) return;
+            if (acceptSkipRead is not null)
+            {
+                bool accepted = properties is not null && acceptSkipRead(properties);
+                AppLogService.Current?.Info("Media", $"Spotify skip metadata accepted={accepted}");
+                if (!accepted) return;
+            }
             // A thumbnail check is not a track change. Reject a stale native response
             // before it can overwrite even the cached metadata (including on display-off).
             if (verifyArtwork && (properties is null || _pruneLevel >= MemoryPruneLevel.DisplayOff ||
@@ -2107,7 +2179,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 if (IsAppleMusic(selected.Id))
                     _lastAppleNativeEventAt = readAt;
             }
-            if (properties is null || !BuildNativeSnapshot(selected, current, properties, verifyArtwork))
+            if (properties is null || !BuildNativeSnapshot(selected, current, properties, verifyArtwork || acceptSkipRead is not null))
             {
                 _catalog.InvalidateNativeSessionCache();
                 _catalog.TryRecoverReplacedSession(selected);
@@ -3069,6 +3141,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         UpdateFoobarTimelineTimer(foobarNeedsTimeline, snapshot.IsPlaying);
         if (_nativeModeSource != snapshot.SourceId || spotify && !IsDisplayedRecording(snapshot))
         {
+            Interlocked.Increment(ref _spotifyRevision);
             _spotifyTrack = null;
             _spotifySeekClock = null;
             _spotifyReadAt = default;
@@ -3111,20 +3184,8 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                 if (_spotifySeekClock is { } confirmed && (!confirmed.SameItem(track) ||
                     !KeepSpotifySeekClock(snapshot, confirmed, DateTimeOffset.UtcNow)))
                     _spotifySeekClock = null;
-                var clock = _spotifySeekClock is { } seek && seek.ObservedAt > track.ObservedAt ? seek : track;
-                bool useConnectTimeline = clock.DurationSeconds > 0 && clock.PositionSeconds.HasValue &&
-                    (snapshot.Duration <= 0 || _spotifySeekClock is not null || clock.ObservedAt > snapshot.TimelineUpdatedAt);
-                snapshot = snapshot with
-                {
-                    RepeatMode = track.Mode, CanChangeRepeat = track.CanChangeMode,
-                    CanPlayPause = track.CanPlayPause, CanSkipPrevious = track.CanSkipPrevious, CanSkipNext = track.CanSkipNext,
-                    CanSeek = track.CanSeek && (snapshot.Duration > 0 || useConnectTimeline),
-                    Duration = snapshot.Duration <= 0 && useConnectTimeline ? clock.DurationSeconds : snapshot.Duration,
-                    Position = useConnectTimeline ? clock.PositionSeconds!.Value : snapshot.Position,
-                    TimelineUpdatedAt = useConnectTimeline ? clock.ObservedAt : snapshot.TimelineUpdatedAt
-                };
+                snapshot = track.FillMissingPlayback(snapshot, _spotifySeekClock);
             }
-            else snapshot = snapshot with { RepeatMode = MediaRepeatMode.Unavailable, CanChangeRepeat = false };
         }
         // Share validation must see the same recording duration as the player, including client clocks.
         snapshot = _sharedLyrics.Observe(snapshot);

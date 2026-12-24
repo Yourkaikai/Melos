@@ -29,8 +29,8 @@ public partial class TaskbarWindow
         SettingsManager.Current.TaskbarExperience.LengthMode == TaskbarLengthMode.FollowContent;
 
     private bool IsCapsuleInteractionActive => MediaControl.IsMouseCaptureWithin || PlayerMenu.IsOpen ||
-        _compactFlyout?.IsVisible == true || MediaControl.IsMouseOver &&
-        MediaControl.IsTaskbarResizeTarget(Mouse.GetPosition(MediaControl));
+        _compactFlyout?.IsVisible == true || Mouse.LeftButton == MouseButtonState.Pressed &&
+        MediaControl.IsMouseOver && MediaControl.IsTaskbarResizeTarget(Mouse.GetPosition(MediaControl));
 
     private double CurrentCapsuleLength => MediaControl.CurrentLayout is { } layout
         ? _appliedOrientation == LayoutOrientation.Vertical ? layout.Canvas.Height : layout.Canvas.Width
@@ -42,6 +42,7 @@ public partial class TaskbarWindow
         MediaControl.MouseEnter += CapsulePointerStateChanged;
         MediaControl.MouseLeave += CapsulePointerStateChanged;
         MediaControl.PreviewMouseMove += CapsulePointerStateChanged;
+        MediaControl.PreviewMouseLeftButtonUp += CapsulePointerStateChanged;
         MediaControl.IsMouseCaptureWithinChanged += CapsuleInteractionPropertyChanged;
         PlayerMenu.Opened += CapsuleMenuStateChanged;
         PlayerMenu.Closed += CapsuleMenuStateChanged;
@@ -54,6 +55,7 @@ public partial class TaskbarWindow
         MediaControl.MouseEnter -= CapsulePointerStateChanged;
         MediaControl.MouseLeave -= CapsulePointerStateChanged;
         MediaControl.PreviewMouseMove -= CapsulePointerStateChanged;
+        MediaControl.PreviewMouseLeftButtonUp -= CapsulePointerStateChanged;
         MediaControl.IsMouseCaptureWithinChanged -= CapsuleInteractionPropertyChanged;
         PlayerMenu.Opened -= CapsuleMenuStateChanged;
         PlayerMenu.Closed -= CapsuleMenuStateChanged;

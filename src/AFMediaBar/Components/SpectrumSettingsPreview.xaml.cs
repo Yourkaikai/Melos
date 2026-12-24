@@ -76,7 +76,8 @@ public partial class SpectrumSettingsPreview : UserControl
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is
             nameof(ExtraFeaturesViewModel.SpectrumVisible) or nameof(ExtraFeaturesViewModel.SpectrumStyle) or
-            nameof(ExtraFeaturesViewModel.SpectrumBandCount) or nameof(ExtraFeaturesViewModel.SpectrumContentHeightDip) or
+            nameof(ExtraFeaturesViewModel.CustomTaskbarSpectrumSize) or
+            nameof(ExtraFeaturesViewModel.SpectrumBarGapDip) or nameof(ExtraFeaturesViewModel.SpectrumBandCount) or nameof(ExtraFeaturesViewModel.SpectrumContentHeightDip) or
             nameof(ExtraFeaturesViewModel.SpectrumRefreshRateHz) or nameof(ExtraFeaturesViewModel.SpectrumSensitivityPercent))
             UpdatePreview();
     }
@@ -87,6 +88,8 @@ public partial class SpectrumSettingsPreview : UserControl
         var settings = new SpectrumComponentSettings(vm.SpectrumBandCount, vm.SpectrumRefreshRateHz, vm.SpectrumSensitivityPercent)
         {
             Style = vm.SpectrumStyle,
+            CustomTaskbarSize = vm.CustomTaskbarSpectrumSize,
+            BarGapDip = vm.SpectrumBarGapDip,
             ContentHeightDip = vm.SpectrumContentHeightDip
         }.Normalize();
         var previous = _plots[0].Settings;
@@ -107,7 +110,7 @@ public partial class SpectrumSettingsPreview : UserControl
 
     private static SpectrumComponentSettings Compact(SpectrumComponentSettings full, bool kinetic) => full with
     {
-        BandCount = Spectrum.ResolveTaskbarBandCount(full.BandCount, kinetic),
+        BandCount = Spectrum.ResolveTaskbarBandCount(full.BandCount, kinetic, full.CustomTaskbarSize),
         ContentHeightDip = Spectrum.ResolveTaskbarHeightDip(full, kinetic)
     };
 
@@ -185,7 +188,7 @@ public partial class SpectrumSettingsPreview : UserControl
                 if (settings.Style == SpectrumStyle.Waveform &&
                     (Settings.Style != settings.Style || Settings.BandCount != settings.BandCount))
                     _outline = Spectrum.CreateWaveformOutline(_levels.AsSpan(0, settings.BandCount),
-                        settings.SensitivityPercent, settings.ContentHeightDip);
+                        settings.SensitivityPercent, settings.ContentHeightDip, settings.BarGapDip);
                 Settings = settings;
                 Advance(elapsed, TimeSpan.Zero, TimeSpan.Zero);
             }
@@ -230,13 +233,13 @@ public partial class SpectrumSettingsPreview : UserControl
             var ink = TextElement.GetForeground(this);
             double height = Settings.ContentHeightDip;
             double scale = Math.Min(1.75, ActualHeight / SpectrumComponentSettings.MaximumContentHeightDip);
-            scale = Math.Min(scale, ActualWidth / Spectrum.CalculateContentWidthDip(count));
-            double left = (ActualWidth - Spectrum.CalculateContentWidthDip(count) * scale) / 2;
+            scale = Math.Min(scale, ActualWidth / Spectrum.CalculateContentWidthDip(count, Settings.BarGapDip));
+            double left = (ActualWidth - Spectrum.CalculateContentWidthDip(count, Settings.BarGapDip) * scale) / 2;
             double top = (ActualHeight - height * scale) / 2;
             int gain = Settings.SensitivityPercent;
             if (Settings.Style == SpectrumStyle.Waveform)
             {
-                Spectrum.FillWaveformOutline(_levels.AsSpan(0, count), gain, height, _outline);
+                Spectrum.FillWaveformOutline(_levels.AsSpan(0, count), gain, height, _outline, Settings.BarGapDip);
                 Point At(SpectrumPoint p) => new(left + p.X * scale, top + p.Y * scale);
                 using (var path = _wave.Open())
                 {
@@ -250,7 +253,7 @@ public partial class SpectrumSettingsPreview : UserControl
             double width = Spectrum.BarWidthDip * scale;
             for (int i = 0; i < count; i++)
             {
-                double x = left + Spectrum.ResolveBarLeftDip(i) * scale;
+                double x = left + Spectrum.ResolveBarLeftDip(i, Settings.BarGapDip) * scale;
                 if (Settings.Style == SpectrumStyle.PixelBars)
                 {
                     int lit = Spectrum.ResolveLitPixelCount(_levels[i], gain, height);

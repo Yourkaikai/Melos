@@ -24,8 +24,110 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     private volatile SpotifyConnection? _connection = store.Load();
     private string? _accessToken;
     private DateTimeOffset _expiresAt, _rateLimitUntil;
-    private bool _knownRemote;
     private string _playerLanguage = playerLanguage ?? CultureInfo.CurrentUICulture.Name;
+    private sealed record IdleRead(RecordingKey Track, string Device, long Generation);
+    private volatile IdleRead? _verifiedIdle;
+    private volatile bool _knownRemote;
+    private volatile Playback? _localPlayback;
+
+    // Negative evidence survives an inconclusive read. Missing metadata is not a reason to
+    // queue a Windows command behind the Web API. Never fall through after dispatch.
+    private volatile Playback? _desktopPolicy;
+
+    internal bool AllowsDesktopCommand(MediaSnapshot snapshot, string action)
+    {
+        if (_knownRemote || !snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId)) return false;
+        var policy = _desktopPolicy;
+        if (policy is null || policy.Device?.Id != _connection?.DeviceId) return true;
+        if (policy.Device?.IsRestricted == true) return false;
+        if (policy.Item is { Name.Length: > 0 } item && !SameText(item.Name, snapshot.Title)) return true;
+        // Connect normally disallows resuming while playing (and pausing while paused).
+        // That tells us nothing about a newer, opposite Windows state.
+        if (action == "resuming" && policy.IsPlaying == true || action == "pausing" && policy.IsPlaying == false)
+            return true;
+        return !policy.Blocks(action);
+    }
+
+    internal bool AllowsModeChange(MediaSnapshot snapshot, MediaRepeatMode mode, MediaRepeatMode next)
+    {
+        if (SystemPlaybackModePolicy.IsShuffle(mode) != SystemPlaybackModePolicy.IsShuffle(next))
+            return AllowsDesktopCommand(snapshot, "toggling_shuffle");
+        var from = SystemPlaybackModePolicy.Repeat(mode);
+        var to = SystemPlaybackModePolicy.Repeat(next);
+        return (from != Windows.Media.MediaPlaybackAutoRepeatMode.Track && to != Windows.Media.MediaPlaybackAutoRepeatMode.Track ||
+                AllowsDesktopCommand(snapshot, "toggling_repeat_track")) &&
+               (from != Windows.Media.MediaPlaybackAutoRepeatMode.List && to != Windows.Media.MediaPlaybackAutoRepeatMode.List ||
+                AllowsDesktopCommand(snapshot, "toggling_repeat_context"));
+    }
+
+    internal async Task<bool> DispatchDesktopAsync(MediaSnapshot snapshot, string action,
+        Func<bool> current, Func<Task<bool>>? windows, Func<Task<bool>> connect)
+    {
+        if (!current() || !AllowsDesktopCommand(snapshot, action)) return false;
+        if (windows is null) return await connect();
+        try { return await windows(); }
+        catch (TimeoutException) { return false; }
+    }
+
+    internal MediaRepeatMode? LocalModeTarget(MediaSnapshot snapshot, SpotifyTrackState expected, MediaRepeatMode current)
+    {
+        var local = _localPlayback;
+        if (local is null || local.Device?.Id != _connection?.DeviceId ||
+            MatchTrack(snapshot, local) is not { CanChangeMode: true } matched || !matched.SameItem(expected))
+            return null;
+        var next = NextMode(local, current);
+        return next == current ? null : next;
+    }
+
+    // Only for a unique, selected Windows session that explicitly reports Paused.
+    internal bool CanResumeLocally(SpotifyTrackState? track, MediaSnapshot snapshot, out string reason)
+    {
+        var local = _localPlayback;
+        if (_knownRemote) reason = "known-remote";
+        else if (_connection?.DeviceId is not { Length: > 0 } pinned) reason = "unbound";
+        else if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId)) reason = "source-changed";
+        else if (track is not null && (track.DeviceId != pinned || track.ConnectionGeneration != _connectionGeneration))
+            reason = "binding-changed";
+        else if (local is null && _verifiedIdle is { } idle && idle.Device == pinned &&
+            idle.Generation == _connectionGeneration && idle.Track.Matches(snapshot))
+        {
+            // Connect can drop the active player during a long pause.
+            reason = "connect-unavailable";
+            return true;
+        }
+        else if (local is null) reason = "idle-unverified";
+        else if (local.Device?.IsRestricted != false) reason = "restricted";
+        else if (CanControlLocally("play", track, snapshot))
+        {
+            reason = "verified-local";
+            return true;
+        }
+        else reason = "track-or-capability-mismatch";
+        return false;
+    }
+
+    internal bool CanControlLocally(string action, SpotifyTrackState? track, MediaSnapshot snapshot)
+    {
+        var local = _localPlayback;
+        if (_connection?.DeviceId is not { Length: > 0 } pinned ||
+            local?.Device is not { IsActive: true, IsRestricted: false } device || device.Id != pinned ||
+            track is not null && track.DeviceId != pinned) return false;
+        if (action is "play" or "pause" or "seek")
+        {
+            // Spotify reports "resuming" as blocked while playing (and vice versa).
+            // Windows can already have changed state since the last Connect sample.
+            var matched = MatchTrack(snapshot, local);
+            if (matched is null || track is not null && !matched.SameItem(track)) return false;
+            if (action == "seek") return matched.CanSeek && track?.CanSeek != false;
+            return matched.CanPlayPause && (action == "play" ? !snapshot.IsPlaying : snapshot.IsPlaying);
+        }
+        return action switch
+        {
+            "next" => !local.Blocks("skipping_next") && track?.CanSkipNext != false,
+            "previous" => !local.Blocks("skipping_prev") && track?.CanSkipPrevious != false,
+            _ => false
+        };
+    }
     private bool? LocalFallback => _knownRemote ? false : null;
     internal SpotifyConnection? Connection => _connection;
     internal event Action? ConnectionChanged;
@@ -76,26 +178,54 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
         finally { _gate.Release(); }
     }
 
+    internal enum BindingResult
+    {
+        Bound, DeviceMissing, DeviceName, DeviceDuplicate, DeviceInactive, DeviceRestricted,
+        DeviceNoId, BindingDenied, BindingLimited, BindingExpired, Error
+    }
+
     // The user triggers this once while listening on this PC. A unique active desktop with the
     // Windows computer name is required. Never bind to whichever Connect device happens to be active.
-    internal async Task<bool> BindThisComputerAsync(CancellationToken cancellation)
+    internal async Task<BindingResult> BindThisComputerAsync(CancellationToken cancellation)
     {
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            var token = await AccessTokenAsync(cancellation).ConfigureAwait(false);
-            if (token is null) return false;
-            using var request = ApiRequest(HttpMethod.Get, Player + "/devices", token);
-            using var response = await http.SendAsync(request, cancellation).ConfigureAwait(false);
-            Observe(response);
-            if (!response.IsSuccessStatusCode) return false;
-            var devices = await response.Content.ReadFromJsonAsync<DeviceList>(Json, cancellation).ConfigureAwait(false);
-            var matches = devices?.Devices?.Where(IsThisComputer).Take(2).ToArray();
-            if (matches is not [{ Id: { Length: > 0 } id, IsActive: true, IsRestricted: false }]) return false;
-            cancellation.ThrowIfCancellationRequested();
-            SetConnection(_connection! with { DeviceId = id });
-            _knownRemote = false;
-            return true;
+            for (int attempt = 0; ; attempt++)
+            {
+                var token = await AccessTokenAsync(cancellation).ConfigureAwait(false);
+                if (token is null)
+                    return _rateLimitUntil > DateTimeOffset.UtcNow ? BindingResult.BindingLimited :
+                        _connection is null ? BindingResult.BindingExpired : BindingResult.Error;
+                using var request = ApiRequest(HttpMethod.Get, Player + "/devices", token);
+                using var response = await http.SendAsync(request, cancellation).ConfigureAwait(false);
+                Observe(response);
+                if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) continue;
+                if (!response.IsSuccessStatusCode)
+                    return response.StatusCode switch
+                    {
+                        HttpStatusCode.Unauthorized => BindingResult.BindingExpired,
+                        HttpStatusCode.Forbidden => BindingResult.BindingDenied,
+                        HttpStatusCode.TooManyRequests => BindingResult.BindingLimited,
+                        _ => BindingResult.Error
+                    };
+
+                var list = await response.Content.ReadFromJsonAsync<DeviceList>(Json, cancellation).ConfigureAwait(false);
+                var devices = list?.Devices ?? [];
+                var matches = devices.Where(IsThisComputer).Take(2).ToArray();
+                if (matches.Length > 1) return BindingResult.DeviceDuplicate;
+                if (matches.Length == 0)
+                    return devices.Any(d => string.Equals(d.Type, "Computer", StringComparison.OrdinalIgnoreCase))
+                        ? BindingResult.DeviceName : BindingResult.DeviceMissing;
+                var device = matches[0];
+                if (device.IsActive != true) return BindingResult.DeviceInactive;
+                if (device.IsRestricted != false) return BindingResult.DeviceRestricted;
+                if (string.IsNullOrWhiteSpace(device.Id)) return BindingResult.DeviceNoId;
+                cancellation.ThrowIfCancellationRequested();
+                SetConnection(_connection! with { DeviceId = device.Id });
+                _knownRemote = false;
+                return BindingResult.Bound;
+            }
         }
         finally { _gate.Release(); }
     }
@@ -151,6 +281,8 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             _trackCacheUntil = default;
             using var reply = await http.SendAsync(command, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             Observe(reply);
+            if (action == "play")
+                AppLogService.Current?.Info("Transport", $"Spotify resume connect-write http={(int)reply.StatusCode}");
             if (reply.IsSuccessStatusCode) return true;
             return reply.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
                 or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests ? null : false;
@@ -164,7 +296,7 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     }
 
     private bool IsThisComputer(Device device) => string.Equals(device.Type, "Computer", StringComparison.OrdinalIgnoreCase)
-        && string.Equals(device.Name, computerName, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(device.Name?.Trim(), computerName, StringComparison.OrdinalIgnoreCase);
 
     private readonly record struct PlayerRead(Playback? State, SpotifyTrackState? Track, bool Idle = false);
 
@@ -172,6 +304,13 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
     // identify the original recording, on the same bound desktop, before any write.
     private async Task<PlayerRead> ReadPlayerLockedAsync(string pinned, MediaSnapshot? snapshot, Func<bool>? stillSelected = null)
     {
+        // A pending or failed read is not evidence of idle playback. Bind any later
+        // confirmation to the requested song, even if Windows has moved on meanwhile.
+        _verifiedIdle = null;
+        IdleRead? ConfirmIdle() => !_knownRemote && snapshot is { IsConnected: true } &&
+            !string.IsNullOrWhiteSpace(snapshot.Title)
+                ? new(TrackKey(snapshot), pinned, _connectionGeneration) : null;
+
         bool refreshed = false;
         string? retryUri = null;
         var language = _playerLanguage;
@@ -189,12 +328,16 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 refreshed = true;
                 continue;
             }
+            _localPlayback = null;
             if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                _verifiedIdle = retryUri is null ? ConfirmIdle() : null;
                 return new(null, null, Idle: retryUri is null);
+            }
             if (response.StatusCode != HttpStatusCode.OK) return default;
 
             var playback = await response.Content.ReadFromJsonAsync<Playback>(Json).ConfigureAwait(false);
-            if (playback?.Device is not { } device) return default;
+            if (stillSelected?.Invoke() == false || playback?.Device is not { } device) return default;
             // The Windows media session can also control a remote Connect device.
             // An inconclusive response, including 204, must not forget that device.
             if (device.Id != pinned || !IsThisComputer(device))
@@ -206,13 +349,17 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
                 return default;
             }
             if (retryUri is not null && playback.Item?.Uri != retryUri) return default;
+            _desktopPolicy = playback;
             if (device.IsActive != true)
             {
                 if (device.IsActive != false || retryUri is not null || playback.Blocks("resuming")) return default;
                 var idleTrack = snapshot is null ? null : MatchTrack(snapshot, playback);
-                return new(null, idleTrack, Idle: playback.Item is null || idleTrack is not null);
+                bool idle = playback.Item is null || idleTrack is not null;
+                if (idle && device.IsRestricted == false) _verifiedIdle = ConfirmIdle();
+                return new(null, idleTrack, Idle: idle);
             }
             _knownRemote = false;
+            _localPlayback = playback;
             if (snapshot is null) return new(playback, null);
             var track = MatchTrack(snapshot, playback);
             if (track is not null)
@@ -280,6 +427,9 @@ internal sealed partial class SpotifyTransport(HttpClient http, SpotifyConnectio
             if (!renewed) _playerLanguage = playerLanguage ?? CultureInfo.CurrentUICulture.Name;
             _trackCacheUntil = _favoriteCacheUntil = default;
             _cachedTrack = null;
+            _verifiedIdle = null;
+            _localPlayback = null;
+            _desktopPolicy = null;
             _connectionGeneration++;
             ConnectionChanged?.Invoke();
         }

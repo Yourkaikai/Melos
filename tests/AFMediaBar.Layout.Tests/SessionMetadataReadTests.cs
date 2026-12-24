@@ -7,6 +7,60 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class SessionMetadataReadTests
 {
     [TestMethod]
+    public async Task Bug702_SkipIgnoresOldMetadataThenVerifiesOnlyTheNewCover()
+    {
+        var before = ("Wrong", "Artist");
+        var shown = before;
+        var next = ("The Wave", "Artist");
+        var replies = new Queue<(string, string)>([before, ("", ""), next, next]);
+        var published = new List<(string, string)>();
+        await MediaSessionService.RecoverSpotifySkipAsync(before, () => true, () => shown, accept =>
+        {
+            var reply = replies.Dequeue();
+            if (accept(reply)) published.Add(shown = reply);
+            return Task.CompletedTask;
+        }, _ => Task.CompletedTask);
+
+        CollectionAssert.AreEqual(new[] { next, next }, published);
+        Assert.AreEqual(0, replies.Count);
+    }
+
+    [TestMethod]
+    public async Task Bug702_NewerSkipOrSessionRetiresAnInFlightRead()
+    {
+        var before = ("A", "Artist");
+        bool current = true;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        var pending = MediaSessionService.RecoverSpotifySkipAsync(before, () => current, () => before, async accept =>
+        {
+            reads++;
+            await release.Task;
+            Assert.IsFalse(accept(("B", "Artist")));
+        }, _ => Task.CompletedTask);
+        current = false;
+        release.SetResult();
+        await pending;
+        Assert.AreEqual(1, reads);
+    }
+
+    [TestMethod]
+    public async Task Bug702_AnEventWinsOverAnOlderReadAndStaleArtwork()
+    {
+        var before = ("A", "Artist");
+        var shown = before;
+        int reads = 0;
+        await MediaSessionService.RecoverSpotifySkipAsync(before, () => true, () => shown, accept =>
+        {
+            reads++;
+            shown = ("C", "Artist");
+            Assert.IsFalse(accept(("B", "Artist")));
+            return Task.CompletedTask;
+        }, _ => Task.CompletedTask);
+        Assert.AreEqual(2, reads);
+    }
+
+    [TestMethod]
     public void Bug330_AnOldConnectionCannotClearANewerSignalAndNewEventsStillInvalidateAnActiveRead()
     {
         var state = new SessionMetadataRead<string>();

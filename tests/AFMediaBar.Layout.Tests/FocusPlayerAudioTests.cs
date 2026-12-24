@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Audio;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -44,6 +45,30 @@ public sealed class FocusPlayerAudioTests
         Assert.AreEqual(default(FocusPulse), meter.Read(isolated, 2, "chrome.exe"));
         isolated.Dispose();
         Assert.AreEqual(default(FocusPulse), meter.Read(isolated, 3, "Tencent.QQMusic"));
+    }
+
+    [TestMethod]
+    public void Bug717_TaskbarSpectrumClearsPreviousBandsAndNeverUsesAnEndpointForPlayback()
+    {
+        var info = new AudioProcessInfoService();
+        var volumes = new ApplicationVolumeService(new MediaSourceProcessResolver(), new ApplicationIconService(info), info);
+        using var player = AudioMonitorService.CreatePlayerOnly(volumes);
+        using var endpoint = new AudioMonitorService();
+        var song = MediaSnapshot.Disconnected with { IsConnected = true, IsPlaying = true, SourceId = "Spotify.exe" };
+        static void ExpectSilence(AudioMonitorService audio, MediaSnapshot? snapshot)
+        {
+            float[] bands = [.2f, .8f, .1f, .9f, .5f];
+            Assert.IsFalse(audio.GetPlayerSpectrum(snapshot, bands));
+            Assert.IsTrue(bands.All(value => value == 0));
+        }
+        ExpectSilence(endpoint, song);
+        ExpectSilence(player, null);
+        ExpectSilence(player, song with { IsPlaying = false });
+        ExpectSilence(player, song with { IsConnected = false });
+        ExpectSilence(player, song with { SourceId = "chrome.exe" });
+        ExpectSilence(player, song with { SourceId = "other-player.exe" });
+        Assert.IsTrue(AudioMonitorService.CanFollowPlayer(song.SourceId));
+        Assert.IsTrue(AudioMonitorService.CanFollowPlayer("cloudmusic"));
     }
 
     [TestMethod]

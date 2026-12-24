@@ -16,10 +16,17 @@ public sealed partial class CapsuleVolumeWaterOverlay
     private void SampleWaterSurface(Rect rect, double levelY, double exposure)
     {
         double radius = Math.Min(rect.Width, rect.Height) * 0.5;
-        double distanceIntoCap = Math.Clamp(Math.Abs(levelY - (rect.Top + rect.Height * 0.5))
-            - (rect.Height * 0.5 - radius), 0.0, radius);
-        double capReach = Math.Sqrt(radius * radius - distanceIntoCap * distanceIntoCap);
-        double contactInset = radius - capReach;
+        bool top = levelY < rect.Top + rect.Height * 0.5;
+        double edgeDistance = top ? levelY - rect.Top : rect.Bottom - levelY;
+        (double Inset, double Reach) Contact(double? corner)
+        {
+            double r = corner.HasValue ? Math.Clamp(corner.Value - ShellInset, 0, radius) : radius;
+            double dy = Math.Clamp(r - edgeDistance, 0, r);
+            double reach = Math.Sqrt(r * r - dy * dy);
+            return (r - reach, reach);
+        }
+        var leftWall = Contact(top ? _corners?.TopLeft : _corners?.BottomLeft);
+        var rightWall = Contact(top ? _corners?.TopRight : _corners?.BottomRight);
         double motionHeight = Math.Min(rect.Height, rect.Width * 0.85);
         double halfSheet = Math.Clamp(radius * 0.072, 0.50, 1.85) * exposure;
         double wallLength = Math.Clamp(radius * 0.34, 2.0, 8.0);
@@ -27,6 +34,7 @@ public sealed partial class CapsuleVolumeWaterOverlay
         {
             double u = (double)i / SurfaceSamples;
             double x = rect.Left + rect.Width * u;
+            var (contactInset, capReach) = u < 0.5 ? leftWall : rightWall;
             double wallDistance = Math.Max(0.0, Math.Min(u, 1.0 - u) * rect.Width - contactInset);
             double capX = Math.Clamp(1.0 - wallDistance / Math.Max(0.01, capReach), 0.0, 1.0);
             double span = halfSheet * Math.Sqrt(1.0 - capX * capX);

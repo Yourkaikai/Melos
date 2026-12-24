@@ -224,7 +224,11 @@ public sealed partial class QQMusicFavoriteService : IDisposable, IMemoryPrunabl
             if (_clientTrack is { } nativeTrack)
             {
                 // CurrentSnapshot is published before the change notification reaches us.
-                if (IsCurrentClientSelection()) StartClientFavoriteUnlocked(nativeTrack, !before.Liked!.Value);
+                if (!IsCurrentClientSelection()) return;
+                if (before.CanReviseSpotifyFavorite)
+                    PublishUnlocked(before with { PendingLiked = before.NextFavorite });
+                else
+                    StartClientFavoriteUnlocked(nativeTrack, before.NextFavorite);
                 return;
             }
 

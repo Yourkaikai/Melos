@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Settings;
 using Windows.Media.Control;
 using static WindowsMediaController.MediaManager;
@@ -8,6 +9,39 @@ namespace AFMediaBar.Classes.Services;
 
 public sealed partial class MediaSessionService
 {
+    private int _spotifySkip;
+
+    // BUG-702: a timeline reset acknowledges the command, not the new title.
+    // Poll only the selected long-lived session; never replay the transport command.
+    private Task RecoverSpotifySkipAsync(MediaSession session, MediaSnapshot before, Func<bool> current) =>
+        RecoverSpotifySkipAsync((before.Title, before.Artist), current,
+            () => (_sessionSnapshot.Title, _sessionSnapshot.Artist),
+            accept => RefreshNativeSnapshotAsync(session, refreshMetadata: true, appleTimerPoll: false,
+                acceptSkipRead: properties => accept((properties.Title, properties.Artist))), Task.Delay);
+
+    internal static async Task RecoverSpotifySkipAsync(
+        (string Title, string Artist) before, Func<bool> current,
+        Func<(string Title, string Artist)> displayed,
+        Func<Func<(string Title, string Artist), bool>, Task> read,
+        Func<int, Task> delay)
+    {
+        foreach (int wait in new[] { 150, 200, 350, 500, 800, 1000 })
+        {
+            if (!current() || displayed() != before) break;
+            await delay(wait);
+            if (!current() || displayed() != before) break;
+            await read(track => current() && displayed() == before &&
+                !string.IsNullOrWhiteSpace(track.Title) && track != before);
+        }
+
+        // The first new title can still carry the previous thumbnail.
+        if (!current() || displayed() == before) return;
+        var changed = displayed();
+        await delay(500);
+        if (current() && displayed() == changed)
+            await read(track => current() && displayed() == changed && track == changed);
+    }
+
     // A replacement session may have the same AUMId as its predecessor.
     private readonly ConditionalWeakTable<MediaSession, SessionMetadataRead<MediaProperties>> _sessionMetadata = new();
     private MediaSession? _snapshotSession;

@@ -186,7 +186,9 @@ public partial class TaskbarWindow : Window
     {
         if (!CanAnchorPanel || !WantsCorner || !MediaControl.IsTaskbarCorner || _isDragging ||
             !SettingsManager.Current.TaskbarExperience.FullLayerEnabled) return;
-        ScheduleOpenFullPanelRequested(_mouseInputMonitor.LastLeftButtonPressId);
+        _mediaBarLeftReleaseId = _mouseInputMonitor.LastLeftButtonPressId;
+        try { MediaControl.ActivateCorner(); }
+        finally { _mediaBarLeftReleaseId = 0; }
     }
 
     internal bool HasNoTaskbarSpace => !IsTaskbarPresentationSuspended && !HostUnavailable &&
@@ -236,6 +238,7 @@ public partial class TaskbarWindow : Window
     private MediaBarSizeRequest? _pendingSizeRequest;
     private MediaBarSizeRequest? _lastDesiredSizeRequest;
     private readonly AudioMonitorService _audioMonitorService;
+    private readonly AudioMonitorService _taskbarSpectrum;
     private readonly NativeMouseInputMonitor _mouseInputMonitor;
     private readonly AdaptiveForegroundSamplingSession _foregroundSamplingSession;
     private readonly float[] _spectrumBands = new float[SpectrumComponentSettings.MaximumBandCount];
@@ -282,6 +285,7 @@ public partial class TaskbarWindow : Window
         GlobalInteractionRouter interactionRouter,
         AudioInteractionService audioInteractionService,
         AudioMonitorService audioMonitorService,
+        AudioMonitorService taskbarSpectrum,
         MediaSourceActivationService sourceActivationService,
         SystemMetricsMonitorService metricsMonitor,
         ScreenBackgroundSampler screenBackgroundSampler,
@@ -339,6 +343,7 @@ public partial class TaskbarWindow : Window
         _interactionRouter = interactionRouter;
         _audioInteractionService = audioInteractionService;
         _audioMonitorService = audioMonitorService;
+        _taskbarSpectrum = taskbarSpectrum;
         _sourceActivationService = sourceActivationService;
         _metricsMonitor = metricsMonitor;
         _memoryPruneCoordinator = memoryPruneCoordinator;
@@ -1652,7 +1657,8 @@ public partial class TaskbarWindow : Window
         int physicalHeight = (int)Math.Round(barHeight * dpiScale);
 
         bool isVertical = _appliedOrientation == LayoutOrientation.Vertical;
-        if (corner) physicalHeight = taskbarHeight;
+        bool fillCorner = corner && SettingsManager.Current.TaskbarExperience.FillCornerHeight;
+        if (fillCorner) physicalHeight = taskbarHeight;
 
         // 横轴最后一道保证：媒体栏 MUST NOT 比任务栏更高（竖向任务栏则是更宽）。`ResolveTaskbarThicknessScalePercent`
         // 正常时它本来就装得下——它按任务栏横轴尺寸与预设画布算出厚度上限；而它一旦读到错误的 DPI 或过期的任务栏矩形
@@ -1697,6 +1703,11 @@ public partial class TaskbarWindow : Window
         var (canvasDpiX, canvasDpiY) = ResolveCanvasDpiScale(dpiScale);
         var controlLeftPx = isVertical ? crossPos : primaryPos;
         var controlTopPx = isVertical ? primaryPos : crossPos;
+        MediaControl.SetScreenEdges(new CapsuleOutline(
+            controlLeftPx == 0 && CurrentTaskbarEdge != TaskbarEdge.Right,
+            controlTopPx == 0 && CurrentTaskbarEdge != TaskbarEdge.Bottom,
+            controlLeftPx + physicalWidth >= taskbarWidth && CurrentTaskbarEdge != TaskbarEdge.Left,
+            controlTopPx + physicalHeight >= taskbarHeight && CurrentTaskbarEdge != TaskbarEdge.Top));
         double targetLeft = controlLeftPx / canvasDpiX;
         double targetTop = controlTopPx / canvasDpiY;
         ApplyCapsuleDpi(MediaControl, physicalWidth, physicalHeight, dpiScale, canvasDpiX, canvasDpiY);
@@ -1704,7 +1715,7 @@ public partial class TaskbarWindow : Window
             Canvas.SetLeft(MediaControl, targetLeft);
         if (!double.IsFinite(Canvas.GetTop(MediaControl)) || Math.Abs(Canvas.GetTop(MediaControl) - targetTop) > 0.001)
             Canvas.SetTop(MediaControl, targetTop);
-        bool cornerButton = corner && SettingsManager.Current.TaskbarExperience.FullLayerEnabled;
+        bool cornerButton = fillCorner && SettingsManager.Current.TaskbarExperience.FullLayerEnabled;
         CornerTarget.Visibility = cornerButton ? Visibility.Visible : Visibility.Collapsed;
         if (cornerButton)
         {
@@ -1740,7 +1751,7 @@ public partial class TaskbarWindow : Window
             }
         }
         if (corner)
-            return new RECT { Left = 0, Top = 0, Right = physicalWidth, Bottom = taskbarHeight };
+            return new RECT { Left = 0, Top = crossPos, Right = physicalWidth, Bottom = crossPos + physicalHeight };
         return new RECT
         {
             Left = isVertical ? crossPos : primaryPos,
@@ -1961,7 +1972,7 @@ public partial class TaskbarWindow : Window
         var thicknessScalePercent = ResolveTaskbarThicknessScalePercent(
             taskbarHandle,
             orientation,
-            MediaControl.IsTaskbarCorner && taskbarEdge == TaskbarEdge.Bottom && orientation == LayoutOrientation.Horizontal
+            MediaControl.IsTaskbarCorner && SettingsManager.Current.TaskbarExperience.FillCornerHeight && taskbarEdge == TaskbarEdge.Bottom && orientation == LayoutOrientation.Horizontal
                 ? 125 : SettingsManager.Current.LayoutThicknessScalePercent);
         var mediaFontSizePercent = SettingsManager.Current.TaskbarExperience.Normalize().MediaFontSizePercent;
         var layoutChanged = _appliedWindowMode != windowMode ||
@@ -2066,7 +2077,7 @@ public partial class TaskbarWindow : Window
             ApplyCapsuleAlphaSurface();
         MediaControl.ApplyAppearanceSettings();
         _floating?.RefreshPlayerAppearance();
-        if (SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic)
+        if (MediaControl.EffectiveInkMode == PlayerForegroundMode.Automatic)
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
         else
             _foregroundSamplingSession.Invalidate(clearDecision: true);
@@ -2081,7 +2092,7 @@ public partial class TaskbarWindow : Window
     private AdaptiveForegroundSamplingSession.Region? GetAdaptiveForegroundSampleBounds()
     {
         if (_isClosing || IsBackgroundPruned || _isEnvironmentSuspended || Visibility != Visibility.Visible ||
-            SettingsManager.Current.Appearance.PlayerForegroundMode != PlayerForegroundMode.Automatic)
+            MediaControl.EffectiveInkMode != PlayerForegroundMode.Automatic)
         {
             return null;
         }
@@ -2215,6 +2226,10 @@ public partial class TaskbarWindow : Window
         // ApplyLayoutSettings does nothing when the layout state is unchanged.
         ApplyLayoutSettings(SettingsManager.Current.WindowMode, SettingsManager.Current.LayoutOrientationMode);
         ApplyExtraFeaturesSettings();
+        if (MediaControl.EffectiveInkMode == PlayerForegroundMode.Automatic)
+            _foregroundSamplingSession.RequestRefresh();
+        else
+            _foregroundSamplingSession.Invalidate(clearDecision: true);
         MediaControl.UpdateSongInfo(_lastSnapshot);
         // 改设置就可能改变静置层还剩几个组件，因此"完全隐藏"的结论必须跟着重算一次：
         // 只在快照变化时同步会让"把无媒体保留组件全部取消"这一步要等下一首歌才生效。
@@ -3235,6 +3250,8 @@ public partial class TaskbarWindow : Window
         return TimeSpan.FromMilliseconds(Math.Max(16, (int)Math.Round(1000d / hz)));
     }
 
+    private bool SpectrumPaused => _mediaSessions.CurrentSnapshot is not { IsConnected: true, IsPlaying: true };
+
     private void UpdateAudioSampling()
     {
         bool presentLight = ShouldSampleMusicLight();
@@ -3250,7 +3267,7 @@ public partial class TaskbarWindow : Window
 
         // 使用稳态周期并在实际变化时才改写 Interval，避免每次 Tick 销毁/重建 Win32 计时器。
         // Keep a steady timer interval and only mutate Interval when the target period actually changes.
-        var desired = presentSpectrum && !presentLight && _audioMonitorService.IsStreamSilent
+        var desired = presentSpectrum && !presentLight && SpectrumPaused
             ? ResolveAudioSilenceBackoffInterval(HardwarePerformanceTierPolicy.CurrentTier)
             : ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
         if (_spectrumTimer.Interval != desired)
@@ -3271,7 +3288,6 @@ public partial class TaskbarWindow : Window
 
         long now = Stopwatch.GetTimestamp();
         bool presentLight = ShouldSampleMusicLight();
-        // Loopback includes games, browsers and players without media sessions.
         bool presentSpectrum = _appliedOrientation == LayoutOrientation.Horizontal && MediaControl.IsSpectrumPresented;
         long lightPeriod = Stopwatch.Frequency / ResolveEffectiveMusicLightHz();
         if (!presentLight)
@@ -3294,7 +3310,7 @@ public partial class TaskbarWindow : Window
         {
             int bandCount = MediaControl.EffectiveSpectrumBandCount;
             // Capture failures clear the requested bands so the visible spectrum can settle.
-            _audioMonitorService.GetSpectrum(_spectrumBands, bandCount);
+            _taskbarSpectrum.GetPlayerSpectrum(_mediaSessions.CurrentSnapshot, _spectrumBands.AsSpan(0, bandCount));
             MediaControl.ApplySpectrum(_spectrumBands.AsSpan(0, bandCount));
         }
 
@@ -3305,7 +3321,7 @@ public partial class TaskbarWindow : Window
             return;
         }
 
-        var desired = presentSpectrum && !presentLight && _audioMonitorService.IsStreamSilent
+        var desired = presentSpectrum && !presentLight && SpectrumPaused
             ? ResolveAudioSilenceBackoffInterval(HardwarePerformanceTierPolicy.CurrentTier)
             : ResolveSteadyAudioTimerInterval(presentLight, presentSpectrum);
         if (_spectrumTimer.Interval != desired)
@@ -3990,7 +4006,10 @@ public partial class TaskbarWindow : Window
     private static void CommitDragPlacement(TaskbarDragPlacement? preview)
     {
         if (preview is not { } placement) return;
-        SettingsManager.Current.TaskbarDock = (placement.Position, placement.ManualPadding, placement.SlotCenter);
+        var settings = SettingsManager.Current;
+        if (settings.TaskbarExperience.TaskbarCornerEnabled)
+            settings.TaskbarExperience = settings.TaskbarExperience with { TaskbarCornerEnabled = false };
+        settings.TaskbarDock = (placement.Position, placement.ManualPadding, placement.SlotCenter);
     }
 
     private void CancelTaskbarDragFromWindowMessage()

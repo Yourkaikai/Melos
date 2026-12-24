@@ -25,7 +25,7 @@ internal static class PlaybackFavoritePresentation
     internal static string Tooltip(QQMusicFavoriteState state, string? sourceId) => state.Phase switch
     {
         _ when state.AwaitingClientConfirmation => Translations.Get("Panel.FullPanel.Favorite.QQConfirmation"),
-        _ when state.PendingLiked.HasValue => Translations.Get("Panel.FullPanel.Favorite.QQSyncing"),
+        _ when state.PendingLiked.HasValue && !state.CanReviseSpotifyFavorite => Translations.Get("Panel.FullPanel.Favorite.QQSyncing"),
         QQMusicFavoritePhase.Ready when state.WriteUnconfirmed => Translations.Get("Panel.FullPanel.Favorite.QQWriteUnconfirmed"),
         QQMusicFavoritePhase.ClientUnavailable when KugouClientControls.IsSource(sourceId) =>
             Translations.Get("Panel.FullPanel.Favorite.KugouClientUnavailable"),
@@ -58,7 +58,7 @@ internal static class PlaybackFavoritePresentation
     };
 
     internal static bool CanInvoke(QQMusicFavoriteState state, string? sourceId) =>
-        !state.IsBusy && (state.CanToggle || state.Phase == QQMusicFavoritePhase.Error || OpensSetup(state.Phase, sourceId));
+        state.CanToggle || !state.IsBusy && (state.Phase == QQMusicFavoritePhase.Error || OpensSetup(state.Phase, sourceId));
 
     internal static bool OpensSetup(QQMusicFavoritePhase phase, string? sourceId) =>
         phase is QQMusicFavoritePhase.Unconfigured

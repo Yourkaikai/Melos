@@ -287,6 +287,18 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     /// <summary>柱数滑杆旁的读数。/ The reading next to the bar-count slider.</summary>
     public string SpectrumBandCountText => Translations.Format("Media.Spectrum.BandCount.Value", SpectrumBandCount);
 
+    public bool CustomTaskbarSpectrumSize
+    {
+        get => SettingsManager.Current.SpectrumComponent.CustomTaskbarSize;
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { CustomTaskbarSize = value });
+    }
+
+    public int SpectrumBarGapDip
+    {
+        get => SettingsManager.Current.SpectrumComponent.BarGapDip;
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { BarGapDip = value });
+    }
+
     public int SpectrumRefreshRateHz
     {
         get => SettingsManager.Current.SpectrumComponent.RefreshRateHz;
@@ -967,6 +979,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(SpectrumBandCount));
         OnPropertyChanged(nameof(SpectrumBandCountText));
+        OnPropertyChanged(nameof(CustomTaskbarSpectrumSize));
+        OnPropertyChanged(nameof(SpectrumBarGapDip));
         OnPropertyChanged(nameof(SpectrumContentHeightDip));
         OnPropertyChanged(nameof(SpectrumContentHeightText));
         OnPropertyChanged(nameof(SpectrumRefreshRateHz));

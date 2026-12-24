@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Interop;
 
@@ -76,6 +77,7 @@ public partial class TaskbarFullPanelWindow
             }
             _clickForeground = foreground;
         }
+        if (IsVisible && !SettingsManager.Current.TaskbarExperience.CloseOnSecondClick) return;
         ToggleNearTaskbar(taskbar, monitorDeviceId);
     }
 

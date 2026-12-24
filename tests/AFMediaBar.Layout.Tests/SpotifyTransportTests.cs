@@ -116,6 +116,47 @@ public sealed partial class SpotifyTransportTests
     }
 
     [TestMethod]
+    public async Task Bug703_BindingRenewsOnceAndSavesOnlyTheLocalId()
+    {
+        Seed(device: null);
+        int grants = 0, reads = 0;
+        using var http = new HttpClient(new Handler(r =>
+        {
+            if (r.RequestUri!.AbsolutePath == "/api/token")
+                return Task.FromResult(Json(new { access_token = $"token{++grants}", expires_in = 3600 }));
+            Assert.AreEqual(HttpMethod.Get, r.Method);
+            Assert.AreEqual($"token{++reads}", r.Headers.Authorization!.Parameter);
+            return Task.FromResult(reads == 1 ? new HttpResponseMessage(HttpStatusCode.Unauthorized) :
+                Json(new { devices = new[] { Device(LocalId, name: " test-pc ") } }));
+        }));
+        Assert.AreEqual(SpotifyTransport.BindingResult.Bound, await Create(http).BindThisComputerAsync(default));
+        var saved = Create(http).Connection!;
+        Assert.AreEqual(ClientId, saved.ClientId);
+        Assert.AreEqual(LocalId, saved.DeviceId);
+        Assert.AreEqual(2, grants);
+    }
+
+    [TestMethod]
+    [DataRow(401, "BindingExpired", 2)]
+    [DataRow(403, "BindingDenied", 1)]
+    [DataRow(429, "BindingLimited", 1)]
+    public async Task Bug703_BindingFailurePreservesPreviousDevice(int status, string reason, int expectedReads)
+    {
+        Seed();
+        int reads = 0;
+        using var http = new HttpClient(new Handler(r =>
+        {
+            if (r.RequestUri!.AbsolutePath == "/api/token")
+                return Task.FromResult(Json(new { access_token = "token", expires_in = 3600 }));
+            reads++;
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+        }));
+        Assert.AreEqual(reason, (await Create(http).BindThisComputerAsync(default)).ToString());
+        Assert.AreEqual(expectedReads, reads);
+        Assert.AreEqual(LocalId, Create(http).Connection!.DeviceId);
+    }
+
+    [TestMethod]
     public async Task BindRequiresUniqueActiveLocalDesktop_RenewalPreservesRotatedRefreshTokenAndBinding()
     {
         Seed(device: null);
@@ -136,19 +177,19 @@ public sealed partial class SpotifyTransportTests
             return Json(new { devices });
         }));
         var service = Create(http);
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceDuplicate, await service.BindThisComputerAsync(default));
         devices = [Device("remote", name: "Other")];
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceName, await service.BindThisComputerAsync(default));
         devices = [Device(null)];
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceNoId, await service.BindThisComputerAsync(default));
         devices = [Device(LocalId, active: false)];
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceInactive, await service.BindThisComputerAsync(default));
         devices = [Device(LocalId, restricted: true)];
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceRestricted, await service.BindThisComputerAsync(default));
         devices = [Device(LocalId, type: "speaker")];
-        Assert.IsFalse(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.DeviceMissing, await service.BindThisComputerAsync(default));
         devices = [Local, Device("remote", name: "Other", active: false)];
-        Assert.IsTrue(await service.BindThisComputerAsync(default));
+        Assert.AreEqual(SpotifyTransport.BindingResult.Bound, await service.BindThisComputerAsync(default));
         var saved = Create(http).Connection!;
         Assert.AreEqual(LocalId, saved.DeviceId);
         Assert.AreEqual("rotated", WindowsDataProtector.Unprotect(saved.ProtectedRefreshToken));

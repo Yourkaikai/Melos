@@ -15,6 +15,29 @@ internal sealed record SpotifyTrackState(string Uri, string DeviceId, long Conne
 {
     internal DateTimeOffset ObservedAt { get; init; } = DateTimeOffset.UtcNow;
     internal MediaRepeatMode NextMode { get; init; }
+    internal bool ContinuesLocalSeek(SpotifyTrackState? previous, TimeSpan elapsed) =>
+        elapsed < TimeSpan.FromMilliseconds(750) && SameItem(previous);
+
+    // A later HTTP completion time is not evidence of a newer player position.
+    internal MediaSnapshot FillMissingPlayback(MediaSnapshot snapshot, SpotifyTrackState? confirmedSeek)
+    {
+        var clock = confirmedSeek ?? this;
+        bool useConnectTimeline = clock.DurationSeconds > 0 && clock.PositionSeconds.HasValue &&
+            (snapshot.Duration <= 0 || confirmedSeek is not null);
+        return snapshot with
+        {
+            RepeatMode = snapshot.CanChangeRepeat ? snapshot.RepeatMode : this.Mode,
+            CanChangeRepeat = snapshot.CanChangeRepeat || this.CanChangeMode,
+            CanPlayPause = snapshot.CanPlayPause || this.CanPlayPause,
+            CanSkipPrevious = snapshot.CanSkipPrevious || this.CanSkipPrevious,
+            CanSkipNext = snapshot.CanSkipNext || this.CanSkipNext,
+            CanSeek = snapshot.CanSeek || this.CanSeek && (snapshot.Duration > 0 || useConnectTimeline),
+            Duration = snapshot.Duration <= 0 && useConnectTimeline ? clock.DurationSeconds : snapshot.Duration,
+            Position = useConnectTimeline ? clock.PositionSeconds!.Value : snapshot.Position,
+            TimelineUpdatedAt = useConnectTimeline ? clock.ObservedAt : snapshot.TimelineUpdatedAt
+        };
+    }
+
     internal bool SameItem(SpotifyTrackState? other) => other is not null && Uri == other.Uri &&
         DeviceId == other.DeviceId && ConnectionGeneration == other.ConnectionGeneration;
 }
@@ -23,14 +46,14 @@ internal sealed partial class SpotifyTransport
 {
     private const string Library = "https://api.spotify.com/v1/me/library";
     private long _connectionGeneration;
-    private (string Source, string Title, string Artist) _trackCacheKey;
+    private RecordingKey _trackCacheKey;
     private DateTimeOffset _trackCacheUntil, _favoriteCacheUntil;
     private SpotifyTrackState? _cachedTrack;
     private string? _favoriteUri;
     private bool? _favorite;
 
-    internal Task<SpotifyTrackState?> ReadTrackAsync(MediaSnapshot snapshot) => WithTrackLockAsync(
-        () => ReadTrackLockedAsync(snapshot, fresh: false));
+    internal Task<SpotifyTrackState?> ReadTrackAsync(MediaSnapshot snapshot, Func<bool>? current = null) =>
+        WithTrackLockAsync(() => ReadTrackLockedAsync(snapshot, fresh: false, current));
 
     internal Task<bool?> ReadFavoriteAsync(MediaSnapshot snapshot, SpotifyTrackState track) =>
         WithTrackLockAsync<bool?>(async () =>
@@ -44,7 +67,7 @@ internal sealed partial class SpotifyTransport
         WithTrackLockAsync<bool?>(async () =>
         {
             if (_connection?.HasLibraryScopes != true || !stillSelected() ||
-                !track.SameItem(await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false)) || !stillSelected())
+                !track.SameItem(await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false)) || !stillSelected())
                 return null;
             _favoriteCacheUntil = default;
             await WriteLockedAsync(liked ? HttpMethod.Put : HttpMethod.Delete,
@@ -53,7 +76,7 @@ internal sealed partial class SpotifyTransport
             var value = await ReadLibraryLockedAsync(track.Uri, fresh: true).ConfigureAwait(false);
             if (!value.HasValue || !stillSelected()) return null;
             // Two consecutive editions can expose identical SMTC labels yet have different library entries.
-            var nowPlaying = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+            var nowPlaying = await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false);
             return track.SameItem(nowPlaying) && stillSelected() ? value : null;
         });
 
@@ -61,7 +84,7 @@ internal sealed partial class SpotifyTransport
         WithTrackLockAsync<SpotifyTrackState?>(async () =>
         {
             if (!stillSelected()) return null;
-            var current = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+            var current = await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false);
             if (current is null || !track.SameItem(current) || !stillSelected()) return null;
             if (!current.CanChangeMode) return current;
             var next = current.NextMode;
@@ -81,7 +104,7 @@ internal sealed partial class SpotifyTransport
         if (!IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is null) return null;
         if (!stillSelected() || !double.IsFinite(seconds)) return false;
         expectedTrack ??= LastObservedTrack(snapshot);
-        var current = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+        var current = await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false);
         if (current is not { CanSeek: true } || expectedTrack is not null && !current.SameItem(expectedTrack)) return false;
         long milliseconds = (long)Math.Clamp(seconds * 1000, 0, Math.Round(current.DurationSeconds * 1000) - 1);
         bool sent = await WriteLockedAsync(HttpMethod.Put, PlayerCommand($"seek?position_ms={milliseconds}", current),
@@ -101,14 +124,14 @@ internal sealed partial class SpotifyTransport
         Func<bool> stillSelected, bool sent, Func<SpotifyTrackState, bool> applied)
     {
         if (!stillSelected()) return null;
-        var state = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+        var state = await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false);
         if (state is null || !expected.SameItem(state) || !stillSelected()) return null;
         if (sent && !applied(state))
         {
             // Connect may acknowledge before the device reports its new state. Never retry the write.
             await Task.Delay(280).ConfigureAwait(false);
             if (!stillSelected()) return null;
-            state = await ReadTrackLockedAsync(snapshot, fresh: true).ConfigureAwait(false);
+            state = await ReadTrackLockedAsync(snapshot, fresh: true, stillSelected).ConfigureAwait(false);
         }
         return expected.SameItem(state) && stillSelected() ? state : null;
     }
@@ -144,22 +167,38 @@ internal sealed partial class SpotifyTransport
         return _favorite;
     }
 
-    private static (string, string, string) TrackKey(MediaSnapshot snapshot) =>
-        (snapshot.SourceId, snapshot.Title, snapshot.Artist);
+    private readonly record struct RecordingKey(string Source, string Title, string Artist, double Duration)
+    {
+        internal bool Matches(MediaSnapshot snapshot)
+        {
+            if (Source != snapshot.SourceId || Title != snapshot.Title || Artist != snapshot.Artist) return false;
+            // Either desktop observation can be the shorter clock (BUG-704).
+            return Duration <= 0 || snapshot.Duration <= 0 ||
+                CompatibleClockDifference(Math.Abs(Duration - snapshot.Duration));
+        }
+    }
+
+    private static RecordingKey TrackKey(MediaSnapshot snapshot) =>
+        new(snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.Duration);
 
     private SpotifyTrackState? LastObservedTrack(MediaSnapshot snapshot) =>
-        _trackCacheKey == TrackKey(snapshot) ? _cachedTrack : null;
+        _trackCacheKey.Matches(snapshot) ? _cachedTrack : null;
 
-    private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh)
+    private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh, Func<bool>? current = null)
     {
         if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is not { Length: > 0 } pinned)
             return null;
-        var key = TrackKey(snapshot);
-        if (!fresh && _trackCacheKey == key && _trackCacheUntil > DateTimeOffset.UtcNow) return _cachedTrack;
-        _trackCacheKey = key;
+        if (current?.Invoke() == false) return null;
+        if (!fresh && _trackCacheKey.Matches(snapshot) && _trackCacheUntil > DateTimeOffset.UtcNow) return _cachedTrack;
+        _trackCacheKey = TrackKey(snapshot);
         _cachedTrack = null;
         _trackCacheUntil = DateTimeOffset.UtcNow.AddSeconds(5);
-        var read = await ReadPlayerLockedAsync(pinned, snapshot).ConfigureAwait(false);
+        var read = await ReadPlayerLockedAsync(pinned, snapshot, current).ConfigureAwait(false);
+        if (current?.Invoke() == false)
+        {
+            _trackCacheUntil = default;
+            return null;
+        }
         return _cachedTrack = read.Idle ? null : read.Track;
     }
 
@@ -172,12 +211,20 @@ internal sealed partial class SpotifyTransport
         finally { _gate.Release(); }
     }
 
+    // BUG-704: during playback the desktop SMTC clock can exclude exactly
+    // three seconds included in Spotify's duration_ms. Pausing restores the full length.
+    private static bool CompatibleClockDifference(double difference) =>
+        Math.Abs(difference) <= 2 || Math.Abs(difference - 3) <= 0.05;
+
+    private static bool DurationMatches(double desktop, int apiMilliseconds) =>
+        CompatibleClockDifference(apiMilliseconds / 1000d - desktop);
+
     private static bool IsTrackCandidate(MediaSnapshot snapshot, Playback state) =>
         snapshot.IsConnected && IsDesktopSource(snapshot.SourceId) && state.Device?.Id is { Length: > 0 } &&
         state.CurrentlyPlayingType == "track" && state.Item is { Type: "track", Uri: { } uri } item &&
         item.IsLocal != true && uri.StartsWith("spotify:track:", StringComparison.Ordinal) &&
         uri.Length == "spotify:track:".Length + 22 && uri["spotify:track:".Length..].All(char.IsAsciiLetterOrDigit) &&
-        (item.DurationMs is not > 0 || snapshot.Duration <= 0 || Math.Abs(snapshot.Duration - item.DurationMs.Value / 1000d) <= 2);
+        (item.DurationMs is not > 0 || snapshot.Duration <= 0 || DurationMatches(snapshot.Duration, item.DurationMs.Value));
 
     // A script difference justifies one alternate read, never a weaker artist match.
     private static string? AlternateLanguage(MediaSnapshot snapshot, TrackItem item, string language)
