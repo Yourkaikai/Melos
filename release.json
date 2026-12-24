@@ -1,37 +1,41 @@
 {
-  "version": "V2.0.20",
-  "title": "Melos V2.0.20",
-  "installerFilename": "Melos-Setup-V2.0.20.exe",
-  "portableFilename": "Melos-V2.0.20-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.20-source.zip",
+  "version": "V2.0.21",
+  "title": "Melos V2.0.21",
+  "installerFilename": "Melos-Setup-V2.0.21.exe",
+  "portableFilename": "Melos-V2.0.21-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.21-source.zip",
   "changelog": [
-    "专注模式的多句歌词也能用星尘粒子了。正在唱的这一行由粒子聚成，前后几行保持清晰，方便跟唱。",
-    "按 A 打开「歌词氛围」，就能直接选择「歌词笔触」。切换背景时会保留手选的笔触，选「自动匹配」可恢复每个场景的推荐效果。",
-    "星尘更多地聚在歌词周围，画面边缘留出更多空间。其他 27 款背景也会随音乐强弱变化，副歌时更明显。"
+    "专注模式的 28 个背景重新调整了配色和歌词间距。打开设置时，画面会为面板让出空间，悬停就能预览字体和笔触。",
+    "专注模式的播放栏可以直接换背景、调歌词和拍照。修复单句逐字播放时，后半句提前露出灰字的问题。",
+    "长按任务栏胶囊更容易拖出，拖动时更跟手。关闭开始菜单或快速设置后，胶囊也能更快恢复。",
+    "全屏看视频或玩游戏时，任务栏胶囊会自动隐藏。开启全屏胶囊后，拖过的位置会保留，暂停音乐时它会收起。",
+    "设置里新增「感谢名单」，支持自愿署名和补登。在「关于与更新」里，升级后也能随时翻看历史更新。"
   ],
   "englishChangelog": [
-    "Stardust now works with multiline lyrics in Focus. Particles form the current line while the surrounding lines stay easy to read.",
-    "Press A in Focus to choose a lyric style straight from the atmosphere menu. Your choice stays in place when you switch backgrounds. Choose Auto to use the style recommended for each scene.",
-    "Stardust now gathers closer to the lyrics, leaving more space around the edges. The other 27 backgrounds respond more strongly to the music, especially during the chorus."
+    "All 28 Focus backgrounds have refined colors and lyric spacing. The scene makes room for settings, and hovering over a font or brush previews it on the current lyrics.",
+    "Change backgrounds, adjust lyrics, and take snapshots from the Focus playback bar. In single-line mode, upcoming words no longer appear in gray before they are sung.",
+    "Press and hold to pull the capsule off the taskbar more reliably. It follows the pointer more closely and returns sooner after Start or Quick Settings closes.",
+    "The taskbar capsule hides during full-screen video and games. The optional full-screen capsule remembers where you put it and hides when you pause the music.",
+    "Settings now includes a supporter roll with an option to request a credit for a past contribution. You can also revisit earlier release notes in About & Updates."
   ],
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe",
-      "size": 127780059,
-      "sha256": "2857d01fe7e06317869c731a1070d092457eff89af29b5634c07157fbee57570",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-Setup-V2.0.20.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.21/Melos-Setup-V2.0.21.exe",
+      "size": 129029619,
+      "sha256": "b2e4f7065078d615553c90daed4158a16f7827add1e7c35e642daa3098bb6c4b",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.21/Melos-Setup-V2.0.21.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip",
-      "size": 152179259,
-      "sha256": "30435b07293d0ab520b153af7a092f5281a0cb8369cefaeeacaf78f18efd48b8",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.20/Melos-V2.0.20-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.21/Melos-V2.0.21-win-x64.zip",
+      "size": 153447194,
+      "sha256": "4cc9f83f9722139145968e9b7fd7ce8f2be7cea01287ec26697b1ca71c8a9809",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.21/Melos-V2.0.21-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/Melos-V2.0.20-source.zip",
-      "size": 82785018,
-      "sha256": "d0afc1a5826fb7ddfed6321186f94254ed18baffe08e428f40dc73a76d363dc9"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.21/Melos-V2.0.21-source.zip",
+      "size": 84059316,
+      "sha256": "f85d616b0c40323c1b40902e9685692daeb04db7440ccf83733ef580ab4eec76"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.20/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.21/SHA256SUMS.txt"
   }
 }
