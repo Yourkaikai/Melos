@@ -22,7 +22,9 @@ export const RELEASE = {
 };
 
 export const MELOS_SITE_URL = 'https://yourkaikai.github.io/Melos/';
-export const MELOS_DOWNLOAD_PAGE_URL = 'https://yourkaikai.github.io/Melos/#download';
+// Keep the desktop handoff on the site the phone could reach.
+export const MELOS_DOWNLOAD_PAGE_URL = new URL('./#download',
+  typeof window === 'undefined' ? MELOS_SITE_URL : window.location.href).href;
 export const MELOS_REPO_URL = 'https://github.com/Yourkaikai/Melos';
 export const MELOS_ISSUES_URL = 'https://github.com/Yourkaikai/Melos/issues/new/choose';
 export const MELOS_RELEASES_URL = `https://github.com/Yourkaikai/Melos/releases/tag/${RELEASE.version}`;

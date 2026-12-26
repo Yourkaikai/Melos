@@ -1,0 +1,92 @@
+name: Publish websites
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'docs/latest.json'
+      - 'docs/supporters.json'
+      - '.github/workflows/publish-sites.yml'
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: melos-websites
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Yourkaikai/Melos' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    environment: melos-azure
+    timeout-minutes: 20
+    steps:
+      # A tag may predate both the published manifest and the latest site design.
+      # Always use trusted main, never scripts, caches or build artifacts from the triggering run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Resolve the published release and download its files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node website/scripts/publish-sites.mjs prepare
+
+      - name: Check release data and build once
+        working-directory: website
+        run: |
+          npm install --global pnpm@12.15.0
+          pnpm install --frozen-lockfile
+          node --test --test-concurrency=1 scripts/*.test.mjs
+          pnpm build
+
+      - name: Publish GitHub Pages without overwriting the updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pages="$RUNNER_TEMP/pages"
+          git clone --quiet --branch gh-pages --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$pages"
+          cmp website/dist/latest.json "$pages/latest.json"
+          rsync -a --exclude=latest.json --exclude=.nojekyll --exclude=BingSiteAuth.xml website/dist/ "$pages/"
+          cd "$pages"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Publish Melos $(jq -r .version release.json) website"
+            git -c 'credential.helper=!gh auth git-credential' push origin HEAD:gh-pages
+          fi
+          # The Actions token does not trigger branch-based Pages builds. Retry on reruns too.
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq 'select(.status == "built") | .commit')" != "$(git rev-parse HEAD)" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+          fi
+
+      - name: Prepare Azure sharing metadata and media types
+        run: node website/scripts/publish-sites.mjs azure
+
+      - name: Deploy the same build to Azure Free
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1
+        with:
+          action: upload
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          production_branch: main
+          app_location: website/dist
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: Verify both public sites and background video
+        run: node website/scripts/publish-sites.mjs verify

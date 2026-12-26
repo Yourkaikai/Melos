@@ -36,6 +36,14 @@
 
 Release 工作流处理新构建和已有的公开稳定 Release。它从 GitHub 读取该标签下 Setup 的直链、长度和 SHA-256，下载公开直链并重新校验，再从安装器的 Windows 版本资源核对产品名、文件版本和显示版本。由工作流构建的安装包还会与上传前记录的长度和哈希核对。校验通过后，工作流只更新 `main:docs/latest.json` 与 `gh-pages:latest.json`。两份文件用同一次 Git 推送提交，较旧的标签重跑时会跳过已发布的新版本。发布官网时保留 `gh-pages` 上的 `latest.json`。
 
+### 官网自动发布
+
+[Publish websites](../.github/workflows/publish-sites.yml) 在 Release 成功结束后运行，包括补发清单和可选的国内镜像校验。合入 main 的官网或感谢名单改动也会触发。它从 main 的已发布清单确定正式版本，核对 GitHub Release 附件和摘要，通过官网现有校验后构建一次。中英文更新说明沿用清单和该版本的英文更新记录，夸克入口按已核验的版本显示。
+
+先更新 [GitHub Pages](https://yourkaikai.github.io/Melos/)，保留客户端清单和站点验证文件，再向 [Azure](https://blue-mushroom-0c83d8000.5.azurestaticapps.net/) 发布同一构建。两个站点的手机分享链接指向各自的下载区，搜索规范网址保留 GitHub Pages。Azure 的生产环境使用 `melos-azure` 环境中的 `AZURE_STATIC_WEB_APPS_API_TOKEN`，只允许 main 分支部署。
+
+如果官网发布失败，先看失败步骤，再在 Actions 的 Publish websites 中选择 main，执行 Run workflow。它重新读取已发布清单，不需要重新打标签或重发程序。两站的首页、脚本、版本信息、感谢名单和港湾视频分段响应都通过检查后，工作流才会显示成功。
+
 手工发布时，先确认 GitHub Release 已公开，随后在 Windows 上用 PowerShell 7 从对应版本的源码目录运行：
 
 ```powershell
