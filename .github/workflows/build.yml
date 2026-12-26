@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -38,7 +40,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Architecture check failed.' }
           .\tests\verify-focus-assets.tests.ps1
           .\tests\relaunch-app.tests.ps1
-          node --test tests/focus-paused-cue-timing.test.mjs tests/release-consistency.test.mjs tests/focus-interface.test.mjs tests/cnb-release.test.mjs
+          .\tests\read-restart-evidence.tests.ps1
+          $suites = @(Get-ChildItem -LiteralPath tests -File -Filter '*.test.mjs')
+          if (!$suites.Count) { throw 'No Node test suites found' }
+          node --test --test-concurrency=1 $suites.FullName
 
       - name: Test layout, policies and settings
         run: dotnet test .\tests\AFMediaBar.Layout.Tests\AFMediaBar.Layout.Tests.csproj -c Release --no-build --no-restore
