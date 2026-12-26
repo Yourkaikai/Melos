@@ -40,7 +40,8 @@ verifyPublishedInstaller(release.version, installer, published);
 const supportersJson = await readFile(new URL('../../docs/supporters.json', import.meta.url), 'utf8');
 validateSupporters(JSON.parse(supportersJson));
 const downloads = { installer, portable, source, checksums: `${releaseAssets}/${checksumFilename}` };
-applyVerifiedMirrors(release.version, downloads, published);
+if (!applyVerifiedMirrors(release.version, downloads, published) && published.downloads?.portableMirror)
+  console.warn('CNB release metadata did not match. Domestic links omitted.');
 const define = { __MELOS_DOWNLOADS__: JSON.stringify(downloads) };
 const cacheDir = 'node_modules/.vite-release';
 

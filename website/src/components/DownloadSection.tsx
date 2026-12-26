@@ -64,7 +64,6 @@ const DOWNLOAD_COPY: Record<
     reassureSizeNote: string;
     reassureFeedbackPrefix: string;
     reassureFeedbackAction: string;
-    supportEyebrow: string;
     supportTitle: string;
     supportDesc: string;
     supportCta: string;
@@ -74,10 +73,10 @@ const DOWNLOAD_COPY: Record<
 > = {
   zh: {
     heading: '下载 Melos',
-    specLine: 'Windows 10 1809+ / 11 · x64 · GPL-3.0-or-later · 开源免费无广告',
-    source: 'Melos 由 Yourkaikai 维护，两个版本都内置 .NET 10。',
+    specLine: 'Windows 10 1809+ / 11 · x64',
+    source: '两个版本均免费开源，无广告。首次使用建议选安装版。',
     installer: '安装版',
-    installerTag: '推荐 · 免管理员权限',
+    installerTag: '推荐，无需管理员权限',
     installerDetail: `双击 ${RELEASE.installerFilename} 安装到当前用户目录，后续可在「关于与更新」升级。`,
     installerAction: '下载安装版',
     installerMirrorAction: '夸克网盘 · EXE',
@@ -100,10 +99,10 @@ const DOWNLOAD_COPY: Record<
     copy: '复制',
     copied: '已复制',
     copyFailed: '请手动选择并复制校验值。',
-    mobileBridgeEyebrow: '当前为手机或非 Windows 设备',
-    mobileBridgeTitle: 'Melos 是 Windows 桌面软件，发到电脑安装更省心',
-    mobileBridgeDesc: '抖音、小红书或微信内置浏览器无法直接安装 .exe。复制下载页链接发给微信「文件传输助手」，回到 Windows 电脑打开即可快速安装。',
-    mobileBridgeCopyBtn: '复制下载页链接发电脑',
+    mobileBridgeEyebrow: 'Windows 电脑专用',
+    mobileBridgeTitle: '把下载链接发到电脑',
+    mobileBridgeDesc: '复制链接，发给微信文件传输助手。在 Windows 电脑上打开链接，选择安装版或便携版。',
+    mobileBridgeCopyBtn: '复制下载页链接',
     mobileBridgeCopiedBtn: '已复制，去发给电脑吧',
     mobileBridgeCopyFallback: `请手动复制地址在电脑打开：${MELOS_DOWNLOAD_PAGE_URL}`,
     mobileBridgeMirrorBtn: '手机先存夸克网盘',
@@ -113,10 +112,9 @@ const DOWNLOAD_COPY: Record<
     reassureSizeNote: '下载慢时可复制直链到迅雷。本版安装包未签名，如遇安全警告请先核对来源和文件校验值。',
     reassureFeedbackPrefix: '遇到问题或想提建议？',
     reassureFeedbackAction: '前往 GitHub Issues 反馈',
-    supportEyebrow: '独立开源 · 免费无广告',
-    supportTitle: '如果 Melos 每天在任务栏陪你听歌',
-    supportDesc: '欢迎请开发者喝杯咖啡，支持光场着色器、玻璃水光学与歌词引擎持续打磨。',
-    supportCta: '赞赏支持 Melos',
+    supportTitle: '喜欢用 Melos 听歌？',
+    supportDesc: '你可以请开发者喝杯咖啡，支持 Melos 继续更新。',
+    supportCta: '支持 Melos',
     faq: '常见问题',
     faqs: [
       {
@@ -129,11 +127,11 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '任务栏图标靠左、Windows 10 或左右竖向任务栏也能用吗？',
-        a: '可以。V1.1 新增「智能自动」停靠位置：居中 Win11 默认停靠左侧空白区；左对齐 Win11、Windows 10 及左右竖向任务栏自动停靠托盘侧，开关应用不挤位，切换系统对齐方式实时跟随；支持解锁后自由拖动，并针对 48px 窄竖栏提供纯封面极简模式。窄屏开启 125% 缩放时，如果搜索框和固定图标已占满任务栏，媒体条会收起。可将 Windows 任务栏的搜索框改为搜索图标，或在 Melos 设置中切换到灵动岛。',
+        a: '可以。使用「智能自动」时，Windows 11 居中任务栏会优先用左侧空位。图标靠左、任务栏竖放或使用 Windows 10 时，胶囊会靠近系统托盘。你也可以解锁后自己拖动。窄屏开启 125% 缩放时，如果搜索框和固定图标已占满任务栏，媒体条会收起。可将 Windows 任务栏的搜索框改为搜索图标，或在 Melos 设置中切换到灵动岛。',
       },
       {
         q: '占内存和 CPU 吗？打游戏会掉帧吗？',
-        a: 'Melos 是独立 WPF 进程、零 Explorer 注入。实测空闲稳态下任务管理器专用工作集约 8.5 MB、CPU 占用约 0%；平时不启动任何 WebView2 进程，仅在你主动打开副屏「专注模式」时按需创建，最小化或息屏自动挂起，关闭窗口立即深度回收内存；全屏游戏或息屏时也会自动暂停渲染与采样。',
+        a: 'Melos 独立运行。实测空闲时内存占用约 8.5 MB，处理器占用接近 0%。打开专注模式时才会加载所需组件，最小化或熄屏后会自动暂停。',
       },
       {
         q: 'Windows 提示「已保护你的电脑 / 未知发布者」怎么办？',
@@ -141,9 +139,9 @@ const DOWNLOAD_COPY: Record<
       },
       {
         q: '运行 Melos 或副屏「专注模式」需要哪些系统组件？',
-        a: '安装版与便携版均自带 .NET 10 运行时，无需额外安装框架。副屏专注模式使用 Microsoft Edge WebView2 Runtime（Windows 11 默认自带）；全新安装的 Windows 10（包括 Enterprise 和 LTSC）也可能缺少它。若专注模式提示缺失，请从微软官网安装 Evergreen Runtime，然后关闭并重新打开专注模式。',
+        a: '安装版和便携版都带有运行所需的框架。部分 Windows 10 电脑可能缺少专注模式所需的微软组件。如果看到缺少组件的提示，请从微软官网下载安装，再重新打开专注模式。',
         url: WEBVIEW_URL,
-        urlLabel: '下载 WebView2 Runtime',
+        urlLabel: '下载微软组件',
       },
       {
         q: '支持哪些音乐播放器？',
@@ -163,8 +161,8 @@ const DOWNLOAD_COPY: Record<
   },
   en: {
     heading: 'Download Melos',
-    specLine: 'Windows 10 1809+ / 11 · x64 · GPL-3.0-or-later · Free & Open Source',
-    source: 'Melos is maintained by Yourkaikai. Both packages bundle the self-contained .NET 10 runtime.',
+    specLine: 'Windows 10 1809+ / 11 · x64',
+    source: 'Both editions are free, open source and ad-free. The installer is best for a first install.',
     installer: 'Installer',
     installerTag: 'Recommended · No admin needed',
     installerDetail: `Download and run ${RELEASE.installerFilename} — guided per-user setup (no admin needed) with in-app upgrades via Settings → About & updates.`,
@@ -202,9 +200,8 @@ const DOWNLOAD_COPY: Record<
     reassureSizeNote: 'Slow connection? Copy the direct link. This installer is unsigned. Check the source and hash if you see a warning.',
     reassureFeedbackPrefix: 'Found a bug or have a suggestion?',
     reassureFeedbackAction: 'Open a GitHub Issue',
-    supportEyebrow: 'Independent · Free & Ad-Free',
-    supportTitle: 'Enjoying Melos in your daily taskbar?',
-    supportDesc: 'Buy the creator a coffee to support upcoming shaders, blown-glass water optics, and lyrics work.',
+    supportTitle: 'Enjoying Melos?',
+    supportDesc: 'Buy the developer a coffee to support future updates.',
     supportCta: 'Support Melos',
     faq: 'Frequently asked questions',
     faqs: [
@@ -259,7 +256,7 @@ function DownloadArrow({ external = false }: { external?: boolean }) {
 }
 
 function useDownloadMode() {
-  const [mode, setMode] = useState<'direct' | 'bridge' | 'quick'>('direct');
+  const [mode, setMode] = useState<'direct' | 'bridge' | 'embedded' | 'quick'>('direct');
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
@@ -268,9 +265,13 @@ function useDownloadMode() {
       setMode('bridge');
       return;
     }
+    if (/MicroMessenger|WeChat|QQ\/|QQClient|XiaoHongShu|XHS|Douyin|aweme|BytedanceWebview/i.test(ua)) {
+      setMode('embedded');
+      return;
+    }
     const info = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
     if (window.isSecureContext && window.crypto?.subtle && 'ReadableStream' in window &&
-        'throwIfAborted' in AbortSignal.prototype && !info.connection?.saveData && (info.deviceMemory ?? 8) > 2)
+        'throwIfAborted' in AbortSignal.prototype && !info.connection?.saveData && (info.deviceMemory ?? 0) > 2)
       setMode('quick');
   }, []);
 
@@ -278,27 +279,28 @@ function useDownloadMode() {
 }
 
 async function writeToClipboard(text: string): Promise<boolean> {
+  // Keep the synchronous fallback inside the click gesture on embedded
+  // browsers. Awaiting a rejected permission request loses that activation.
+  const input = document.createElement('textarea');
+  const previous = document.activeElement;
+  try {
+    input.value = text;
+    input.readOnly = true;
+    input.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0;font-size:16px';
+    document.body.appendChild(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    if (document.execCommand('copy')) return true;
+  } catch { /* Try the native clipboard below. */ }
+  finally {
+    input.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+  }
   try {
     await navigator.clipboard.writeText(text);
     return true;
-  } catch {
-    try {
-      const input = document.createElement('textarea');
-      input.value = text;
-      input.setAttribute('readonly', '');
-      input.style.position = 'fixed';
-      input.style.opacity = '0';
-      document.body.appendChild(input);
-      input.select();
-      try {
-        return document.execCommand('copy');
-      } finally {
-        input.remove();
-      }
-    } catch {
-      return false;
-    }
-  }
+  } catch { return false; }
 }
 
 interface DownloadSectionProps {
@@ -346,11 +348,13 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
   const zh = locale === 'zh';
   const copy = DOWNLOAD_COPY[locale];
   const mode = useDownloadMode();
+  const embedded = mode === 'embedded';
+  const copyOnly = embedded || mode === 'bridge';
   const controller = usePackageDownload();
   const [copyResult, setCopyResult] = useState<{ hash: string; success: boolean }>();
   const [copiedLink, setCopiedLink] = useState<{ href: string; ok: boolean }>();
   const [bridgeCopyState, setBridgeCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [groupCopyState, setGroupCopyState] = useState<'idle' | 'copied'>('idle');
+  const [groupCopyState, setGroupCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const { downloads } = RELEASE;
   const changelog = zh ? RELEASE.changelog : RELEASE.englishChangelog;
   const quarkMirrorUrl = RELEASE.version === MELOS_MIRRORS.quarkVersion ? MELOS_MIRRORS.quarkShareUrl.trim() : '';
@@ -400,7 +404,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
   async function copyGroupNumber() {
     if (!MELOS_COMMUNITY.qqGroupNumber) return;
     const ok = await writeToClipboard(MELOS_COMMUNITY.qqGroupNumber);
-    if (ok) setGroupCopyState('copied');
+    setGroupCopyState(ok ? 'copied' : 'failed');
   }
 
   return (
@@ -427,12 +431,12 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
             </div>
           </div>
 
-          {mode === 'bridge' && (
+          {copyOnly && (
             <aside className="dl-mobile-bridge" aria-label={copy.mobileBridgeEyebrow}>
               <div className="dl-mobile-bridge__copy">
                 <p className="dl-mobile-bridge__eyebrow">{copy.mobileBridgeEyebrow}</p>
-                <h3>{copy.mobileBridgeTitle}</h3>
-                <p>{copy.mobileBridgeDesc}</p>
+                <h3>{embedded ? (zh ? '请在浏览器中打开' : 'Open in a browser') : copy.mobileBridgeTitle}</h3>
+                <p>{embedded ? (zh ? '复制下载页链接，在浏览器中粘贴并打开，再选择安装包。' : 'Copy the page link and open it in your browser to download Melos.') : copy.mobileBridgeDesc}</p>
               </div>
 
               <div className="dl-mobile-bridge__actions">
@@ -448,8 +452,8 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                   )}
                   <span>
                     {bridgeCopyState === 'copied'
-                      ? copy.mobileBridgeCopiedBtn
-                      : copy.mobileBridgeCopyBtn}
+                      ? embedded ? copy.copied : copy.mobileBridgeCopiedBtn
+                      : embedded ? (zh ? '复制下载页链接' : 'Copy page link') : copy.mobileBridgeCopyBtn}
                   </span>
                 </button>
 
@@ -465,6 +469,9 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                   </a>
                 )}
 
+                {groupCopyState === 'failed' && <span className="dl-select" role="status">
+                  {zh ? '请手动复制群号 ' : 'Copy manually '}{MELOS_COMMUNITY.qqGroupNumber}
+                </span>}
                 {MELOS_COMMUNITY.qqGroupNumber && (
                   <button
                     type="button"
@@ -486,8 +493,8 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
 
               <p role="status" className="dl-mobile-bridge__hint">
                 {bridgeCopyState === 'failed'
-                  ? copy.mobileBridgeCopyFallback
-                  : copy.mobileBridgeHint}
+                  ? embedded ? MELOS_DOWNLOAD_PAGE_URL : copy.mobileBridgeCopyFallback
+                  : embedded ? '' : copy.mobileBridgeHint}
               </p>
             </aside>
           )}
@@ -499,6 +506,16 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                 key={file.filename}
                 className={'dl-col' + (file.primary ? ' dl-col--primary' : '')}
               >
+                <div className="package-art" aria-hidden="true">
+                  {file.primary ? (
+                    <img className="package-app" src="./assets/touch-icon.png" alt="" loading="lazy" width="68" height="68" />
+                  ) : (
+                    <span className="package-folder">
+                      <span className="package-paper" />
+                      <span className="package-cover"><span className="brand-symbol" /></span>
+                    </span>
+                  )}
+                </div>
                 <header className="dl-col__top">
                   <h3>{file.name}</h3>
                   <span className="dl-col__tag">{file.tag}</span>
@@ -507,7 +524,7 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                 <p className="dl-col__detail">{file.detail}</p>
 
                 <div className="dl-col__foot">
-                  {file.download && (
+                  {file.download && !copyOnly && (
                     <PackageActions controller={controller} zh={zh} quick={mode === 'quick'}
                       mirror={showChinaMirror ? quarkMirrorUrl : ''} file={{ ...file, download: file.download }} />
                   )}
@@ -516,8 +533,8 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
                     <span><code>{file.filename}</code>
                       {file.download ? ` · ${PACKAGE_SIZE.format(file.download.size / 1000000)} MB` : ' · win-x64'}
                     </span>
-                    {file.download && mode !== 'bridge' && (
-                      <button type="button" className="dl-copy" aria-label={file.name + (zh ? ' · 复制下载直链' : ' · Copy download link')}
+                    {file.download && (
+                      <button type="button" className={copyOnly ? 'btn-porcelain dl-btn' : 'dl-copy'} aria-label={file.name + (zh ? ' · 复制下载直链' : ' · Copy download link')}
                         onClick={async () => {
                           const href = directLink(file.download!);
                           setCopiedLink({ href, ok: await writeToClipboard(href) });
@@ -639,7 +656,6 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
           <div className="support-act" role="region" aria-labelledby="support-heading">
             <div className="support-strip">
               <div className="support-strip__copy">
-                <span className="support-strip__eyebrow">{copy.supportEyebrow}</span>
                 <h3 id="support-heading">{copy.supportTitle}</h3>
                 <p>{copy.supportDesc}</p>
               </div>
@@ -661,9 +677,15 @@ export function DownloadSection({ locale, onOpenSponsor }: DownloadSectionProps)
 
       <section id="faq" tabIndex={-1} data-scroll-stage="faq" className="faq-act" aria-labelledby="faq-heading">
         <div className="desk-wrap faq-layout">
-          <h2 id="faq-heading" className="open-title faq-title">
-            {copy.faq}
-          </h2>
+          <div className="faq-intro">
+            <h2 id="faq-heading" className="open-title faq-title">
+              {copy.faq}
+            </h2>
+            <a className="text-link" href={MELOS_ISSUES_URL} target="_blank" rel="noreferrer">
+              {zh ? '去 GitHub 反馈问题' : 'Report an issue on GitHub'}
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </a>
+          </div>
           <div className="faq-list">
             {copy.faqs.map((item, index) => (
               <details key={index} className="hairline-details">

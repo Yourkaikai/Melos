@@ -72,9 +72,9 @@
   --radius-control: 8px;
   --radius-art: 5px;
   --hit-size: 44px;
-  --dock-height: 58px;
+  --dock-height: calc(58px + env(safe-area-inset-bottom, 0px));
 
-  --gutter: clamp(20px, 4.4vw, 72px);
+  --gutter: max(clamp(20px, 4.4vw, 72px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --font-ui: "Melos Inter", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-display: "Melos Inter", "Melos Noto Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
@@ -85,7 +85,7 @@
 @layer base {
   html {
     background: var(--surface);
-    scrollbar-color: rgba(168, 194, 238, 0.24) #07080c;
+    scrollbar-color: #597d82 #e7efef;
     scrollbar-width: thin;
   }
 
@@ -100,11 +100,11 @@
   }
 
   ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track { background: #07080c; }
+  ::-webkit-scrollbar-track { background: #e7efef; }
   ::-webkit-scrollbar-thumb {
     border-radius: 99px;
-    background: color-mix(in oklch, var(--site-accent) 26%, rgba(165, 182, 214, 0.22));
-    border: 2px solid #07080c;
+    background: #597d82;
+    border: 2px solid #e7efef;
   }
   ::-webkit-scrollbar-thumb:hover {
     background: color-mix(in oklch, var(--site-accent) 50%, rgba(205, 222, 255, 0.36));
@@ -153,7 +153,7 @@
 }
 
 .desk-wrap {
-  width: min(1380px, calc(100% - 2 * var(--gutter)));
+  width: min(1180px, calc(100% - 2 * var(--gutter)));
   margin-inline: auto;
 }
 
@@ -180,15 +180,7 @@
   content-visibility: auto;
 }
 
-/* ==========================================================================
-   Radial Chromatic Ink Ripple (GPU transform + opacity from click/drop point)
-   ========================================================================== */
-
-
-/* ==========================================================================
-   Shared Dry Editorial Typography, Matte Buttons & Segmented Controls
-   ========================================================================== */
-
+/* Shared titles and controls */
 .open-header {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -202,18 +194,8 @@
   font-size: clamp(2.1rem, 3.8vw, 3.55rem);
   font-weight: 700;
   line-height: 1.12;
-  letter-spacing: -0.032em;
+  letter-spacing: -0.016em;
   text-wrap: balance;
-}
-
-.open-title > span { display: block; }
-
-.open-title__tint {
-  color: color-mix(in oklch, var(--site-accent) 52%, var(--ink));
-}
-
-.melos-shell[data-site-polarity="light"] .open-title__tint {
-  color: #8f4e22;
 }
 
 .open-lede {
@@ -414,6 +396,7 @@
    ========================================================================== */
 
 .topbar {
+  padding-top: env(safe-area-inset-top, 0px);
   position: sticky;
   top: 0;
   z-index: 52;
@@ -571,84 +554,7 @@
   }
 }
 
-/* ==========================================================================
-   ACT 1 — Luminous Gallery LP Sculpture & Listening Desk (VinylDeskHero.tsx)
-   ========================================================================== */
-
-.desk-hero {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: calc(100dvh - 62px);
-  padding-block: clamp(26px, 3.2vw, 48px) calc(var(--dock-height) + clamp(16px, 2vw, 24px));
-  border-bottom: 1px solid var(--hairline);
-  background-color: var(--surface);
-  overflow: clip;
-  transition: background-color 280ms ease, color 240ms ease;
-}
-
-.desk-hero[data-polarity="light"] {
-  background-color: var(--alabaster);
-}
-
-/* Rich velvety live WebGL album atmosphere (jewel-toned caustics / aurora / reeded glass) */
-.desk-hero__atmo {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  overflow: clip;
-}
-
-.desk-hero__atmo > canvas {
-  opacity: 0.94;
-}
-
-.desk-hero__daylight {
-  width: 100%;
-  height: 100%;
-  background:
-    radial-gradient(ellipse 64% 72% at 72% 44%, rgba(218, 174, 126, 0.34), transparent 68%),
-    radial-gradient(ellipse 46% 56% at 24% 30%, rgba(255, 252, 246, 0.72), transparent 72%),
-    linear-gradient(155deg, #f5f0e8 0%, #ede6da 54%, #e4dacc 100%);
-}
-
-/* Sculpted optical vignette: keeps left typography razor-crisp while right LP radiates true depth */
-.desk-hero__atmo-mask {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 58% 66% at 72% 45%, transparent 0%, rgba(7, 9, 15, 0.42) 64%, rgba(6, 8, 12, 0.84) 100%),
-    linear-gradient(90deg, rgba(6, 8, 13, 0.78) 0%, rgba(6, 8, 13, 0.56) 36%, rgba(6, 8, 13, 0.14) 72%, rgba(6, 8, 13, 0.36) 100%),
-    linear-gradient(180deg, rgba(6, 8, 13, 0.44) 0%, transparent 24%, transparent 74%, rgba(7, 8, 12, 0.88) 100%);
-}
-
-.desk-hero[data-polarity="light"] .desk-hero__atmo-mask {
-  background:
-    linear-gradient(180deg, rgba(244, 239, 231, 0.32) 0%, transparent 30%, rgba(235, 228, 217, 0.52) 100%);
-}
-
-.desk-hero__grid {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  align-items: center;
-  gap: clamp(32px, 4.4vw, 68px);
-  margin-block: auto;
-}
-
-/* Left Sculptural Editorial Copy + Scroll-Exit Choreography */
-.desk-hero__copy {
-  display: grid;
-  justify-items: start;
-  gap: clamp(18px, 2.2vw, 26px);
-  min-width: 0;
-  will-change: transform, opacity;
-}
-
-
+/* Record sleeve and turntable */
 .record-caption {
   display: flex;
   min-width: 0;
@@ -691,7 +597,7 @@
 .desk-hero__eq i:nth-child(2) { height: 11px; }
 .desk-hero__eq i:nth-child(3) { height: 7px; }
 
-.desk-hero[data-polarity="light"] .desk-hero__eq i {
+.craft-cinema[data-polarity="light"] .desk-hero__eq i {
   background: #8f4e22;
 }
 
@@ -708,104 +614,10 @@
   animation-play-state: paused;
 }
 
-.desk-hero__title {
-  font-family: var(--font-display);
-  font-size: clamp(3.15rem, 5.4vw, 5.15rem);
-  font-weight: 700;
-  line-height: 1.09;
-  letter-spacing: -0.036em;
-  color: var(--ink);
-}
-
-.desk-line { display: block; }
-
-
-.desk-line--primary { color: var(--ink); }
-
-.desk-line--accent {
-  color: color-mix(in oklch, var(--site-accent) 68%, white);
-}
-
-.desk-hero[data-polarity="light"] .desk-line--accent {
-  color: #874a27;
-}
-
-.desk-hero__lede {
-  max-width: 43ch;
-  color: color-mix(in srgb, var(--ink) 83%, transparent);
-  font-size: clamp(1rem, 1.16vw, 1.09rem);
-  line-height: 1.85;
-  text-wrap: pretty;
-}
-.hero-reading-phrase { display: inline-block; }
-
-.desk-hero__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-  margin-top: 4px;
-}
-
-.btn-glass-quiet {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 46px;
-  padding-inline: 17px;
-  border-radius: var(--radius-control);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(12, 16, 26, 0.44);
-  backdrop-filter: blur(14px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  transition: background-color 180ms, border-color 180ms, transform 160ms var(--ease-expo);
-}
-
-.desk-hero[data-polarity="light"] .btn-glass-quiet {
-  border-color: rgba(22, 20, 19, 0.2);
-  background: rgba(255, 255, 255, 0.6);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  color: #161413;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .btn-glass-quiet:hover {
-    border-color: rgba(255, 255, 255, 0.44);
-    background: rgba(18, 24, 38, 0.64);
-    transform: translateY(-1px);
-  }
-  .desk-hero[data-polarity="light"] .btn-glass-quiet:hover {
-    border-color: rgba(22, 20, 19, 0.44);
-    background: rgba(255, 255, 255, 0.88);
-  }
-}
-
-
-.desk-hero__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin-top: -10px;
-  color: var(--ink-muted);
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ==========================================================================
-   Right Stage: Monumental 12" Gallery LP Jacket + Emerging Spinning Vinyl
-   ========================================================================== */
-
 .desk-hero__stage {
   display: grid;
   justify-items: center;
-  --jacket: clamp(244px, min(26vw, 43vh), 388px);
+  --jacket: min(24vw, 308px);
   gap: clamp(22px, 3vh, 32px);
   min-width: 0;
   perspective: 1100px;
@@ -847,7 +659,7 @@
   transition: background 420ms ease;
 }
 
-.desk-hero[data-polarity="light"] .lp-sculpture__aura {
+.craft-cinema[data-polarity="light"] .lp-sculpture__aura {
   background: radial-gradient(
     ellipse at 56% 50%,
     rgba(202, 146, 94, 0.28) 0%,
@@ -870,7 +682,7 @@
   z-index: 0;
 }
 
-.desk-hero[data-polarity="light"] .lp-sculpture__shadow {
+.craft-cinema[data-polarity="light"] .lp-sculpture__shadow {
   background: radial-gradient(ellipse at center, rgba(68, 52, 35, 0.28) 0%, rgba(68, 52, 35, 0.08) 50%, transparent 76%);
 }
 
@@ -890,7 +702,7 @@
   transition: box-shadow 260ms var(--ease-expo);
 }
 
-.desk-hero[data-polarity="light"] .lp-jacket {
+.craft-cinema[data-polarity="light"] .lp-jacket {
   box-shadow:
     0 28px 56px rgba(68, 52, 35, 0.24),
     0 6px 16px rgba(68, 52, 35, 0.12),
@@ -975,7 +787,7 @@
   place-items: center;
   background: #0a0c10;
   cursor: grab;
-  touch-action: pan-y;
+  touch-action: none;
   user-select: none;
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.14),
@@ -984,7 +796,7 @@
   will-change: transform;
 }
 
-.desk-hero[data-polarity="light"] .lp-disc {
+.craft-cinema[data-polarity="light"] .lp-disc {
   box-shadow:
     0 0 0 1px rgba(22, 20, 19, 0.24),
     14px 20px 44px rgba(68, 52, 35, 0.26);
@@ -1152,54 +964,6 @@
   .hero-album-chip:hover img { opacity: 1; transform: translateY(-2px); }
 }
 
-/* Magnetic Next-Chapter Invitation Pull at Bottom of Hero */
-.hero-next-cue {
-  position: relative;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  width: fit-content;
-  margin-inline: auto;
-  margin-top: 10px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  color: color-mix(in srgb, var(--ink) 64%, transparent);
-  font-size: 0.76rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  transition: color 180ms ease, transform 200ms var(--ease-expo);
-}
-
-.hero-next-cue:hover {
-  color: var(--ink);
-  transform: translateY(2px);
-}
-
-.hero-next-cue__track {
-  position: relative;
-  width: 1px;
-  height: 20px;
-  background: color-mix(in srgb, var(--ink) 22%, transparent);
-  overflow: clip;
-}
-
-.hero-next-cue__track i {
-  position: absolute;
-  top: -8px;
-  left: 0;
-  width: 1px;
-  height: 9px;
-  background: var(--site-accent);
-  box-shadow: 0 0 6px var(--site-accent);
-}
-
-.desk-hero[data-polarity="light"] .hero-next-cue__track i {
-  background: #8f4e22;
-  box-shadow: none;
-}
-
-
 /* ==========================================================================
    Persistent Bottom Windows 11 + Melos Taskbar (PersistentTaskbar.tsx)
    ========================================================================== */
@@ -1256,11 +1020,12 @@
   gap: 12px;
   height: 100%;
   padding-inline: clamp(12px, 2vw, 24px);
-  background: rgba(11, 13, 19, 0.86);
+  background: rgb(228 237 240 / 96%);
+  color: var(--coast);
   backdrop-filter: blur(12px) saturate(135%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 -10px 32px rgba(0, 0, 0, 0.42);
+    0 -5px 26px rgba(0, 0, 0, 0.10);
   transition: background-color 160ms, box-shadow 160ms;
 }
 
@@ -1302,312 +1067,25 @@
 
 .win-dock__sys-btn svg { width: 17px; height: 17px; }
 
-/* 1:1 Authentic Melos Taskbar Capsule (Matches real TaskBarMediaControl.xaml!) */
-.win-capsule {
+.dock-player {
   position: relative;
-  overflow: clip;
-  width: clamp(290px, 30vw, 392px);
-  max-width: 100%;
-  height: 38px;
-  border-radius: 999px;
-  color: var(--tb-ink);
-  background: radial-gradient(
-    ellipse 68% 135% at 10% 30%,
-    color-mix(in oklch, var(--tb-album) 44%, #282c36) 0%,
-    rgba(24, 27, 35, 0.92) 48%,
-    rgba(17, 20, 27, 0.96) 100%
-  );
-  box-shadow:
-    0 0 0 1px rgba(244, 244, 244, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-  transition: box-shadow 160ms ease;
+  width: min(360px, 100vw - 110px);
+  justify-self: center;
 }
-
-.win-capsule:hover {
-  box-shadow:
-    0 0 0 1px rgba(244, 244, 244, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 8px 24px rgba(0, 0, 0, 0.52);
-}
-
-.win-capsule--light {
-  background: radial-gradient(
-    ellipse 68% 135% at 10% 30%,
-    color-mix(in oklch, var(--tb-album) 18%, #f4f1ec) 0%,
-    rgba(238, 234, 227, 0.96) 52%,
-    rgba(232, 227, 219, 0.98) 100%
-  );
-  box-shadow:
-    0 0 0 1px rgba(43, 43, 43, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 6px 16px rgba(48, 36, 22, 0.14);
-}
-
-.win-capsule--light:hover {
-  box-shadow:
-    0 0 0 1px rgba(43, 43, 43, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 8px 20px rgba(48, 36, 22, 0.18);
-}
-
-.win-dock--drop-ready .win-capsule {
-  box-shadow:
-    0 0 0 2px var(--tb-light),
-    0 0 24px color-mix(in srgb, var(--tb-album) 60%, transparent);
-}
-
-/* Localized Left-Cap Concentric CapsuleRimLight Halo (exact real Melos signature!) */
-.win-capsule__rim-halo {
+.dock-note {
   position: absolute;
-  left: -4px;
-  top: -6px;
-  bottom: -6px;
-  width: 82px;
-  border-radius: 999px;
-  background: radial-gradient(
-    circle at 24px 50%,
-    color-mix(in srgb, var(--tb-light) 36%, transparent) 0%,
-    color-mix(in srgb, var(--tb-glow) 18%, transparent) 44%,
-    transparent 74%
-  );
-  opacity: 0.45;
-  pointer-events: none;
-  z-index: 0;
-  transition: opacity 260ms ease;
-}
-
-.win-capsule--alive .win-capsule__rim-halo { opacity: 0.92; }
-.win-capsule--light .win-capsule__rim-halo { opacity: 0.48; }
-.win-capsule--water .win-capsule__rim-halo { opacity: 0; }
-
-/* Subtle Top Hover Pull-Handle (exact TaskbarFullPanelHandle) */
-.win-capsule__handle {
-  position: absolute;
-  top: 2px;
-  left: 50%;
-  width: 26px;
-  height: 2.5px;
-  border-radius: 99px;
-  transform: translateX(-50%);
-  background: color-mix(in srgb, currentColor 54%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 4;
-  transition: opacity 180ms ease;
-}
-
-.win-capsule:hover .win-capsule__handle,
-.win-capsule--expanded .win-capsule__handle {
-  opacity: 0.72;
-}
-
-/* Capsule contents */
-.win-capsule__stage {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 100%;
-  padding: 2px 10px 6px 4px;
-}
-
-.win-capsule__main {
-  flex: 1;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  height: 30px;
-  padding: 0;
-  color: inherit;
-  text-align: start;
-}
-
-.win-capsule__disc {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  margin-top: 3px;
-  border-radius: 50%;
-  overflow: clip;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.28),
-    0 0 12px color-mix(in srgb, var(--tb-light) 34%, transparent);
-}
-
-.win-capsule--light .win-capsule__disc {
-  box-shadow:
-    0 0 0 1px rgba(22, 20, 19, 0.22),
-    0 2px 8px rgba(48, 36, 22, 0.16);
-}
-
-.win-capsule__disc img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.win-capsule__disc-shine {
-  position: absolute;
+  z-index: 1;
   inset: 0;
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.34) 0%, transparent 46%);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .win-capsule__disc img,
-  .macro-capsule__cover img {
-    animation: slow-disc-spin 18s linear infinite paused;
-  }
-  .win-capsule__disc.is-spinning img,
-  .macro-capsule__cover.is-spinning img {
-    animation-play-state: running;
-  }
-}
-
-@keyframes slow-disc-spin {
-  to { transform: rotate(360deg); }
-}
-
-.win-capsule__copy {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 0.78rem;
-  font-weight: 550;
-  letter-spacing: 0.005em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.win-capsule__drop-cue {
-  color: var(--tb-light);
-  font-weight: 650;
-}
-
-/* 4 Low-Profile Album-Tinted Spectrum Bars (exact playing-1.75x.png look!) */
-.win-capsule__eq {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 11px;
-  margin-inline: 2px 4px;
-  flex: none;
-}
-
-.win-capsule__eq i {
-  display: block;
-  width: 2px;
-  height: 4px;
-  border-radius: 1px;
-  background: color-mix(in oklch, var(--tb-light) 74%, var(--tb-ink));
-  opacity: 0.62;
-  transform-origin: bottom;
-}
-
-.win-capsule--light .win-capsule__eq i {
-  background: color-mix(in oklch, #8f4e22 65%, #222428);
-}
-
-.win-capsule__eq i:nth-child(2) { height: 9px; opacity: 0.85; }
-.win-capsule__eq i:nth-child(3) { height: 6px; opacity: 0.72; }
-.win-capsule__eq i:nth-child(4) { height: 10px; opacity: 0.88; }
-
-@media (prefers-reduced-motion: no-preference) {
-  .win-capsule--alive .win-capsule__eq i {
-    animation: melody-breathe 1.35s ease-in-out infinite alternate;
-  }
-  .win-capsule--alive .win-capsule__eq i:nth-child(2) { animation-delay: -0.35s; }
-  .win-capsule--alive .win-capsule__eq i:nth-child(3) { animation-delay: -0.7s; }
-  .win-capsule--alive .win-capsule__eq i:nth-child(4) { animation-delay: -1.05s; }
-}
-
-/* Frameless Hi-Fi Transport Controls (zero vertical divider, exact TaskBarMediaControl.xaml!) */
-.win-capsule__controls {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  flex: none;
-}
-
-.win-capsule__act {
-  display: inline-grid;
+  display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  color: inherit;
-  transition: background-color 150ms, opacity 150ms, transform 150ms var(--ease-expo);
-}
-
-.win-capsule__act--sub {
-  opacity: 0.66;
-}
-
-.win-capsule__act--sub svg {
-  width: 11px;
-  height: 11px;
-}
-
-.win-capsule__act--play svg {
-  width: 14px;
-  height: 14px;
-}
-
-.win-capsule__act:hover {
-  opacity: 1;
-  background: color-mix(in srgb, currentColor 13%, transparent);
-}
-
-.win-capsule__act:active {
-  transform: scale(0.92);
-}
-
-/* Full-Span Continuous 2px Liquid Bottom Progress Rail (exact TaskbarRestProgress!) */
-.win-capsule__rail-track {
-  position: absolute;
-  left: 42px;
-  right: 16px;
-  bottom: 4px;
-  height: 2px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: visible;
+  border-radius: 64px;
+  color: #102b32;
+  background: white;
   pointer-events: none;
+  font-weight: 500;
+  font-size: .85rem;
 }
 
-.win-capsule--light .win-capsule__rail-track {
-  background: rgba(24, 29, 37, 0.15);
-}
-
-.win-capsule__rail-fill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  transform-origin: left center;
-  transform: scaleX(var(--playback, 0.34));
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklch, var(--tb-light) 74%, #9aa4b2) 0%,
-    var(--tb-light) 82%,
-    #ffffff 100%
-  );
-  box-shadow: 0 0 6px color-mix(in srgb, var(--tb-light) 55%, transparent);
-}
-
-.win-capsule--light .win-capsule__rail-fill {
-  background: linear-gradient(90deg, #9d6339 0%, #8f4e22 85%, #663514 100%);
-  box-shadow: none;
-}
-
-/* Right System Tray */
 .win-dock__right {
   justify-self: end;
   display: flex;
@@ -1860,6 +1338,7 @@
 
 .living-card__stage {
   position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-rows: 1fr auto;
   gap: 10px;
@@ -1870,7 +1349,7 @@
 .living-card__field {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
   overflow: clip;
   pointer-events: none;
 }
@@ -2158,30 +1637,11 @@
 
 @media (min-width: 1920px) {
   .desk-wrap {
-    width: min(1480px, calc(100% - 2 * var(--gutter)));
-  }
-  .desk-hero__title {
-    font-size: clamp(4.1rem, 4.4vw, 5.45rem);
-  }
-  .desk-hero__stage {
-    --jacket: clamp(350px, 21vw, 414px);
+    width: min(1340px, calc(100% - 2 * var(--gutter)));
   }
 }
 
 @media (min-width: 901px) and (max-height: 820px) {
-  .desk-hero {
-    padding-block: 16px calc(var(--dock-height) + 12px);
-  }
-  .desk-hero__copy {
-    gap: 14px;
-  }
-  .desk-hero__title {
-    font-size: clamp(2.65rem, 4.4vw, 3.85rem);
-  }
-  .desk-hero__stage {
-    gap: 18px;
-  }
-  .desk-hero__stage { --jacket: clamp(220px, min(26vw, 42vh), 340px); }
   .living-card {
     min-height: 196px;
   }
@@ -2198,7 +1658,6 @@
 }
 
 @media (min-width: 901px) and (max-height: 740px) {
-  .desk-hero__stage { --jacket: clamp(210px, min(25vw, 40vh), 288px); }
   .living-card {
     min-height: 184px;
   }
@@ -2210,16 +1669,6 @@
 
 @media (max-width: 960px) {
   .open-header { grid-template-columns: 1fr; gap: 14px; }
-  .desk-hero__grid { gap: 24px; }
-  .desk-hero__stage { --jacket: min(25vw, 235px); }
-  .desk-hero__title { font-size: clamp(2.85rem, 5.5vw, 3.5rem); }
-  .record-shelf { gap: 8px; }
-}
-
-@media (max-width: 760px) {
-  .desk-hero { min-height: auto; padding-block: 38px; }
-  .desk-hero__grid { grid-template-columns: 1fr; gap: 32px; }
-  .desk-hero__stage { --jacket: min(50vw, 244px); }
 }
 
 @media (max-width: 900px) {
@@ -2264,37 +1713,16 @@
 
 @media (max-width: 760px) {
   .win-dock__bar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
-  .win-capsule { width: 100%; max-width: 100%; }
-  .win-capsule__eq { display: none; }
 }
 
 @media (max-width: 560px) {
 
-  .desk-hero { padding-block: 34px 24px; }
-  .desk-hero__grid { gap: 28px; }
-  .desk-hero__copy { gap: 16px; }
-  .desk-hero__title { font-size: clamp(2.5rem, 10.4vw, 3.25rem); }
-  .desk-hero__lede { font-size: 0.96rem; line-height: 1.76; }
-  .desk-hero__actions { flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-  .desk-hero__actions :is(.btn-porcelain, .btn-glass-quiet) {
-    min-height: 44px;
-    padding-inline: 13px;
-    font-size: 0.83rem;
-    gap: 7px;
-  }
-  .desk-hero__meta { margin-top: -5px; }
-  .desk-hero__stage { --jacket: min(52vw, 220px); gap: 19px; }
   .lp-tonearm { right: -10px; width: 52px; }
   .record-shelf { width: 100%; padding-top: 11px; }
   .record-caption { gap: 7px; }
   .record-caption strong { font-size: .86rem; }
   .hero-album-rail { gap: 1px; }
   .hero-album-chip { width: 44px; height: 44px; }
-
-  .hero-next-cue {
-    font-size: 0.71rem;
-    margin-top: 12px;
-  }
 
   .living-card,
   .living-card--compact {
@@ -2330,7 +1758,6 @@
   .living-card__featured strong { font-size: clamp(1.18rem, 5vw, 1.42rem); }
   .living-card__clock { display: none; }
 
-  .win-capsule__act--sub { display: none; }
 }
 
 @media (max-width: 440px) {
@@ -2353,14 +1780,13 @@
   .win-dock__bar { gap: 6px; padding-inline: 10px; }
 }
 
-.melos-shell[data-motion="still"] :is(.desk-hero__eq i, .hero-next-cue__track i, .win-capsule__disc img, .macro-capsule__cover img, .win-capsule__eq i, .macro-capsule__eq i, .lissajous-orb, .lissajous-silk) {
+.melos-shell[data-motion="still"] :is(.desk-hero__eq i, .lissajous-orb, .lissajous-silk) {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 
-  .desk-hero__copy,
   .desk-hero__stage,
   .lp-sculpture,
   .hero-album-rail {
@@ -2368,11 +1794,7 @@
     opacity: 1 !important;
   }
   .desk-hero__eq i,
-  .hero-next-cue__track i,
-  .win-capsule__disc img,
-  .macro-capsule__cover img,
-  .win-capsule__eq i,
-  .macro-capsule__eq i,
+
   .lissajous-orb,
   .lissajous-silk {
     animation: none;
@@ -2380,17 +1802,18 @@
 }
 
 html {
-  scroll-padding-block: 76px calc(var(--dock-height) + 12px);
+  scroll-padding-block: 64px calc(var(--dock-height) + 12px);
 }
 
-@media (max-width: 560px) {
-  .win-capsule__act--sub:last-child { display: grid; }
-}
 
 .topbar__nav a.is-active {
   box-shadow: inset 0 -1px var(--site-accent);
 }
 
+.living-card__volume, .living-card__status {
+  position: relative;
+  z-index: 2;
+}
 .living-card__volume {
   display: flex;
   align-items: center;
@@ -2423,7 +1846,6 @@ html {
 }
 
 @media (hover: none), (pointer: coarse) {
-  .win-capsule__act,
   .win-dock__sys-btn,
   .win-dock__tray-btn {
     min-height: 44px;
@@ -2434,4 +1856,25 @@ html {
   .living-card__stage { padding-inline: 8px; }
   .living-card__lyrics { padding-right: 0; }
   .living-card__dock { flex-wrap: wrap; gap: 4px; }
+}
+
+.win-dock__bar {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-inline: max(clamp(12px, 2vw, 24px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+}
+@media (max-width: 600px) {
+  .win-dock__bar { padding-inline: max(10px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+}
+
+@supports not (color: color-mix(in srgb, red, blue)) {
+  :focus-visible { outline: 2px solid var(--site-accent); }
+  .seg-control__pill { background: rgba(128, 128, 128, .23); }
+  .win-capsule, .macro-capsule { background: #242732; color: #f4f5fa; }
+  .win-capsule--light, .macro-capsule--light { background: #f4f1ec; color: #252833; }
+  .win-capsule__eq i, .win-capsule__rail-fill, .macro-capsule__eq i,
+  .macro-capsule__rail-fill { background: currentColor; }
+  .living-card__active-line > span { background: none; -webkit-text-fill-color: currentColor; }
+  .dl-transfer progress::-webkit-progress-value { background: var(--site-accent); }
+  .dl-transfer progress::-moz-progress-bar { background: var(--site-accent); }
+  .dl-mobile-bridge, .dl-reassure { background: var(--surface-alt); }
 }

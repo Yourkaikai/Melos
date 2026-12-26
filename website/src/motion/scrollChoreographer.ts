@@ -2,14 +2,23 @@ interface ScrollState {
   progress: number;
   scrollY: number;
   activeChapter: string;
+  headerChapter: string;
+  dockChapter: string;
 }
 
 type ScrollListener = (state: ScrollState) => void;
 
 class ScrollChoreographer {
   private listeners = new Set<ScrollListener>();
-  private stages: { id: string; top: number }[] = [];
+  private stages: { id: string; top: number; toneAt: number }[] = [];
   private frame = 0;
+  private lastScroll = -Infinity;
+
+  // Let a wheel gesture finish scrolling even if a volume control slides under it.
+  public get scrolling() {
+    return performance.now() - this.lastScroll < 420;
+  }
+
   private viewHeight = 0;
   private maxScroll = 1;
   private observer: ResizeObserver | null = null;
@@ -18,6 +27,8 @@ class ScrollChoreographer {
     progress: 0,
     scrollY: 0,
     activeChapter: 'top',
+    headerChapter: 'top',
+    dockChapter: 'top',
   };
 
   public init() {
@@ -48,10 +59,13 @@ class ScrollChoreographer {
     this.viewHeight = window.innerHeight;
     this.maxScroll = Math.max(1, document.documentElement.scrollHeight - this.viewHeight);
     const scrollY = window.scrollY;
-    this.stages = Array.from(document.querySelectorAll<HTMLElement>('[data-scroll-stage]'), (element) => ({
-      id: element.id,
-      top: element.getBoundingClientRect().top + scrollY,
-    }));
+    this.stages = Array.from(document.querySelectorAll<HTMLElement>('[data-scroll-stage]'), (element) => {
+      const { top, height } = element.getBoundingClientRect();
+      const start = top + scrollY;
+      // The surface goes dark halfway through the volume demonstration.
+      const toneAt = element.id === 'water-studio' ? start + height * .48 : start;
+      return { id: element.id, top: start, toneAt };
+    });
     this.schedule();
   };
 
@@ -60,15 +74,22 @@ class ScrollChoreographer {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       const y = window.scrollY;
-      const focusLine = y + this.viewHeight * 0.38;
+      if (y !== this.state.scrollY) this.lastScroll = performance.now();
+      const focusLine = y + this.viewHeight * .38;
       let activeChapter = 'top';
+      let headerChapter = 'top';
+      let dockChapter = 'top';
       for (const stage of this.stages) {
         if (focusLine >= stage.top) activeChapter = stage.id;
+        if (y + 32 >= stage.toneAt) headerChapter = stage.id;
+        if (y + this.viewHeight - 32 >= stage.toneAt) dockChapter = stage.id;
       }
       this.state = {
         progress: Math.max(0, Math.min(y / this.maxScroll, 1)),
         scrollY: y,
         activeChapter,
+        headerChapter,
+        dockChapter,
       };
       this.listeners.forEach((listener) => listener(this.state));
     });

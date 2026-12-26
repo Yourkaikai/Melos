@@ -35,7 +35,7 @@ export function verifyPublishedInstaller(version, installer, manifest) {
   const candidates = Array.isArray(manifest?.packages) ? manifest.packages.filter(pkg => pkg?.url === installer.href) : [];
   if (manifest?.schemaVersion !== 1 || manifest.product !== 'melos' ||
       !version || version !== releaseTag(manifest.version) || candidates.length !== 1 ||
-      candidates[0].size !== installer.size || String(candidates[0].sha256).toLowerCase() !== installer.sha256) {
+      candidates[0].size !== installer.size || String(candidates[0].sha256).toLowerCase() !== installer.sha256.toLowerCase()) {
     throw new Error(`Installer and docs/latest.json disagree for ${version}. Use the verified published assets and update manifest.`);
   }
 }
@@ -43,7 +43,9 @@ export function verifyPublishedInstaller(version, installer, manifest) {
 // Do not infer a ZIP mirror from an EXE link. Both files need the publisher's
 // per-release proof, and must match the local GitHub assets used for this build.
 export function applyVerifiedMirrors(version, downloads, manifest) {
-  const copy = manifest?.packages?.[0];
+  const mirrors = Array.isArray(manifest?.packages)
+    ? manifest.packages.filter(pkg => pkg?.url?.startsWith?.('https://cnb.cool/')) : [];
+  const copy = mirrors.length === 1 ? mirrors[0] : null;
   const portable = manifest?.downloads?.portableMirror;
   if (!portable || typeof copy?.url !== 'string') return;
   const repo = /^https:\/\/cnb\.cool\/(.+?)\/-\/releases\/download\//.exec(copy.url)?.[1];
@@ -57,11 +59,12 @@ export function applyVerifiedMirrors(version, downloads, manifest) {
   }
   function matches(file, candidate, name) {
     return file.href === 'https://github.com/Yourkaikai/Melos/releases/download/' + version + '/' + name &&
-      candidate.url === base + name && candidate.size === file.size && candidate.sha256 === file.sha256;
+      candidate.url === base + name && candidate.size === file.size && String(candidate.sha256).toLowerCase() === file.sha256.toLowerCase();
   }
   if (matches(downloads.installer, copy, 'Melos-Setup-' + version + '.exe') &&
       matches(downloads.portable, portable, 'Melos-' + version + '-win-x64.zip')) {
     downloads.installer.domestic = copy.url;
     downloads.portable.domestic = portable.url;
+    return true;
   }
 }

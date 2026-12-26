@@ -24,7 +24,7 @@ export function CommunityFooter({ locale, sponsorTriggerRef }: CommunityFooterPr
   // Expose dialog opener cleanly to Header & DownloadSection
   useEffect(() => {
     sponsorTriggerRef.current = () => {
-      dialogRef.current?.showModal();
+      if (!dialogRef.current?.open) dialogRef.current?.showModal();
     };
     return () => {
       sponsorTriggerRef.current = null;
@@ -97,7 +97,7 @@ export function CommunityFooter({ locale, sponsorTriggerRef }: CommunityFooterPr
                 className="footer-support"
                 aria-haspopup="dialog"
                 aria-controls="sponsor-dialog"
-                onClick={() => dialogRef.current?.showModal()}
+                onClick={() => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); }}
               >
                 <span>{zh ? '支持 Melos' : 'Support Melos'}</span>
                 <Heart size={14} aria-hidden="true" />

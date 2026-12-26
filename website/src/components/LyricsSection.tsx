@@ -71,7 +71,7 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
   const [playing, setPlaying] = useState(false);
   const [showTranslation, setShowTranslation] = useState(true);
   const [audioError, setAudioError] = useState(false);
-  const [stageId, setStageId] = useState<FocusStageId>('aurora');
+  const [stageId, setStageId] = useState<FocusStageId>('sea');
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const activeStage = FOCUS_STAGES.find((s) => s.id === stageId) ?? FOCUS_STAGES[0];
@@ -96,7 +96,7 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
       const audio = audioRef.current;
       audioRef.current = null;
       playbackRef.current = null;
-      if (audio) void audio.context.close();
+      if (audio) void audio.context.close().catch(() => {});
     },
     [],
   );
@@ -123,6 +123,11 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
       dialog.removeEventListener('pointerup', onUp);
     };
   }, []);
+
+  useEffect(() => {
+    const context = audioRef.current?.context;
+    if (!playing && context && context.state === 'running') void context.suspend().catch(() => {});
+  }, [playing]);
 
   const stopAudio = useCallback(() => {
     const playback = playbackRef.current;
@@ -186,7 +191,7 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
       }
       const { context, buffer } = audioRef.current;
       const source = context.createBufferSource();
-      const resume = context.resume();
+
       source.buffer = buffer;
       source.connect(context.destination);
       source.start(0, position);
@@ -194,13 +199,16 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
       setElapsed(position);
       setAudioError(false);
       setPlaying(true);
-      void resume.catch(() => {
+      void context.resume().then(() => {
+        if (!playbackRef.current) return context.suspend();
+      }).catch(() => {
         if (playbackRef.current?.source !== source) return;
         stopAudio();
         setPlaying(false);
         setAudioError(true);
       });
     } catch {
+      void audioRef.current?.context.suspend().catch(() => {});
       setPlaying(false);
       setAudioError(true);
     }
@@ -268,12 +276,12 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
         <div className="lyrics-cinema__top">
           <div className="lyrics-cinema__label">
             <h2 id="lyrics-heading">
-              {zh ? '逐字专注歌词 · 副屏剧场' : 'Focus Lyrics · Second-Display Theater'}
+              {zh ? '专注歌词' : 'Focus lyrics'}
             </h2>
             <p>
               <span>{activeStage.label[locale]}</span>
               <i aria-hidden="true">/</i>
-              <span>{activeStage.subtitle[locale]}</span>
+              <span>{zh ? '点一句歌词，跳到那一段' : 'Select a line to jump to it'}</span>
             </p>
           </div>
 
@@ -285,11 +293,11 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
             onClick={() => {
               playedBeforeDialog.current = Boolean(playbackRef.current);
               setDialogOpen(true);
-              focusDialog.current?.showModal();
+              if (!focusDialog.current?.open) focusDialog.current?.showModal();
             }}
           >
             <Maximize2 size={14} aria-hidden="true" />
-            <span>{zh ? '全屏预览副屏模式' : 'Fullscreen Focus Preview'}</span>
+            <span>{zh ? '全屏预览' : 'Fullscreen preview'}</span>
           </button>
         </div>
 
@@ -321,7 +329,7 @@ export function LyricsSection({ locale, ambientPaused }: LyricsSectionProps) {
 
           <div className="lyrics-translation-slot">
             {showTranslation && (
-              <p className="lyrics-translation" lang={translationLocale}>
+              <p key={activeLine} className="lyrics-translation" lang={translationLocale}>
                 {LINES[activeLine][translationLocale]}
               </p>
             )}

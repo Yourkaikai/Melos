@@ -19,6 +19,7 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
   const zh = locale === 'zh';
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [surface, setSurface] = useState('top');
   const [activeId, setActiveId] = useState('top');
   const trigger = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -27,6 +28,7 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
   useEffect(() => {
     return scrollChoreographer.subscribe((state) => {
       setScrolled(state.scrollY > 36);
+      setSurface(state.headerChapter);
       setActiveId((prev) => (prev === state.activeChapter ? prev : state.activeChapter));
     });
   }, []);
@@ -35,31 +37,42 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
 
   useEffect(() => {
     if (!open) return;
-    navigation.current?.querySelector('a')?.focus();
+    navigation.current?.querySelector('a')?.focus({ preventScroll: true });
 
     function onEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
         setOpen(false);
-        trigger.current?.focus();
+        trigger.current?.focus({ preventScroll: true });
       }
     }
-    function onOutside(event: PointerEvent) {
+    const small = matchMedia('(max-width: 900px)');
+    const close = () => setOpen(false);
+    small.addEventListener('change', close);
+    document.addEventListener('focusin', onOutside);
+    window.addEventListener('blur', close);
+    function onOutside(event: Event) {
       if (!header.current?.contains(event.target as Node)) setOpen(false);
     }
 
     document.addEventListener('keydown', onEscape);
     document.addEventListener('pointerdown', onOutside);
     return () => {
+      small.removeEventListener('change', close);
+      window.removeEventListener('blur', close);
+      document.removeEventListener('focusin', onOutside);
       document.removeEventListener('keydown', onEscape);
       document.removeEventListener('pointerdown', onOutside);
     };
   }, [open]);
 
+  const night = ((surface === 'water-studio' || surface === 'craft') && !isLightSurface) ||
+    surface === 'lyrics' || surface === 'architecture';
   const links = [
     ['taskbar', zh ? '任务栏' : 'Taskbar'],
-    ['craft', zh ? '专辑光场' : 'Color Field'],
+    ['craft', zh ? '专辑卡片' : 'Album card'],
     ['lyrics', zh ? '专注歌词' : 'Lyrics'],
-    ['architecture', zh ? '技术规格' : 'Specs'],
+    ['architecture', zh ? '支持的播放器' : 'Players'],
+    ['faq', zh ? '常见问题' : 'FAQ'],
   ] as const;
 
   return (
@@ -68,7 +81,8 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
       className={
         'topbar' +
         (scrolled ? ' topbar--scrolled' : '') +
-        (isLightSurface ? ' topbar--light' : '')
+        (surface === 'top' ? ' topbar--intro' : '') +
+        (night ? ' topbar--night' : isLightSurface ? ' topbar--light' : '')
       }
     >
       <div className="desk-wrap topbar__inner">
@@ -153,7 +167,7 @@ export function Header({ locale, isLightSurface, onToggleLocale, onOpenSponsor }
               onOpenSponsor();
             }}
           >
-            <Heart size={13} aria-hidden="true" />
+            <Heart size={16} aria-hidden="true" />
             <span>{zh ? '支持' : 'Support'}</span>
           </button>
           <a

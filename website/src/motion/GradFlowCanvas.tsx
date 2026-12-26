@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { scrollChoreographer } from './scrollChoreographer';
 
 /**
@@ -340,6 +340,7 @@ export function GradFlowCanvas({
   className = '',
 }: GradFlowCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [generation, setGeneration] = useState(0);
   const refresh = useRef<(() => void) | null>(null);
   const [color1, color2, color3] = colors;
   const palette = useMemo(() => [color1, color2, color3].map(hexToRgb), [color1, color2, color3]);
@@ -364,18 +365,37 @@ export function GradFlowCanvas({
     });
     if (!gl) return;
 
+    const release = () => {
+      // StrictMode and dependency changes can immediately reuse the same DOM
+      // canvas. Only retire the actual detached surface after React commits.
+      queueMicrotask(() => {
+        if (canvas.isConnected) return;
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        canvas.width = canvas.height = 0;
+      });
+    };
     const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
-    if (!vs || !fs) return;
+    if (!vs || !fs) {
+      gl.deleteShader(vs ?? null);
+      gl.deleteShader(fs ?? null);
+      return release;
+    }
 
     const program = gl.createProgram();
-    if (!program) return;
+    if (!program) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return release;
+    }
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       gl.deleteProgram(program);
-      return;
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return release;
     }
 
     gl.useProgram(program);
@@ -416,6 +436,14 @@ export function GradFlowCanvas({
     let lastNow = performance.now();
     let lastDraw = 0;
     let rafId = 0;
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+    };
+    const onRestored = () => setGeneration(value => value + 1);
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
     let rect = canvas.getBoundingClientRect();
     let pointerScrollY = window.scrollY;
     let firstVisibleFrame = true;
@@ -438,7 +466,7 @@ export function GradFlowCanvas({
     }
 
     function drawFrame(now: number, force = false) {
-      if (!gl || !canvas) return;
+      if (!gl || !canvas || gl.isContextLost()) return;
       const cfg = configRef.current;
       const minInterval = 1000 / Math.max(1, maxFps);
       const elapsed = now - lastDraw;
@@ -505,12 +533,13 @@ export function GradFlowCanvas({
     }
 
     function loop(now: number) {
+      if (!gl || gl.isContextLost()) { rafId = 0; return; }
       drawFrame(now, false);
       rafId = requestAnimationFrame(loop);
     }
 
     function kick() {
-      const onScreen = visible && !skipped && !docHidden;
+      const onScreen = visible && !skipped && !docHidden && !gl?.isContextLost();
       const animate = onScreen && !reduced && !configRef.current.paused;
       if (!animate && rafId) {
         cancelAnimationFrame(rafId);
@@ -610,12 +639,15 @@ export function GradFlowCanvas({
         parent.removeEventListener('pointerleave', onPointerLeave);
       }
       unsubScroll?.();
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+      release();
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [interactive, scrollReactive, maxDpr, maxFps]);
+  }, [interactive, scrollReactive, maxDpr, maxFps, generation]);
 
   return (
     <canvas

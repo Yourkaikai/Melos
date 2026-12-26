@@ -8,7 +8,7 @@ import { LyricsSection } from './components/LyricsSection';
 import { PersistentTaskbar } from './components/PersistentTaskbar';
 import { TaskbarSection } from './components/TaskbarSection';
 import { usePreviewPlayer } from './components/usePreviewPlayer';
-import { VinylDeskHero } from './components/VinylDeskHero';
+import { HorizonHero } from './components/HorizonHero';
 import { type Locale } from './data/content';
 import { scrollChoreographer } from './motion/scrollChoreographer';
 
@@ -67,7 +67,7 @@ export function App() {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     document.title =
       locale === 'zh'
-        ? 'Melos · 把桌面的空白，留给一直陪着你的歌'
+        ? 'Melos · 把音乐放进任务栏'
         : 'Melos · Music in your Windows taskbar';
     try {
       localStorage.setItem('melos-language', locale);
@@ -79,7 +79,7 @@ export function App() {
   useEffect(() => {
     const target = document.getElementById(window.location.hash.slice(1));
     if (!target) return;
-    const frame = requestAnimationFrame(() => target.scrollIntoView({ behavior: 'instant' }));
+    const frame = requestAnimationFrame(() => target.scrollIntoView());
     return () => cancelAnimationFrame(frame);
   }, []);
 
@@ -112,14 +112,12 @@ export function App() {
       />
 
       <main id="main" tabIndex={-1}>
-        <VinylDeskHero
+        <HorizonHero
           locale={locale}
           player={player}
           ambientPaused={ambientPaused}
-          taskbarExpanded={taskbarExpanded}
-          onSelectTrack={player.select}
-          onDragTrackState={setDraggingTrack}
-          onToggleTaskbarPlayer={() => setTaskbarExpanded((v) => !v)}
+          onToggleAmbient={toggleAmbient}
+          reducedMotion={reducedMotion}
         />
         <TaskbarSection locale={locale} player={player} ambientPaused={ambientPaused} />
         <CraftSection
@@ -127,7 +125,7 @@ export function App() {
           locale={locale}
           ambientPaused={ambientPaused}
           taskbarExpanded={taskbarExpanded}
-          onSelectTrack={player.select}
+          onDragTrackState={setDraggingTrack}
           onToggleTaskbarPlayer={() => setTaskbarExpanded((v) => !v)}
         />
         <LyricsSection locale={locale} ambientPaused={ambientPaused} />
