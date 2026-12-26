@@ -12,6 +12,8 @@ for (const [language, path] of Object.entries(routes)) {
     assert.doesNotMatch(html, /<(?:script|iframe|form)\b/i);
     assert.match(html, /<article>[\s\S]*Microsoft Store[\s\S]*<\/article>/);
     assert.match(html, /href="https:\/\/github\.com\/Yourkaikai\/Melos\/issues"/);
+    const remove = { 'zh-Hans': '移除', 'zh-Hant': '移除', en: 'Remove' };
+    assert.ok(html.includes(remove[language]), 'Missing local background removal instructions');
     const anchors = [...html.matchAll(/href="#([^"]+)"/g)].map(m => m[1]);
     for (const id of anchors) assert.ok(html.includes('id="' + id + '"'), 'Missing anchor ' + id);
     for (const base of ['https://example.org/', 'https://example.org/Melos/']) {
