@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#172f43">
+    <meta name="referrer" content="no-referrer">
+    <title>隐私政策 · Melos</title>
+    <meta name="description" content="了解 Melos 如何读取播放信息、匹配歌词与封面，以及如何管理授权和删除本机数据。">
+    <link rel="canonical" href="https://yourkaikai.github.io/Melos/privacy/">
+    <link rel="alternate" hreflang="zh-Hans" href="https://yourkaikai.github.io/Melos/privacy/">
+    <link rel="alternate" hreflang="zh-Hant" href="https://yourkaikai.github.io/Melos/privacy/zh-Hant/">
+    <link rel="alternate" hreflang="en" href="https://yourkaikai.github.io/Melos/privacy/en/">
+    <link rel="icon" href="../favicon.ico">
+    <link rel="stylesheet" href="./policy.css">
+  </head>
+  <body id="top">
+    <header>
+      <div class="wrap">
+        <div class="top">
+          <a class="brand" href="../" aria-label="Melos 首页">Melos</a>
+          <nav aria-label="语言">
+            <a lang="zh-Hans" hreflang="zh-Hans" href="./" aria-current="page">简体</a>
+            <a lang="zh-Hant" hreflang="zh-Hant" href="./zh-Hant/">繁體</a>
+            <a lang="en" hreflang="en" href="./en/">English</a>
+          </nav>
+        </div>
+        <h1>隐私政策</h1>
+        <p>更新于 <time datetime="2026-12-27">2026 年 12 月 27 日</time></p>
+      </div>
+    </header>
+    <main class="wrap">
+      <nav aria-label="本页目录">
+        <a href="#device">本机播放与操作</a>
+        <a href="#network">歌词与封面</a>
+        <a href="#accounts">音乐账号与授权</a>
+        <a href="#storage">本机数据与清理</a>
+        <a href="#website">官网、更新与署名</a>
+        <a href="#contact">反馈与隐私请求</a>
+      </nav>
+      <article>
+        <p>用 Melos 显示正在播放的歌曲，无需注册 Melos 账号。频谱在电脑上分析，歌词和封面可能联网查找。这份政策适用于 Yourkaikai 维护的 Melos Windows 桌面版、Microsoft Store 版和官方网站。</p>
+        <section>
+          <h2 id="device">本机播放与操作</h2>
+          <p>为显示歌名、歌手、专辑、封面、歌词和进度，Melos 读取 Windows 提供的媒体信息，并将播放操作发送给你选择的播放器。普通网页跟随默认关闭。开启后，网页媒体标题也可能用于查找歌词和封面。</p>
+          <p>视播放器而定，Melos 还会读取窗口标题、界面控件、本地歌曲文件名和标签、配套歌词文件、播放器日志或数据库，或通过本机接口与播放器通信。例如，Melos 可能在 Windows 允许时读取网易云音乐进程中的播放信息，也会通过只读查询区分 MyPlayerGO 中的音乐和视频。</p>
+          <p>为适应背景颜色或识别酷我音乐、汽水音乐的按钮状态，Melos 可能在内存中分析胶囊附近的屏幕像素或播放器窗口图像，不上传这些图像。操作 YouTube Music 收藏时，Melos 还可能在本机读取候选网页地址，确认音乐页面和曲目。</p>
+          <p>频谱在本机分析系统播放的声音，可能包括其他应用的声音。此功能不使用麦克风。Melos 监听鼠标和键盘操作来识别胶囊手势和快捷键，也会读取音频设备、音量和系统资源占用，用于显示与性能调节。你可以在 Windows 中管理开机启动。</p>
+        </section>
+        <section>
+          <h2 id="network">歌词与封面</h2>
+          <p><strong>在线歌词来源默认开启。</strong>自动匹配或手动搜索时，Melos 可能把歌名、歌手、专辑、时长、曲目标识或搜索词发给已启用的网易云音乐、QQ 音乐、酷狗音乐、汽水音乐或 LRCLIB。粘贴分享链接时，可能需要访问汽水音乐、酷我音乐或酷狗音乐来解析链接并获取歌词。</p>
+          <p>如需停止自动在线匹配，请在「设置 → 歌词 → 来源优先顺序」关闭所有在线来源。只隐藏歌词仍可能触发查询。选择手动更换的歌词时，本机会记住最多 64 首歌的标识摘要、来源和条目编号。点「恢复自动」可清除当前歌曲的选择。</p>
+          <p><strong>封面会单独查询。</strong>封面缺失或不够清晰时，Melos 可能用歌曲信息向 QQ 音乐或网易云音乐查找图片，也可能用视频编号向 YouTube 请求缩略图。目前没有单独关闭封面查询的开关。</p>
+        </section>
+        <section>
+          <h2 id="accounts">音乐账号与授权</h2>
+          <p>登录 QQ 音乐、网易云音乐或连接 Spotify 后，Melos 会与对应平台交换登录凭据、曲目标识和操作指令，用于读取或更改收藏、同步播放状态。Spotify 还可根据授权读取和控制播放设备、访问和修改你的音乐库。</p>
+          <p>保存的 QQ 音乐、网易云音乐登录凭据和 Spotify 刷新令牌由 Windows 为当前用户加密保护。Spotify 客户端编号和设备编号也可能保存在本机。可在 Melos 中退出登录或断开连接，并到对应音乐平台管理授权和账号数据。</p>
+        </section>
+        <section>
+          <h2 id="storage">本机数据与清理</h2>
+          <p>设置、登录信息、歌词与封面缓存、专注模式的网页缓存和日志保存在本机。设置与备份会保留到被替换或删除。应用日志滚动保留最近 1,000 行，崩溃日志另存，达到约 1 MB 时轮换并保留上一份。日志可能包含播放信息。</p>
+          <p>在「设置 → 应用」中打开设置文件夹或日志文件夹，查看本机数据。桌面版通常位于 <code>%LOCALAPPDATA%\AFMediaBar</code>，商店版的位置可能由 Windows 重定向。若要清理，请先退出 Melos，再删除不需要的文件和备份。恢复默认会保留部分账号和曲目偏好。手动删除设置或凭据会丢失偏好或登录状态。</p>
+        </section>
+        <section>
+          <h2 id="website">官网、更新与署名</h2>
+          <p>官网在浏览器中记住语言和动效偏好，清除该站点的数据即可移除。GitHub Pages 或 Microsoft Azure 为你提供页面。下载文件时，浏览器还可能连接 GitHub、CNB、下载代理或所选网盘。</p>
+          <p>桌面版默认自动向 GitHub 或 CNB 检查更新，请求中包含当前版本号，可在「关于与更新」关闭「自动检查更新」。商店版由 Microsoft Store 管理应用更新。访问这些服务和音乐平台时，对方可收到 IP 地址、请求内容等连接信息，并按各自的政策处理和保存。</p>
+          <p>感谢名单和贡献者资料可能从项目站点、GitHub 或内容分发服务获取。官网和桌面版提供自愿赞赏入口，付款由所选支付平台处理。桌面版在本机生成署名申请文案，由你决定是否发送。商店版保留感谢名单，不提供赞赏或署名申请入口。</p>
+          <p>经你同意的代号可在应用、官网和公开仓库展示。可联系维护者修改或撤下，旧版本、仓库历史和已下载副本可能仍保留原署名。</p>
+        </section>
+        <section>
+          <h2 id="contact">反馈与隐私请求</h2>
+          <p>复制诊断摘要不会自动发送给维护者。你主动提供的反馈用于处理问题，公开发布的内容可能长期可见。请勿公开完整日志、账号信息、令牌或付款凭证。</p>
+          <p>如需查询、更正或删除交给维护者的信息，请通过原联系渠道私下联系 Yourkaikai，或在 <a href="https://github.com/Yourkaikai/Melos/issues">GitHub 反馈页</a>仅索取私下联系方式。安全问题请按<a href="https://github.com/Yourkaikai/Melos/blob/main/SECURITY.md">安全报告指引</a>处理。政策更新会在本页注明日期。</p>
+        </section>
+      </article>
+    </main>
+    <footer class="wrap">
+      <a href="../">Melos 首页</a>
+      <a href="#top">回到顶部</a>
+    </footer>
+  </body>
+</html>
