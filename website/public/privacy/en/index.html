@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#172f43">
+    <meta name="referrer" content="no-referrer">
+    <title>Privacy policy · Melos</title>
+    <meta name="description" content="How Melos reads playback details and looks up lyrics and artwork, and how to manage permissions and remove local data.">
+    <link rel="canonical" href="https://yourkaikai.github.io/Melos/privacy/en/">
+    <link rel="alternate" hreflang="zh-Hans" href="https://yourkaikai.github.io/Melos/privacy/">
+    <link rel="alternate" hreflang="zh-Hant" href="https://yourkaikai.github.io/Melos/privacy/zh-Hant/">
+    <link rel="alternate" hreflang="en" href="https://yourkaikai.github.io/Melos/privacy/en/">
+    <link rel="icon" href="../../favicon.ico">
+    <link rel="stylesheet" href="../policy.css">
+  </head>
+  <body id="top">
+    <header>
+      <div class="wrap">
+        <div class="top">
+          <a class="brand" href="../../" aria-label="Melos home">Melos</a>
+          <nav aria-label="Language">
+            <a lang="zh-Hans" hreflang="zh-Hans" href="../">简体</a>
+            <a lang="zh-Hant" hreflang="zh-Hant" href="../zh-Hant/">繁體</a>
+            <a lang="en" hreflang="en" href="../en/" aria-current="page">English</a>
+          </nav>
+        </div>
+        <h1>Privacy policy</h1>
+        <p>Updated <time datetime="2026-12-27">December 27, 2026</time></p>
+      </div>
+    </header>
+    <main class="wrap">
+      <nav aria-label="On this page">
+        <a href="#device">Playback on your PC</a>
+        <a href="#network">Lyrics and artwork</a>
+        <a href="#accounts">Music accounts</a>
+        <a href="#storage">Local data and removal</a>
+        <a href="#website">Site, updates and credits</a>
+        <a href="#contact">Feedback and requests</a>
+      </nav>
+      <article>
+        <p>You can see what’s playing without a Melos account. Melos analyzes audio on your computer and may look up lyrics and artwork online. This policy covers the Windows desktop and Microsoft Store editions of Melos and the official website, maintained by Yourkaikai.</p>
+        <section>
+          <h2 id="device">Playback on your PC</h2>
+          <p>Melos reads Windows media information to show the title, artist, album, cover, lyrics and progress. It sends playback commands to the player you select. Following general browser tabs is off by default. If enabled, web media titles may also be used to look up lyrics and artwork.</p>
+          <p>Depending on the player, Melos may read window titles, interface controls, local song file names and tags, companion lyrics files, player logs or databases, or communicate with the player through local interfaces. It may read playback details from the NetEase Cloud Music process when Windows permits. Read-only queries distinguish music from video in MyPlayerGO.</p>
+          <p>To adapt to the background or detect buttons in Kuwo and Soda Music, Melos may analyze screen pixels near the capsule or player window images in memory. These images are not uploaded. For YouTube Music favorites, Melos may check page addresses locally to identify the music page and track.</p>
+          <p>The spectrum display analyzes system audio on your computer, which may include other apps. It does not use the microphone. Melos monitors mouse and keyboard events for gestures and shortcuts. It reads audio devices, volume and resource usage for display and performance adjustments. Windows lets you manage launch at startup.</p>
+        </section>
+        <section>
+          <h2 id="network">Lyrics and artwork</h2>
+          <p><strong>Online lyrics sources are on by default.</strong> Matching and searches may send track titles, artists, albums, durations, track IDs or search terms to enabled providers such as NetEase Cloud Music, QQ Music, KuGou, Soda Music and LRCLIB. Pasting a share link may contact Soda Music, Kuwo or KuGou to resolve it and retrieve lyrics.</p>
+          <p>To stop automatic online matching, turn off all online sources in Settings → Lyrics → Source priority. Hiding lyrics alone can leave lookups active. For manual choices, Melos keeps up to 64 track ID digests with source and entry IDs locally. Select “Use automatic” to clear the current choice.</p>
+          <p><strong>Artwork lookups are separate.</strong> Missing or low-resolution covers may prompt a search using track information on QQ Music or NetEase Cloud Music. Melos may also use a video ID to request a thumbnail from YouTube. There is no separate switch for cover lookups.</p>
+        </section>
+        <section>
+          <h2 id="accounts">Music accounts</h2>
+          <p>When you sign in to QQ Music or NetEase Cloud Music or connect Spotify, Melos exchanges credentials, track IDs and commands with the service to read or change favorites and synchronize playback. Spotify permissions can also allow Melos to see and control playback devices and read and modify your music library.</p>
+          <p>Windows encrypts saved QQ Music and NetEase Cloud Music credentials and Spotify refresh tokens for the current user. Spotify client and device IDs may also be saved locally. You can sign out or disconnect in Melos and manage permissions and account data with your music provider.</p>
+        </section>
+        <section>
+          <h2 id="storage">Local data and removal</h2>
+          <p>Your computer stores settings, sign-in details, lyrics, artwork and Focus web caches, and logs. Settings and backups remain until replaced or deleted. The app log keeps the last 1,000 lines. A separate crash log rotates at around 1 MB and keeps the previous file. Logs may include playback information.</p>
+          <p>In Settings → Application, open the settings or log folder to inspect local data. The desktop edition typically uses <code>%LOCALAPPDATA%\AFMediaBar</code>. Windows may redirect storage for the Store edition. Quit Melos before deleting unwanted files and backups. Restoring defaults preserves some account and track preferences. Manually removing settings or credentials clears preferences or sign-in state.</p>
+        </section>
+        <section>
+          <h2 id="website">Site, updates and credits</h2>
+          <p>This site saves language and motion preferences in your browser. Clear site data to remove them. GitHub Pages or Microsoft Azure serves these pages. Downloads may also connect to GitHub, CNB, a download proxy or your selected file host.</p>
+          <p>By default, the desktop edition checks GitHub or CNB for updates and includes the current Melos version in its request. Turn off “Check for updates automatically” in About &amp; updates to stop these checks. Microsoft Store handles updates for the Store edition. These services and music platforms can receive your IP address and request data. Their policies govern processing and retention.</p>
+          <p>Supporter and contributor details may come from the project site, GitHub or content delivery services. The website and desktop edition offer optional donations handled by your payment provider. The desktop app drafts a credit request locally, and you decide whether to send it. The Store edition displays credits without donation or credit request options.</p>
+          <p>With your consent, your chosen alias may appear in Melos, on the website and in the public repository. Contact the maintainer to change or remove it. Past releases, repository history and downloaded copies may still include it.</p>
+        </section>
+        <section>
+          <h2 id="contact">Feedback and requests</h2>
+          <p>Copying a diagnostic summary does not send it to the maintainer. Information you choose to share helps resolve issues. Public posts may remain visible indefinitely. Keep full logs, account details, tokens and payment records private.</p>
+          <p>To access, correct or remove information you shared with the maintainer, contact Yourkaikai privately through the original channel or use <a href="https://github.com/Yourkaikai/Melos/issues">GitHub Issues</a> solely to request a private contact method. For security issues, follow the <a href="https://github.com/Yourkaikai/Melos/blob/main/SECURITY.md">security reporting instructions</a>. Policy updates will be dated on this page.</p>
+        </section>
+      </article>
+    </main>
+    <footer class="wrap">
+      <a href="../../">Melos home</a>
+      <a href="#top">Back to top</a>
+    </footer>
+  </body>
+</html>

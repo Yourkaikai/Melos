@@ -122,6 +122,7 @@ export function CommunityFooter({ locale, sponsorTriggerRef }: CommunityFooterPr
             </a>
             <div className="footer-credits">
               <span>Melos © 2026 Yourkaikai</span>
+              <a href={zh ? './privacy/' : './privacy/en/'}>{zh ? '隐私政策' : 'Privacy policy'}</a>
               {RELEASE.downloads ? <a href="./COPYING.txt">GPL-3.0-or-later</a> : <span>GPL-3.0-or-later</span>}
               <a href={MELOS_REPO_URL + (zh ? '/blob/main/README.md#许可与致谢' : '/blob/main/README.en-US.md#license-and-credits')} target="_blank" rel="noreferrer">{footer.notices}</a>
             </div>

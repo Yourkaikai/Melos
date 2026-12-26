@@ -47,8 +47,11 @@ for (const fixture of [future, legacy, current]) {
     try {
       const { DownloadSection } = await server.ssrLoadModule('/src/components/DownloadSection.tsx');
       const { MELOS_MIRRORS, RELEASE } = await server.ssrLoadModule('/src/data/release.ts');
+      const { CommunityFooter } = await server.ssrLoadModule('/src/components/CommunityFooter.tsx');
       assert.equal(RELEASE.version, fixture.version);
       for (const locale of ['zh', 'en']) {
+        const footer = renderToString(createElement(CommunityFooter, { locale, sponsorTriggerRef: { current: null } }));
+        assert.ok(footer.includes(locale === 'zh' ? 'href="./privacy/"' : 'href="./privacy/en/"'));
         const html = renderToString(createElement(DownloadSection, { locale, onOpenSponsor() {} }));
         const descriptions = [...html.matchAll(/<p class="dl-col__detail">([^<]+)<\/p>/g)].map(match => match[1]);
         const steps = html.match(/class="dl-reassure__item"[\s\S]*?<p>([^<]+)<\/p>/)?.[1];

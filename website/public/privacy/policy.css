@@ -1,0 +1,98 @@
+@font-face {
+  font-family: "Melos Inter";
+  src: url("../fonts/inter-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melos Inter";
+  src: url("../fonts/inter-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+:root {
+  color-scheme: light dark;
+  --ink: #112c33;
+  --body: #334e54;
+  --link: #126073;
+  --paper: #f4f8f8;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #f3f5f8; --body: #c5d1da; --link: #98d7eb; --paper: #0e1922; }
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  font-family: "Melos Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--body);
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.wrap { width: min(67rem, 89%); margin-inline: auto; }
+a { color: var(--link); text-underline-offset: .25em; }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+a:hover { text-decoration-thickness: 2px; }
+header {
+  background: linear-gradient(115deg, #071929dc, #07192999), url("../assets/scenes/harbor.jpg") center 60% / cover #172f43;
+  color: #fff;
+}
+.top, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  padding-block: 1.25rem;
+}
+.top a { display: inline-flex; align-items: center; color: inherit; min-height: 2.75rem; text-decoration: none; }
+.top a:hover, .top [aria-current] { text-decoration: underline; }
+.brand { gap: .55rem; font-size: 1.5rem; font-weight: 700; letter-spacing: -.038em; }
+.brand::before {
+  content: "";
+  width: 2.44rem;
+  height: 1.5rem;
+  background: currentColor;
+  mask: url("../assets/melos-mark.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/melos-mark.svg") center / contain no-repeat;
+}
+.top nav { display: flex; gap: 1.15rem; font-size: .92rem; }
+h1 { font-size: clamp(2.25rem, 6vw, 4rem); letter-spacing: -.04em; line-height: 1.16; margin: clamp(2rem, 6vw, 5rem) 0 .7rem; }
+header p { margin: 0; font-size: .93rem; padding-bottom: clamp(2.5rem, 5vw, 4.5rem); }
+main {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: clamp(2rem, 6vw, 5.5rem);
+  padding-block: clamp(2.5rem, 6vw, 5rem);
+}
+main nav { align-self: start; display: grid; font-size: .96rem; }
+@media (min-width: 54rem) and (min-height: 30rem) {
+  main nav { position: sticky; top: 2rem; }
+}
+main nav a { padding-block: .4rem; text-decoration: none; }
+main nav a:hover { text-decoration: underline; }
+article > p { margin: 0; color: var(--ink); font-size: 1.15rem; }
+h2, strong { color: var(--ink); }
+h2 { font-size: clamp(1.4rem, 3vw, 1.7rem); line-height: 1.4; margin: 2.4rem 0 .8rem; scroll-margin-top: 2rem; }
+section p { margin: .85rem 0 0; }
+code { font-size: .92em; }
+footer { font-size: .9rem; }
+@media (max-width: 54rem) {
+  main { display: block; }
+  main nav { grid-template-columns: repeat(2, 1fr); column-gap: 1rem; margin-bottom: 2rem; }
+}
+@media (max-width: 24rem) {
+  .top nav { gap: .9rem; font-size: .875rem; }
+  .brand { font-size: 1.25rem; }
+}
+@media (forced-colors: active) {
+  header { background: Canvas; color: CanvasText; }
+  .top a { color: LinkText; }
+}
+@media print {
+  :root { --paper: white; --ink: black; --body: black; --link: black; }
+  header { background: none; color: black; }
+  .top nav, main nav, footer { display: none; }
+  main { display: block; padding: 0; }
+  h1 { margin: 0; font-size: 2rem; }
+  h2 { break-after: avoid; }
+}
