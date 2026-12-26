@@ -239,11 +239,16 @@ test('BUG-730 CNB matches both full release tags and shortened zero-patch labels
   assert.throws(() => releaseTag({version:'2.1.0/beta'}));
 });
 
-test('BUG-824 verified transfer retries the last live route and rejects an overflowing partial writer', async () => {
+for (const [format, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+  test('BUG-824 verified transfer retries the last live route and rejects an overflowing partial writer (' + format + ')', () => verifyTransfer(eol));
+}
+
+async function verifyTransfer(eol) {
   const { stripTypeScriptTypes } = await import('node:module');
   const { readFile } = await import('node:fs/promises');
-  const ts = await readFile(new URL('../website/src/data/verifiedDownload.ts', import.meta.url), 'utf8');
-  const source = stripTypeScriptTypes(ts.replace(/^import .+\n/, '')).replaceAll('export ', '');
+  const raw = await readFile(new URL('../website/src/data/verifiedDownload.ts', import.meta.url), 'utf8');
+  const ts = raw.replace(/\r?\n/g, eol);
+  const source = stripTypeScriptTypes(ts.replace(/^import .+\r?\n/, '')).replaceAll('export ', '');
   const fixtureBytes = Uint8Array.of(1, 2, 3, 4);
   const bytes = await crypto.subtle.digest('SHA-256', fixtureBytes);
   const file = { size: 4, href: github + '/download/' + tag + '/Melos-test.zip',
@@ -268,4 +273,4 @@ test('BUG-824 verified transfer retries the last live route and rejects an overf
   const result = await transfer(new AbortController().signal, () => {});
   assert.deepEqual(requests, Array(4).fill('bytes=0-3'));
   assert.deepEqual(new Uint8Array(await result.arrayBuffer()), fixtureBytes);
-});
+}
