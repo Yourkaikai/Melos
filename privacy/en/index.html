@@ -42,9 +42,9 @@
         <p>You can see what’s playing without a Melos account. Melos analyzes audio on your computer and may look up lyrics and artwork online. This policy covers the Windows desktop and Microsoft Store editions of Melos and the official website, maintained by Yourkaikai.</p>
         <section>
           <h2 id="device">Playback on your PC</h2>
-          <p>Melos reads Windows media information to show the title, artist, album, cover, lyrics and progress. It sends playback commands to the player you select. Following general browser tabs is off by default. If enabled, web media titles may also be used to look up lyrics and artwork.</p>
+          <p>Melos reads Windows media information to show the title, artist, album, cover, lyrics and progress. It sends playback commands to the player you select. Following general browser tabs is off by default. If enabled, web media titles may also be used to look up lyrics and artwork. To identify web music, Melos may compare titles and playback states across several media tabs listed by Windows, including paused tabs. This comparison happens on your PC.</p>
           <p>Depending on the player, Melos may read window titles, interface controls, local song file names and tags, companion lyrics files, player logs or databases, or communicate with the player through local interfaces. It may read playback details from the NetEase Cloud Music process when Windows permits. Read-only queries distinguish music from video in MyPlayerGO.</p>
-          <p>To adapt to the background or detect buttons in Kuwo and Soda Music, Melos may analyze screen pixels near the capsule or player window images in memory. These images are not uploaded. For YouTube Music favorites, Melos may check page addresses locally to identify the music page and track.</p>
+          <p>To adapt to the background or detect buttons in Kuwo and Soda Music, Melos may analyze screen pixels near the capsule or player window images in memory. These images are not uploaded. When identifying, reconnecting to or controlling the YouTube Music web player, Melos may check page addresses locally to identify the music page and track.</p>
           <p>The spectrum display analyzes system audio on your computer, which may include other apps. It does not use the microphone. Melos monitors mouse and keyboard events for gestures and shortcuts. It reads audio devices, volume and resource usage for display and performance adjustments. Windows lets you manage launch at startup.</p>
         </section>
         <section>
@@ -61,6 +61,7 @@
         <section>
           <h2 id="storage">Local data and removal</h2>
           <p>Your computer stores settings, sign-in details, lyrics, artwork and Focus web caches, and logs. Settings and backups remain until replaced or deleted. The app log keeps the last 1,000 lines. A separate crash log rotates at around 1 MB and keeps the previous file. Logs may include playback information.</p>
+          <p>When you choose “My photo” in Focus mode, Melos saves one processed copy on this device. Choosing another image replaces the copy. Select “Remove” to delete it. The original file stays unchanged. “Hold for a photo” freezes a scene in the window without using your camera. Neither feature uploads your pictures.</p>
           <p>In Settings → Application, open the settings or log folder to inspect local data. The desktop edition typically uses <code>%LOCALAPPDATA%\AFMediaBar</code>. Windows may redirect storage for the Store edition. Quit Melos before deleting unwanted files and backups. Restoring defaults preserves some account and track preferences. Manually removing settings or credentials clears preferences or sign-in state.</p>
         </section>
         <section>
