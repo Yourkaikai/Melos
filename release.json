@@ -1,9 +1,6 @@
 {
   "version": "V2.0.22",
   "title": "Melos V2.0.22",
-  "installerFilename": "Melos-Setup-V2.0.22.exe",
-  "portableFilename": "Melos-V2.0.22-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.22-source.zip",
   "changelog": [
     "桌面胶囊可以直接从设置打开。拖到喜欢的位置，右键就能贴靠四角或锁定，双击收回任务栏。",
     "新增「歌词声纹」。打开后，歌名和歌词下方会随音乐起伏，不挤占文字空间。",
@@ -26,6 +23,9 @@
     "Reduced capsule flicker when seeking to the beginning and improved placement during full-screen transitions and across displays with different scaling.",
     "The update window has a new frosted dark appearance. Improved download recovery, installer checks and focus handling on startup."
   ],
+  "installerFilename": "Melos-Setup-V2.0.22.exe",
+  "portableFilename": "Melos-V2.0.22-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.22-source.zip",
   "downloads": {
     "installer": {
       "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.22/Melos-Setup-V2.0.22.exe",
