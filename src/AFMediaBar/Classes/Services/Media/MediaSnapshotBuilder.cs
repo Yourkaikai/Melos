@@ -624,12 +624,15 @@ public sealed class MediaSnapshotBuilder : IMemoryPrunable, IPanelIdleMemoryPrun
     internal MediaSnapshot EnrichKugouSession(MediaSnapshot track, KugouClientState? clock)
     {
         if (track.KugouSession is not { } session) return track;
-        var artist = clock?.VerifiedCredits is { } credits &&
+        var missingArtist = KugouClientControls.IsMissingLyricsArtist(track.Artist);
+        var artist = !missingArtist && clock?.VerifiedCredits is { } credits &&
                      (track.Duration <= 0 || Math.Abs(track.Duration - clock.Duration) < 1.5)
             ? credits : track.Artist;
-        // Do not promote a missing SMTC artist inferred from the caption into a transport identity.
-        var lyricArtist = string.IsNullOrWhiteSpace(artist) && clock?.CaptionLyricsArtist is { } recovered &&
-            Math.Abs(track.Duration - clock.Duration) < 1.5 ? recovered : artist;
+        // Caption-only credits belong to the lyrics query, never to a transport command.
+        var lyricArtist = artist;
+        if (missingArtist)
+            lyricArtist = clock?.CaptionLyricsArtist is { } recovered && !KugouClientControls.IsMissingLyricsArtist(recovered) &&
+                Math.Abs(track.Duration - clock.Duration) < 1.5 ? recovered : string.Empty;
         var metadata = TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, lyricArtist, track.SourceId, session.Album);
         return track with
         {

@@ -49,14 +49,19 @@ internal static partial class KugouClientControls
         finally { ReleaseAll(acquired); }
     }
 
+    // The native session can fill an empty artist field with the client name.
+    // Only the exact brand is a placeholder. A performer may use it as a prefix.
+    internal static bool IsMissingLyricsArtist(string? artist) =>
+        artist?.Trim() is null or "" or "酷狗音乐" or "酷狗概念版";
+
     internal static bool CanRecoverCaptionArtist(MediaSnapshot track, bool uniqueNativeSession) =>
         uniqueNativeSession && track.KugouSession is not null && !track.IsPlaybackChanging &&
-        string.IsNullOrWhiteSpace(track.Artist) && IsPlayable(track);
+        IsMissingLyricsArtist(track.Artist) && IsPlayable(track);
 
     private static string? CaptionArtist(string title, string caption)
     {
         if (!TryReadCaptionTrack(caption, out var displayed, out var artist) ||
-            string.IsNullOrWhiteSpace(artist) || artist.Contains('…') || artist.Contains("...", StringComparison.Ordinal) ||
+            IsMissingLyricsArtist(artist) || artist.Contains('…') || artist.Contains("...", StringComparison.Ordinal) ||
             displayed.Contains('…') || displayed.Contains("...", StringComparison.Ordinal)) return null;
         // The normal title matcher also accepts e.g. Studio vs Live. That is too weak here.
         return NormalizeTrackText(displayed) == NormalizeTrackText(title) ? artist : null;

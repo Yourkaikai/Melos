@@ -26,8 +26,16 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class LyricsFocusFollowupTests
 {
-    private static string AppRoot([System.Runtime.CompilerServices.CallerFilePath] string caller = "") =>
-        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(caller)!, "../../src/AFMediaBar"));
+    private static string AppRoot()
+    {
+        // Deterministic builds map CallerFilePath to /_/, not the checkout on disk.
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+        {
+            var app = Path.Combine(directory.FullName, "src", "AFMediaBar");
+            if (File.Exists(Path.Combine(app, "AFMediaBar.csproj"))) return app;
+        }
+        throw new DirectoryNotFoundException($"Cannot locate Melos source from {AppContext.BaseDirectory}.");
+    }
 
     [TestMethod]
     public void Bug880_ShareCopyAndSingleRawLinkRespectBoundaries()

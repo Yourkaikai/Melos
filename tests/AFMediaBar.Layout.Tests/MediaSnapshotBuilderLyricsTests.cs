@@ -130,6 +130,42 @@ public sealed class MediaSnapshotBuilderLyricsTests
     }
 
     [TestMethod]
+    [DataRow("酷狗音乐")]
+    [DataRow("  酷狗概念版　")]
+    public void Bug934_KugouApplicationNameIsNotACreditOrAControlIdentity(string brand)
+    {
+        const string title = "Live Title (Live)", artist = "演唱者";
+        var track = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "KuGou.exe", Title = title,
+            Artist = brand, Duration = 223, Position = 13, KugouSession = ("session", "") };
+        Assert.IsTrue(KugouClientControls.CanRecoverCaptionArtist(track, uniqueNativeSession: true));
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(track, uniqueNativeSession: false));
+        var actual = track with { Artist = brand.Trim() + "人" };
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(actual, uniqueNativeSession: true));
+        var now = DateTimeOffset.UnixEpoch;
+        Assert.IsNull(KugouClientControls.ConfirmCaptionClock(track, brand.Trim(),
+            $"{brand.Trim()} - {title} - 酷狗音乐", 13, 223, now));
+        var caption = $"{artist} - {title} - 酷狗音乐";
+        var clock = KugouClientControls.ConfirmCaptionClock(track, artist, caption, 13, 223, now);
+        Assert.IsNotNull(clock);
+        Assert.IsFalse(KugouClientControls.MatchesCaption(caption, title, brand));
+        var provider = new RecordingProvider();
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        try
+        {
+            var visible = builder.EnrichKugouSession(track, clock);
+            Assert.AreEqual(brand, visible.Artist);
+            Assert.AreEqual(artist, provider.Requests.Single().Artist);
+            Assert.IsFalse(visible.CanSeek);
+            Assert.IsFalse(visible.CanChangeRepeat);
+            Assert.AreEqual(actual.Artist, builder.EnrichKugouSession(actual, clock).Artist);
+            Assert.AreEqual(actual.Artist, provider.Requests.Last().Artist);
+            builder.EnrichKugouSession(track, clock with { CaptionLyricsArtist = brand });
+            Assert.IsFalse(provider.Requests.Any(r => r.Artist.Trim() == brand.Trim()));
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
     public void Bug930_KugouRejectsDifferentEditAmbiguousCaptionAndPreviousTimeline()
     {
         const string artist = "小沈阳", caption = "小沈阳 - 东北民谣 (Live) - 酷狗音乐";
