@@ -42,7 +42,11 @@ internal static class NetEaseClientFavorite
                     {
                         heart.Button?.accDoDefaultAction(0);
                     }
-                    catch (COMException)
+                    catch (UnauthorizedAccessException)
+                    {
+                        return null;
+                    }
+                    catch (Exception error) when (error is COMException or InvalidComObjectException or InvalidCastException)
                     {
                         // CEF may replace the button before the accessibility call returns.
                         // Check the new button without dispatching another toggle.
@@ -85,12 +89,12 @@ internal static class NetEaseClientFavorite
     {
         if (!snapshot.IsConnected ||
             !MediaSourceKindPolicy.MatchesSourceId(snapshot.SourceId, MediaSourceKindPolicy.NetEaseIdFragments) ||
-            string.IsNullOrWhiteSpace(snapshot.Title) || string.IsNullOrWhiteSpace(snapshot.Artist))
+            string.IsNullOrWhiteSpace(snapshot.Title))
             return null;
 
         try
         {
-            var host = NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
+            var host = NetEaseTransport.FindPrimaryHost();
             if (host == 0 || NativeMethods.GetWindowThreadProcessId(host, out var pid) == 0)
                 return null;
             using var player = Process.GetProcessById(pid);
@@ -116,6 +120,7 @@ internal static class NetEaseClientFavorite
                         // Chromium CEF disables its accessibility tree until the first MSAA query triggers an async wake-up.
                         if (wakeAttempt == 0 && document.accChildCount <= 0)
                         {
+                            NetEaseProgress.WakeEmptyDocument(hwnd, document, acquired);
                             needsColdStartRetry = true;
                             continue;
                         }
@@ -138,8 +143,15 @@ internal static class NetEaseClientFavorite
                         var liked = icon is null ? null : LikedIcon(Name(icon));
                         if (liked.HasValue && liked == LikedIcon(Name(button).Split(' ', 2)[0]))
                         {
-                            preserved = keepButton ? button : null;
-                            return new Heart(preserved, liked.Value, ReadLibrary(snapshot, player.StartTime));
+                            LibraryState? library = null;
+                            try { library = ReadLibrary(snapshot, player.StartTime); }
+                            catch (Exception error) when (error is Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+                            {
+                                // Optional playlist corroboration can be unavailable for an elevated client.
+                            }
+                            var result = new Heart(keepButton ? button : null, liked.Value, library);
+                            preserved = result.Button;
+                            return result;
                         }
                         break;
                     }
@@ -148,14 +160,14 @@ internal static class NetEaseClientFavorite
                         ReleaseAccessibles(acquired, preserved);
                         if (needsColdStartRetry)
                         {
-                            token.WaitHandle.WaitOne(350);
+                            Task.Delay(350, token).GetAwaiter().GetResult();
                         }
                     }
                 }
             }
         }
         catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or
-                                   InvalidOperationException or Win32Exception or ArgumentException)
+                                   InvalidOperationException or Win32Exception or ArgumentException or UnauthorizedAccessException)
         {
             // The player may be closing or CEF may have replaced the current track.
         }
@@ -164,8 +176,11 @@ internal static class NetEaseClientFavorite
 
     // The minimized renderer can continue to expose the old icon after NetEase has
     // updated the account playlist. Only use the user's own, active-session playlist.
+    private static int _sqliteUnavailable;
+
     private static LibraryState? ReadLibrary(MediaSnapshot snapshot, DateTime playerStarted)
     {
+        if (Volatile.Read(ref _sqliteUnavailable) != 0) return null;
         try
         {
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -232,8 +247,11 @@ internal static class NetEaseClientFavorite
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
-                                   InvalidOperationException or DllNotFoundException or EntryPointNotFoundException)
+                                   InvalidOperationException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
+            if (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException &&
+                Interlocked.Exchange(ref _sqliteUnavailable, 1) == 0)
+                AppLogService.Current?.Warn("NetEaseClientFavorite", $"Optional SQLite reader disabled ({ex.GetType().Name}).");
             return null;
         }
     }
@@ -256,22 +274,37 @@ internal static class NetEaseClientFavorite
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var json = JsonDocument.Parse(stream);
                 var playlist = file == "playingList";
-                if (!json.RootElement.TryGetProperty(playlist ? "list" : "queue", out var tracks) ||
+                if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                    !json.RootElement.TryGetProperty(playlist ? "list" : "queue", out var tracks) ||
                     tracks.ValueKind != JsonValueKind.Array)
                     continue;
                 foreach (var item in tracks.EnumerateArray())
                 {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
                     var song = item;
-                    if (playlist && !item.TryGetProperty("track", out song))
+                    if (playlist && (!item.TryGetProperty("track", out song) || song.ValueKind != JsonValueKind.Object ||
+                        !song.TryGetProperty("name", out var trackName) || trackName.ValueKind != JsonValueKind.String))
+                    {
+                        if (!item.TryGetProperty("localTrack", out var local) || local.ValueKind != JsonValueKind.Object)
+                            continue;
+                        song = local.TryGetProperty("origin", out var origin) && origin.ValueKind == JsonValueKind.Object
+                            ? origin : local;
+                    }
+                    if (!song.TryGetProperty("name", out var title) || title.ValueKind != JsonValueKind.String ||
+                        !string.Equals(title.GetString()?.Trim(), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (song.ValueKind != JsonValueKind.Object || !song.TryGetProperty("name", out var title) ||
-                        !string.Equals(title.GetString()?.Trim(), snapshot.Title.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                        !song.TryGetProperty("artists", out var artists) || artists.ValueKind != JsonValueKind.Array)
-                        continue;
-                    var names = string.Join(',', artists.EnumerateArray().Select(artist =>
-                        artist.TryGetProperty("name", out var name) ? name.GetString() : null));
-                    if (!SameArtist(names, snapshot.Artist) || !item.TryGetProperty("id", out var identifier) ||
-                        !long.TryParse(identifier.ToString(), out long id) || !AcceptsSongId(snapshot, id))
+                    string names = song.TryGetProperty("artists", out var artists) && artists.ValueKind == JsonValueKind.Array
+                        ? string.Join(',', artists.EnumerateArray().Select(artist =>
+                            artist.ValueKind == JsonValueKind.Object && artist.TryGetProperty("name", out var name) &&
+                            name.ValueKind == JsonValueKind.String ? name.GetString() : null)) : "";
+                    if (string.IsNullOrWhiteSpace(names) && song.TryGetProperty("creator", out var creator) &&
+                        creator.ValueKind == JsonValueKind.Object && creator.TryGetProperty("nickname", out var nick) &&
+                        nick.ValueKind == JsonValueKind.String) names = nick.GetString() ?? "";
+                    if (!SameArtist(names, snapshot.Artist) ||
+                        (!song.TryGetProperty("id", out var identifier) && !item.TryGetProperty("id", out identifier)) ||
+                        !long.TryParse(identifier.ToString(), out long id) || !AcceptsSongId(snapshot, id) ||
+                        (string.IsNullOrWhiteSpace(names) && !string.Equals(snapshot.NetEaseRecordingId,
+                            id.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)))
                         continue;
                     if (song.TryGetProperty("album", out var album) && album.ValueKind == JsonValueKind.Object &&
                         album.TryGetProperty("name", out var label) && label.ValueKind == JsonValueKind.String &&
@@ -372,7 +405,10 @@ internal static class NetEaseClientFavorite
     {
         var expectedTitle = title?.Trim() ?? string.Empty;
         var expectedArtist = artist?.Trim() ?? string.Empty;
-        if (groups.Length < 2 || expectedTitle.Length == 0 || expectedArtist.Length == 0)
+        if (expectedArtist.Length == 0)
+            return groups.Length == 1 && expectedTitle.Length != 0 &&
+                string.Equals(string.Concat(groups[0]).Trim(), expectedTitle, StringComparison.OrdinalIgnoreCase);
+        if (groups.Length < 2 || expectedTitle.Length == 0)
             return false;
 
         var displayedTitle = string.Concat(groups[0]).Trim();

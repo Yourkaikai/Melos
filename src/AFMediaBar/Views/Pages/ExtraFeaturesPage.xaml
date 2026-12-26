@@ -217,6 +217,18 @@
                             <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.AllowOtherSources.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.AllowOtherMediaSources, Mode=TwoWay}" />
                         </components:SettingsRow>
 
+                        <components:SettingsRow
+                            Description="{Binding ViewModel.IdleBrowserDescription}"
+                            Icon="{ui:SymbolIcon ArrowSync24}"
+                            Title="{DynamicResource Loc.Media.IdleBrowser.Title}">
+                            <ui:ToggleSwitch
+                                AutomationProperties.Name="{DynamicResource Loc.Media.IdleBrowser.Title}"
+                                AutomationProperties.HelpText="{Binding ViewModel.IdleBrowserDescription}"
+                                Style="{StaticResource AfSettingsToggleStyle}"
+                                IsEnabled="{Binding ViewModel.AllowOtherMediaSources}"
+                                IsChecked="{Binding ViewModel.AutoFollowBrowserWhenIdle, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
                         <TextBlock
                             Margin="0,0,0,8"
                             AutomationProperties.LiveSetting="Polite"
@@ -673,7 +685,7 @@
                             AutomationProperties.Name="{DynamicResource Loc.Media.Notification.Details.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon Settings24}"
-                            IsExpanded="{Binding ViewModel.TrackChangeNotificationEnabled, Mode=OneWay}">
+                            components:SettingsGroup.ExpandWhen="{Binding ViewModel.TrackChangeNotificationEnabled, Mode=OneWay}">
                             <ui:CardExpander.Header>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.Notification.Details.Title}" />
@@ -757,11 +769,18 @@
                             <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Visible.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.SpectrumVisible, Mode=TwoWay}" />
                         </components:SettingsRow>
 
+                        <components:SettingsRow
+                            Description="{DynamicResource Loc.Media.Spectrum.Voiceprint.Description}"
+                            Icon="{ui:SymbolIcon SoundWaveCircle20}"
+                            Title="{DynamicResource Loc.Media.Spectrum.Voiceprint.Title}">
+                            <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Voiceprint.Title}" Style="{StaticResource AfSettingsToggleStyle}" IsChecked="{Binding ViewModel.VoiceprintEnabled, Mode=TwoWay}" />
+                        </components:SettingsRow>
+
                         <ui:CardExpander
                             AutomationProperties.Name="{DynamicResource Loc.Media.Spectrum.Parameters.Title}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon DataBarVertical24}"
-                            IsExpanded="{Binding ViewModel.SpectrumVisible, Mode=OneWay}">
+                            components:SettingsGroup.ExpandWhen="{Binding ViewModel.SpectrumVisible, Mode=OneWay}">
                             <ui:CardExpander.Header>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Media.Spectrum.Parameters.Title}" />

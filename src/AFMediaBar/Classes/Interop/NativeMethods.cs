@@ -384,7 +384,7 @@ public static partial class NativeMethods
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
     public static partial int GetWindowLong(IntPtr hWnd, int nIndex);
 
-    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
     public static partial int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
     /// <summary>注册异步窗口事件钩子。/ Installs an out-of-context window event hook.</summary>
@@ -433,6 +433,13 @@ public static partial class NativeMethods
     [DllImport("shell32.dll")]
     public static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE state);
 
+    // A null window alone also occurs between ordinary foreground activations.
+    internal static bool DesktopUnavailable(nint foreground) =>
+        foreground == 0 && SHQueryUserNotificationState(out var state) == 0 && IsDesktopUnavailable(foreground, state);
+
+    internal static bool IsDesktopUnavailable(nint foreground, QUERY_USER_NOTIFICATION_STATE state) =>
+        foreground == 0 && state == QUERY_USER_NOTIFICATION_STATE.QUNS_NOT_PRESENT;
+
     /// <summary>Windows Shell 报告的用户通知可用状态。 / User notification availability reported by the Windows Shell.</summary>
     public enum QUERY_USER_NOTIFICATION_STATE
     {
@@ -477,7 +484,7 @@ public static partial class NativeMethods
     [DllImport("shell32.dll")]
     public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
 
-    [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", CharSet = CharSet.Unicode)]
+    [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ShellNotifyIcon(uint message, ref NOTIFYICONDATA data);
 
@@ -511,7 +518,7 @@ public static partial class NativeMethods
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint cPlanes, uint cBitsPerPel, IntPtr lpvBits);
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr SetWindowsHookEx(int hookId, HookProc callback, IntPtr module, uint threadId);
 
     [DllImport("user32.dll")]
@@ -526,11 +533,11 @@ public static partial class NativeMethods
     public static extern short GetAsyncKeyState(int virtualKey);
 
     /// <summary>读取当前线程消息。/ Reads a message from the current thread's message queue.</summary>
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetMessage(out MSG message, IntPtr window, uint minimumMessage, uint maximumMessage);
 
     /// <summary>检查线程消息队列并确保该队列已创建。/ Examines and ensures creation of the thread message queue.</summary>
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PeekMessage(
         out MSG message,
@@ -549,7 +556,7 @@ public static partial class NativeMethods
     public static extern IntPtr DispatchMessage(ref MSG message);
 
     /// <summary>向指定线程的消息队列发送消息。/ Posts a message to the specified thread queue.</summary>
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostThreadMessage(uint threadId, uint message, UIntPtr wParam, IntPtr lParam);
 

@@ -92,16 +92,14 @@ internal sealed record CapsuleLyricCues(CapsuleLyricCue[] Groups, bool Timed)
                 : 1;
         }
 
-        int cursor = 0;
-        for (int i = 0; i < count; i++)
+        // Use the weighted contribution of every active group during an overlap.
+        double sung = 0;
+        foreach (ref readonly var cue in groups.AsSpan())
         {
-            ref readonly var cue = ref groups[i];
-            if (position < cue.Onset) return (double)cursor / textLength;
-            if (position < cue.End)
-                return (cue.Start + cue.Length * (position - cue.Onset) / (cue.End - cue.Onset)) / textLength;
-            cursor = cue.Start + cue.Length;
+            if (position < cue.Onset) continue;
+            sung += cue.Length * (position >= cue.End ? 1 : (position - cue.Onset) / (cue.End - cue.Onset));
         }
-        return 1;
+        return Math.Clamp(sung / textLength, 0, 1);
     }
 
     private static double ComputeSettledAt(CapsuleLyricCue[] groups)

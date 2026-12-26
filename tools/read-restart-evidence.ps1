@@ -48,7 +48,7 @@ $filter = @{
     EndTime = $At.AddMinutes(30)
 }
 $installed = Join-Path $env:LOCALAPPDATA 'Programs\AFMediaBar\AFMediaBar.exe'
-$versionPattern = 'V?[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}(?:-test\.[0-9]{1,5})?'
+$versionPattern = 'V?[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}(?:-test\.[0-9]{1,5})?'
 $startPattern = '^===== 启动 / session start: Melos (' + $versionPattern + ') \((?:Debug|Release)\) =====$'
 $version = '未知'
 if (Test-Path -LiteralPath $installed) {

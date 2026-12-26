@@ -50,10 +50,13 @@ internal static class MusicBeeCurrentFile
         catch (DecoderFallbackException) { return null; }
     }
 
-    internal static bool IsLocalRecording(string path)
+    internal static bool IsLocalRecording(string path) =>
+        MusicPlayer2ClientControls.IsAudioPath(path) && IsSafeLocalFile(path);
+
+    internal static bool IsSafeLocalFile(string path)
     {
         if (path.Length is < 4 or > 32767 || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
-            path[2] != '\\' || path.AsSpan(2).ContainsAny(":/\0") || !MusicPlayer2ClientControls.IsAudioPath(path) ||
+            path[2] != '\\' || path.AsSpan(2).ContainsAny(":/\0") ||
             new DriveInfo(path[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable)) return false;
         foreach (string part in path[3..].Split('\\'))
         {

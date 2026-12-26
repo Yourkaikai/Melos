@@ -317,7 +317,7 @@ public sealed class SurfaceEditHistoryTests
     }
 
     [TestMethod]
-    public void OnlyExplicitUserEditCanUndoOpenOrTheme()
+    public void Bug901_ThemeSupportsResetAndUndoWhileVisibilityOnlySupportsUndo()
     {
         var current = SettingsManager.Current;
         var theme = current.FullPanelPresentation.VisualTheme;
@@ -325,7 +325,7 @@ public sealed class SurfaceEditHistoryTests
         SettingsManager.SetFullPanelPresentationSettings(current.FullPanelPresentation with { VisualTheme = PlayerVisualTheme.Aurora });
         _history.Observe(Panel, true);
         _history.End();
-        Assert.IsFalse(SettingsManager.CanReset(Panel));
+        Assert.IsTrue(SettingsManager.CanReset(Panel));
         _history.Undo(Panel);
         Assert.AreEqual(theme, SettingsManager.Current.FullPanelPresentation.VisualTheme);
         bool open = SettingsManager.Current.DesktopCard.IsOpen;

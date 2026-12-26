@@ -247,7 +247,7 @@ internal sealed class DesktopCardResizeStageWindow : Window
     /// Presents the stage over the union rect and invokes the callback once the first frame has painted into DWM.
     /// </summary>
     internal void Present(
-        Rect unionDip,
+        Rect unionDip, Point physicalOrigin, DpiScale targetDpi,
         double baseScale,
         double baseCardWidth,
         double baseCardHeight,
@@ -326,8 +326,10 @@ internal sealed class DesktopCardResizeStageWindow : Window
 
         // Force Topmost during active drag so the taskbar/capsule can never occlude an unpinned card mid-resize.
         Topmost = true;
-        Left = _envOriginDipX;
-        Top = _envOriginDipY;
+        double systemScale = Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = physicalOrigin.X / systemScale;
+        Top = physicalOrigin.Y / systemScale;
         Width = envW;
         Height = envH;
 
@@ -338,6 +340,10 @@ internal sealed class DesktopCardResizeStageWindow : Window
         HookRendering();
         Show();
         UpdateLayout();
+        NativeMethods.SetWindowPos(new WindowInteropHelper(this).Handle, 0,
+            (int)Math.Round(physicalOrigin.X), (int)Math.Round(physicalOrigin.Y),
+            (int)Math.Ceiling(envW * targetDpi.DpiScaleX), (int)Math.Ceiling(envH * targetDpi.DpiScaleY),
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 
     /// <summary>

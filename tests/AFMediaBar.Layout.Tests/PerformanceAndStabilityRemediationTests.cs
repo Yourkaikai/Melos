@@ -267,6 +267,27 @@ public sealed class PerformanceAndStabilityRemediationTests
     }
 
     [TestMethod]
+    public void Bug900_MissedDisplayMessageRequiresAnAwakeUnlockedSession()
+    {
+        using var power = new PowerStateMonitor();
+        using var catalog = new MediaSessionCatalog();
+        using var trimmer = new ProcessMemoryTrimmer();
+        using var coordinator = new MemoryPruneCoordinator(power, catalog, trimmer, []);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(MemoryPruneCoordinator).GetField("_level", flags)!.SetValue(coordinator, MemoryPruneLevel.DisplayOff);
+        foreach (var name in new[] { "_isSessionLocked", "_isSuspended", "_isDisplayOff" })
+        {
+            var value = typeof(PowerStateMonitor).GetField(name, flags)!;
+            value.SetValue(power, true);
+            coordinator.RecoverMissedDisplayOn();
+            Assert.AreEqual(MemoryPruneLevel.DisplayOff, coordinator.CurrentLevel);
+            value.SetValue(power, false);
+        }
+        coordinator.RecoverMissedDisplayOn();
+        Assert.AreEqual(MemoryPruneLevel.None, coordinator.CurrentLevel);
+    }
+
+    [TestMethod]
     public void Bug569_PanelInputResumesIdleOnceWithoutPollingOrWakingLockedSessions()
     {
         using var power = new PowerStateMonitor();

@@ -37,6 +37,7 @@ public partial class SpectrumSettingsPreview : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        SystemParameters.StaticPropertyChanged += OnMotionChanged;
         for (DependencyObject? parent = this; parent != null; parent = VisualTreeHelper.GetParent(parent))
         {
             if (parent is not ScrollContentPresenter viewport) continue;
@@ -46,8 +47,16 @@ public partial class SpectrumSettingsPreview : UserControl
         Observe(DataContext as ExtraFeaturesViewModel);
     }
 
+    private void OnMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast) or null or "")) return;
+        if (Dispatcher.CheckAccess()) UpdateAvailability();
+        else Dispatcher.InvokeAsync(() => { if (IsLoaded) UpdateAvailability(); });
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        SystemParameters.StaticPropertyChanged -= OnMotionChanged;
         Observe(null);
         _viewport = null;
     }

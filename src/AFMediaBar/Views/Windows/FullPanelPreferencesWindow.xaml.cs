@@ -115,6 +115,18 @@ public partial class FullPanelPreferencesWindow : Window
     private void Placement_Changed(object? sender, EventArgs e) => PositionBesideCard();
 
     /// <summary>在宿主展开卡片可视边界变化后重新贴靠侧栏。/ Repositions the preferences sheet beside the owner panel when its visual bounds change.</summary>
+    internal void RefreshMotion()
+    {
+        if (!_closed) RefreshControlMotionStrength(SettingsManager.Current.FullPanelPresentation);
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        _lastDockedRect = null;
+        Dispatcher.InvokeAsync(PositionBesideCard, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     internal void RepositionToOwner() => PositionBesideCard();
 
     private void PositionBesideCard()
@@ -158,7 +170,8 @@ public partial class FullPanelPreferencesWindow : Window
             Height = MaxHeight;
 
         var rect = ResolveDockedPixels(available, inset, anchorBottom, physLeft, physTop, sx, sy);
-        if (_lastDockedRect != rect)
+        if (_lastDockedRect != rect || !NativeMethods.GetWindowRect(handle, out var actual) ||
+            actual.Left != rect.X || actual.Top != rect.Y || actual.Right - actual.Left != rect.W || actual.Bottom - actual.Top != rect.H)
         {
             // Use physical screen coordinates here. Neighboring monitors may have different DIP origins.
             NativeMethods.SetWindowPos(handle, 0, rect.X, rect.Y, rect.W, rect.H,
@@ -915,7 +928,10 @@ public partial class FullPanelPreferencesWindow : Window
         if (e.ChangedButton == MouseButton.Left && e.LeftButton == MouseButtonState.Pressed)
         {
             var start = new Point(Left, Top);
-            DragMove();
+            if (_closed || _dismissing || !IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return;
+            try { DragMove(); }
+            catch (InvalidOperationException) { return; }
+            if (_closed || _dismissing) return;
             if (start != new Point(Left, Top)) _userPositioned = true;
         }
     }

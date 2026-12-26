@@ -2,6 +2,18 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.22
+
+- Open the desktop capsule directly from Settings. Drag it into place, right-click to snap it to a corner or lock it, and double-click to return it to the taskbar.
+- Turn on Lyric waveform to see the music pulse behind the text without reducing the space available for lyrics.
+- Enable idle browser following to switch to an audible browser session while music is paused. Music takes priority when it resumes, and manual choices are respected.
+- MyPlayerGO can now show lyrics for music while skipping lyric searches for video.
+- Improved KuGou lyric recovery after track changes when the artist or playback clock is missing.
+- Improved Spotify controls after idle periods, kept lyrics and artwork together during track changes, and reduced cases where browser icons persist instead of album art.
+- The idle card can launch the selected player. Settings and the tray menu have a cleaner layout, with clearer spectrum limits.
+- Reduced capsule flicker when seeking to the beginning and improved placement during full-screen transitions and across displays with different scaling.
+- The update window has a new frosted dark appearance. Improved download recovery, installer checks and focus handling on startup.
+
 ## V2.0.21
 
 - All 28 Focus backgrounds have refined colors and lyric spacing. The scene makes room for settings, and hovering over a font or brush previews it on the current lyrics.

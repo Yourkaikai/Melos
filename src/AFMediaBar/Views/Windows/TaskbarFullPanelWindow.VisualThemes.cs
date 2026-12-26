@@ -23,9 +23,9 @@ public partial class TaskbarFullPanelWindow
         EnsureSolidColorThemeHooks();
 
         var theme = PanelPreferences.VisualTheme;
-        if (theme == PlayerVisualTheme.SolidColor)
+        if (SystemParameters.HighContrast || theme == PlayerVisualTheme.SolidColor)
         {
-            var targetColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+            var targetColor = SystemParameters.HighContrast ? SystemColors.WindowColor : SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
             if (_lastSolidSurfaceColor != targetColor ||
                 _lastSolidFollowArtwork != PanelPreferences.SolidFollowArtwork ||
                 PanelGradFlow.Visibility != Visibility.Collapsed ||
@@ -80,7 +80,7 @@ public partial class TaskbarFullPanelWindow
             if (PanelPreferences.VisualTheme != PlayerVisualTheme.SolidColor)
                 return;
 
-            var nextColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+            var nextColor = SystemParameters.HighContrast ? SystemColors.WindowColor : SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
             if (_lastSolidSurfaceColor == nextColor &&
                 _lastSolidFollowArtwork == PanelPreferences.SolidFollowArtwork &&
                 PanelGradFlow?.Visibility == Visibility.Collapsed)
@@ -97,11 +97,11 @@ public partial class TaskbarFullPanelWindow
         if (_isClosing || _surfaceDisposed)
             return;
 
-        var solidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
+        var solidColor = SystemParameters.HighContrast ? SystemColors.WindowColor : SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, UsesFocusPalette);
         _lastSolidSurfaceColor = solidColor;
         _lastSolidFollowArtwork = PanelPreferences.SolidFollowArtwork;
 
-        var field = SolidCardThemePalette.BuildColorFieldPalette(solidColor,
+        var field = SystemParameters.HighContrast ? SolidCardThemePalette.SystemPalette() : SolidCardThemePalette.BuildColorFieldPalette(solidColor,
             fromArtwork: PanelPreferences.SolidFollowArtwork && _snapshot.Artwork is not null,
             highContrast: SystemParameters.HighContrast);
         bool neutral = field.UsesNeutralSolidInk;

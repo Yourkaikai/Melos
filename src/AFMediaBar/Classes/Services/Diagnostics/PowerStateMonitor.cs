@@ -34,9 +34,11 @@ public sealed class PowerStateMonitor : IDisposable
     private Dispatcher? _dispatcher;
     private HwndSource? _messageSink;
     private IntPtr _displayStateNotification;
+    private IntPtr _suspendNotification;
     private IntPtr _powerSavingNotification;
     private bool _isSuspended;
     private bool _isDisplayOff;
+    private long _screenOffSince;
     private bool _isSessionLocked;
     private bool _isOnBattery;
     private bool _isBatterySaverActive;
@@ -83,6 +85,13 @@ public sealed class PowerStateMonitor : IDisposable
         {
             lock (_gate)
             {
+                if (!_isDisplayOff || _isRemoteSession) return false;
+                if (_isSessionLocked || _isSuspended || _screenOffSince == 0) return true;
+                // A genuine input after the off broadcast can be the only wake signal on some drivers.
+                var input = new NativeMethods.LastInputInfo { Size = (uint)Marshal.SizeOf<NativeMethods.LastInputInfo>() };
+                if (NativeMethods.GetLastInputInfo(ref input) &&
+                    HasWakeInput(Environment.TickCount64 - _screenOffSince, unchecked((uint)Environment.TickCount - input.Time)))
+                    _isDisplayOff = false;
                 return _isDisplayOff;
             }
         }
@@ -255,6 +264,12 @@ public sealed class PowerStateMonitor : IDisposable
         _disposed = true;
         UnhookSystemEvents();
 
+        if (_suspendNotification != IntPtr.Zero)
+        {
+            NativeMethods.UnregisterSuspendResumeNotification(_suspendNotification);
+            _suspendNotification = IntPtr.Zero;
+        }
+
         if (_displayStateNotification != IntPtr.Zero)
         {
             NativeMethods.UnregisterPowerSettingNotification(_displayStateNotification);
@@ -297,6 +312,13 @@ public sealed class PowerStateMonitor : IDisposable
 
             _messageSink = new HwndSource(parameters);
             _messageSink.AddHook(OnMessageSinkMessage);
+
+            // Explicit subscription complements the generic broadcast. Duplicate
+            // notifications are coalesced by SetSuspended.
+            _suspendNotification = NativeMethods.RegisterSuspendResumeNotification(
+                _messageSink.Handle, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (_suspendNotification == IntPtr.Zero)
+                _log?.Warn("Prune", $"Suspend notification unavailable ({Marshal.GetLastWin32Error()})");
 
             var displayStateGuid = NativeMethods.GuidConsoleDisplayState;
             _displayStateNotification = NativeMethods.RegisterPowerSettingNotification(
@@ -419,6 +441,7 @@ public sealed class PowerStateMonitor : IDisposable
             }
 
             _isDisplayOff = isOff;
+            if (isOff) _screenOffSince = Environment.TickCount64;
         }
 
         _log?.Info("Prune", isOff ? "显示器已关闭 / display off" : "显示器已打开 / display on");
@@ -443,6 +466,9 @@ public sealed class PowerStateMonitor : IDisposable
                 return;
         }
     }
+
+    internal static bool HasWakeInput(long elapsedMs, uint idleMs) =>
+        elapsedMs > 1000 && elapsedMs < uint.MaxValue && idleMs < elapsedMs - 500;
 
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {

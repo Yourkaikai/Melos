@@ -44,7 +44,7 @@ public static partial class LyricsFormatDetector
 
     /// <summary>QRC 行：[行起,行时长]文本(字起,字时长)。
     /// A QRC line: [lineStart,lineDuration]text(syllableStart,syllableDuration).</summary>
-    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*", LineOptions)]
+    [GeneratedRegex(@"^[ \t]*\[\d+,\d+\][^\r\n]*\(-?\d+,-?\d+\)[^\r\n]*", LineOptions)]
     private static partial Regex QrcLineRegex();
 
     /// <summary>KRC 行：[行起,行时长]&lt;字起,字时长,保留值&gt;文本。
@@ -59,12 +59,12 @@ public static partial class LyricsFormatDetector
 
     /// <summary>Lyricify Syllable 行：[行属性]文本(字起,字时长)。
     /// A Lyricify Syllable line: [lineProperty]text(syllableStart,syllableDuration).</summary>
-    [GeneratedRegex(@"^[ \t]*\[\d+\][^\r\n]*\(-?\d+,\d+\)[^\r\n]*", LineOptions)]
+    [GeneratedRegex(@"^[ \t]*\[\d+\][^\r\n]*\(-?\d+,-?\d+\)[^\r\n]*", LineOptions)]
     private static partial Regex LyricifySyllableLineRegex();
 
     /// <summary>任意受支持的逐字时间片段，用于把逐字歌词与 Lyricify Lines 区分开。
     /// Any supported syllable timing span, used to tell syllable lyrics apart from Lyricify Lines.</summary>
-    [GeneratedRegex(@"(?:\(-?\d+,\d+(?:,\d+)?\)|<-?\d+,\d+,\d+>)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\(-?\d+,-?\d+(?:,\d+)?\)|<-?\d+,\d+,\d+>)", RegexOptions.CultureInvariant)]
     private static partial Regex AnySyllableTimingRegex();
 
     /// <summary>XML 无法解析时的 QRC Full 特征：Lyric_1 节点带 LyricContent 属性。
@@ -234,9 +234,21 @@ public static partial class LyricsFormatDetector
                 ?.Value;
             return string.IsNullOrWhiteSpace(content) ? null : content;
         }
-        catch
+        catch (System.Xml.XmlException)
         {
-            return null;
+            // Some QQ exports use literal ampersands, quotes and angle brackets inside this
+            // single attribute. Only accept a terminated Lyric_1 element, never arbitrary XML.
+            var start = QrcFullFallbackRegex().Match(text);
+            if (!start.Success) return null;
+            var tail = text.AsSpan(start.Index + start.Length).TrimStart();
+            if (tail.Length < 3 || tail[0] is not ('"' or '\'')) return null;
+            int close = tail.IndexOf("/>", StringComparison.Ordinal);
+            if (close < 0) close = tail.IndexOf("></Lyric_1>", StringComparison.OrdinalIgnoreCase);
+            if (close < 2) return null;
+            var attr = tail[..close].TrimEnd();
+            if (attr.Length < 3 || attr[^1] != attr[0]) return null;
+            string raw = System.Net.WebUtility.HtmlDecode(attr[1..^1].ToString());
+            return QrcLineRegex().IsMatch(raw) ? raw : null;
         }
     }
 

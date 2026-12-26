@@ -12,6 +12,10 @@ public partial class ExtraFeaturesPage
 
     private void SpotifySettings_Loaded(object sender, RoutedEventArgs e)
     {
+        SpotifyTransport.Current.ConnectionChanged -= OnSpotifyStateChanged;
+        SpotifyTransport.Current.ConnectionChanged += OnSpotifyStateChanged;
+        Translations.LanguageChanged -= OnSpotifyLanguageChanged;
+        Translations.LanguageChanged += OnSpotifyLanguageChanged;
         SpotifyRedirectUri.Text = SpotifyAuthorization.RedirectUri;
         if (SpotifyTransport.Current.Connection is { } saved) SpotifyClientId.Text = saved.ClientId;
         else if (SpotifyClientId.Text.Length == 0) SpotifyClientId.Text = SpotifyAuthorization.BundledClientId ?? "";
@@ -23,7 +27,23 @@ public partial class ExtraFeaturesPage
         ShowSpotifyState();
     }
 
-    private void SpotifySettings_Unloaded(object sender, RoutedEventArgs e) => _spotifyOperation?.Cancel();
+    private void SpotifySettings_Unloaded(object sender, RoutedEventArgs e)
+    {
+        SpotifyTransport.Current.ConnectionChanged -= OnSpotifyStateChanged;
+        Translations.LanguageChanged -= OnSpotifyLanguageChanged;
+        _spotifyOperation?.Cancel();
+    }
+
+    private void OnSpotifyLanguageChanged(object? sender, EventArgs e) => OnSpotifyStateChanged();
+
+    private void OnSpotifyStateChanged()
+    {
+        if (Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsLoaded && _spotifyOperation is null) ShowSpotifyState();
+        }));
+    }
 
     private void SpotifyDashboard_Click(object sender, RoutedEventArgs e) =>
         ExternalLinkLauncher.TryOpen("https://developer.spotify.com/dashboard");

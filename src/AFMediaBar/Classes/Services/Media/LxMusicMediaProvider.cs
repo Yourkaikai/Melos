@@ -36,7 +36,8 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     private const int ApiDisabledBackoffMilliseconds = 10_000;
     private const int IdlePollMilliseconds = 2_500;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMilliseconds(900) };
+    private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromMilliseconds(900) };
 
     private readonly Dispatcher _dispatcher;
     private readonly LyricsService _lyricsService;
@@ -47,12 +48,13 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
 
     private CancellationTokenSource? _cancellation;
+    private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
     private readonly ProviderSnapshotState _snapshots = new();
     private string? _lastLiveLyricKey;
     private LyricsResult? _lastLiveLyricResult;
-    private readonly Dictionary<int, long> _nonLxChromiumPids = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (long Created, long Expires)> _nonLxChromiumPids = new();
     private int _version;
     private volatile int _cachedProcessId;
     private volatile bool _isDisposed;
@@ -100,21 +102,18 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     }
 
     /// <inheritdoc />
+    private bool CanPoll() => !_isDisposed && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+        MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+
     public void Start()
     {
-        if (_isDisposed || _cancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
-        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
+        MediaProviderPolling.Start(ref _cancellation, CanPoll, PollAsync);
     }
 
     /// <inheritdoc />
     public void Prune(MemoryPruneLevel level)
     {
+        _pruneLevel = level;
         if (_isDisposed)
         {
             return;
@@ -169,6 +168,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested || !CanPoll()) return false;
         var currentPlaying = _snapshots.Current?.IsPlaying == true;
         var path = command switch
         {
@@ -204,7 +204,8 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         Func<bool>? stillSelected = null,
         CancellationToken cancellationToken = default)
     {
-        if (!double.IsFinite(positionSeconds) || positionSeconds < 0 || !IsProcessRunning() ||
+        if (!CanPoll() || cancellationToken.IsCancellationRequested || !MediaProviderPolling.SameTrack(_snapshots.Current, snapshot) ||
+            !double.IsFinite(positionSeconds) || positionSeconds < 0 || !IsProcessRunning() ||
             (stillSelected is not null && !stillSelected()))
         {
             return false;
@@ -230,7 +231,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     /// <inheritdoc />
     public void ForceRefreshNow()
     {
-        if (_isDisposed)
+        if (!CanPoll())
         {
             return;
         }
@@ -253,8 +254,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         CancelLyricsLookup();
         _artworkCache.Clear();
         _lyricsCache.Clear();
-        _cancellation?.Cancel();
-        _cancellation = null;
+        StopPolling();
         _wakeSignal.Dispose();
     }
 
@@ -285,13 +285,23 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
 
     private void StopPolling()
     {
-        var cancellation = _cancellation;
-        _cancellation = null;
-        cancellation?.Cancel();
+        MediaProviderPolling.Stop(ref _cancellation);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
+            e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+        {
+            if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+            {
+                StopPolling();
+                ClearActiveTrack();
+                return;
+            }
+            ForceRefreshNow();
+        }
+
         if (!LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
         {
             return;
@@ -305,7 +315,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
     {
         try
         {
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && CanPoll())
             {
                 if (!IsProcessRunning())
                 {
@@ -336,6 +346,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                     apiReachable = false;
                 }
 
+                token.ThrowIfCancellationRequested();
                 if (!apiReachable)
                 {
                     ClearActiveTrack();
@@ -358,16 +369,15 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_isDisposed || token.IsCancellationRequested)
         {
         }
         finally
         {
-            if (ReferenceEquals(_cancellation, cancellation))
-            {
-                _cancellation = null;
-            }
-
+            Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
     }
@@ -392,9 +402,12 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
+    internal static string TrackKey(LxMusicStatus status) =>
+        $"{status.Name}\u001f{status.Singer}\u001f{status.AlbumName}\u001f{Math.Round(status.DurationSeconds)}";
+
     private void PublishStatus(LxMusicStatus status, DateTimeOffset sampledAt, CancellationToken token)
     {
-        var trackKey = $"{status.Name}\u001f{status.Singer}\u001f{status.AlbumName}\u001f{Math.Round(status.DurationSeconds)}";
+        var trackKey = TrackKey(status);
         if (!string.Equals(_currentTrackKey, trackKey, StringComparison.Ordinal))
         {
             _currentTrackKey = trackKey;
@@ -410,7 +423,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             lyrics = _snapshots.Current?.Lyrics;
         }
 
-        if (lyrics is null && !string.IsNullOrWhiteSpace(status.LyricLineText))
+        if ((lyrics is null || lyrics.Source == "LXMusicLive") && !string.IsNullOrWhiteSpace(status.LyricLineText))
         {
             lyrics = BuildLiveLyricsFallback(trackKey, status);
         }
@@ -566,10 +579,11 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
             // Prefer online syllable-synced lyrics first if available; if none hit, fall back to LX Music's own /lyric-all.
+            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (result is null && IsCurrentLookup())
             {
-                result = await TryFetchNativeLxLyricsAsync(request, lookup.Token).ConfigureAwait(false);
+                result = await TryFetchNativeLxLyricsAsync(trackKey, request, lookup.Token).ConfigureAwait(false);
             }
 
             if (!IsCurrentLookup())
@@ -577,7 +591,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 return;
             }
 
-            _lyricsCache.Set(trackKey, result);
+            _lyricsCache.Set(trackKey, result, binding);
             if (result is not null)
             {
                 ShowLyrics(result);
@@ -590,7 +604,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         {
             if (IsCurrentLookup())
             {
-                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics);
+                _lyricsCache.Set(trackKey, _snapshots.Current?.Lyrics is { Source: not "LXMusicLive" } full ? full : null);
             }
         }
         finally
@@ -607,7 +621,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         }
     }
 
-    private static async Task<LyricsResult?> TryFetchNativeLxLyricsAsync(LyricsRequest request, CancellationToken token)
+    private static async Task<LyricsResult?> TryFetchNativeLxLyricsAsync(string expectedKey, LyricsRequest request, CancellationToken token)
     {
         try
         {
@@ -620,6 +634,11 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
             var json = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            // /lyric-all has no identity. Bracket its response with the poll
+            // that issued this lookup and a fresh status before accepting it.
+            var statusJson = await Http.GetStringAsync(DefaultBaseUrl + "/status?filter=status,name,singer,albumName,duration", token)
+                .ConfigureAwait(false);
+            if (!TryParseStatusJson(statusJson, out var now) || now.IsStopped || TrackKey(now) != expectedKey) return null;
             var main = TryGetString(root, "lyric");
             if (string.IsNullOrWhiteSpace(main))
             {
@@ -683,19 +702,7 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
         var cachedPid = _cachedProcessId;
         if (cachedPid > 0)
         {
-            try
-            {
-                using var cached = Process.GetProcessById(cachedPid);
-                if (!cached.HasExited && string.Equals(cached.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-            catch
-            {
-                // Cached process exited or became inaccessible; fall through to window scan.
-            }
-
+            if (PlayerWindowAccess.MatchesProcess(cachedPid, ProcessName)) return true;
             _cachedProcessId = 0;
         }
 
@@ -722,25 +729,15 @@ public sealed class LxMusicMediaProvider : IControllableMediaSourceProvider, IMe
                 if (pid <= 0 || pid == Environment.ProcessId || !checkedPids.Add(pid))
                     continue;
 
-                if (_nonLxChromiumPids.TryGetValue(pid, out var expiresAt) && nowTick < expiresAt)
-                    continue;
-
-                try
+                long created = PlayerWindowAccess.CreationTime(pid);
+                if (created > 0 && _nonLxChromiumPids.TryGetValue(pid, out var skip) &&
+                    skip.Created == created && nowTick < skip.Expires) continue;
+                if (PlayerWindowAccess.MatchesProcess(pid, ProcessName))
                 {
-                    using var candidate = Process.GetProcessById(pid);
-                    if (!candidate.HasExited &&
-                        string.Equals(candidate.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _cachedProcessId = pid;
-                        return true;
-                    }
-
-                    _nonLxChromiumPids[pid] = nowTick + 60_000;
+                    _cachedProcessId = pid;
+                    return true;
                 }
-                catch
-                {
-                    _nonLxChromiumPids[pid] = nowTick + 15_000;
-                }
+                if (created > 0) _nonLxChromiumPids[pid] = (created, nowTick + 60_000);
             }
         }
 

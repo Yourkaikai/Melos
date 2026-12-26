@@ -61,7 +61,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
                         limited.ThrowIfCancellationRequested();
                         if (ReadCurrentPath(recent) == path) return result;
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException)
                     {
                         // A concurrent list rewrite can temporarily truncate or lock the file.
                     }
@@ -92,16 +92,14 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     // and only its second CString contains the absolute path. Never guess from favorites or history.
     internal static string? ReadCurrentPath(string recent)
     {
+        if (!MusicBeeCurrentFile.IsSafeLocalFile(recent)) return null;
         using var reader = new BinaryReader(File.Open(recent, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
         if (reader.ReadInt32() != 0 || reader.ReadInt32() <= 0 || reader.ReadInt32() is < 0 or > 2) return null;
         ReadCString(reader);
         reader.ReadInt32(); // sort order
         var path = ReadCString(reader);
         if (reader.ReadInt32() != 0 || reader.BaseStream.Length - reader.BaseStream.Position < 36) return null; // CUE or partial write
-        if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\' ||
-            path.AsSpan(2).Contains(':') || path.Contains('\0') ||
-            !MusicPlayer2ClientControls.IsAudioPath(path) ||
-            new DriveInfo(path[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable)) return null;
+        if (!MusicBeeCurrentFile.IsLocalRecording(path)) return null;
         return Path.GetFullPath(path);
     }
 
@@ -310,7 +308,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
         return null;
     }
 
-    [GeneratedRegex(@"(?<=[^\]\s])(?=\[[0-9]{1,3}:[0-5][0-9](?:\.[0-9]{1,3})?\])")]
+    [GeneratedRegex(@"(?<=[^\]\s])[ \t]*(?=\[[0-9]{1,3}:[0-5][0-9](?:\.[0-9]{1,3})?\])")]
     private static partial Regex JoinedLineStamp();
 
     private static string StripLrcHeaders(ReadOnlySpan<char> text)
@@ -358,6 +356,7 @@ internal sealed partial class MusicPlayer2LocalLyrics(Func<CancellationToken, st
     {
         try
         {
+            if (!MusicBeeCurrentFile.IsSafeLocalFile(path)) return null;
             using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (file.Length is <= 0 or > MaxTextBytes) return null;
             var bytes = new byte[(int)file.Length];

@@ -11,6 +11,19 @@ public static class TaskbarHostMessagePolicy
 {
     private const int ObjIdClient = -4;
 
+    // BUG-833: the mouse event can precede Shell's raise. Keep the existing
+    // six checks and 288 ms animation tail but sample early frames first.
+    internal static TimeSpan DockOrderDelay(int remaining) => TimeSpan.FromMilliseconds(remaining switch
+    {
+        6 => 8,
+        5 => 16,
+        4 => 24,
+        3 => 48,
+        2 => 80,
+        1 => 112,
+        _ => throw new ArgumentOutOfRangeException(nameof(remaining))
+    });
+
     // A top-level tray is a child of the desktop for accessibility events. Raising it
     // can report only a reorder of the desktop's client, with no event on the tray.
     internal static bool IsDesktopReorder(uint type, nint hwnd, int objectId, int childId) =>

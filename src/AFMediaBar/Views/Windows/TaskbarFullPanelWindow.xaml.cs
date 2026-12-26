@@ -437,6 +437,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _isClosing = false;
         _panelExitVersion++;
         PanelRoot.IsHitTestVisible = true;
+        if (_panelFixedEnvelopeActive)
+        {
+            _activePanelScale = PanelPreferences.Normalize().PanelScale;
+            RepositionAfterLegacyStripChange();
+        }
         AnimatePanelOpen(WindowTransition());
         ApplySnapshot(_mediaSessionService.CurrentSnapshot ?? _snapshot);
         ConfigureProgressTimer();
@@ -644,6 +649,11 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var work = monitor?.WorkArea ?? Rect.Empty;
         if (work.Width <= 0 || work.Height <= 0)
             return;
+        if (_workAreaAnchor)
+        {
+            anchor = new Rect(work.Left + work.Width / 2, work.Bottom, 1, 1);
+            _anchor = anchor;
+        }
         var available = new Size(work.Width / scaleX, work.Height / scaleY);
         if (_panelWorkArea != available)
         {
@@ -831,7 +841,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         if (_onboardingBannerMode == PanelOnboardingBannerMode.FirstRun && hadTitle != hasTitleNow)
             RefreshOnboarding();
         ApplyFavoriteState(_qqMusicFavorite.CurrentState);
-        if (_currentVolume is null && IsVisible && !_clickForeground.HasValue)
+        if (!_displaySuspended && _currentVolume is null && IsVisible && !_clickForeground.HasValue)
             _ = RefreshAudioAsync();
         CompleteTrackPresentationTransition();
     }
@@ -898,7 +908,9 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void OnTaskbarExperienceSettingsChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(() =>
         {
+            if (_surfaceDisposed || _isClosing) return;
             ApplyFullPanelSettings(animate: true);
+            RepositionAfterLegacyStripChange();
             if (!_isClosing && _onboardingBannerMode != PanelOnboardingBannerMode.None)
             {
                 ApplyOnboardingBannerState();
@@ -940,11 +952,13 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void OnLanguageChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(() =>
         {
+            if (_surfaceDisposed || _isClosing) return;
             TitleText.Text = ResolvePanelTrackTitle();
             ArtistText.Text = ResolvePanelTrackSubtitle();
             ArtistText.Visibility = string.IsNullOrWhiteSpace(ArtistText.Text) ? Visibility.Collapsed : Visibility.Visible;
             ApplyLyricsSourceLine(_snapshot);
             UpdatePanelPreferenceButtons();
+            if (_updateService != null) ApplyUpdateBadge(_updateService.CurrentState);
             UpdatePlaybackModeLabelAndGlyph(_snapshot.RepeatMode);
             UpdateLyrics();
             RefreshConnectionPanelUi(refreshDiagnostics: false);
@@ -1151,7 +1165,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
         RefreshTaskbarAnchor();
         ConfigureProgressTimer();
-        if (_sections.MediaControlsVisible)
+        if (_sections.MediaControlsVisible || _seekConfirmation.IsPending)
             UpdateProgress();
         UpdateLyrics();
     }
@@ -1395,6 +1409,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private async void VolumeSlider_LostMouseCapture(object sender, MouseEventArgs e)
     {
+        ReviewPanelFocusAfterPopup();
         if (_volumeDragStart is not { } start)
             return;
         _volumeDragStart = null;
@@ -1612,6 +1627,14 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if ((_isSeeking || _isKeyboardSeeking) && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelPanelSeeking();
+            UpdateProgress();
+            UpdateLyrics();
+            return;
+        }
         if (_isResizing && e.Key == Key.Escape)
         {
             CancelActivePanelResize(restoreStartScale: true);
@@ -1716,8 +1739,20 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         {
             if (_isClosing || _surfaceDisposed) return;
             SyncColorFieldDitherVeil(_activeColorField, animate: false, TimeSpan.Zero);
+            RefreshPanelMotion();
             UpdatePlaybackMotion();
         });
+    }
+
+    private void RefreshPanelMotion()
+    {
+        StopPlaybackMotion();
+        SettlePanelLyricTransition();
+        ApplyRestingDrumGeometry();
+        ApplyMotionEffects();
+        UpdateGearVisibility();
+        RefreshGearInk();
+        _panelPreferencesWindow?.RefreshMotion();
     }
 
     private void OnFavoriteStateChanged(object? sender, QQMusicFavoriteState state) =>
@@ -1921,7 +1956,8 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         var focusedGuide = ConnectionChipsPanel.IsKeyboardFocusWithin &&
             Keyboard.FocusedElement is System.Windows.Controls.Button { CommandParameter: string id } ? id : null;
         bool showRestore = resolution.ShowRestoreAutoFollow && hasManualSelection &&
-            resolution.State is ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle;
+            (resolution.State is ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle ||
+             _mediaSessionService.IsWaitingForManualBrowser);
         bool webGuide = GuidePlayerId == "web";
         bool moveFocus = ConnectionPrimaryActionButton.IsKeyboardFocused ||
             (!showRestore && ConnectionRestoreAutoFollowButton.IsKeyboardFocused);
@@ -1942,8 +1978,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
             ? "Panel.Connect.BackToSuggestion" : "Panel.Connect.OtherPlayers");
         ArrangeWebGuide(webGuide);
 
-        var hasQuickLaunch = QuickOpenMenuPolicy.Select(SettingsManager.Current.QuickLaunch).Count > 0;
-        ConnectionOpenMusicAppButton.Visibility = hasQuickLaunch ? Visibility.Visible : Visibility.Collapsed;
+        UpdateConnectionLaunch();
         ConnectionBackToPlayerButton.Visibility = (_forceGuideOpen || GuidePlayerId is not null) && ConnectionPanelStatePolicy.HasTitledTrack(_snapshot)
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -2539,8 +2574,10 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
     private void ConnectionRestoreAutoFollowButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _pendingReconnect is not null || ConnectionRestoreAutoFollowButton.Visibility != Visibility.Visible ||
-            _activeConnectionResolution is not { State: ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle,
-                ShowFullGuideOverlay: true, ShowRestoreAutoFollow: true } || !_mediaSessionService.HasManualSelection)
+            _activeConnectionResolution is not { ShowFullGuideOverlay: true, ShowRestoreAutoFollow: true } resolution ||
+            !_mediaSessionService.HasManualSelection ||
+            (resolution.State is not (ConnectionPanelState.DesktopPausedBrowserPlaying or ConnectionPanelState.ConnectedEmptyTitle) &&
+             !_mediaSessionService.IsWaitingForManualBrowser))
             return;
         RestoreAutoFollow();
     }
@@ -2607,17 +2644,66 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         RefreshConnectionPanelUi(refreshDiagnostics: false);
     }
 
+    private string? _probedGuide;
+    private IReadOnlyList<QuickLaunchEntry> _installedGuidePlayers = [];
+    private int _launchProbeVersion;
+
+    private ManualConnectionGuideOption? LaunchGuide =>
+        ConnectionPanelStatePolicy.FindManualGuide(GuidePlayerId) is { ShowCopyWebFlagsButton: false } guide ? guide : null;
+
+    private ConnectionLaunchPlan CurrentLaunchPlan(ManualConnectionGuideOption? guide) =>
+        ConnectionLaunchPolicy.Resolve(guide?.Id, SettingsManager.Current.QuickLaunch,
+            guide is not null && _probedGuide == guide.Id ? _installedGuidePlayers : []);
+
+    private void UpdateConnectionLaunch()
+    {
+        var guide = LaunchGuide;
+        if (guide?.Id != _probedGuide)
+        {
+            _probedGuide = null;
+            _installedGuidePlayers = [];
+        }
+        var plan = CurrentLaunchPlan(guide);
+        PresentLaunchAction(guide, plan);
+        if (guide is null) return;
+        if (_probedGuide == guide.Id || plan.Direct is not null ||
+            plan.Menu.Any(entry => ConnectionLaunchPolicy.Matches(guide.Id, entry))) return;
+
+        _probedGuide = guide.Id;
+        _installedGuidePlayers = [];
+        _ = ProbeGuideLaunchAsync(guide, ++_launchProbeVersion);
+    }
+
+    private async Task ProbeGuideLaunchAsync(ManualConnectionGuideOption guide, int version)
+    {
+        var installed = await Task.Run(() => ConnectionLaunchPolicy.FindInstalled(guide.Id));
+        if (_isClosing || version != _launchProbeVersion || _probedGuide != guide.Id || LaunchGuide != guide) return;
+        _installedGuidePlayers = installed;
+        PresentLaunchAction(guide, CurrentLaunchPlan(guide));
+    }
+
+    private void PresentLaunchAction(ManualConnectionGuideOption? guide, ConnectionLaunchPlan plan)
+    {
+        ConnectionOpenMusicAppButton.Visibility = plan.Visible ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionOpenMusicAppButton.Content = guide is null
+            ? Translations.Get("Panel.Connect.OpenMusicApp")
+            : plan.Direct is not null
+                ? Translations.Format("Panel.Connect.OpenSelected",
+                    guide.DisplayNameKey is null ? guide.BrandName : Translations.Get(guide.DisplayNameKey))
+                : Translations.Get("Panel.Connect.ChooseLaunch");
+    }
+
     private void ConnectionOpenMusicAppButton_Click(object sender, RoutedEventArgs e)
     {
-        var entries = QuickOpenMenuPolicy.Select(SettingsManager.Current.QuickLaunch);
-        if (entries.Count == 0)
-            return;
-
-        if (entries.Count == 1)
+        var guide = LaunchGuide;
+        var plan = CurrentLaunchPlan(guide);
+        if (!plan.Visible) return;
+        if (plan.Direct is { } direct)
         {
-            QuickLaunchRequested?.Invoke(entries[0]);
+            QuickLaunchRequested?.Invoke(direct);
             return;
         }
+        var entries = plan.Menu;
 
         var menu = new ContextMenu
         {
@@ -2634,7 +2720,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         }
 
         menu.Opened += (_, _) => _quickLaunchMenuOpen = true;
-        menu.Closed += (_, _) => _quickLaunchMenuOpen = false;
+        menu.Closed += (_, _) => { _quickLaunchMenuOpen = false; ReviewPanelFocusAfterPopup(); };
         menu.IsOpen = true;
     }
 
@@ -2644,6 +2730,7 @@ public partial class TaskbarFullPanelWindow : LayeredGlassWindow
         _choosingOtherPlayer = false;
         _focusedPlayerId = null;
         _selectedManualGuideId = null;
+        _probedGuide = null;
         _expandedRunningSteps = false;
         ResetConnectionFeedback();
     }
@@ -2976,6 +3063,7 @@ public static class ConnectionPanelStatePolicy
         new("netease", "Service.MediaSource.NetEaseCloudMusic", "NetEase", "Media.Diagnostic.Guide.NetEase"),
         new("qqmusic", "Service.MediaSource.QQMusic", "QQ Music", "Media.Diagnostic.Guide.QQMusic"),
         new("spotify", null, "Spotify", "Media.Diagnostic.Guide.Spotify"),
+        new("youtubemusic", null, "YouTube Music", "Media.Diagnostic.Guide.YouTubeMusic"),
         new("lxmusic", "Service.MediaSource.LxMusic", "LX Music", "Media.Diagnostic.Guide.LxMusic"),
         new("kugou", "Service.MediaSource.Kugou", "KuGou", "Media.Diagnostic.Guide.Kugou"),
         new("sodamusic", "Service.MediaSource.SodaMusic", "Soda Music", "Media.Diagnostic.Guide.SodaMusic"),
@@ -3017,7 +3105,7 @@ public static class ConnectionPanelStatePolicy
 
         const int maxTitleLength = 22;
         if (title.Length > maxTitleLength)
-            title = string.Concat(title.AsSpan(0, maxTitleLength - 1), "…");
+            title = string.Concat(title.AsSpan(0, MarqueeTextBoundary.SnapBackward(title, maxTitleLength - 1)), "…");
 
         return $"{option.DisplayName} · {title}";
     }

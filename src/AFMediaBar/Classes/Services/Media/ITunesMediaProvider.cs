@@ -11,7 +11,7 @@ namespace AFMediaBar.Classes.Services;
 /// 在 Windows 未提供歌曲时连接经典 iTunes，读写共享一个有超时的后台通道。
 /// Connects to classic iTunes when Windows has no song. Reads and controls share a bounded worker.
 /// </summary>
-internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, INativeSessionFallback
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
     private readonly ITunesAutomation.Connect _connect;
@@ -55,9 +55,13 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
 
     public void Start() => ForceRefreshNow();
 
-    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot) =>
+        SetNativeSessionActive(snapshot.IsConnected && CanHandle(snapshot.SourceId) && !string.IsNullOrWhiteSpace(snapshot.Title));
+
+    void INativeSessionFallback.SetNativeSessionActive(bool active) => SetNativeSessionActive(active);
+
+    private void SetNativeSessionActive(bool native)
     {
-        var native = snapshot.IsConnected && CanHandle(snapshot.SourceId) && !string.IsNullOrWhiteSpace(snapshot.Title);
         if (_native == native || _disposed) return;
         _native = native;
         Reset();
@@ -163,12 +167,15 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
 
     // A hung out-of-process COM call cannot be cancelled. Only its waiter times out.
     // Keep the slot until the call actually exits, so another poll cannot start another blocked worker.
-    private async Task<bool> RunAsync(Func<object, string, Func<bool>, bool> operation, bool command, CancellationToken token)
+    private async Task<bool> RunAsync(Func<object, string, Func<bool>, bool> operation, bool command,
+        CancellationToken token, Func<bool>? stillSelected = null)
     {
         var generation = _generation;
         long start = Stopwatch.GetTimestamp();
-        bool Valid() => generation == _generation && Active && !token.IsCancellationRequested &&
-            Stopwatch.GetElapsedTime(start) < _timeout;
+        bool retired = false;
+        bool Valid() => !Volatile.Read(ref retired) && generation == _generation && Active &&
+            !token.IsCancellationRequested && Stopwatch.GetElapsedTime(start) < _timeout &&
+            stillSelected?.Invoke() != false;
         if (!Valid()) return false;
         try
         {
@@ -178,7 +185,7 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
                 bool connected = false;
                 try
                 {
-                    var ok = Valid() && _connect((app, instance) =>
+                    var ok = Valid() && _connect(Valid, (app, instance) =>
                     {
                         connected = true;
                         return Valid() && operation(app, instance, Valid);
@@ -201,6 +208,9 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
         catch (OperationCanceledException) { return false; }
         catch (TimeoutException)
         {
+            // WaitAsync may finish before the high-resolution clock reaches the deadline.
+            // The caller has given up even if a late ROT response still sees time remaining.
+            Volatile.Write(ref retired, true);
             if (!command && generation == _generation && Active) ReportBridge("itunes.timeout");
             return false;
         }
@@ -232,11 +242,10 @@ internal sealed class ITunesMediaProvider : IControllableMediaSourceProvider, IM
         Func<bool>? selected, CancellationToken token)
     {
         if (snapshot?.ITunesRecordingId is not { } id || !Allowed || selected?.Invoke() == false) return false;
+        bool StillSelected() => id == _current?.ITunesRecordingId && selected?.Invoke() != false;
         var ok = await RunAsync((app, instance, valid) =>
-        {
-            bool CanSend() => valid() && id == _current?.ITunesRecordingId && selected?.Invoke() != false;
-            return id.StartsWith(instance + "/", StringComparison.Ordinal) && CanSend() && send(app, instance, CanSend);
-        }, true, token).ConfigureAwait(false);
+            id.StartsWith(instance + "/", StringComparison.Ordinal) && valid() && send(app, instance, valid),
+            true, token, StillSelected).ConfigureAwait(false);
         if (ok) ForceRefreshNow();
         return ok;
     }

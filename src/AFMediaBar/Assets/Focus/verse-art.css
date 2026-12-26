@@ -64,7 +64,7 @@
     font-variant-numeric: tabular-nums;
     opacity: 0;
   }
-  body:not(.is-quiet) .verse[data-cue-time]:not([aria-current="true"]):enabled:not([inert], .has-overflow):is(:hover, :focus-visible)::before {
+  body:is(:not(.is-quiet), :not(.is-fullscreen), :not(.is-window-active)) .verse[data-cue-time]:not([aria-current="true"]):enabled:not([inert], .has-overflow):is(:hover, :focus-visible)::before {
     opacity: .82;
   }
 }
@@ -88,7 +88,7 @@
   .verse > .verse-translation { transition: opacity var(--verse-fade, 180ms) ease-out; }
   .verse[data-depth="off"] > .verse-translation,
   .verse[data-depth="2"]:not(:focus-visible) > .verse-translation { opacity: 0; }
-  body:not(.is-quiet) .verse[data-depth="2"]:hover > .verse-translation { opacity: 1; }
+  body:is(:not(.is-quiet), :not(.is-fullscreen), :not(.is-window-active)) .verse[data-depth="2"]:hover > .verse-translation { opacity: 1; }
 }
 /* A real long note travels across the printed word. The unsung side keeps
    the same contrast as the rest of the phrase. No movement of the glyphs. */

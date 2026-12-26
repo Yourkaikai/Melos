@@ -166,5 +166,8 @@
     if(warmth>0){g.globalAlpha=alpha*warmth;film(g,t,frame.coverLight,music)}
     g.restore();
   }
-  window.focusCoverFields={ filmEdge,waterline,drawBackground,deactivate() { waterGlass = litGlass = lastLight = undefined; } };
+  window.focusCoverFields={ filmEdge,waterline,drawBackground,deactivate() {
+    for (const surface of [waterGlass, litGlass]) if (surface) surface.width = surface.height = 1;
+    waterGlass = litGlass = lastLight = undefined;
+  } };
 })();

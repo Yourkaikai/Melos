@@ -91,7 +91,7 @@ public static class LyricHighlightPolicy
                     firstStart = word.Start;
                 }
 
-                lastEnd = word.End;
+                lastEnd = usableCount == 0 ? word.End : Math.Max(lastEnd, word.End);
                 totalCharacters += word.Text.Length;
                 usableCount++;
             }
@@ -139,17 +139,14 @@ public static class LyricHighlightPolicy
             return positionSeconds;
         }
 
-        // 行起始保护区：行起始时刻 → 第一音节起始。外推位置落在这里说明只是快照延迟带入的偏移，
-        // 将其钳回到第一音节起始，让第一帧总是从 0 开始。
-        // Line-start guard zone: from line.Start up to firstWordStart. An extrapolated position landing here is
-        // caused by snapshot lag, not real playback progress; clamp it back so the first frame starts at 0.
-        var guardEnd = Math.Max(lineStart, firstWordStart);
-        if (positionSeconds <= guardEnd)
-        {
-            return guardEnd;
-        }
+        // Don't turn a first word timestamp into a synthetic seek. Only soften an early, small
+        // lead on a line whose first word has already started; leave explicit seeks alone.
+        if (firstWordStart > lineStart || positionSeconds <= lineStart ||
+            positionSeconds - lineStart > SmtcPollWindowSeconds || secondsSinceSwitch < 0)
+            return positionSeconds;
+        double mix = Math.Clamp(secondsSinceSwitch / 0.12, 0, 1);
+        return positionSeconds - (positionSeconds - lineStart) * (1 - mix);
 
-        return positionSeconds;
     }
 
     /// <summary>
@@ -239,7 +236,7 @@ public static class LyricHighlightPolicy
                 sungCharacters += word.Text.Length * (positionSeconds - word.Start) / (word.End - word.Start);
             }
 
-            break;
+            if (positionSeconds <= word.Start) break;
         }
 
         return Math.Clamp(sungCharacters / totalCharacters, 0, 1);

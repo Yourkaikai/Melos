@@ -15,6 +15,14 @@ namespace AFMediaBar.Layout.Tests;
 public class SettingsSearchQueryTests
 {
     [DataTestMethod]
+    [DataRow("水纹", "DesktopCard.Material.Motion")]
+    [DataRow("深色文字", "DesktopCard.Material.DarkText")]
+    [DataRow("斜口唱片", "DesktopCard.Style.Turntable")]
+    [DataRow("横版唱片", "DesktopCard.Style.LandscapeVinyl")]
+    [DataRow("声纹波形", "Media.Spectrum.Voiceprint.Title")]
+    [DataRow("歌詞聲紋", "Media.Spectrum.Voiceprint.Title")]
+    [DataRow("lyric waveform", "Media.Spectrum.Voiceprint.Title")]
+    [DataRow("艺术家分隔符", "Lyrics.Separators.Title")]
     [DataRow("防误拖", "Interaction.Row.DesktopCardPositionLocked.Title")]
     [DataRow("滑鼠穿透", "Interaction.Row.DesktopCardClickThrough.Title")]
     [DataRow("keep awake", "Interaction.Row.FocusKeepScreenOn.Title")]
@@ -313,6 +321,48 @@ public class SettingsSearchQueryTests
             Assert.AreEqual(SettingsSearchMode.Taskbar, host.Mode, query);
         }
         Assert.IsFalse(SettingsSearchPolicy.Search("便携版", entries, false).Any(r => r.TargetKey == "Update.Portable.Title"));
+    }
+
+    [STATestMethod]
+    public void Bug828_HiddenAndDisabledOptionsExplainTheirGateWithoutChangingIt()
+    {
+        var taskbar = new RadioButton { IsChecked = false };
+        System.Windows.Automation.AutomationProperties.SetName(taskbar, Translations.Get("DisplayModes.Mode.Taskbar"));
+        var host = new SettingsRow { Title = Translations.Get("DisplayModes.Host.Title"), Content = taskbar };
+        var group = new SettingsGroup { Content = host };
+        group.Measure(new Size(440, 480));
+        group.Arrange(new Rect(0, 0, 440, 480));
+        var hidden = SettingsSearchIndex.Entries.Where(x => x.GroupKey == "Common.Group.ScreenAndPlacement" &&
+            x.TargetKey is not ("" or "DisplayModes.Host.Title")).ToArray();
+        Assert.AreEqual(8, hidden.Length);
+        foreach (var entry in hidden)
+        {
+            var result = SettingsSearchLocator.Locate(group, entry.ToHit());
+            Assert.AreSame(taskbar, result.Focus, entry.TargetKey);
+            Assert.IsNotNull(result.Notice);
+            Assert.IsTrue(result.FollowAfterActivation);
+            Assert.IsFalse(taskbar.IsChecked);
+        }
+        foreach (var (key, gate) in new[]
+        {
+            ("Lyrics.Row.TwoLine.Title", "Lyrics.Row.ShowLyrics.Title"),
+            ("Appearance.Row.CustomPlayerFont.Title", "Appearance.Row.ApplyFontsToPlayerAndLyrics.Title"),
+            ("DisplayModes.Row.EfficiencyRimLight.Title", "DisplayModes.Row.CapsuleRimLight.Title")
+        })
+        {
+            var toggle = new CheckBox { IsChecked = false };
+            group.Content = new StackPanel { Children = {
+                new SettingsRow { Title = Translations.Get(gate), Content = toggle },
+                new SettingsRow { Title = Translations.Get(key), Content = new CheckBox { IsEnabled = false } }
+            }};
+            group.Measure(new Size(440, 480));
+            group.Arrange(new Rect(0, 0, 440, 480));
+            var result = SettingsSearchLocator.Locate(group, SettingsSearchIndex.Entries.Single(x => x.TargetKey == key).ToHit());
+            Assert.AreSame(toggle, result.Focus, key);
+            Assert.IsNotNull(result.Notice);
+            Assert.IsTrue(result.FollowAfterActivation);
+            Assert.IsFalse(toggle.IsChecked);
+        }
     }
 
     [STATestMethod]

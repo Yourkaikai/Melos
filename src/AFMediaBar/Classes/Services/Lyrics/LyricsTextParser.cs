@@ -72,7 +72,8 @@ public static partial class LyricsTextParser
         // must not depend on it.
         var formatName = rawType.ToString();
         var body = LyricsFormatDetector.TryUnwrap(rawText, rawType);
-        var data = body is null ? null : ParseTimedLyrics(body, rawType);
+        Dictionary<int, List<LyricWord>>? enhanced = null;
+        var data = body is null ? null : ParseTimedLyrics(body, rawType, out enhanced);
         if (data?.Lines is not { Count: > 0 })
         {
             return new LyricDocument([], LyricsSyncType.Unsynced, formatName);
@@ -118,7 +119,7 @@ public static partial class LyricsTextParser
                 start,
                 line.EndTime is { } endMilliseconds ? endMilliseconds / 1000d : null,
                 text,
-                ResolveWords(line, rawType, text),
+                enhanced?.GetValueOrDefault(i) ?? ResolveWords(line, rawType, text),
                 CleanSecondaryLyricText(DecodeText(ResolveInlineTranslation(line), rawType)),
                 CleanSecondaryLyricText(DecodeText(ResolveInlineRomanization(line), rawType)),
                 line.SubLine is not null));
@@ -136,6 +137,7 @@ public static partial class LyricsTextParser
         {
             static int Milliseconds(LyricLineDraft draft) => (int)Math.Round(draft.Start * 1000);
             int[] starts = drafts.Where(d => d.Text.Length > 0).Select(Milliseconds).Order().ToArray();
+            var occurrences = new Dictionary<int, int>();
             var translations = MatchTimestampedText(translationText, starts);
             var romanizations = MatchTimestampedText(romanizationText, starts);
             var fallbackTranslations = MatchTimestampedText(fallbackTranslation, starts);
@@ -145,32 +147,36 @@ public static partial class LyricsTextParser
                 var draft = drafts[i];
                 if (draft.Text.Length == 0) continue;
                 int ms = Milliseconds(draft);
+                int slot = occurrences.GetValueOrDefault(ms);
+                occurrences[ms] = slot + 1;
                 drafts[i] = draft with
                 {
-                    Translation = draft.Translation ?? translations?.GetValueOrDefault(ms).Text ?? fallbackTranslations?.GetValueOrDefault(ms).Text,
-                    Romanization = draft.Romanization ?? romanizations?.GetValueOrDefault(ms).Text ?? fallbackRomanizations?.GetValueOrDefault(ms).Text
+                    Translation = draft.Translation ?? translations?.GetValueOrDefault((ms, slot)).Text ?? fallbackTranslations?.GetValueOrDefault((ms, slot)).Text,
+                    Romanization = draft.Romanization ?? romanizations?.GetValueOrDefault((ms, slot)).Text ?? fallbackRomanizations?.GetValueOrDefault((ms, slot)).Text
                 };
             }
         }
 
         var resolvedDuration = durationSeconds ?? request?.DurationSeconds ?? 0d;
         var lines = LyricTimingPolicy.Resolve(drafts, resolvedDuration);
-        return new LyricDocument(lines, syncType == LyricsSyncType.Unknown ? InferSyncType(lines) : syncType, formatName);
+        return new LyricDocument(lines, enhanced is not null || syncType == LyricsSyncType.Unknown ? InferSyncType(lines) : syncType, formatName);
     }
 
     // Assign each fragment to one main timestamp before comparing candidates. Otherwise a
     // short line can borrow its neighbour's exact translation and hide its own fallback.
-    private static Dictionary<int, (int Start, string Text)>? MatchTimestampedText(string? text, int[] starts)
+    private static Dictionary<(int Start, int Slot), (int Start, string Text)>? MatchTimestampedText(string? text, int[] starts)
     {
         if (starts.Length == 0 || string.IsNullOrWhiteSpace(text))
             return null;
 
         var rawType = LyricsFormatDetector.Detect(text);
         if (rawType == LyricsRawTypes.Unknown || LyricsFormatDetector.TryUnwrap(text, rawType) is not { } body ||
-            ParseTimedLyrics(body, rawType)?.Lines is not { Count: > 0 } lines)
+            ParseTimedLyrics(body, rawType, out _)?.Lines is not { Count: > 0 } lines)
             return null;
 
-        var matches = new Dictionary<int, (int Start, string Text)>(lines.Count);
+        var matches = new Dictionary<(int, int), (int Start, string Text)>(lines.Count);
+        var counts = starts.CountBy(t => t).ToDictionary();
+        var seen = new Dictionary<int, int>();
         foreach (var line in lines)
         {
             if (line.StartTime is not { } start || CleanSecondaryLyricText(DecodeText(line.Text, rawType)) is not { } value)
@@ -188,13 +194,16 @@ public static partial class LyricsTextParser
             long distance = Math.Abs((long)start - owner);
             if (distance > TranslationMatchToleranceSeconds * 1000)
                 continue;
-            if (matches.TryGetValue(owner, out var best))
+            int slot = seen.GetValueOrDefault(start);
+            if (slot >= counts[owner]) continue;
+            seen[start] = slot + 1;
+            if (matches.TryGetValue((owner, slot), out var best))
             {
                 int bestDistance = Math.Abs(best.Start - owner);
                 if (distance > bestDistance || distance == bestDistance && start < best.Start)
                     continue;
             }
-            matches[owner] = (start, value);
+            matches[(owner, slot)] = (start, value);
         }
 
         return matches;
@@ -221,21 +230,74 @@ public static partial class LyricsTextParser
         return offset;
     }
 
-    private static LyricsData? ParseTimedLyrics(string body, LyricsRawTypes rawType)
+    [GeneratedRegex(@"<(?<minute>[0-9]{1,4}):(?<second>[0-5]?[0-9])(?:[.:](?<fraction>[0-9]{1,3}))?>")]
+    private static partial Regex EnhancedLrcStamp();
+
+    [GeneratedRegex(@"\((-?[0-9]+),-[0-9]+\)")]
+    private static partial Regex NegativeQrcDuration();
+
+    private static LyricsData? ParseTimedLyrics(string body, LyricsRawTypes rawType,
+        out Dictionary<int, List<LyricWord>>? enhanced)
     {
+        enhanced = null;
+        if (NormalizeRawType(rawType) == LyricsRawTypes.Qrc && body.Contains(",-", StringComparison.Ordinal))
+            body = NegativeQrcDuration().Replace(body, "($1,0)");
         if (rawType != LyricsRawTypes.Ttml)
             body = LyricTextEncoding.RestoreFrenchSpacing(body);
         int offset = rawType == LyricsRawTypes.Lrc && body.Contains("[offset", StringComparison.OrdinalIgnoreCase)
             ? StripLrcOffset(ref body)
             : 0;
-        var data = ParseHelper.ParseLyrics(body, NormalizeRawType(rawType));
+        LyricsData? data;
+        try { data = ParseHelper.ParseLyrics(body, NormalizeRawType(rawType)); }
+        catch (Exception e) when (e is OverflowException or FormatException or ArgumentException or IndexOutOfRangeException)
+        {
+            return null;
+        }
         // QRC may contain an empty timed row. Lyricify 0.2.0 reads First()/Last()
         // for its boundaries, so discard that row before any timestamp or credit lookup.
         data?.Lines?.RemoveAll(line => line is SyllableLineInfo { Syllables.Count: 0 });
         // AddOffset subtracts the header value from 32-bit millisecond timestamps.
         if (offset != 0 && data?.Lines is { Count: > 0 } lines &&
             !lines.Any(line => (long?)line.StartTime - offset is < int.MinValue or > int.MaxValue))
+        {
             OffsetHelper.AddOffset(lines, offset);
+        }
+        else offset = 0;
+
+        if (rawType != LyricsRawTypes.Lrc || data?.Lines is not { Count: > 0 } rows || !body.Contains('<')) return data;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.StartTime is not { } start || row.Text is not { } text || !text.Contains('<')) continue;
+            var marks = EnhancedLrcStamp().Matches(text);
+            if (marks.Count == 0) continue;
+            // Parse the raw text first. Escaped angle brackets in the lyric itself must stay literal.
+            var clean = EnhancedLrcStamp().Replace(text, "");
+            rows[i] = new LineInfo(clean, start, row.EndTime);
+            var words = new List<LyricWord>();
+            int cursor = 0;
+            double onset = start / 1000d;
+            foreach (Match mark in marks)
+            {
+                var fraction = mark.Groups["fraction"].Value.PadRight(3, '0');
+                var stamp = int.Parse(mark.Groups["minute"].Value, CultureInfo.InvariantCulture) * 60d +
+                    int.Parse(mark.Groups["second"].Value, CultureInfo.InvariantCulture) +
+                    (int.Parse(fraction, CultureInfo.InvariantCulture) - (double)offset) / 1000;
+                if (mark.Index > cursor && stamp > onset)
+                    words.Add(new(onset, stamp, LyricTextEncoding.DecodePlain(text[cursor..mark.Index])));
+                cursor = mark.Index + mark.Length;
+                onset = stamp;
+            }
+            if (cursor < text.Length)
+            {
+                var next = i + 1 < rows.Count ? rows[i + 1].StartTime : null;
+                double end = (row.EndTime ?? next) / 1000d ?? onset + 1;
+                if (end > onset) words.Add(new(onset, end, LyricTextEncoding.DecodePlain(text[cursor..])));
+            }
+            if (words.Count == 0) continue;
+            LyricTextEncoding.RepairWordBoundaries(words, LyricTextEncoding.DecodePlain(clean));
+            (enhanced ??= new())[i] = words;
+        }
         return data;
     }
 
@@ -313,6 +375,14 @@ public static partial class LyricsTextParser
             return null;
 
         return trimmed.Length == value.Length ? value : trimmed.ToString();
+    }
+
+    internal static void FilterSharedLines(List<LyricLine> lines, LyricsRequest request)
+    {
+        var metadata = lines.Select(l => (ILineInfo)new LineInfo(l.Text, (int)Math.Round(l.Start * 1000))).ToList();
+        var mask = ResolveDropMask(metadata, CreateTrackMetadata(request, request.DurationSeconds));
+        for (int i = lines.Count - 1; i >= 0; --i)
+            if (mask[i]) lines.RemoveAt(i);
     }
 
     private static bool[] ResolveDropMask(List<ILineInfo> lines, ITrackMetadata track)

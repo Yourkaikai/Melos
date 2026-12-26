@@ -1,3 +1,6 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+
 namespace AFMediaBar.Classes.Services.Updates;
 
 /// <summary>
@@ -9,8 +12,27 @@ public sealed class InstallCoordinatorMutex : IDisposable
     /// <summary>卸载程序与旧版安装包使用的名称。/ Name shared with the uninstaller and legacy installers.</summary>
     public const string MutexName = "AFMediaBar.InstallCoordinator";
 
+    private static Mutex OpenMachineMarker()
+    {
+        // A second user needs only a handle, not ownership or permission to change the ACL.
+        if (MutexAcl.TryOpenExisting(MachineName, MutexRights.Synchronize, out var existing)) return existing;
+        var security = new MutexSecurity();
+        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            MutexRights.Synchronize, AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            MutexRights.FullControl, AccessControlType.Allow));
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User is { } owner)
+            security.AddAccessRule(new MutexAccessRule(owner, MutexRights.FullControl, AccessControlType.Allow));
+        try { return MutexAcl.Create(false, MachineName, out _, security); }
+        catch (UnauthorizedAccessException) { return MutexAcl.OpenExisting(MachineName, MutexRights.Synchronize); }
+    }
+
     private readonly object _gate = new();
     private Mutex? _mutex;
+    private Mutex? _machine;
+    private bool _machineWide;
+    internal const string MachineName = @"Global\AFMediaBar.InstallCoordinator";
     private bool _disposed;
 
     /// <summary>
@@ -40,7 +62,9 @@ public sealed class InstallCoordinatorMutex : IDisposable
     /// false instead of throwing.
     /// </summary>
     /// <returns>调用结束时互斥体是否处于持有状态。/ Whether the mutex is held when the call returns.</returns>
-    public bool Acquire()
+    public bool Acquire() => Acquire(_machineWide);
+
+    internal bool Acquire(bool machineWide)
     {
         lock (_gate)
         {
@@ -59,12 +83,16 @@ public sealed class InstallCoordinatorMutex : IDisposable
                 // 不请求所有权：安装程序只检查内核对象是否存在，而保持一个打开的句柄就是"存在"。
                 // Ownership is not requested: the installer only checks that the kernel object exists, and an
                 // open handle is what keeps it existing.
+                _machineWide = machineWide;
+                if (machineWide) _machine = OpenMachineMarker();
                 _mutex = new Mutex(initiallyOwned: false, MutexName);
                 return true;
             }
             catch (Exception exception)
             {
-                System.Diagnostics.Debug.WriteLine($"[Update] Install coordinator mutex could not be created: {exception.Message}");
+                ServiceFailureLog.Report("InstallCoordinatorMutex", exception);
+                _machine?.Dispose();
+                _machine = null;
                 _mutex = null;
                 return false;
             }
@@ -81,6 +109,8 @@ public sealed class InstallCoordinatorMutex : IDisposable
         Mutex? mutex;
         lock (_gate)
         {
+            _machine?.Dispose();
+            _machine = null;
             mutex = _mutex;
             _mutex = null;
         }
@@ -91,7 +121,7 @@ public sealed class InstallCoordinatorMutex : IDisposable
         }
         catch (Exception exception)
         {
-            System.Diagnostics.Debug.WriteLine($"[Update] Install coordinator mutex could not be released: {exception.Message}");
+            ServiceFailureLog.Report("InstallCoordinatorMutex", exception);
         }
     }
 

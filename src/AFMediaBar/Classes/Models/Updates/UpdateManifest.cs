@@ -81,4 +81,9 @@ public sealed record UpdateManifestParseResult(UpdateManifest? Manifest, string?
     /// <summary>构造失败结果。/ Creates a failure result.</summary>
     /// <param name="reason">可直接展示的失败原因。/ Reason that can be shown as-is.</param>
     public static UpdateManifestParseResult Failure(string reason) => new(null, reason);
+
+    internal UpdateFailure? FailureDetail { get; init; }
+
+    internal static UpdateManifestParseResult Failure(UpdateFailure reason) =>
+        new(null, reason.Text) { FailureDetail = reason };
 }

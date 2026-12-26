@@ -19,6 +19,7 @@ public sealed class TaskbarOccupiedAreaService
     private readonly object _cacheGate = new();
     private readonly Dictionary<ProbeCacheKey, CacheEntry> _cache = [];
     private readonly Dictionary<ProbeCacheKey, ActiveProbe> _activeProbes = [];
+    private readonly Dictionary<ProbeCacheKey, (int Count, long Until)> _failures = [];
     private long _cacheGeneration;
     private long _nextProbeId;
 
@@ -82,7 +83,7 @@ public sealed class TaskbarOccupiedAreaService
         out IReadOnlyList<TaskbarPrimaryRange> ranges,
         out long lastCompletedProbeId,
         TimeSpan? maxCacheAge = null,
-        ColdProbeCheck? coldCheck = null)
+        ColdProbeCheck? coldCheck = null, bool confirmExpansion = false)
     {
         var key = new ProbeCacheKey(
             taskbarHandle,
@@ -125,6 +126,13 @@ public sealed class TaskbarOccupiedAreaService
                 availableCache = null;
             }
 
+            if (!_activeProbes.ContainsKey(key) && _failures.TryGetValue(key, out var failure) &&
+                Environment.TickCount64 < failure.Until)
+            {
+                coldCheck?.Cancel();
+                ranges = availableCache ?? [];
+                return availableCache is not null;
+            }
             if (!_activeProbes.ContainsKey(key))
             {
                 probeGeneration = _cacheGeneration;
@@ -133,6 +141,8 @@ public sealed class TaskbarOccupiedAreaService
                 _activeProbes[key] = new ActiveProbe(probeGeneration, probeId, probeStartedAtUtc);
                 startProbe = true;
             }
+            if (confirmExpansion)
+                _activeProbes[key] = _activeProbes[key] with { ConfirmExpansion = true };
             if (coldCheck is not null)
             {
                 var current = _activeProbes[key];
@@ -169,6 +179,7 @@ public sealed class TaskbarOccupiedAreaService
         {
             _cacheGeneration++;
             _cache.Clear();
+            _failures.Clear();
         }
     }
 
@@ -177,10 +188,11 @@ public sealed class TaskbarOccupiedAreaService
     {
         lock (_cacheGate)
         {
-            foreach (var key in _cache.Keys.Concat(_activeProbes.Keys)
+            foreach (var key in _cache.Keys.Concat(_activeProbes.Keys).Concat(_failures.Keys)
                          .Where(key => key.TaskbarHandle == taskbarHandle).ToArray())
             {
                 _cache.Remove(key);
+                _failures.Remove(key);
                 _activeProbes.Remove(key);
             }
         }
@@ -233,10 +245,11 @@ public sealed class TaskbarOccupiedAreaService
                 var hadPrevious = _cache.TryGetValue(key, out var previousEntry);
                 var snapshot = ranges.ToArray();
                 _cache[key] = new CacheEntry(completedAtUtc, snapshot, probeId);
+                _failures.Remove(key);
                 PruneOldEntries();
                 // 稳态重复探测结果与上次缓存完全一致时静默续期，不触发冗余 UI 定位回流；首次探测、失效重建或区间真实变化仍立即广播。
                 // Refresh cache silently when a steady-state probe produces identical ranges; initial probes, invalidations, and actual geometry changes still broadcast immediately.
-                if (!hadPrevious || !previousEntry!.Ranges.SequenceEqual(snapshot))
+                if (activeProbe.ConfirmExpansion || !hadPrevious || !previousEntry!.Ranges.SequenceEqual(snapshot))
                 {
                     updated = new TaskbarSafeRangesUpdatedEventArgs(
                         key.TaskbarHandle,
@@ -268,10 +281,20 @@ public sealed class TaskbarOccupiedAreaService
                 probe.Generation != _cacheGeneration || now - probe.StartedAtUtc > ProbeResultTimeout)
             {
                 _activeProbes.Remove(key);
+                if (probe.Generation == _cacheGeneration && !probe.Cancelled)
+                {
+                    if (_failures.Count >= 16 && !_failures.ContainsKey(key))
+                        _failures.Remove(_failures.MinBy(item => item.Value.Until).Key);
+                    int count = Math.Min(5, _failures.GetValueOrDefault(key).Count + 1);
+                    // Keep the first ordinary retry immediate, including the one armed cold retry.
+                    int delay = count == 1 ? 0 : 250 << (count - 1);
+                    _failures[key] = (count, Environment.TickCount64 + delay);
+                    TaskbarOccupiedAreaProbe.LogFailure($"probe unavailable, cooldown={delay}ms");
+                }
                 return;
             }
             if (onOwner)
-                _activeProbes[key] = probe = new(_cacheGeneration, ++_nextProbeId, now, probe.Check, probeId);
+                _activeProbes[key] = probe = new(_cacheGeneration, ++_nextProbeId, now, probe.Check, probeId, probe.ConfirmExpansion);
         }
 
         // 按任务栏合并的队列里，旧尺寸不能抢掉新尺寸。回原调度器串行复核后再发。
@@ -291,8 +314,9 @@ public sealed class TaskbarOccupiedAreaService
             {
                 handler(this, args);
             }
-            catch
+            catch (Exception ex)
             {
+                TaskbarOccupiedAreaProbe.LogFailure($"subscriber {ex.GetType().Name}");
                 // 探测线程不能因为某个已经关闭的宿主事件处理器而终止。
                 // A stale host event handler must not terminate the probe thread.
             }
@@ -323,7 +347,7 @@ public sealed class TaskbarOccupiedAreaService
         int EdgePaddingPixels);
 
     private readonly record struct ActiveProbe(long Generation, long Id, DateTime StartedAtUtc,
-        ColdProbeCheck? Check = null, long? RetryOf = null)
+        ColdProbeCheck? Check = null, long? RetryOf = null, bool ConfirmExpansion = false)
     {
         internal bool Cancelled => RetryOf is { } id && Check?.IsArmed(id) != true;
     }

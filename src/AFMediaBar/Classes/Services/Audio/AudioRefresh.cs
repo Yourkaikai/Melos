@@ -8,6 +8,14 @@ internal static class AudioRefresh
 {
     // Start both reads immediately. Each result returns to the caller's UI context
     // independently, including when the other driver call never completes.
+    internal static Task<T> Observe<T>(Task<T> task)
+    {
+        // A timeout only cancels the wait, not native work that is already in flight.
+        _ = task.ContinueWith(static failed => { _ = failed.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return task;
+    }
+
     internal static Task RunAsync<T>(Func<Task<IReadOnlyList<AudioDeviceOption>>> devices,
         Func<CancellationToken, T> volume, Action<IReadOnlyList<AudioDeviceOption>> applyDevices,
         Action<T> applyVolume, Action<AudioReadPart> failed, CancellationToken lifetime = default,
@@ -24,7 +32,7 @@ internal static class AudioRefresh
             TResult result;
             try
             {
-                result = await read(deadline.Token).WaitAsync(deadline.Token);
+                result = await Observe(read(deadline.Token)).WaitAsync(deadline.Token);
             }
             catch (Exception ex)
             {

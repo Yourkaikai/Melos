@@ -313,7 +313,7 @@ public sealed class NetEaseCloudFavoriteClient
             }
             return await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

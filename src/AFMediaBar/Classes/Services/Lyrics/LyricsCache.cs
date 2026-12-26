@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Settings;
 using AFMediaBar.Classes.Utils;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
@@ -15,7 +16,35 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
     private Entry? _activeMiss;
     private TimeSpan _retryDelay = MissRetryDelay;
 
-    private sealed record Entry(LyricsResult? Result, long StoredAt);
+    // Capture preferences at lookup start, not completion. A user can pick another
+    // row while an earlier automatic lookup is still in flight.
+    internal sealed class Binding(LyricsRequest request)
+    {
+        private IReadOnlyList<SongLyricsChoice> _records = SettingsManager.Current.SongLyricsChoices;
+        private SongLyricsChoice? _selected;
+        private SongLyricsChoice? _original;
+        private bool _resolved;
+
+        internal bool Changed(out SongLyricsChoice? replacement)
+        {
+            var current = SettingsManager.Current.SongLyricsChoices;
+            if (!ReferenceEquals(_records, current))
+            {
+                if (!_resolved) _original = SongLyricsChoice.Match(_records, request);
+                _resolved = true;
+                _selected = SongLyricsChoice.Match(current, request);
+                _records = current;
+            }
+            // An overlay-only match lacks recording-length evidence. The provider must
+            // recheck its entry ID before this cache can serve the new preference.
+            replacement = request.DurationSeconds is > 0 and < 86400 ||
+                request.ChoiceDurationSeconds is > 0 and < 86400 || !string.IsNullOrEmpty(request.NetEaseSongId)
+                ? _selected : null;
+            return _original != _selected;
+        }
+    }
+
+    private sealed record Entry(LyricsResult? Result, long StoredAt, Binding? Selection);
 
     internal int Count
     {
@@ -34,6 +63,14 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
         {
             Entry? entry = null;
             _entries?.TryGetValue(key, out entry);
+            if (entry?.Selection is { } binding && binding.Changed(out var selected))
+            {
+                if (selected is not null && selected.TryGetApplied(out result) && result?.TimingKey == selected.Entry)
+                    return true;
+                // An expired choice or explicit restore invalidates this key only.
+                _entries?.Remove(key);
+                entry = null;
+            }
             // Only uninterrupted playback of the same recording earns a longer pause.
             // Once another key is selected, even a return to this song uses the normal delay.
             if (!ReferenceEquals(entry, _activeMiss))
@@ -44,7 +81,7 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
         }
     }
 
-    public void Set(string key, LyricsResult? result)
+    public void Set(string key, LyricsResult? result, Binding? selection = null)
     {
         lock (_gate)
         {
@@ -52,7 +89,7 @@ internal sealed class LyricsCache(TimeProvider? clock = null)
                 MaxEntryCapacity,
                 static item => LyricsCacheBudgetPolicy.EstimateBytes(item.Result?.Document),
                 LyricsCacheBudgetPolicy.DefaultBudgetBytes);
-            var entry = new Entry(result, _clock.GetTimestamp());
+            var entry = new Entry(result, _clock.GetTimestamp(), selection);
             // Keep the first retry at 30s. Back off to 60s and 120s only for consecutive
             // failed lookups, never for a stale entry left over from a previous session.
             var nextDelay = MissRetryDelay;

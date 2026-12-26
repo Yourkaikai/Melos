@@ -25,6 +25,7 @@ public partial class TaskBarMediaControl
         _volumeOverlayEntering = stage.IsEntering;
         _volumeOverlayDirection = stage.LastDirection;
         _volumeOverlayOverallReveal = stage.OverallReveal;
+        if (!IsVolumeWaterActive) _volumeWheelArea = Rect.Empty;
         RefreshCapsuleOverlayVisibility();
     }
 
@@ -46,9 +47,11 @@ public partial class TaskBarMediaControl
         if (_currentMode != WindowMode.Taskbar || !_isConnected || IsAdvancePruned)
             return;
 
+        CancelProgressScrub(immediate: true);
         SyncVolumeWaterPalette();
         CloseWheelTooltips();
-        bool reducedMotion = !CurrentMotion.UseContinuousMotion || SystemParameters.HighContrast;
+        bool reducedMotion = !CurrentMotion.UseContinuousMotion || SystemParameters.HighContrast ||
+            HardwarePerformanceTierPolicy.CurrentTier == HardwarePerformanceTier.Minimal || !MotionPolicy.SupportsPixelShader3(this);
         CapsuleVolumeWaterLayer.ShowVolume(volumePercent, deltaSteps, previousPercent, reducedMotion);
     }
 

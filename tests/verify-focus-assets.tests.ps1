@@ -18,6 +18,11 @@ try {
     Copy-Item -LiteralPath (Join-Path $source 'Assets\Focus') -Destination $assetDir -Recurse
     & $verify -PublishDir $temp.FullName
 
+    $stale = Join-Path $assetDir 'Focus\stale.js'
+    [IO.File]::WriteAllText($stale, 'removed')
+    Assert-SceneRejected 'stale.js' 'extra'
+    Remove-Item -LiteralPath $stale
+
     # BUG-376. A stale script can match the source length and timestamp.
     $viewer = Join-Path $assetDir 'Focus\viewer.js'
     $stamp = [IO.File]::GetLastWriteTimeUtc($viewer)

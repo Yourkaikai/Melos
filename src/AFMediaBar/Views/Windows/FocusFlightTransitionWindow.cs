@@ -178,19 +178,19 @@ public sealed class FocusFlightTransitionWindow : Window
             : FocusFlightPathPolicy.ResolveFocusTargetMonitor(sourceHandle, target);
         MonitorUtil.MonitorInfo? fallbackTarget = HasUsableMonitor(targetMonitor) ? targetMonitor : null;
 
+        void OpenDirect()
+        {
+            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            DismissSource(sourceWindow, dismissSourceWindow);
+            onFlightStarted?.Invoke();
+            onFlightCompleted?.Invoke();
+        }
+
         // Guard 2: If Focus Mode is already open, bring it to front / move cleanly without re-flying a duplicate card!
         if (FocusLyricsWindow.IsOpen)
         {
             FocusLyricsWindow.TryActivateExisting(fallbackTarget, enterFullscreen: sourceWindow is TaskbarFullPanelWindow);
-            if (dismissSourceWindow && sourceWindow is not null)
-            {
-                try
-                {
-                    if (sourceWindow.IsVisible) sourceWindow.Hide();
-                    if (sourceWindow.IsLoaded) sourceWindow.Close();
-                }
-                catch (InvalidOperationException) { }
-            }
+            DismissSource(sourceWindow, dismissSourceWindow);
             onFlightCompleted?.Invoke();
             return;
         }
@@ -204,20 +204,20 @@ public sealed class FocusFlightTransitionWindow : Window
             !cardElement.IsVisible ||
             PresentationSource.FromVisual(cardElement) is null)
         {
-            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            OpenDirect();
             return;
         }
 
         if (!TryCaptureCardBounds(cardElement, out Rect startRect, out DpiScale sourceDpi))
         {
-            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            OpenDirect();
             return;
         }
 
         var targetRect = targetMonitor.monitorArea;
         if (targetRect.IsEmpty || targetRect.Width <= 0 || targetRect.Height <= 0)
         {
-            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            OpenDirect();
             return;
         }
 
@@ -226,7 +226,7 @@ public sealed class FocusFlightTransitionWindow : Window
             snapshot = TryCaptureCardSnapshot(cardElement, sourceDpi);
         if (snapshot is null)
         {
-            FocusLyricsWindow.Open(mediaSessionService, fallbackTarget);
+            OpenDirect();
             return;
         }
 
@@ -258,7 +258,16 @@ public sealed class FocusFlightTransitionWindow : Window
             onFlightCompleted);
 
         _activeFlight = overlay;
-        overlay.Launch();
+        try { overlay.Launch(); }
+        catch (Exception ex)
+        {
+            AppLogService.Current?.Warn("FocusFlight", ex.Message);
+            overlay._cancelled = true;
+            try { overlay.Close(); }
+            catch (InvalidOperationException) { }
+            finally { overlay.ReleaseFlight(); }
+            if (!overlay._focusOpened) OpenDirect();
+        }
     }
 
     /// <summary>
@@ -743,7 +752,7 @@ public sealed class FocusFlightTransitionWindow : Window
         SyncClipGeometry(dipW, dipH, cornerRadiusDip);
     }
 
-    private static void CancelActiveFlight()
+    internal static void CancelActiveFlight()
     {
         if (_activeFlight is not { } previous)
             return;
@@ -771,7 +780,7 @@ public sealed class FocusFlightTransitionWindow : Window
 
         // First frame is now committed on top of the source card at exact pixel coordinates;
         // hide/close the transient source panel immediately so there is zero double-card ghost.
-        DismissSourceIfRequested();
+        DismissSource(_sourceWindow, _dismissSourceWindow);
         _onFlightStarted?.Invoke();
 
         _flightStarted = true;
@@ -1083,17 +1092,17 @@ public sealed class FocusFlightTransitionWindow : Window
         }
     }
 
-    private void DismissSourceIfRequested()
+    private static void DismissSource(Window? sourceWindow, bool dismiss)
     {
-        if (!_dismissSourceWindow || _sourceWindow is null)
+        if (!dismiss || sourceWindow is null)
             return;
 
         try
         {
-            if (_sourceWindow.IsVisible)
-                _sourceWindow.Hide();
-            if (_sourceWindow.IsLoaded)
-                _sourceWindow.Close();
+            if (sourceWindow.IsVisible)
+                sourceWindow.Hide();
+            if (sourceWindow.IsLoaded)
+                sourceWindow.Close();
         }
         catch (InvalidOperationException)
         {
@@ -1101,8 +1110,9 @@ public sealed class FocusFlightTransitionWindow : Window
         }
     }
 
-    protected override void OnClosed(EventArgs e)
+    private void ReleaseFlight()
     {
+        if (_closed) return;
         _closed = true;
         CompositionTarget.Rendering -= OnRendering;
         SourceInitialized -= OnSourceInitialized;
@@ -1114,6 +1124,11 @@ public sealed class FocusFlightTransitionWindow : Window
         if (ReferenceEquals(_activeFlight, this))
             _activeFlight = null;
 
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ReleaseFlight();
         // Safety net: if the overlay closed unexpectedly before reaching the open threshold and wasn't cancelled,
         // still open Focus mode so the user's action is never lost.
         if (!_focusOpened && !_cancelled && Application.Current?.Dispatcher.HasShutdownStarted == false)

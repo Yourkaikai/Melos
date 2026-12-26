@@ -16,14 +16,53 @@ namespace AFMediaBar.Classes.Services.Updates;
 /// </summary>
 public static class UpdateVersionPolicy
 {
+    private static bool ValidIdentifiers(string value) =>
+        value.Split('.').All(part => part.Length > 0 && part.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
+
+    private static string PreRelease(string value)
+    {
+        var number = value.Trim().Split('+', 2)[0];
+        int dash = number.IndexOf('-');
+        return dash < 0 ? "" : number[(dash + 1)..];
+    }
+
+    internal static string RunningVersion(string? info, Version? assembly)
+    {
+        var numeric = Format(assembly);
+        if (!TryParse(info, out var parsed) || Format(parsed) != numeric)
+            return numeric.Length > 0 ? numeric : "0.0";
+        var label = PreRelease(info!);
+        return label.Length == 0 ? numeric : $"{numeric}-{label}";
+    }
+
+    private static int CompareLabels(string left, string right)
+    {
+        if (left == right) return 0;
+        if (left.Length == 0 || right.Length == 0) return left.Length == 0 ? 1 : -1;
+        var a = left.Split('.');
+        var b = right.Split('.');
+        for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
+        {
+            var an = a[i].All(char.IsAsciiDigit);
+            var bn = b[i].All(char.IsAsciiDigit);
+            if (an != bn) return an ? -1 : 1;
+            var x = an ? a[i].TrimStart('0') : a[i];
+            var y = bn ? b[i].TrimStart('0') : b[i];
+            if (an && x.Length != y.Length) return x.Length.CompareTo(y.Length);
+            int result = string.CompareOrdinal(x, y);
+            if (result != 0) return result;
+        }
+        return a.Length.CompareTo(b.Length);
+    }
+
     /// <summary>数字版本号的最少段数。/ Fewest segments kept in a numeric version.</summary>
     public const int MinimumNumericSegments = 3;
 
     /// <summary>
     /// 解析版本号。接受前后空白、前缀 <c>v</c>/<c>V</c>、1–4 段数字，以及 <c>-preview</c> 与 <c>+build</c> 后缀
-    /// （后缀只被忽略，不参与比较）。
+    /// （数字段解析时去掉后缀，排序时区分预发布）。
     /// Parses a version. Leading and trailing whitespace, a <c>v</c>/<c>V</c> prefix, one to four numeric segments,
-    /// and <c>-preview</c> or <c>+build</c> suffixes are accepted; suffixes are ignored rather than compared.
+    /// and <c>-preview</c> or <c>+build</c> suffixes are accepted; numeric parsing excludes suffixes, while comparison orders prereleases.
     /// </summary>
     /// <param name="value">待解析文本。/ Text to parse.</param>
     /// <param name="version">解析结果；失败时为 <see cref="Version"/> 的全零值。/ Parsed version, or an all-zero value on failure.</param>
@@ -42,11 +81,14 @@ public static class UpdateVersionPolicy
             text = text[1..];
         }
 
-        // 预发布与构建元数据只描述"哪一次构建"，不参与谁更新的判断。
-        // Pre-release and build metadata describe which build this is, not which version is newer.
-        var cut = text.IndexOfAny(['-', '+', ' ']);
+        var cut = text.IndexOfAny(['-', '+']);
         if (cut >= 0)
         {
+            var tail = text[cut..];
+            var build = tail.IndexOf('+');
+            if ((build >= 0 && !ValidIdentifiers(tail[(build + 1)..])) ||
+                (tail[0] == '-' && !ValidIdentifiers(build < 0 ? tail[1..] : tail[1..build])))
+                return false;
             text = text[..cut];
         }
 
@@ -147,6 +189,8 @@ public static class UpdateVersionPolicy
         }
 
         comparison = leftVersion.CompareTo(rightVersion);
+        if (comparison == 0)
+            comparison = CompareLabels(PreRelease(left!), PreRelease(right!));
         return true;
     }
 

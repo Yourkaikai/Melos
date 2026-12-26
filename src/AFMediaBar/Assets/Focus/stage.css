@@ -36,6 +36,7 @@ body[data-polarity="light"] {
 }
 
 html, body {
+  touch-action: pan-x pan-y;
   height: 100%;
   margin: 0;
   background: #0a0c12;
@@ -640,7 +641,7 @@ body:has(#studio-popover:not([data-page="scene"]):is(:popover-open, .\:popover-o
 }
 
 /* ── Cinema Auto-Hide Mode (Gracefully Vanishes like a Movie Player) ─────── */
-body.is-quiet {
+body.is-fullscreen.is-window-active.is-quiet {
   cursor: none;
 }
 
@@ -1419,6 +1420,9 @@ body:has(#window-chrome:not([hidden])) {
 
 .stage-status {
   position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
   bottom: var(--panel-bottom);
   left: 50%;
   translate: -50% 0;
@@ -2140,8 +2144,8 @@ body:has(.stage-popover:is(:popover-open, .\:popover-open)) #focus-now { display
 :where([data-polarity="light"], [data-polarity="bright"]) .verse[data-depth="1"] { opacity: .65; }
 :where([data-polarity="light"], [data-polarity="bright"]) .verse[data-depth="2"] { opacity: .43; }
 .verse:not(:disabled):not([inert]) { pointer-events: auto; cursor: pointer; }
-body.is-quiet .verse:not(:disabled) { cursor: none; }
-body:not(.is-quiet) .verse:not(:disabled):not([inert]):hover,
+body.is-fullscreen.is-window-active.is-quiet .verse:not(:disabled) { cursor: none; }
+body:is(:not(.is-quiet), :not(.is-fullscreen), :not(.is-window-active)) .verse:not(:disabled):not([inert]):hover,
 .verse:focus-visible { opacity: 1; transition-duration: 105ms; }
 .verse:not(:disabled):active { color: color-mix(in srgb, currentColor 74%, var(--stage-accent)); }
 .verse:focus-visible { outline: 1px solid currentColor; outline-offset: 5px; }
@@ -2224,12 +2228,13 @@ body:has(.focus-empty:not([hidden])) #focus-now { display: none; }
   border: none;
   color: #fffaf4;
   background: #101118;
-  cursor: none;
+  cursor: pointer;
   text-align: center;
   text-shadow: 0 .045em .28em rgb(8 11 26 / 26%);
   outline: none;
   --photo-veil: rgb(8 11 24 / 32%);
 }
+body.is-fullscreen.is-window-active #photo { cursor: none; }
 #photo[data-polarity="light"] {
   color: #112a35;
   text-shadow: 0 .04em .3em rgb(250 252 254 / 30%);

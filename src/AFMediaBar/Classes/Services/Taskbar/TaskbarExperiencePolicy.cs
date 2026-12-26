@@ -242,18 +242,26 @@ public static class TaskbarExperiencePolicy
             ? Math.Clamp(value, TaskbarExperienceSettings.MinimumComponentSpacingDip, TaskbarExperienceSettings.MaximumComponentSpacingDip)
             : metrics.SectionGap;
 
-    public static double GetPosition(MediaSnapshot snapshot, DateTimeOffset now)
-    {
-        if (snapshot.Duration <= 0)
-            return 0;
+    public static double GetPosition(MediaSnapshot snapshot, DateTimeOffset now) =>
+        snapshot.Duration > 0 ? ProjectPosition(snapshot, now, snapshot.Duration) : 0;
 
+    // SMTC can publish a real position with no end time. Keep the transport/seek contract separate.
+    internal static bool HasLyricClock(MediaSnapshot snapshot) =>
+        snapshot.Duration > 0 || (snapshot is { IsConnected: true, Lyrics.Document.Lines.Count: > 0, Position: > 0 }
+            && double.IsFinite(snapshot.Position));
+
+    internal static double GetLyricPosition(MediaSnapshot snapshot, DateTimeOffset now) =>
+        HasLyricClock(snapshot) ? ProjectPosition(snapshot, now, snapshot.Duration > 0 ? snapshot.Duration : double.MaxValue) : 0;
+
+    private static double ProjectPosition(MediaSnapshot snapshot, DateTimeOffset now, double limit)
+    {
         var position = snapshot.AppleMusicClock?.Position ?? snapshot.Position;
         if (snapshot.IsPlaying && snapshot.TimelineUpdatedAt != DateTimeOffset.MinValue)
         {
             var elapsed = Math.Max(0, (now - snapshot.TimelineUpdatedAt).TotalSeconds);
-            position += elapsed * (snapshot.PlaybackRate <= 0 ? 1 : snapshot.PlaybackRate);
+            position += elapsed * (snapshot.PlaybackRate > 0 && double.IsFinite(snapshot.PlaybackRate) ? snapshot.PlaybackRate : 1);
         }
 
-        return Math.Clamp(position, 0, snapshot.AppleMusicClock?.Limit ?? snapshot.Duration);
+        return double.IsFinite(position) ? Math.Clamp(position, 0, snapshot.AppleMusicClock?.Limit ?? limit) : 0;
     }
 }

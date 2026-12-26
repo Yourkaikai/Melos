@@ -19,9 +19,6 @@ public static class MemoryPrunePolicy
     /// <summary>用户多久没有输入才算"用户空闲"/ How long without user input counts as user-idle.</summary>
     public static readonly TimeSpan UserIdleThreshold = TimeSpan.FromMinutes(10);
 
-    /// <summary>同一档位下重复执行深度回收的最小间隔（显示一直关着时，定期再收一次）。/ Minimum interval between deep actions at one level.</summary>
-    public static readonly TimeSpan MinimumReapply = TimeSpan.FromMinutes(10);
-
     /// <summary>空闲档位的评估周期：阈值是分钟级，30 秒一次足够，且不会成为新的常驻唤醒源。
     /// Evaluation period for the idle level: the thresholds are measured in minutes, so 30 seconds is plenty and stays a negligible wakeup source.</summary>
     public static readonly TimeSpan EvaluationInterval = TimeSpan.FromSeconds(30);
@@ -39,12 +36,12 @@ public static class MemoryPrunePolicy
     /// <summary>显示器关闭但系统未睡眠时的兜底周期：进入与退出都由广播驱动，这里只是防止广播丢失后卡在剪枝状态。
     /// Safety period while the display is off but the system has not suspended: both edges are driven by broadcasts, so this only guards against
     /// a lost broadcast leaving the process pruned forever.</summary>
-    public static readonly TimeSpan DisplayOffEvaluationInterval = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan DisplayOffEvaluationInterval = TimeSpan.FromMinutes(10);
 
     /// <summary>睡眠期间的评估周期：机器已经在睡，进程不该再定时醒来，唤醒通知会立刻把状态改回来。
     /// Evaluation period while suspending: the machine is already asleep, so the process should not keep waking up; the resume notification turns
     /// the state back immediately.</summary>
-    public static readonly TimeSpan SuspendedEvaluationInterval = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan SuspendedEvaluationInterval = DisplayOffEvaluationInterval;
 
     /// <summary>
     /// 返回某一档位下的评估周期。
@@ -91,26 +88,12 @@ public static class MemoryPrunePolicy
         return MemoryPruneLevel.None;
     }
 
-    /// <summary>
-    /// 判断是否该执行（或在同一档位下重新执行）深度回收。
-    /// Decides whether the deep actions should run now, or run again while the level has not changed.
-    /// </summary>
-    /// <param name="level">解析出的档位 / The resolved level.</param>
-    /// <param name="appliedLevel">上一次已应用的档位 / The level applied last.</param>
-    /// <param name="sinceLastDeepAction">距上一次深度回收的时长 / Time since the last deep action.</param>
-    /// <returns>需要执行时为 true / True when the actions should run.</returns>
-    public static bool ShouldApply(MemoryPruneLevel level, MemoryPruneLevel appliedLevel, TimeSpan sinceLastDeepAction)
-    {
-        if (level != appliedLevel)
-        {
-            return true;
-        }
+    /// <summary>只在档位变化时通知参与者。Notify participants only on transitions.</summary>
+    public static bool ShouldApply(MemoryPruneLevel level, MemoryPruneLevel appliedLevel) =>
+        level != appliedLevel;
 
-        // 档位没变时只有"确实要回收工作集"的两档值得重做；空闲档只清缓存，反复清没有意义。
-        // While the level is unchanged, only the two levels that really reclaim the working set are worth repeating; the idle level only
-        // drops caches, and dropping them again and again achieves nothing.
-        return level >= MemoryPruneLevel.DisplayOff && sinceLastDeepAction >= MinimumReapply;
-    }
+    internal static bool NeedsProcessChange(MemoryPruneLevel level, MemoryPruneLevel previous) =>
+        level != previous && (previous < MemoryPruneLevel.DisplayOff || level < MemoryPruneLevel.DisplayOff);
 }
 
 /// <summary>

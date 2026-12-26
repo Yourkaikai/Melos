@@ -230,7 +230,7 @@ internal static class SettingsSymptomSearch
         var dictionary = Vocabulary.GetAlternateLookup<ReadOnlySpan<char>>();
         while (!text.IsEmpty)
         {
-            if (" ,，。?？!！".Contains(text[0]))
+            if (" ,，。、?？!！".Contains(text[0]) || text[0] == '.' && (text.Length == 1 || char.IsWhiteSpace(text[1])))
             {
                 text = text[1..];
                 continue;
@@ -241,7 +241,7 @@ internal static class SettingsSymptomSearch
             {
                 while (count < text.Length && char.IsAsciiDigit(text[count])) count++;
                 if (count > 4) return false;
-                if (count < text.Length && text[count] == '.')
+                if (count + 1 < text.Length && text[count] == '.' && char.IsAsciiDigit(text[count + 1]))
                 {
                     int start = ++count;
                     while (count < text.Length && char.IsAsciiDigit(text[count])) count++;

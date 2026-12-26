@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: './',
   build: {
-    target: 'esnext',
+    target: 'es2020',
+    cssTarget: ['safari13', 'chrome83', 'firefox78'],
     outDir: 'dist',
     sourcemap: false,
   },

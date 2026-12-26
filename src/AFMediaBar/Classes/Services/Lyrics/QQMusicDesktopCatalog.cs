@@ -110,7 +110,7 @@ internal static class QQMusicDesktopCatalog
         {
             return default;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
         {
             return default;
         }
@@ -170,9 +170,8 @@ internal static class QQMusicDesktopCatalog
              SameAlbum(request.Album, album.Name, allowAlias)) &&
             song.Singer is { Length: > 0 } singers &&
             (SameLabel(request.Artist, string.Join("/", singers.Select(singer => singer.Name)), false) ||
-             requestArtists.Length == singers.Length && requestArtists.Zip(singers,
-                 (expected, singer) => SameArtist(expected, singer.Title, allowAlias) ||
-                                       SameArtist(expected, singer.Name, allowAlias)).All(static same => same)) &&
+             MatchArtists(requestArtists, singers, (expected, singer) =>
+                    SameArtist(expected, singer.Title, allowAlias) || SameArtist(expected, singer.Name, allowAlias))) &&
             (duration is null || song.Interval > 0 && Math.Abs(song.Interval * 1000d - duration.Value) <= 2000))
             .ToArray();
 
@@ -213,10 +212,24 @@ internal static class QQMusicDesktopCatalog
     internal static bool SameAlbum(string? expected, string? actual, bool allowAlias) =>
         SameLabel(AlbumName(expected), AlbumName(actual), allowAlias);
 
+    internal static bool MatchArtists<T>(string[] expected, T[] singers, Func<string, T, bool> matches)
+    {
+        if (expected.Length == 0 || expected.Length != singers.Length || singers.Length > 256) return false;
+        var used = new bool[singers.Length];
+        foreach (var artist in expected)
+        {
+            int i = 0;
+            while (i < singers.Length && (used[i] || !matches(artist, singers[i]))) i++;
+            if (i == singers.Length) return false;
+            used[i] = true;
+        }
+        return true;
+    }
+
     internal static bool SameArtist(string? expected, string? actual, bool allowAlias)
     {
-        var left = Normalize(expected);
-        var right = Normalize(actual);
+        var left = LyricsMatchPolicy.NormalizeText(expected ?? "");
+        var right = LyricsMatchPolicy.NormalizeText(actual ?? "");
         if (left.Length == 0 || right.Length == 0) return false;
         if (left.Equals(right, StringComparison.OrdinalIgnoreCase)) return true;
         return allowAlias && (ArtistName(left).Equals(right, StringComparison.OrdinalIgnoreCase) ||
@@ -232,7 +245,7 @@ internal static class QQMusicDesktopCatalog
         if (!parts.Success) return normalized;
         var primary = parts.Groups[1].Value.TrimEnd();
         var reading = parts.Groups[2].Value.Trim();
-        var original = GetScript(primary);
+        var original = GetScript(primary, allowMixedArtist: true);
         var alias = GetScript(reading);
         if (primary.IndexOfAny(['(', ')']) >= 0 || original == LabelScript.Unknown ||
             alias == LabelScript.Unknown || original == alias ||
@@ -249,8 +262,8 @@ internal static class QQMusicDesktopCatalog
 
     internal static bool SameLabel(string? expected, string? actual, bool allowAlias, bool allowHanOnly = false)
     {
-        var left = Normalize(expected);
-        var right = Normalize(actual);
+        var left = LyricsMatchPolicy.NormalizeText(expected ?? "");
+        var right = LyricsMatchPolicy.NormalizeText(actual ?? "");
         if (left.Length == 0 || right.Length == 0)
             return false;
         if (left.Equals(right, StringComparison.OrdinalIgnoreCase))
@@ -295,9 +308,9 @@ internal static class QQMusicDesktopCatalog
         "라이브", "버전", "반주", "커버", "리믹스", "연주", "무반주"
     ];
 
-    private enum LabelScript { Unknown, Latin, Korean, Han, Japanese }
+    private enum LabelScript { Unknown, Latin, Korean, Han, Japanese, MixedArtist }
 
-    private static LabelScript GetScript(string text)
+    private static LabelScript GetScript(string text, bool allowMixedArtist = false)
     {
         var result = LabelScript.Unknown;
         foreach (var ch in text)
@@ -307,12 +320,20 @@ internal static class QQMusicDesktopCatalog
             {
                 >= '\uac00' and <= '\ud7a3' => LabelScript.Korean,
                 >= '\u3041' and <= '\u3096' or >= '\u30a1' and <= '\u30fa' or '\u30fc' => LabelScript.Japanese,
-                >= '\u3400' and <= '\u9fff' => LabelScript.Han,
-                >= 'A' and <= 'Z' or >= 'a' and <= 'z' => LabelScript.Latin,
+                '々' or >= '\u3400' and <= '\u9fff' => LabelScript.Han,
+                >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '\u00c0' and <= '\u024f' or
+                    >= '\u1e00' and <= '\u1eff' => LabelScript.Latin,
                 _ => LabelScript.Unknown
             };
             if (script == LabelScript.Han && result == LabelScript.Japanese) continue;
             if (script == LabelScript.Japanese && result == LabelScript.Han) result = LabelScript.Japanese;
+            if (allowMixedArtist && script is LabelScript.Han or LabelScript.Japanese or LabelScript.Latin &&
+                (result == LabelScript.MixedArtist || result == LabelScript.Latin && script != LabelScript.Latin ||
+                    result is LabelScript.Han or LabelScript.Japanese && script == LabelScript.Latin))
+            {
+                result = LabelScript.MixedArtist;
+                continue;
+            }
             if (script == LabelScript.Unknown || result != LabelScript.Unknown && result != script)
                 return LabelScript.Unknown;
             result = script;

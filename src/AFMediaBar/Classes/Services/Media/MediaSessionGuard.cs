@@ -18,7 +18,40 @@ internal static class MediaSessionGuard
     // WinRT Cancel() can itself block. Release the reader even while native cancellation is still in progress.
     internal static Task<T> WaitForReadAsync<T>(Windows.Foundation.IAsyncOperation<T> operation, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested ? Task.FromCanceled<T>(cancellationToken) :
-            operation.AsTask(cancellationToken).WaitAsync(cancellationToken);
+            ObserveUntilAsync(operation.AsTask(cancellationToken), cancellationToken);
+
+    internal static async Task<T> ObserveUntilAsync<T>(Task<T> task, CancellationToken cancellationToken)
+    {
+        try { return await task.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            _ = task.ContinueWith(static t => { _ = t.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    internal static async Task<bool> WaitForCommandAsync(Task<bool> command)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return await ObserveUntilAsync(command, limit.Token).ConfigureAwait(false);
+    }
+
+    internal static double Duration(TimeSpan start, TimeSpan end) =>
+        end <= start || end == TimeSpan.MaxValue || start == TimeSpan.MinValue ||
+        end.TotalSeconds - start.TotalSeconds > TimeSpan.MaxValue.TotalSeconds ? 0 :
+        end.TotalSeconds - start.TotalSeconds;
+
+    internal static double Position(TimeSpan position, TimeSpan start, double duration) =>
+        position == TimeSpan.MaxValue || start == TimeSpan.MinValue ? 0 :
+        Math.Clamp(position.TotalSeconds - start.TotalSeconds, 0, duration > 0 ? duration : double.MaxValue);
+
+    internal static string? SourceId(GlobalSystemMediaTransportControlsSession? session)
+    {
+        try { return session?.SourceAppUserModelId; }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or
+            System.Runtime.InteropServices.COMException) { return null; }
+    }
 
     // Bound all passive metadata reads, including QQ. One stuck operation must not
     // keep a reader busy forever and silence subsequent session notifications.

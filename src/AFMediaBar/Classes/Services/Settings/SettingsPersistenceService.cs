@@ -147,7 +147,7 @@ public sealed class SettingsPersistenceService : IDisposable
     public void OpenSettingsFolder()
     {
         Directory.CreateDirectory(_directoryPath);
-        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{_directoryPath}\"", UseShellExecute = true });
+        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { _directoryPath } });
     }
 
     /// <summary>等待当前防抖写入并同步落盘（独立在 <c>_saveGate</c> 上串行化物理磁盘刷写，不阻塞 UI 线程的设置变更通知）。 / Flushes pending debounced writes synchronously under a dedicated save lock without blocking UI-thread setting updates on <c>_gate</c>.</summary>
@@ -438,7 +438,6 @@ public sealed class SettingsPersistenceService : IDisposable
     internal async Task<bool> TryFlushForUpdateAsync(CancellationToken cancellationToken = default)
     {
         if (CanExitForUpdate) return true;
-        if (IsStartupReadPending) return false;
         await FlushAsync(cancellationToken).ConfigureAwait(false);
         return CanExitForUpdate;
     }
@@ -726,15 +725,35 @@ public sealed class SettingsPersistenceService : IDisposable
 
     private AppSettings ReadEnvelope(string path) => ReadEnvelope(path, out _);
 
+    private JsonObject? _defaultSections;
+    private JsonObject Defaults() => _defaultSections ??= JsonSerializer.SerializeToNode(new AppSettings(), _jsonOptions)!.AsObject();
+
+    private static void FillMissing(JsonObject current, JsonObject defaults)
+    {
+        foreach (var (key, value) in defaults)
+        {
+            if (value is null || key.Equals("contentHeightDip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (current[key] is null) current[key] = value.DeepClone();
+            else if (value is JsonObject nested && current[key] is JsonObject child)
+                FillMissing(child, nested);
+        }
+        foreach (var key in new[] { "interludeStyle", "melodyStyle" })
+        {
+            if (current[key] is JsonValue item && defaults[key] != null &&
+                !(item.TryGetValue<string>(out var name) && Enum.TryParse<PanelMelodyStyle>(name, true, out var style) && Enum.IsDefined(style)) &&
+                !(item.TryGetValue<int>(out int number) && Enum.IsDefined((PanelMelodyStyle)number)))
+                current[key] = defaults[key]!.DeepClone();
+        }
+    }
+
     private AppSettings ReadEnvelope(string path, out StartupMarker startupMarker, string? json = null)
     {
         bool legacyNull = false;
-        var node = JsonNode.Parse(json ?? File.ReadAllText(path), documentOptions: new JsonDocumentOptions
+        var node = JsonNode.Parse(json ?? File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true }, documentOptions: new JsonDocumentOptions
         {
             AllowTrailingCommas = _jsonOptions.AllowTrailingCommas,
             CommentHandling = _jsonOptions.ReadCommentHandling
         }) as JsonObject ?? throw new JsonException("Settings envelope must be an object.");
-        if (path == _userDefaultsPath || path == _backupPath)
         {
             // Future schemas may use a different payload shape. Never label them as damaged.
             var schema = node.FirstOrDefault(item => item.Key.Equals("schemaVersion", StringComparison.OrdinalIgnoreCase)).Value;
@@ -752,6 +771,16 @@ public sealed class SettingsPersistenceService : IDisposable
             // Some section setters normalize immediately and cannot accept a null argument.
             foreach (var property in settings.Where(item => item.Value is null).Select(item => item.Key).ToArray())
                 settings.Remove(property);
+
+            // A partial value-type section would otherwise be deserialized with zeroed constructor
+            // parameters. Merge only known option objects, never account data, maps or collections.
+            foreach (var section in new[] { "interaction", "update", "spectrumComponent", "performanceComponent",
+                "taskbarExperience", "trackChangeNotification", "qqMusicFavorite", "netEaseFavorite",
+                "fullPanelPresentation", "desktopCard" })
+            {
+                if (settings[section] is JsonObject current && Defaults()[section] is JsonObject defaults)
+                    FillMissing(current, defaults);
+            }
         }
         var envelope = node.Deserialize<SettingsEnvelope>(_jsonOptions)
             ?? throw new JsonException("Settings envelope is empty.");
@@ -887,7 +916,10 @@ public sealed class SettingsPersistenceService : IDisposable
 
         private static TEnum DefaultValue()
         {
-            object value = typeof(TEnum) == typeof(TrayWheelBehavior) ? TrayWheelBehavior.AdjustVolume :
+            object value = typeof(TEnum) == typeof(AccentColorMode) ? AppearanceSettings.Default.AccentColorMode :
+                typeof(TEnum) == typeof(CapsuleMotionMode) ? TaskbarExperienceSettings.Default.CapsuleMotionMode :
+                typeof(TEnum) == typeof(SpectrumStyle) ? SpectrumComponentSettings.Default.Style :
+                typeof(TEnum) == typeof(TrayWheelBehavior) ? TrayWheelBehavior.AdjustVolume :
                 typeof(TEnum) == typeof(LyricsSecondaryLineMode) ? LyricsSecondaryLineMode.Translation :
                 typeof(TEnum) == typeof(TaskbarBarPosition) ? TaskbarBarPosition.Auto :
                 typeof(TEnum) == typeof(LayoutOrientationMode) ? LayoutOrientationMode.Auto :

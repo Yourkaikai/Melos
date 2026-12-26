@@ -53,7 +53,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Pill"
+                            <Border x:Name="Surface" RenderTransformOrigin="0.5,0.5"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -68,10 +68,10 @@
                                     <Setter TargetName="HoverWash" Property="Opacity" Value="1" />
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.80" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.80" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.45" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.45" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -92,7 +92,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Pill"
+                            <Border x:Name="Surface" RenderTransformOrigin="0.5,0.5"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -107,10 +107,10 @@
                                     <Setter TargetName="HoverWash" Property="Opacity" Value="1" />
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.82" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.82" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.42" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.42" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -140,7 +140,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Pill"
+                            <Border x:Name="Surface" RenderTransformOrigin="0.5,0.5"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -150,10 +150,10 @@
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource HiFiDockHoverBrush}" />
+                                    <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HiFiDockHoverBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.78" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.78" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -175,7 +175,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Pill"
+                            <Border x:Name="Surface" RenderTransformOrigin="0.5,0.5"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -190,7 +190,7 @@
                                     <Setter TargetName="HoverWash" Property="Opacity" Value="1" />
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Pill" Property="Opacity" Value="0.78" />
+                                    <Setter TargetName="Surface" Property="Opacity" Value="0.78" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

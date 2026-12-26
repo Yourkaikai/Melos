@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text;
+using AFMediaBar.Classes.Interop;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using AFMediaBar.Classes.Abstractions;
@@ -17,7 +19,7 @@ namespace AFMediaBar.Classes.Services;
 internal static class ITunesAutomation
 {
     internal const string Source = "iTunes.exe";
-    internal delegate bool Connect(Func<object, string, bool> action);
+    internal delegate bool Connect(Func<bool> valid, Func<object, string, bool> action);
 
     [DllImport("oleaut32.dll", ExactSpelling = true)]
     private static extern int GetActiveObject(in Guid clsid, IntPtr reserved,
@@ -34,14 +36,14 @@ internal static class ITunesAutomation
     private static extern int CoCreateInstance(in Guid clsid, IntPtr outer, uint context, in Guid iid,
         [MarshalAs(UnmanagedType.IDispatch)] out object? instance);
 
-    internal static bool WithRunningPlayer(Func<object, string, bool> action)
+    internal static bool WithRunningPlayer(Func<bool> valid, Func<object, string, bool> action)
     {
         using var current = Process.GetCurrentProcess();
         var processes = Process.GetProcessesByName("iTunes");
         try
         {
             var process = processes.SingleOrDefault(p => p.SessionId == current.SessionId && !p.HasExited);
-            return process is not null && WithPlayer(process, ApplicationClass, action);
+            return process is not null && WithPlayer(process, ApplicationClass, valid, action);
         }
         finally
         {
@@ -49,9 +51,40 @@ internal static class ITunesAutomation
         }
     }
 
-    internal static bool WithPlayer(Process process, Guid clsid, Func<object, string, bool> action)
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsHungAppWindow(nint window);
+
+    internal static bool CanActivate(string className, bool enabled, bool hung) =>
+        enabled && !hung && !string.IsNullOrWhiteSpace(className) &&
+        className is not ("#32770" or "Ghost" or "tooltips_class32");
+
+    private static nint ActiveApplicationWindow(Process process)
     {
-        if (process.HasExited) return false;
+        // WaitForInputIdle stays true while the application saves its library.
+        // Do not try the local class factory once the main window is gone or
+        // disabled by a modal shutdown dialog. ROT reads need no activation.
+        process.Refresh();
+        var window = process.MainWindowHandle;
+        if (process.HasExited || !BackgroundPlayerWindow.Owns(window, process.Id)) return 0;
+        var name = new StringBuilder(256);
+        return NativeMethods.GetClassName(window, name, name.Capacity) > 0 &&
+            CanActivate(name.ToString(), IsWindowEnabled(window), IsHungAppWindow(window)) ? window : 0;
+    }
+
+    // A ROT lookup can outlive the request. Never start a fresh activation for a retired poll.
+    internal static bool CanUseLocalServer(Func<bool> valid, Func<nint> window, Func<bool> idle)
+    {
+        if (!valid()) return false;
+        var main = window();
+        return main != 0 && idle() && window() == main && valid();
+    }
+
+    internal static bool WithPlayer(Process process, Guid clsid, Func<bool> valid, Func<object, string, bool> action)
+    {
+        if (process.HasExited || !valid()) return false;
         object? app = null;
         try
         {
@@ -60,11 +93,13 @@ internal static class ITunesAutomation
             if (hr == ObjectUnavailable)
             {
                 // Some editions only expose a class factory. Do not start a player during discovery.
-                if (!process.WaitForInputIdle(0) || process.HasExited) return false;
+                // Refuse a replacement dialog even when the original process still owns it.
+                if (!CanUseLocalServer(valid, () => ActiveApplicationWindow(process), () => process.WaitForInputIdle(0)))
+                    return false;
                 hr = CoCreateInstance(in clsid, IntPtr.Zero, LocalServer, in DispatchInterface, out app);
             }
             Marshal.ThrowExceptionForHR(hr);
-            return app is not null && !process.HasExited && action(app, instance);
+            return app is not null && !process.HasExited && valid() && action(app, instance);
         }
         finally { Release(app); }
     }

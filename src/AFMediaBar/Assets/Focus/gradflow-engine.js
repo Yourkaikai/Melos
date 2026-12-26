@@ -511,7 +511,8 @@
           for (int n = 0; n < 5; n++) {
             float tt = t * (1.0 - 3.5 / float(n + 1));
             i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
-            c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten)));
+            vec2 divisor = max(abs(vec2(sin(i.x + tt), cos(i.y + tt))), vec2(0.00001));
+            c += 1.0 / max(length(p * inten / divisor), 0.00001);
           }
           c /= 5.0;
           c = 1.17 - pow(c, 1.4);
@@ -1163,6 +1164,7 @@
         lost = false;
         if (initGLResources()) {
           requestProgram(state.type);
+          document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: activeStageId }));
         }
       });
       canvas = targetCanvas;
@@ -1414,6 +1416,7 @@
         state.mix = 1;
         state.prevType = state.type;
         current = targetCfg;
+        releaseFBOs();
       }
     }
 
@@ -1494,6 +1497,13 @@
     const prevProg = needMorph ? requestProgram(state.prevType) : null;
 
     if (!targetProg) {
+      if (programs.get(state.type)?.status !== 'compiling') {
+        transitionStart = 0;
+        state.mix = 1;
+        state.prevType = state.type;
+        releaseFBOs();
+        return null;
+      }
       if ((reduced || paused) && stage?.id && programs.get(state.type)?.status === 'compiling') {
         scheduleReadyWatch(stage.id, state.type);
       }

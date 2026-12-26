@@ -19,7 +19,7 @@
   const emojiFamily = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",emoji';
   const flagFamily = '"Focus Lyric Flags",' + emojiFamily;
 
-  let cached = null;
+  let cached = null, prepared = null;
   let flagFontStarted = false;
   let flagFontReady = false;
   const MAX_TEXT_MASK_POOL = 64;
@@ -42,6 +42,7 @@
 
   function recyclePlanGlyphs(plan) {
     if (!plan?.glyphs) return;
+    window.focusKineticStage?.release?.(plan);
     for (const glyph of plan.glyphs) {
       const mask = glyph?.mask;
       if (!mask) continue;
@@ -70,7 +71,7 @@
   function loadFlagFont() {
     if (flagFontStarted || typeof FontFace !== 'function') return;
     flagFontStarted = true;
-    new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2")').load().then(face => {
+    new FontFace('Focus Lyric Flags', 'url("./lyric-flags.woff2?v=20261226-focus")').load().then(face => {
       document.fonts.add(face);
       flagFontReady = true;
       window.dispatchEvent(new Event('focus-flag-font-ready'));
@@ -237,31 +238,37 @@
     return { glyphs, rows, font, size, width: box.width / scale, height: box.height / scale };
   }
 
-  function layout(ctx, frame, stage, inkStyle, reserveStickers = false, measureOnly = false) {
+  function layout(ctx, frame, stage, inkStyle, reserveStickers = false, measureOnly = false, warm = false) {
     const verse = frame.verse;
     const { w, h, text, parts } = frame;
     const hasTranslation = reserveStickers && Boolean(frame.hasTranslation);
-    const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+    const tier = document.body?.dataset?.perfTier;
+    const density = tier === 'minimal' ? 1 : tier === 'efficiency' ? 1.15 :
+      Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
     const stageId = typeof stage === 'string' ? stage : (stage?.id || 'cyber');
     const styleKey = inkStyle || (typeof stage === 'object' ? stage?.inkStyle : null) || 'silk';
-    if (cached && cached.verse === verse && cached.w === w && cached.h === h && cached.text === text &&
-        cached.stageId === stageId && cached.styleKey === styleKey && cached.density === density &&
-        cached.flagFontReady === flagFontReady && cached.reserveStickers === reserveStickers &&
-        cached.hasTranslation === hasTranslation) {
-      if (cached.parts === parts) return cached;
-      if (Array.isArray(parts) && parts.length === cached.parts?.length &&
-          parts.every((part, index) => part === cached.parts[index])) {
-        cached.parts = parts;
-        return cached;
+    const matches = plan => plan && plan.verse === verse && plan.w === w && plan.h === h &&
+      plan.text === text && plan.stageId === stageId && plan.styleKey === styleKey &&
+      plan.density === density && plan.type === frame.lyricType && plan.flagFontReady === flagFontReady &&
+      plan.reserveStickers === reserveStickers && plan.hasTranslation === hasTranslation &&
+      (plan.parts === parts || (Array.isArray(parts) && parts.length === plan.parts?.length &&
+        parts.every((part, index) => part === plan.parts[index])));
+    if (!warm && matches(cached)) return cached;
+    if (!measureOnly) {
+      if (warm) {
+        recyclePlanGlyphs(prepared);
+        prepared = null;
+      } else {
+        recyclePlanGlyphs(cached);
+        cached = null;
+        if (matches(prepared)) {
+          cached = prepared;
+          prepared = null;
+          return cached;
+        }
       }
     }
-
-    // Measuring the neighbouring cue must not evict the live glyph masks.
-    if (!measureOnly) {
-      recyclePlanGlyphs(cached);
-      cached = null;
-    }
-
+    if (text.length > 720) return { glyphs: [], size: 0 };
     const stageObj = typeof stage === 'string' ? window.focusCatalog?.resolveStage(stage) : stage;
     const typo = resolveTypography(stageObj, styleKey);
     const type = frame.lyricType;
@@ -274,6 +281,7 @@
       typo.weight = 400;
     }
     const chars = splitGraphemes(text);
+    if (chars.length > 180) return { glyphs: [], size: 0 };
     const brief = chars.length <= 5;
     if (brief && !(stageObj?.id === 'gold' && styleKey === 'stardust')) typo.tracking = Math.max(.11, typo.tracking);
     else if (chars.length > 15) typo.tracking = Math.min(.055, typo.tracking);
@@ -413,8 +421,8 @@
 
     ctx.restore();
     if (measureOnly) return { glyphs, font, size };
-    cached = {
-      parts, text, stageId, styleKey, density, flagFontReady, reserveStickers, hasTranslation,
+    const plan = {
+      type: frame.lyricType, parts, text, stageId, styleKey, density, flagFontReady, reserveStickers, hasTranslation,
       w, h,
       size,
       font,
@@ -428,16 +436,23 @@
       glyphs,
       colorGlyphs,
     };
-    return cached;
+    if (warm) prepared = plan;
+    else cached = plan;
+    return plan;
   }
 
   window.focusStageType = {
     layout, measureVerse,
+    discardPrepared() {
+      recyclePlanGlyphs(prepared);
+      prepared = null;
+    },
     clear() {
       recyclePlanGlyphs(cached);
       cached = null;
     },
     dispose() {
+      this.discardPrepared();
       recyclePlanGlyphs(cached);
       cached = null;
       releaseMaskPools();

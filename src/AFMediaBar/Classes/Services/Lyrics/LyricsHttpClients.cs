@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.IO;
 
 namespace AFMediaBar.Classes.Services.Lyrics;
 
@@ -40,6 +42,55 @@ internal static class LyricsHttpClients
         return response.IsSuccessStatusCode;
     }
 
+    // Race address families for the handler's selected endpoint (including a system proxy).
+    // HTTP, TLS, proxy authentication and certificate validation remain owned by the handler.
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    {
+        var endpoint = context.DnsEndPoint;
+        var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, token).ConfigureAwait(false);
+        var families = addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork ||
+            a.AddressFamily == AddressFamily.InterNetworkV6 && Socket.OSSupportsIPv6)
+            .GroupBy(a => a.AddressFamily).Select(g => g.ToArray()).ToArray();
+        if (families.Length == 0) throw new SocketException((int)SocketError.HostNotFound);
+
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var first = OpenAsync(families[0]);
+        if (families.Length == 1) return await first.ConfigureAwait(false);
+        var delay = Task.Delay(250, pending.Token);
+        if (await Task.WhenAny(first, delay).ConfigureAwait(false) == first && first.IsCompletedSuccessfully)
+        {
+            pending.Cancel();
+            return await first.ConfigureAwait(false);
+        }
+
+        var second = OpenAsync(families[1]);
+        var completed = await Task.WhenAny(first, second).ConfigureAwait(false);
+        var other = completed == first ? second : first;
+        if (!completed.IsCompletedSuccessfully)
+        {
+            _ = completed.Exception;
+            return await other.ConfigureAwait(false);
+        }
+        pending.Cancel();
+        _ = other.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully) t.Result.Dispose();
+            else _ = t.Exception;
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return await completed.ConfigureAwait(false);
+
+        async Task<Stream> OpenAsync(IPAddress[] ips)
+        {
+            var socket = new Socket(ips[0].AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(ips, endpoint.Port, pending.Token).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch { socket.Dispose(); throw; }
+        }
+    }
+
     private static HttpClient CreateClient(string userAgent)
     {
         var handler = new SocketsHttpHandler
@@ -50,11 +101,13 @@ internal static class LyricsHttpClients
             PooledConnectionLifetime = PooledConnectionLifetime,
             PooledConnectionIdleTimeout = PooledConnectionIdleTimeout,
             MaxConnectionsPerServer = 8,
-            ConnectTimeout = ConnectTimeout
+            ConnectTimeout = ConnectTimeout,
+            ConnectCallback = ConnectAsync
         };
 
         var client = new HttpClient(handler, disposeHandler: true)
         {
+            MaxResponseContentBufferSize = 4 * 1024 * 1024,
             Timeout = DefaultRequestTimeout
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);

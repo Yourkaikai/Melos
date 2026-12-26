@@ -140,7 +140,39 @@ public static class SolidCardThemePalette
 
     /// <summary>返回适合当前纯色底面的主前景色（深墨 <c>#181C24</c> 或纯白 <c>#FFFFFF</c>）。 / Returns the primary foreground ink for the solid surface.</summary>
     public static Color ResolvePrimaryInk(Color background) =>
-        IsLightSurface(background) ? LightSurfaceInk : DarkSurfaceInk;
+        ContrastInk(IsLightSurface(background) ? LightSurfaceInk : DarkSurfaceInk, background);
+
+    internal static Color ContrastInk(Color ink, Color surface, double required = 4.5)
+    {
+        bool Readable(Color candidate) => PanelArtworkPalettePolicy.ContrastRatio(
+            CapsuleContrastPolicy.Composite(candidate, surface), surface) >= required;
+        if (Readable(ink)) return ink;
+        var opaque = Color.FromRgb(ink.R, ink.G, ink.B);
+        if (!Readable(opaque))
+            opaque = ComputeRelativeLuminance(surface) >= .179 ? Colors.Black : Colors.White;
+        int lo = ink.A, hi = 255;
+        while (lo < hi)
+        {
+            int alpha = (lo + hi) / 2;
+            if (Readable(Color.FromArgb((byte)alpha, opaque.R, opaque.G, opaque.B))) hi = alpha;
+            else lo = alpha + 1;
+        }
+        return Color.FromArgb((byte)lo, opaque.R, opaque.G, opaque.B);
+    }
+
+    internal static PanelColorFieldPolicy.ColorFieldPalette SystemPalette()
+    {
+        var surface = System.Windows.SystemColors.WindowColor;
+        var ink = System.Windows.SystemColors.WindowTextColor;
+        var field = BuildColorFieldPalette(surface, false, true);
+        return field with
+        {
+            DockInk = ink, DockInkStrong = ink, LyricSung = ink, LyricUnsung = ink, LyricPeak = ink,
+            LyricContext = ink, OrbButtonInk = ink, ProgressTip = ink, ProgressTail = ink,
+            HeartActive = ink, CardBorder = ink, DockBorder = ink, LyricHalo = Colors.Transparent,
+            DockHover = Colors.Transparent, OuterAura = Colors.Transparent
+        };
+    }
 
     /// <summary>
     /// 为纯色背景构建完整的卡片配色（底色平直纯净无杂光，歌词、图标、播放按钮与进度条自动按明暗对比度适配）。
@@ -166,7 +198,7 @@ public static class SolidCardThemePalette
 
         if (light)
         {
-            var ink = neutral ? Gray(0x1B) : LightSurfaceInk;
+            var ink = ContrastInk(neutral ? Gray(0x1B) : LightSurfaceInk, surface);
             var accentDark = chromatic
                 ? new OklchColor(0.28, Math.Min(0.11, ok.C * 1.15), ok.H).ToColor()
                 : neutral ? Gray(0x30) : Color.FromRgb(0x28, 0x30, 0x3E);
@@ -189,12 +221,12 @@ public static class SolidCardThemePalette
                 CardTopSheen: Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
                 LyricSung: ink,
                 LyricPeak: accentDark,
-                LyricUnsung: Color.FromArgb(0x7C, ink.R, ink.G, ink.B),
-                LyricContext: neutral ? Gray(0x23, 0xB4) : Color.FromArgb(0xB4, 0x1E, 0x23, 0x2D),
+                LyricUnsung: ContrastInk(Color.FromArgb(0x7C, ink.R, ink.G, ink.B), surface, 3),
+                LyricContext: ContrastInk(neutral ? Gray(0x23, 0xB4) : Color.FromArgb(0xB4, 0x1E, 0x23, 0x2D), surface),
                 LyricHalo: Color.FromArgb(0x20, accentDark.R, accentDark.G, accentDark.B),
                 DockBackground: Color.FromArgb(0x00, surface.R, surface.G, surface.B),
                 DockBorder: Color.FromArgb(0x20, ink.R, ink.G, ink.B),
-                DockInk: Color.FromArgb(0xCC, ink.R, ink.G, ink.B),
+                DockInk: ContrastInk(Color.FromArgb(0xCC, ink.R, ink.G, ink.B), surface),
                 DockInkStrong: ink,
                 DockHover: Color.FromArgb(0x16, ink.R, ink.G, ink.B),
                 OrbButtonStart: Color.FromArgb(0x18, ink.R, ink.G, ink.B),
@@ -209,7 +241,7 @@ public static class SolidCardThemePalette
                 { UsesNeutralSolidInk = neutral };
         }
 
-        var whiteInk = DarkSurfaceInk;
+        var whiteInk = ContrastInk(DarkSurfaceInk, surface);
         var softPeak = chromatic
             ? new OklchColor(0.92, Math.Min(0.065, ok.C * 0.72), ok.H).ToColor()
             : neutral ? Gray(0xF4) : Color.FromRgb(0xF0, 0xF4, 0xFC);
@@ -237,12 +269,12 @@ public static class SolidCardThemePalette
             CardTopSheen: Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
             LyricSung: whiteInk,
             LyricPeak: softPeak,
-            LyricUnsung: Color.FromArgb(0x96, dockSoft.R, dockSoft.G, dockSoft.B),
-            LyricContext: Color.FromArgb(0xE6, dockSoft.R, dockSoft.G, dockSoft.B),
+            LyricUnsung: ContrastInk(Color.FromArgb(0x96, dockSoft.R, dockSoft.G, dockSoft.B), surface, 3),
+            LyricContext: ContrastInk(Color.FromArgb(0xE6, dockSoft.R, dockSoft.G, dockSoft.B), surface),
             LyricHalo: Color.FromArgb(0x3C, softPeak.R, softPeak.G, softPeak.B),
             DockBackground: Color.FromArgb(0x00, surface.R, surface.G, surface.B),
             DockBorder: Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF),
-            DockInk: Color.FromArgb(0xDC, dockSoft.R, dockSoft.G, dockSoft.B),
+            DockInk: ContrastInk(Color.FromArgb(0xDC, dockSoft.R, dockSoft.G, dockSoft.B), surface),
             DockInkStrong: whiteInk,
             DockHover: Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF),
             OrbButtonStart: Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF),
@@ -332,7 +364,7 @@ internal static partial class SettingsGlassPalette
         Frozen(new SolidColorBrush(OklchWithAlpha(l, c, h, alpha)));
 
     // Called on the WPF dispatcher when the cover, material, or theme changes.
-    private static (ImageSource? Art, PlayerVisualTheme Theme, bool Follow, string? First, string? Ground, string? Crest, double Scale, bool Focus, bool Dark)? _lastThemeSource;
+    private static (ImageSource? Art, PlayerVisualTheme Theme, bool Follow, string? First, string? Ground, string? Crest, double Scale, bool Focus, bool Dark, Color Detail)? _lastThemeSource;
     private static SurfaceTheme _cachedTheme;
 
     internal static (Color Surface, Color Accent) ResolvePopupColors(ImageSource? artwork)
@@ -413,11 +445,14 @@ internal static partial class SettingsGlassPalette
             ? ResolveCardPopupDarkMode(isLightCard)
             : ResolveAppDarkMode();
 
+        // Keep the artwork surface; only replace the accent. Manual materials own both.
+        if (follow && !BitmapHelper.UseAlbumArtAsAccentColor)
+            detail = ConfiguredAccent();
         var sourceKey = isSolidTheme
-            ? (preferences.SolidFollowArtwork ? artwork : null, theme, preferences.SolidFollowArtwork, solidHex, (string?)null, (string?)null, 1d, preferences.UseFocusPalette, isDark)
+            ? (preferences.SolidFollowArtwork ? artwork : null, theme, preferences.SolidFollowArtwork, solidHex, (string?)null, (string?)null, 1d, preferences.UseFocusPalette, isDark, detail)
             : (follow ? artwork : null, theme, follow, follow ? null : material.Color1,
                 follow ? null : material.Color2, follow ? null : material.Color3,
-                theme == PlayerVisualTheme.Default ? 1 : material.Scale, preferences.UseFocusPalette, isDark);
+                theme == PlayerVisualTheme.Default ? 1 : material.Scale, preferences.UseFocusPalette, isDark, detail);
         if (_lastThemeSource == sourceKey)
             return _cachedTheme;
 
@@ -690,7 +725,7 @@ internal static partial class SettingsGlassPalette
             Put("PopupDivider", SystemColors.GrayTextBrush);
             Put("PopupSheen", Brushes.Transparent);
             Put("PopupControlFill", SystemColors.ControlBrush);
-            Put("PopupControlHover", SystemColors.ControlLightBrush);
+            Put("PopupControlHover", SystemColors.HighlightBrush);
             Put("TooltipSurface", SystemColors.WindowBrush);
             Put("TooltipBorder", SystemColors.WindowTextBrush);
             Put("TooltipText", SystemColors.WindowTextBrush);

@@ -32,7 +32,7 @@ public static class ExternalLinkLauncher
 
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(url!.Trim()) { UseShellExecute = true });
+            using var process = Process.Start(new ProcessStartInfo(new Uri(url!.Trim(), UriKind.Absolute).AbsoluteUri) { UseShellExecute = true });
             return true;
         }
         catch (Exception exception)
@@ -50,6 +50,7 @@ public static class ExternalLinkLauncher
     /// <returns>可打开时为 true。/ True when it can be opened.</returns>
     public static bool IsOpenable(string? url) =>
         !string.IsNullOrWhiteSpace(url) &&
-        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+        !url.Trim().Any(char.IsControl) && !url.Contains('"') &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host) &&
         (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
 }

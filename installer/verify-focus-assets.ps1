@@ -36,3 +36,11 @@ foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
         if ($expected) { $expected.Dispose() }
     }
 }
+
+$payloadPrefix = (Get-Item -LiteralPath $payload).FullName + [IO.Path]::DirectorySeparatorChar
+foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File -Force) {
+    $name = $file.FullName.Substring($payloadPrefix.Length)
+    if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
+        throw "Unexpected offline scene file: $name"
+    }
+}

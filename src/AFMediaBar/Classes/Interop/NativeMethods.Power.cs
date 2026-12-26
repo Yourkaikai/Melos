@@ -15,6 +15,13 @@ namespace AFMediaBar.Classes.Interop;
 /// </summary>
 public static partial class NativeMethods
 {
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint RegisterSuspendResumeNotification(nint recipient, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnregisterSuspendResumeNotification(nint notification);
+
     [DllImport("kernel32.dll")]
     internal static extern uint SetThreadExecutionState(uint flags);
 

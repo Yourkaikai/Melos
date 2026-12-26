@@ -147,8 +147,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
         IsBusy = true;
         var output = OutputVersion;
+        var context = _audioInteraction.CurrentVolumeContext;
         var selection = _deviceApplyVersion;
-        bool Current() => !_disposed && output == OutputVersion && selection == _deviceApplyVersion;
+        bool Current() => !_disposed && context == _audioInteraction.CurrentVolumeContext && selection == _deviceApplyVersion;
         try
         {
             var source = _mediaSessionService.SelectedSourceId;
@@ -169,7 +170,12 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                     if (!Current()) return;
                     var rows = applications.Select(read =>
                     {
-                        var application = read with { OutputVersion = output };
+                        var application = read with
+                    {
+                        OutputVersion = output,
+                        SourceId = read.IsCurrentMedia ? source : null,
+                        SourceVersion = read.IsCurrentMedia ? context.SourceVersion : 0
+                    };
                         var row = Applications.FirstOrDefault(existing => string.Equals(existing.ProcessName, application.ProcessName, StringComparison.OrdinalIgnoreCase));
                         if (row is null) return new ApplicationVolumeItemViewModel(application, QueueApplicationVolume);
                         row.Synchronize(application, !_volumeApplyVersions.ContainsKey(row.ProcessName) &&
@@ -200,7 +206,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
-            if (!_disposed && (output != OutputVersion || selection != _deviceApplyVersion))
+            if (!_disposed && (context != _audioInteraction.CurrentVolumeContext || selection != _deviceApplyVersion))
                 _ = RefreshAsync();
         }
     }
@@ -267,6 +273,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
 
     internal (int Version, string? Id) CurrentOutput => _audioInteraction.OutputMonitor.DefaultOutput;
     internal event Action? OutputDeviceChanged;
+    internal event Action<ApplicationVolumeItemViewModel>? VolumeWriteFailed;
+    internal bool FlyoutVisible { get; set; }
 
     internal async Task<IReadOnlyList<AudioDeviceOption>> ReadMenuDevicesAsync()
     {
@@ -366,6 +374,8 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                         () => !_disposed && edit == application.EditVersion)),
                     IsCurrent, CancellationToken.None))
                 error = Translations.Get("Audio.Volume.Unavailable");
+            else if (IsCurrent() && application.EditVersion == edit)
+                application.ConfirmVolume(snapshot, volumePercent);
         }
         catch (Exception exception)
         {
@@ -378,7 +388,9 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
                 _volumeApplyVersions.Remove(application.ProcessName);
                 if (error is not null)
                 {
-                    await RefreshAsync();
+                    application.SynchronizeVolume(snapshot.VolumePercent);
+                    VolumeWriteFailed?.Invoke(application);
+                    if (FlyoutVisible) await RefreshAsync();
                     if (!_disposed)
                     {
                         StatusText = Translations.Format("Audio.Status.AdjustApplicationVolumeFailed", application.DisplayName, error);
@@ -499,6 +511,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _deviceService.InvalidateRenderList();
         ApplyOutputDevices(AudioApplyPolicy.RebaseOutput(OutputDevices, output.Id), output.Version);
         OutputDeviceChanged?.Invoke();
+        if (FlyoutVisible) _ = RefreshAsync();
     }
 
     private void ApplyOutputDevices(IReadOnlyList<AudioDeviceOption> devices, int output)
@@ -803,7 +816,7 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
         _trayHintRead = RefreshTrayTooltipAsync(version);
     }
 
-    private async Task RefreshTrayTooltipAsync(int version)
+    private async Task RefreshTrayTooltipAsync(int version, bool loaded = false)
     {
         try
         {
@@ -826,13 +839,13 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             AudioDeviceOption? device = null;
             if (behavior == TrayWheelBehavior.AdjustVolume)
             {
-                application = await Task.Run(() => _volumeService.GetCurrentMediaVolume(
+                application = loaded ? Applications.FirstOrDefault(row => row.IsCurrentMedia)?.Snapshot : await Task.Run(() => _volumeService.GetCurrentMediaVolume(
                     _mediaSessionService.SelectedSourceId,
                     _mediaSessionService.SelectedSourceName));
             }
             else if (behavior == TrayWheelBehavior.SwitchOutputDevice)
             {
-                var devices = await _deviceService.GetRenderDevicesAsync();
+                IEnumerable<AudioDeviceOption> devices = loaded ? OutputDevices : await _deviceService.GetRenderDevicesAsync();
                 device = devices.FirstOrDefault(candidate => candidate.IsDefault) ?? devices.FirstOrDefault();
             }
 
@@ -862,12 +875,17 @@ public partial class AudioControlViewModel : ObservableObject, IDisposable
             Debug.WriteLine($"[AudioControlViewModel] Tooltip refresh failed: {exception.Message}");
             if (!_disposed && version == _tooltipRefreshVersion)
             {
-                _trayIconService.UpdateTooltip("Melos");
+                ApplyLightweightTrayHint();
             }
         }
     }
 
-    private void UpdateTooltipFromLoadedState() => QueueTrayTooltipRefresh();
+    private void UpdateTooltipFromLoadedState()
+    {
+        if (_disposed || !TrayWheelHintsEnabled) return;
+        _nextTrayValueRead = Environment.TickCount64 + 1000;
+        _trayHintRead = RefreshTrayTooltipAsync(++_tooltipRefreshVersion, loaded: true);
+    }
 
     private static string? BuildVolumeDetail(ApplicationVolumeSnapshot? application) =>
         application is null

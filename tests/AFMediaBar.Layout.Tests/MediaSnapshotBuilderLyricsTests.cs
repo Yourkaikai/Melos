@@ -91,6 +91,62 @@ public sealed class MediaSnapshotBuilderLyricsTests
     }
 
     [TestMethod]
+    public void Bug930_KugouCanRecoverTheLyricsRequestWithoutBroadeningControls()
+    {
+        const string song = "东北民谣 (Live)", artist = "小沈阳", caption = "小沈阳 - 东北民谣 (Live) - 酷狗音乐";
+        var track = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "KuGou.exe",
+            Title = song, KugouSession = ("session", "") };
+        Assert.IsFalse(KugouClientControls.MatchesCaption(caption, song, ""));
+        Assert.IsTrue(KugouClientControls.CanRecoverCaptionArtist(track, true));
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(track, false));
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(track with { Artist = "其他" }, true));
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(track with { KugouSession = null }, true));
+        Assert.IsFalse(KugouClientControls.CanRecoverCaptionArtist(track with { IsPlaybackChanging = true }, true));
+        var samples = new KugouClientControls.WindowCandidate[] { new(1, 7, true, false, 10), new(2, 7, true, false, 20) };
+        Assert.AreEqual((nint)0, KugouClientControls.SelectBestWindow(samples, requireSingle: true).Window);
+        Assert.AreEqual((nint)2, KugouClientControls.SelectBestWindow(samples).Window);
+
+        var now = DateTimeOffset.UnixEpoch;
+        var clock = KugouClientControls.ConfirmCaptionClock(track, artist, caption, 13, 223, now);
+        Assert.IsNotNull(clock);
+        var response = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01]First\n[00:13]Second"));
+        var provider = new RecordingProvider(respond: r => Task.FromResult<LyricsResult?>(r.Artist == artist ? response : null));
+        var builder = new MediaSnapshotBuilder(new LyricsService(provider));
+        try
+        {
+            var timed = MediaSessionService.WithKugouTimeline(track, clock);
+            var result = builder.EnrichKugouSession(timed, clock);
+            Assert.AreSame(response, result.Lyrics);
+            var request = provider.Requests.Single();
+            Assert.AreEqual(song, request.Title);
+            Assert.AreEqual(artist, request.Artist);
+            Assert.AreEqual(223d, request.DurationSeconds);
+            Assert.AreEqual(13d, result.Position);
+            Assert.AreEqual("", result.Artist);
+            Assert.IsFalse(result.CanSeek);
+            Assert.AreEqual(MediaRepeatMode.Unavailable, clock.RepeatMode);
+        }
+        finally { builder.DisposeStandaloneLyrics(); }
+    }
+
+    [TestMethod]
+    public void Bug930_KugouRejectsDifferentEditAmbiguousCaptionAndPreviousTimeline()
+    {
+        const string artist = "小沈阳", caption = "小沈阳 - 东北民谣 (Live) - 酷狗音乐";
+        var now = DateTimeOffset.UnixEpoch;
+        var track = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "KuGou.exe",
+            Title = "东北民谣 (Live)", KugouSession = ("s", ""), IsPlaying = true, Position = 10,
+            Duration = 223.1, TimelineUpdatedAt = now.AddSeconds(-3) };
+        foreach (var other in new[] { "小沈阳 - 东北民谣 - 酷狗音乐", "其他 - 东北民谣 (Live) - 酷狗音乐",
+            "小沈阳 - 东北民谣 (Studio) - 酷狗音乐", "小沈阳 - 东北… - 酷狗音乐", "东北民谣 (Live) - 酷狗音乐" })
+            Assert.IsNull(KugouClientControls.ConfirmCaptionClock(track, artist, other, 13, 223, now));
+        Assert.IsNull(KugouClientControls.ConfirmCaptionClock(track, artist, caption, 13, 301, now));
+        Assert.IsNull(KugouClientControls.ConfirmCaptionClock(track, artist, caption, 175, 223, now));
+        Assert.IsNull(KugouClientControls.ConfirmCaptionClock(track, artist, caption, 0, 0, now));
+        Assert.IsNotNull(KugouClientControls.ConfirmCaptionClock(track, artist, caption, 13, 223, now));
+    }
+
+    [TestMethod]
     public void Bug535_NativeKugouUsesCheckedCaptionAndFooterDurationForLyricsAndDisplay()
     {
         const string title = "隐喻 (我在等你读懂我的隐喻)", artist = "廖泽蓝", duet = "廖泽蓝、蘑菇鼠牙";
@@ -126,17 +182,24 @@ public sealed class MediaSnapshotBuilderLyricsTests
         var settings = new AppSettings { LyricsEnabled = false };
         settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = false };
         settings.DesktopCard = settings.DesktopCard with { LyricsVisible = false };
-        Assert.IsFalse(MediaSnapshotBuilder.CanRetryBrowserLyrics("MSEdge", settings));
+        Assert.IsFalse(MediaSnapshotBuilder.CanRetryHandoverLyrics("MSEdge", settings));
         settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = true };
-        Assert.IsTrue(MediaSnapshotBuilder.CanRetryBrowserLyrics("MSEdge", settings));
+        Assert.IsTrue(MediaSnapshotBuilder.CanRetryHandoverLyrics("MSEdge", settings));
         settings.FullPanelPresentation = settings.FullPanelPresentation with { LyricsVisible = false };
         settings.DesktopCard = settings.DesktopCard with { LyricsVisible = true };
-        Assert.IsTrue(MediaSnapshotBuilder.CanRetryBrowserLyrics("Firefox", settings));
-        Assert.IsFalse(MediaSnapshotBuilder.CanRetryBrowserLyrics("MoeKoe Music.exe", settings));
+        Assert.IsTrue(MediaSnapshotBuilder.CanRetryHandoverLyrics("Firefox", settings));
+        Assert.IsFalse(MediaSnapshotBuilder.CanRetryHandoverLyrics("MoeKoe Music.exe", settings));
     }
 
     [TestMethod]
-    public async Task Bug469_BrowserMissRetriesOnceForTheCurrentRecordingOnly()
+    public Task Bug469_BrowserMissRetriesOnceForTheCurrentRecordingOnly() =>
+        AssertOneRetryForCurrentTrack("MSEdge");
+
+    [TestMethod]
+    public Task Bug932_KugouMissRetriesOnceAndCancelsThePreviousRecording() =>
+        AssertOneRetryForCurrentTrack("KuGou.exe");
+
+    private static async Task AssertOneRetryForCurrentTrack(string source)
     {
         var found = new LyricsResult("QQMusic", LyricsTextParser.Parse("[00:01]第一句\n[00:05]下一句"));
         var requests = new List<string>();
@@ -148,7 +211,7 @@ public sealed class MediaSnapshotBuilderLyricsTests
         var builder = new MediaSnapshotBuilder(new LyricsService(provider));
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         builder.EnrichmentCompleted += () => finished.TrySetResult();
-        LyricsResult? Read(string title) => builder.GetLyrics("browser", "MSEdge", title, "Artist", "Album", 5, 180, false);
+        LyricsResult? Read(string title) => builder.GetLyrics("session", source, title, "Artist", "Album", 5, 180, false);
         try
         {
             Assert.IsNull(Read("Old"));

@@ -225,11 +225,11 @@ public sealed class OnlineArtworkService
                 var mid = release?.Mid;
                 if (!string.IsNullOrWhiteSpace(mid) && RecordingAlbum.From(album).Accepts(release?.Name, release?.Title))
                 {
-                    return $"https://y.gtimg.cn/music/photo_new/T002R300x300M000{mid}.jpg";
+                    return $"https://y.gtimg.cn/music/photo_new/T002R800x800M000{mid}.jpg";
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -263,13 +263,13 @@ public sealed class OnlineArtworkService
                     if (!string.IsNullOrWhiteSpace(picUrl))
                     {
                         return Uri.TryCreate(picUrl, UriKind.Absolute, out var picUri)
-                            ? ArtworkLoader.NormalizeArtworkUri(picUri).AbsoluteUri
+                            ? ArtworkLoader.NormalizeArtworkUri(picUri, 800).AbsoluteUri
                             : picUrl;
                     }
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

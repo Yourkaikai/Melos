@@ -4,6 +4,8 @@ import { App } from './App';
 import './styles/tokens.css';
 import './styles/features.css';
 import './styles/download.css';
+import './styles/horizon.css';
+import './styles/sequence.css';
 
 const container = document.getElementById('root')!;
 const app = (

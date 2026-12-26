@@ -27,7 +27,7 @@ param(
     # 复用已存在的发布目录，不再调用 dotnet publish。 / Reuses an existing publish directory instead of running dotnet publish.
     [switch]$SkipPublish,
 
-    # 找不到编译器时尝试用 Chocolatey 安装 Inno Setup（CI 使用）。 / Tries installing Inno Setup through Chocolatey when the compiler is missing (CI).
+    # 缺少编译器时安装固定版本。 / Bootstrap a pinned compiler only if missing.
     [switch]$EnsureIscc,
 
     # 跳过 restore（要求调用方已经用同一个 RID restore 过）。 / Skips restore (the caller must already have restored for the same RID).
@@ -74,6 +74,7 @@ function Resolve-Iscc {
     foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
         if ($root) {
             $candidates += (Join-Path $root 'Inno Setup 6\ISCC.exe')
+            $candidates += (Join-Path $root 'Inno Setup 7\ISCC.exe')
         }
     }
     foreach ($candidate in $candidates) {
@@ -82,20 +83,17 @@ function Resolve-Iscc {
         }
     }
 
-    if ($EnsureIscc -and (Get-Command 'choco.exe' -ErrorAction SilentlyContinue)) {
-        Write-Host '> choco install innosetup -y --no-progress'
-        & choco install innosetup -y --no-progress
-        if ($LASTEXITCODE -ne 0) {
-            throw "Chocolatey could not install Inno Setup (exit code $LASTEXITCODE)."
+    if ($EnsureIscc -and (Get-Command 'winget.exe' -ErrorAction SilentlyContinue)) {
+        # Pin the package and source. WinGet verifies the installer against its manifest SHA-256.
+        & winget.exe install --id JRSoftware.InnoSetup --exact --version 6.6.1 --source winget --scope user --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed ($LASTEXITCODE)." }
+        foreach ($candidate in $candidates) {
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return (Resolve-Path -LiteralPath $candidate).Path }
         }
-        return Resolve-Iscc
     }
 
     throw @'
-Inno Setup 6 was not found. Install it once with either:
-  winget install --id JRSoftware.InnoSetup -e
-  choco install innosetup -y
-then rerun this script (or pass -IsccPath <path to ISCC.exe>, or -EnsureIscc on a runner with Chocolatey).
+Inno Setup 6 or 7 was not found. Specify -IsccPath or run -EnsureIscc on a runner with WinGet.
 '@
 }
 
@@ -275,7 +273,9 @@ if (Compare-Object -ReferenceObject @('Assets', 'Licenses') -DifferenceObject $p
     throw "Expected only the Assets and Licenses directories in '$publishPath'. Found: $($publishedFolders -join ', ')."
 }
 & (Join-Path $PSScriptRoot 'verify-focus-assets.ps1') -PublishDir $publishPath
-foreach ($requiredFile in @('Assets\Focus\focus.html', 'Assets\Melos-Shortcut.ico', 'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
+foreach ($requiredFile in @('Assets\Focus\focus.html', 'Assets\Melos-Shortcut.ico', 'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt',
+        'Assets\Focus\amll\AMLL-LICENSE.txt', 'Assets\Focus\atmosphere\LICENSE.txt', 'Assets\Focus\lyric-flags-LICENSE.txt',
+        'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $publishPath $requiredFile) -PathType Leaf)) {
         throw "Required payload file '$requiredFile' is missing from '$publishPath'."
     }

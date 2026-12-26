@@ -54,7 +54,7 @@
             <Button.Template>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Ellipse Fill="#F4141519" Stroke="#50FFFFFF" />
+                        <Ellipse Stroke="#50FFFFFF" Fill="{TemplateBinding Background}" />
                         <Ellipse Margin="3" Stroke="#50FFFFFF" StrokeThickness="0.75" />
                         <ContentPresenter />
                         <Ellipse x:Name="Rim" Stroke="#A0FFFFFF" Opacity="0" />
@@ -66,7 +66,7 @@
                 </ControlTemplate>
             </Button.Template>
             <Grid Width="48" Height="48">
-                <Path Data="M 28,12 V 31 C 28,37 16,39 16,33 C 16,28 22,27 25,28 V 14 L 35,11 V 16 L 28,18 Z" Fill="#F0FFFFFF" />
+                <Path Data="M 28,12 V 31 C 28,37 16,39 16,33 C 16,28 22,27 25,28 V 14 L 35,11 V 16 L 28,18 Z" Fill="{Binding Foreground, ElementName=BallButton}" />
                 <Ellipse><Ellipse.Fill><ImageBrush x:Name="BallArt" Stretch="UniformToFill" /></Ellipse.Fill></Ellipse>
                 <Grid x:Name="BallPaused" Visibility="Collapsed" IsHitTestVisible="False">
                     <Ellipse Fill="#76000000" />

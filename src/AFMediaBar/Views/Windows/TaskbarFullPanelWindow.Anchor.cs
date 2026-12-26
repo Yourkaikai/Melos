@@ -9,6 +9,7 @@ public partial class TaskbarFullPanelWindow
 {
     private static readonly long AnchorPollIntervalTicks = Stopwatch.Frequency / 4;
 
+    private bool _workAreaAnchor;
     private TaskbarWindow? _anchorTaskbar;
     private TaskbarEdge? _anchorEdge;
     private long _lastAnchorRefreshTicks;
@@ -62,7 +63,8 @@ public partial class TaskbarFullPanelWindow
             bool responsive = await taskbar.CheckPanelHostAsync();
             // A later click, another entry point or shutdown now owns the panel.
             if (request != _showRequest || _surfaceDisposed || _isClosing || IsVisible) return;
-            if (!responsive || !string.Equals(taskbar.HostMonitorDeviceId, monitorDeviceId,
+            if (!responsive || !taskbar.CanAnchorPanel || taskbar.GetMediaBarScreenPhysicalBounds() == default ||
+                !string.Equals(taskbar.HostMonitorDeviceId, monitorDeviceId,
                     StringComparison.OrdinalIgnoreCase) || NativeMethods.GetForegroundWindow() != foreground)
             {
                 if (!responsive)
@@ -81,12 +83,15 @@ public partial class TaskbarFullPanelWindow
 
     internal void ToggleNearTaskbar(TaskbarWindow taskbar, string monitorDeviceId, bool showOnly = false)
     {
+        var bounds = taskbar.GetMediaBarScreenPhysicalBounds();
+        if (bounds == default) return;
         SetTaskbarAnchor(taskbar);
-        ToggleNearPhysical(taskbar.GetMediaBarScreenPhysicalBounds().ToRect(), monitorDeviceId, showOnly);
+        ToggleNearPhysical(bounds.ToRect(), monitorDeviceId, showOnly);
     }
 
     private void SetTaskbarAnchor(TaskbarWindow taskbar)
     {
+        _workAreaAnchor = false;
         _anchorTaskbar = taskbar;
         _anchorEdge = taskbar.CurrentTaskbarEdge;
         _lastAnchorRefreshTicks = Stopwatch.GetTimestamp();
@@ -95,6 +100,7 @@ public partial class TaskbarFullPanelWindow
     internal void ShowAtWorkArea(Rect work, string monitorDeviceId)
     {
         _anchorTaskbar = null;
+        _workAreaAnchor = true;
         _anchorEdge = null;
         _lastAnchorRefreshTicks = 0;
         var bottomCenter = new Rect(work.Left + work.Width / 2, work.Bottom, 1, 1);

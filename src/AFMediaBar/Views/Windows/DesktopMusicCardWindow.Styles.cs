@@ -1330,6 +1330,7 @@ public partial class DesktopMusicCardWindow
         if (!string.IsNullOrEmpty(_hoveredResizeEdge) && !string.Equals(_hoveredResizeEdge, edge, StringComparison.Ordinal))
             AnimateResizeIndicator(_hoveredResizeEdge, 0.0, 0.985, 120);
 
+        if (!grip.CaptureMouse() || !grip.IsMouseCaptured) return;
         _desktopResizeSessionVersion++;
         _isResizing = true;
         _desktopDragCommitted = false;
@@ -1352,7 +1353,6 @@ public partial class DesktopMusicCardWindow
         _resizeAnchorTop = Top + _activeSpec.ShadowMarginTop;
         _resizeAnchorBottom = Top + h - _activeSpec.ShadowMarginBottom;
 
-        grip.CaptureMouse();
         SyncDesktopResizeOpticalBrushes(_activeStyle);
         UpdateDesktopOpticalSpotlight(e, edge, activeDrag: true);
         AnimateResizeIndicator(edge, 0.76, 1.0, 110);
@@ -1427,6 +1427,11 @@ public partial class DesktopMusicCardWindow
                 visualBrush.Visual = null;
                 using (dv.RenderOpen()) { }
             }
+        }
+        catch (Exception ex) when (ex is OutOfMemoryException or InvalidOperationException or
+            System.Runtime.InteropServices.COMException or ArgumentException or NotSupportedException)
+        {
+            return null; // Keep the live vector card during a device reset or allocation failure.
         }
         finally
         {
@@ -1524,8 +1529,9 @@ public partial class DesktopMusicCardWindow
         double initialCardTop = rectBase.Top + baseSpec.ShadowMarginTop;
 
         SyncDesktopResizeOpticalBrushes(_activeStyle);
+        var origin = PointToScreen(new(_gpuDesktopResizeEnvOriginX - Left, _gpuDesktopResizeEnvOriginY - Top));
         stage.Present(
-            unionDip,
+            unionDip, origin, VisualTreeHelper.GetDpi(this),
             baseScale,
             baseSpec.BaseWidth,
             baseSpec.BaseHeight,
@@ -1601,7 +1607,7 @@ public partial class DesktopMusicCardWindow
 
         // Commit final vector scale and position while CardRoot is invisible underneath the frozen stage,
         // then reveal CardRoot and wait 2 MIL frames before dismissing the stage -> 0.00 px jump, 0 flash!
-        if (wasCentered)
+        if (wasCentered || string.IsNullOrEmpty(edge) && clampToWorkArea)
             ApplyResetScaleFrame(commitScale, _scaleResetCenterX, _scaleResetCenterY, clampToWorkArea);
         else
             ApplyAnchoredLiveDesktopResize(commitScale, edge);
@@ -1793,8 +1799,8 @@ public partial class DesktopMusicCardWindow
 
     private void ResizeGrip_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (!_isResizing) return;
-        FinishActiveResize(persist: true);
+        if (!_isResizing || !ReferenceEquals(_activeResizeGrip, sender)) return;
+        CancelActiveResize();
     }
 
     private void CancelActiveResize() => FinishActiveResize(persist: false);
@@ -1847,6 +1853,8 @@ public partial class DesktopMusicCardWindow
                 ApplyAnchoredLiveDesktopResize(pendingScale, finishedEdge);
                 ShowResizeScaleBadge(_activeScale, triggerDetentPulse: false);
             }
+            if (wasResizing && !persist && !_isClosing && wasCommitted)
+                ApplyAnchoredLiveDesktopResize(_resizeStartScale, finishedEdge);
             ReleaseCaptureAfterCommit();
         }
 

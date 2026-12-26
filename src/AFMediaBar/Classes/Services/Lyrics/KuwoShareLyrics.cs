@@ -34,11 +34,11 @@ internal static class KuwoShareLyrics
     }
 
     internal static Task<LyricsResult?> FetchAsync(
-        string? input, MediaSnapshot snapshot, CancellationToken cancellationToken) =>
-        FetchAsync(LyricsHttpClients.SharePage, input, snapshot, cancellationToken);
+        string? input, MediaSnapshot snapshot, CancellationToken cancellationToken, LyricsRequest? options = null) =>
+        FetchAsync(LyricsHttpClients.SharePage, input, snapshot, cancellationToken, options);
 
     internal static async Task<LyricsResult?> FetchAsync(
-        HttpClient client, string? input, MediaSnapshot snapshot, CancellationToken cancellationToken)
+        HttpClient client, string? input, MediaSnapshot snapshot, CancellationToken cancellationToken, LyricsRequest? options = null)
     {
         if (!TryTrackId(input, out var id) || !snapshot.IsConnected || !IsSource(snapshot.SourceId) ||
             !double.IsFinite(snapshot.Duration) || snapshot.Duration <= 0)
@@ -63,7 +63,7 @@ internal static class KuwoShareLyrics
                 bytes.Write(buffer, 0, count);
             }
             deadline.Token.ThrowIfCancellationRequested();
-            return Parse(bytes.ToArray(), snapshot, id);
+            return Parse(bytes.ToArray(), snapshot, id, options);
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
@@ -72,7 +72,7 @@ internal static class KuwoShareLyrics
         }
     }
 
-    internal static LyricsResult? Parse(ReadOnlyMemory<byte> bytes, MediaSnapshot snapshot, string id)
+    internal static LyricsResult? Parse(ReadOnlyMemory<byte> bytes, MediaSnapshot snapshot, string id, LyricsRequest? options = null)
     {
         if (!snapshot.IsConnected || !IsSource(snapshot.SourceId) || !double.IsFinite(snapshot.Duration) ||
             snapshot.Duration <= 0 || bytes.Length > MaxBytes)
@@ -87,12 +87,14 @@ internal static class KuwoShareLyrics
         var recordingId = Scalar(song, "musicrId");
         if ((returnedId is null && recordingId is null) || (returnedId is not null && returnedId != id) ||
             (recordingId is not null && recordingId != id && recordingId != "MUSIC_" + id) ||
-            !Same(Scalar(song, "songName"), snapshot.Title) || !SameArtists(Scalar(song, "artist"), snapshot.Artist) ||
+            !Same(Scalar(song, "songName"), snapshot.Title) || !SameArtists(Scalar(song, "artist"), snapshot.Artist, options?.ArtistSeparators) ||
             !Number(song, "duration", out var duration) || duration <= 0 || Math.Abs(duration - snapshot.Duration) > 2)
             return null;
 
         var lrc = new StringBuilder();
+        var translation = new StringBuilder();
         long last = -1;
+        bool hasTranslation = false;
         foreach (var row in lines.EnumerateArray())
         {
             if (!Number(row, "time", out var seconds) || seconds < 0 ||
@@ -101,12 +103,20 @@ internal static class KuwoShareLyrics
                 line.Any(char.IsControl) || line.StartsWith('['))
                 continue;
             long stamp = (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero);
-            if (stamp <= last) continue;
+            if (stamp < last || LyricPlaceholderPolicy.IsPlaceholder(line)) continue;
+            if (stamp == last && hasTranslation)
+            {
+                translation.Length--;
+                translation.Append(" / ").Append(line).Append('\n');
+                continue;
+            }
+            hasTranslation = stamp == last;
+            (hasTranslation ? translation : lrc).Append(FormattableString.Invariant($"[{stamp / 60000:00}:{stamp / 1000 % 60:00}.{stamp % 1000:000}]{line}\n"));
             last = stamp;
-            lrc.Append(FormattableString.Invariant($"[{stamp / 60000:00}:{stamp / 1000 % 60:00}.{stamp % 1000:000}]{line}\n"));
         }
-        var request = new LyricsRequest(snapshot.Title, snapshot.Artist, "", snapshot.Duration, null);
-        var doc = LyricsTextParser.Parse(lrc.ToString(), request: request, durationSeconds: snapshot.Duration);
+        var request = options ?? new LyricsRequest(snapshot.Title, snapshot.Artist, "", snapshot.Duration, null);
+        var doc = LyricsTextParser.Parse(lrc.ToString(), translation.Length == 0 ? null : translation.ToString(),
+            request: request, durationSeconds: snapshot.Duration, filterInfoLines: request.FilterInfoLines);
         return doc.Lines.Count >= 2 && doc.SyncType == LyricsSyncType.LineSynced
             ? new LyricsResult(SourceName, doc) { TimingKey = $"{SourceName}:{id}" }
             : null;
@@ -117,12 +127,14 @@ internal static class KuwoShareLyrics
         string.Equals(a.Trim().Normalize(NormalizationForm.FormKC), b.Trim().Normalize(NormalizationForm.FormKC),
             StringComparison.OrdinalIgnoreCase);
 
-    private static bool SameArtists(string? a, string? b)
+    private static bool SameArtists(string? a, string? b, IReadOnlyList<string>? separators)
     {
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
             return false;
         if (Same(a, b))
             return true;
+        if (separators is not null && QQMusicDesktopCatalog.MatchArtists(ArtistSeparatorPolicy.Split(a, separators),
+                ArtistSeparatorPolicy.Split(b, separators), Same)) return true;
         var left = ArtistTokens(a);
         var right = ArtistTokens(b);
         return left.Length > 0 && left.Length == right.Length &&

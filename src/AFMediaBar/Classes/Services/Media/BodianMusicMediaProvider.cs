@@ -22,7 +22,7 @@ namespace AFMediaBar.Classes.Services;
 /// metadata and playback state, dispatches tray-safe <c>WM_HOTKEY</c> transport controls without stealing focus, and
 /// enriches artwork and synced lyrics via Melos's online pipeline (promoting QQ Music for TME catalog alignment).
 /// </summary>
-public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
+public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable, INativeSessionFallback
 {
     internal const string BodianSourceId = "bodian_pc.exe";
     internal const string BodianProviderKey = "provider:bodian";
@@ -48,6 +48,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     private readonly CancellationTokenSource _lifetime = new();
 
     private CancellationTokenSource? _cancellation;
+    private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
     private readonly ProviderSnapshotState _snapshots = new();
@@ -113,9 +114,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.BodianIdFragments);
 
     /// <inheritdoc />
-    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot) =>
+        SetNativeSessionActive(snapshot.IsConnected && CanHandle(snapshot.SourceId));
+
+    void INativeSessionFallback.SetNativeSessionActive(bool active) => SetNativeSessionActive(active);
+
+    private void SetNativeSessionActive(bool native)
     {
-        bool native = snapshot.IsConnected && CanHandle(snapshot.SourceId);
         if (native == _nativeActive)
         {
             return;
@@ -135,25 +140,18 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     }
 
     /// <inheritdoc />
+    private bool CanPoll() => !_isDisposed && !_nativeActive && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+        MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+
     public void Start()
     {
-        if (_isDisposed || _nativeActive || _cancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        if (Interlocked.CompareExchange(ref _cancellation, cancellation, null) is not null)
-        {
-            cancellation.Dispose();
-            return;
-        }
-        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
+        MediaProviderPolling.Start(ref _cancellation, CanPoll, PollAsync);
     }
 
     /// <inheritdoc />
     public void Prune(MemoryPruneLevel level)
     {
+        _pruneLevel = level;
         if (_isDisposed)
         {
             return;
@@ -208,7 +206,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
     /// <inheritdoc />
     public void ForceRefreshNow()
     {
-        if (_isDisposed || _nativeActive)
+        if (!CanPoll())
         {
             return;
         }
@@ -386,19 +384,7 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
 
     private void StopPolling()
     {
-        var cancellation = Interlocked.Exchange(ref _cancellation, null);
-        if (cancellation is null)
-        {
-            return;
-        }
-
-        try
-        {
-            cancellation.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        MediaProviderPolling.Stop(ref _cancellation);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -413,7 +399,13 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
         if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
-            SignalWake();
+            if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+            {
+                StopPolling();
+                ClearActiveTrack();
+                return;
+            }
+            ForceRefreshNow();
         }
     }
 
@@ -730,13 +722,14 @@ public sealed class BodianMusicMediaProvider : IControllableMediaSourceProvider,
                 SourceAppId: BodianSourceId,
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
+            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
                 return;
             }
 
-            _lyricsCache.Set(trackKey, result);
+            _lyricsCache.Set(trackKey, result, binding);
             if (result is not null)
             {
                 ShowLyrics(result);

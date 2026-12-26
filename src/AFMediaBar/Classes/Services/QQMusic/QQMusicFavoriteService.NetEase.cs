@@ -57,9 +57,9 @@ public sealed partial class QQMusicFavoriteService
 
             if (updatedCipher is not null)
             {
-                Interlocked.Exchange(ref _suppressCredentialSettingsChanged, 1);
+                Interlocked.Exchange(ref _suppressNetEaseSettingsChanged, 1);
                 try { SettingsManager.SetNetEaseFavoriteSettings(settings with { CookieCipher = updatedCipher }); }
-                finally { Interlocked.Exchange(ref _suppressCredentialSettingsChanged, 0); }
+                finally { Interlocked.Exchange(ref _suppressNetEaseSettingsChanged, 0); }
             }
             return true;
         }
@@ -99,9 +99,12 @@ public sealed partial class QQMusicFavoriteService
         return album.Name is null ? key : $"{key}\u001falbum\u001f{album.Name}\u001f{album.Rating}";
     }
 
+    internal static bool SupportsNetEaseCloud(string? source) => NetEaseTransport.IsSource(source) ||
+        (MediaSourceKindPolicy.IsDedicatedMusicWebApp(source) && MediaSourceKindPolicy.TryResolveCanonicalFamily(source) == "netease");
+
     private bool EvaluateNetEaseCloudFavoriteUnlocked(MediaSnapshot snapshot, AppSettings settings)
     {
-        if (!NetEaseTransport.IsSource(snapshot.SourceId))
+        if (!SupportsNetEaseCloud(snapshot.SourceId))
         {
             return false;
         }
@@ -126,6 +129,11 @@ public sealed partial class QQMusicFavoriteService
         }
 
         InvalidateResolutionUnlocked();
+        if (_noMatchDeferredKey != key)
+        {
+            _noMatchDeferredKey = key;
+            _noMatchDeferredCount = 0;
+        }
         _resolvedTrackKey = key;
         _resolveCts = new CancellationTokenSource();
         var token = _resolveCts.Token;
@@ -133,7 +141,7 @@ public sealed partial class QQMusicFavoriteService
         var request = new LyricsRequest(
             snapshot.Title,
             snapshot.Artist,
-            string.Empty,
+            snapshot.LyricsAlbum ?? string.Empty,
             snapshot.Duration > 0 ? snapshot.Duration : null,
             null,
             settings.LyricsMatchStrictness,
@@ -155,6 +163,7 @@ public sealed partial class QQMusicFavoriteService
             {
                 AppLogService.Current?.Info("NetEaseLike", $"网易云云端红心识别异常 / cloud resolve error: {ex.Message}");
                 PublishNetEaseCloudState(generation, new QQMusicFavoriteState(QQMusicFavoritePhase.Error) { ClientName = snapshot.SourceName });
+                ScheduleNoMatchDeferredRetry(key, generation, token);
             }
         }, token);
 
@@ -173,7 +182,7 @@ public sealed partial class QQMusicFavoriteService
         bool needCacheRefresh;
         lock (_gate)
         {
-            needCacheRefresh = _lastNetEaseCacheRefreshUtc == DateTime.MinValue ||
+            needCacheRefresh = DateTime.UtcNow < _lastNetEaseCacheRefreshUtc || _lastNetEaseCacheRefreshUtc == DateTime.MinValue ||
                 (DateTime.UtcNow - _lastNetEaseCacheRefreshUtc) > NetEaseCacheLifetime;
         }
 
@@ -218,6 +227,7 @@ public sealed partial class QQMusicFavoriteService
             if (!hasCache)
             {
                 PublishUnlocked(new QQMusicFavoriteState(QQMusicFavoritePhase.Error) { ClientName = snapshot.SourceName });
+                ScheduleNoMatchDeferredRetry(NetEaseCloudKey(snapshot), generation, token);
                 return;
             }
 
@@ -240,6 +250,10 @@ public sealed partial class QQMusicFavoriteService
     private void StartNetEaseCloudToggleUnlocked(long songId, bool previous, QQMusicFavoriteState before)
     {
         var generation = _generation;
+        if (_resolveCts is null) return;
+        var writeToken = _resolveCts.Token;
+        var revision = _libraryRevision;
+        var originalKey = _resolvedTrackKey;
         var target = !previous;
         var creds = NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher);
         if (creds is null)
@@ -255,7 +269,7 @@ public sealed partial class QQMusicFavoriteService
             QQMusicFavoriteOutcome outcome;
             try
             {
-                outcome = await NetEaseCloudFavoriteClient.SetLikedAsync(_http, creds, songId, target, CancellationToken.None)
+                outcome = await NetEaseCloudFavoriteClient.SetLikedAsync(_http, creds, songId, target, writeToken)
                     .ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -268,6 +282,14 @@ public sealed partial class QQMusicFavoriteService
             {
                 if (generation != _generation)
                 {
+                    if (_disposed || revision != _libraryRevision) return;
+                    if (outcome == QQMusicFavoriteOutcome.Success)
+                    {
+                        if (target) _netEaseLikedIds.Add(songId);
+                        else _netEaseLikedIds.Remove(songId);
+                    }
+                    _lastNetEaseCacheRefreshUtc = DateTime.MinValue;
+                    RefreshReturnedTrackUnlocked(originalKey);
                     return;
                 }
 

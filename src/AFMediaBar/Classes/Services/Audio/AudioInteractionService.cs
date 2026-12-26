@@ -31,6 +31,8 @@ public sealed class AudioInteractionService
     private readonly ApplicationVolumeService _volumeService;
     private readonly MediaSessionService _mediaSessionService;
     private readonly AudioMonitorService _audioMonitorService;
+    private static readonly SemaphoreSlim OutputSwitch = new(1, 1);
+    private static long _outputRequest;
     private readonly object _deviceGate = new();
     private readonly SemaphoreSlim _volumeGate = new(1, 1);
     private int _deviceApplyVersion;
@@ -138,11 +140,23 @@ public sealed class AudioInteractionService
             return unavailable;
 
         var batch = BeginWheelStep();
-        bool Current() => IsCurrentWheelBatch(batch) && context == CurrentVolumeContext;
-        await _volumeGate.WaitAsync();
+        var expires = Environment.TickCount64 + 2000;
+        bool Current() => Environment.TickCount64 < expires && IsCurrentWheelBatch(batch) && context == CurrentVolumeContext;
+        if (!await _volumeGate.WaitAsync(TimeSpan.FromMilliseconds(850))) return unavailable;
         try
         {
-            var result = await Task.Run(() =>
+            var worker = AudioRefresh.Observe(Task.Run(() =>
+            {
+                try
+                {
+                    return Adjust();
+                }
+                finally { _volumeGate.Release(); }
+            }));
+            var result = await worker.WaitAsync(TimeSpan.FromSeconds(2));
+            return Current() ? result : unavailable;
+
+            VolumeAdjustmentResult Adjust()
             {
                 if (!Current()) return unavailable;
                 var current = GetMediaVolume(source.SourceId, source.SourceName);
@@ -156,18 +170,14 @@ public sealed class AudioInteractionService
                     ? new VolumeAdjustmentResult(Translations.Format("Audio.Volume.Value", current.DisplayName, next),
                         next, current.VolumePercent) { ProcessName = current.ProcessName }
                     : unavailable;
-            });
-            return Current() ? result : unavailable;
+            }
         }
         catch (Exception exception)
         {
             System.Diagnostics.Debug.WriteLine($"[AudioInteractionService] Volume adjustment failed: {exception}");
             return unavailable;
         }
-        finally
-        {
-            _volumeGate.Release();
-        }
+
     }
 
     public Task SetOutputDeviceAsync(AudioDeviceOption device) => SwitchOutputIfNeededAsync(device);
@@ -176,8 +186,22 @@ public sealed class AudioInteractionService
     internal async Task<bool?> SwitchOutputIfNeededAsync(AudioDeviceOption device,
         int? outputVersion = null, string? initialId = null, Func<bool>? stillCurrent = null)
     {
+        if (stillCurrent?.Invoke() == false) return null;
+        var request = Interlocked.Increment(ref _outputRequest);
+        await OutputSwitch.WaitAsync();
+        try
+        {
+            if (request != Volatile.Read(ref _outputRequest) || stillCurrent?.Invoke() == false) return null;
+            return await SwitchSerializedAsync(device, outputVersion, initialId, stillCurrent, request);
+        }
+        finally { OutputSwitch.Release(); }
+    }
+
+    private async Task<bool?> SwitchSerializedAsync(AudioDeviceOption device, int? outputVersion,
+        string? initialId, Func<bool>? stillCurrent, long request)
+    {
         var version = outputVersion ?? _audioMonitorService.DefaultOutputVersion;
-        var actualId = await Task.Run(AudioDeviceService.ReadDefaultId);
+        var actualId = await _deviceService.GetDefaultIdAsync();
         if (stillCurrent?.Invoke() == false) return null;
         if (!AudioApplyPolicy.CanApplyOutput(version, _audioMonitorService.DefaultOutputVersion, initialId, actualId))
         {
@@ -187,9 +211,17 @@ public sealed class AudioInteractionService
         }
         if (string.Equals(actualId, device.Id, StringComparison.OrdinalIgnoreCase)) return false;
 
-        if (!await Task.Run(() =>
+        // Callers may read WPF menu properties in their validity checks.
+        var owner = System.Windows.Threading.Dispatcher.FromThread(Thread.CurrentThread);
+        if (!await Task.Run(async () =>
         {
-            if (version != _audioMonitorService.DefaultOutputVersion) return false;
+            if (stillCurrent is not null)
+            {
+                bool current = owner is null ? stillCurrent() :
+                    !owner.HasShutdownStarted && await owner.InvokeAsync(stillCurrent);
+                if (!current) return false;
+            }
+            if (request != Volatile.Read(ref _outputRequest) || version != _audioMonitorService.DefaultOutputVersion) return false;
             _deviceService.SetDefaultRenderDevice(device.PolicyId);
             return true;
         })) return null;
@@ -198,7 +230,10 @@ public sealed class AudioInteractionService
         return true;
     }
 
-    public async Task<string> CycleOutputDeviceAsync(int signedSteps, bool deferApply)
+    public async Task<string> CycleOutputDeviceAsync(int signedSteps, bool deferApply) =>
+        await CycleOutputDeviceAsync(signedSteps, deferApply, null) ?? Translations.Get("Audio.OutputDevice.Unchanged");
+
+    internal async Task<string?> CycleOutputDeviceAsync(int signedSteps, bool deferApply, Action<string>? preview)
     {
         if (signedSteps == 0)
             return Translations.Get("Audio.OutputDevice.Unchanged");
@@ -221,14 +256,15 @@ public sealed class AudioInteractionService
         }
 
         if (deferApply)
+        {
+            preview?.Invoke(target.DisplayName);
             await Task.Delay(WheelDeviceDelay);
+        }
 
         lock (_deviceGate)
         {
             if (version != _deviceApplyVersion)
-                return outputVersion == _audioMonitorService.DefaultOutputVersion
-                    ? Translations.Format("Audio.OutputDevice.Value", target.DisplayName)
-                    : Translations.Get("Audio.OutputDevice.Unchanged");
+                return null;
         }
 
         try

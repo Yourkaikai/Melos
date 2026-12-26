@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using AFMediaBar.Classes.Models.Updates;
@@ -65,10 +64,8 @@ public sealed class UpdatePackageStore
     public string PendingRecordPath => Path.Combine(_directoryPath, PendingRecordFileName);
 
     /// <summary>
-    /// 解析安装包的落地路径。文件名优先取直链自身的文件名，因此发布侧换名字不需要改代码；直链文件名不可用时
-    /// 才退回按版本号生成的名称。
-    /// Resolves where an installer lands. The file name comes from the direct link itself, so renaming an asset
-    /// needs no code change, and only an unusable name falls back to one built from the version.
+    /// 保留可回收的安装包命名。第三方文件名统一改用版本号。
+    /// Use the cleanup namespace even for a custom download URL.
     /// </summary>
     /// <param name="sourceUrl">安装包直链。/ Installer direct link.</param>
     /// <param name="version">安装包版本，用于回退命名。/ Version used for the fallback name.</param>
@@ -81,7 +78,7 @@ public sealed class UpdatePackageStore
         }
 
         name = SanitizeFileName(name);
-        if (name.Length == 0 || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (!name.StartsWith("Melos-Setup-", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             name = $"Melos-Setup-{UpdateVersionPolicy.FormatDisplay(version)}.exe";
         }
@@ -121,7 +118,7 @@ public sealed class UpdatePackageStore
         {
             // An unreadable pointer may still refer to a valid installer. Do not purge its target.
             unavailable = exception is IOException or UnauthorizedAccessException;
-            Debug.WriteLine($"[Update] Pending record could not be read: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", exception);
             return null;
         }
     }
@@ -161,7 +158,7 @@ public sealed class UpdatePackageStore
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Pending setup still needs confirmation: {error.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", error);
             return false;
         }
     }
@@ -196,12 +193,21 @@ public sealed class UpdatePackageStore
             path, version, asset, size, new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero));
         if (previous is { InstallAttempted: true } &&
             string.Equals(previous.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase) &&
-            UpdateVersionPolicy.TryParse(previous.Version, out var before) &&
-            UpdateVersionPolicy.TryParse(version, out var after) && before == after)
+            UpdateVersionPolicy.IsSameVersion(previous.Version, version))
             record = record with { InstallAttempted = true };
 
         WritePendingRecord(record);
+        if (previous is not null && !string.Equals(previous.Path, path, StringComparison.OrdinalIgnoreCase))
+            RemoveInstaller(previous.Path);
         return record;
+    }
+
+    // 留住仍在运行的旧安装包记录，供下一次启动清理，包括旧版自定义文件名。
+    internal void Retire(UpdatePendingFileRecord record)
+    {
+        RemoveInstaller(record.Path);
+        if (!File.Exists(record.Path) && ReadPendingRecord() == record)
+            ClearPendingRecord();
     }
 
     internal void DiscardInvalidInstaller(string path)
@@ -227,7 +233,7 @@ public sealed class UpdatePackageStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Pending record could not be deleted: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", exception);
         }
     }
 
@@ -259,7 +265,7 @@ public sealed class UpdatePackageStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            Debug.WriteLine($"[Update] Pending installer could not be inspected: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", exception);
         }
 
         return UpdatePendingFilePolicy.Decide(record, asset, exists, size, modified);
@@ -280,7 +286,7 @@ public sealed class UpdatePackageStore
         {
             // 文件可能正被安装程序使用；留下它比让启动路径抛异常好。
             // The file may be in use by the running installer; leaving it beats throwing on a startup path.
-            Debug.WriteLine($"[Update] Installer could not be deleted ({path}): {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", exception);
         }
     }
 
@@ -331,13 +337,13 @@ public sealed class UpdatePackageStore
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    Debug.WriteLine($"[Update] Install log could not be deleted ({log}): {exception.Message}");
+                    ServiceFailureLog.Report("UpdatePackageStore", exception);
                 }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Update directory cleanup failed: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageStore", exception);
         }
     }
 

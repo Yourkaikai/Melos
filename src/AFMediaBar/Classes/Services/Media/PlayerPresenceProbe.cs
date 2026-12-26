@@ -25,7 +25,8 @@ internal sealed class PlayerPresenceProbe<T>(
         if (_disposed || dispatcher.HasShutdownStarted) return null;
         if (_published != 0 && Stopwatch.GetElapsedTime(_published) < FreshFor)
         {
-            if (_snapshot is null || isCurrent is null || isCurrent(_snapshot)) return _snapshot;
+            if (_snapshot is not null && (isCurrent is null || isCurrent(_snapshot))) return _snapshot;
+            if (_snapshot is null && (_worker is not { IsCompleted: false } || refresh is null)) return null;
             // A newer directory or playback event can supersede even a just-finished read.
             _published = 0;
             _snapshot = null;
@@ -36,9 +37,8 @@ internal sealed class PlayerPresenceProbe<T>(
         {
             // A timeout can abandon the listeners but not cancel the COM call.
             // Do not queue another worker behind a stuck one.
-            if (_worker is { IsCompleted: false }) return null;
             _listeners = listeners = [];
-            _worker = RunScan(scan);
+            if (_worker is not { IsCompleted: false }) _worker = RunScan(scan);
             _ = PublishAsync(_worker);
         }
         if (refresh is not null) listeners.Add(refresh);

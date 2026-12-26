@@ -28,7 +28,7 @@ internal static class DesktopCardPlacementPolicy
         }
 
         var canonical = Project(systemDpi, systemDpi);
-        if (canonical is not { } origin || monitors.Any(m => m.Bounds.Contains(origin)))
+        if (canonical is not { } origin || monitors.Any(m => ContainsCardOrigin(m, origin)))
             return canonical;
 
         // Older versions could persist secondary-screen DIPs. Only reinterpret an off-screen
@@ -39,14 +39,25 @@ internal static class DesktopCardPlacementPolicy
         return canonical;
     }
 
+    private static bool ContainsCardOrigin(DesktopCardWorkArea m, PixelPoint origin)
+    {
+        // A shadow may overhang a docked edge while the card itself is fully visible.
+        var work = m.Bounds;
+        return origin.X >= work.Left - 32 * Scale(m.DpiX) && origin.Y >= work.Top - 32 * Scale(m.DpiY) &&
+            origin.X < work.Right && origin.Y < work.Bottom;
+    }
+
     // Preserve the local edge when swapping card shapes, including portrait screens left of the primary.
     internal static bool IsTemporarilyOffscreen(double left, double top, uint systemDpi,
         double widthDip, double heightDip, IReadOnlyList<DesktopCardWorkArea> monitors)
     {
         if (Restore(left, top, systemDpi, monitors) is not { } origin) return false;
         if (monitors.Count == 0) return true;
-        var saved = new PixelRect(origin.X, origin.Y, (int)Math.Round(widthDip * Scale(systemDpi)),
-            (int)Math.Round(heightDip * Scale(systemDpi)));
+        var owner = monitors.FirstOrDefault(m => m.Bounds.Contains(origin));
+        if (owner.Bounds.IsEmpty) owner = monitors.FirstOrDefault(m => ContainsCardOrigin(m, origin));
+        var saved = new PixelRect(origin.X, origin.Y,
+            (int)Math.Round(widthDip * Scale(owner.DpiX > 0 ? owner.DpiX : systemDpi)),
+            (int)Math.Round(heightDip * Scale(owner.DpiY > 0 ? owner.DpiY : systemDpi)));
         return FindRecoveryPosition(saved, widthDip, heightDip, monitors) is not null;
     }
 

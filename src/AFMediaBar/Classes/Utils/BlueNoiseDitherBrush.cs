@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,6 +17,64 @@ public static class BlueNoiseDitherBrush
 {
     /// <summary>无缝蓝噪点纹理瓦片的边长（像素 / DIP）。 / Tile dimension in pixels and DIPs for the seamless blue-noise mask.</summary>
     public const int TileSize = 128;
+
+    private static readonly ConditionalWeakTable<FrameworkElement, Grain> Mounted = new();
+
+    internal static ImageBrush ForDpi(bool light, DpiScale scale)
+    {
+        var source = light ? LightSurface : DarkSurface;
+        if (scale.DpiScaleX == 1 && scale.DpiScaleY == 1) return source;
+        var brush = source.CloneCurrentValue();
+        brush.Viewport = new Rect(0, 0, TileSize / scale.DpiScaleX, TileSize / scale.DpiScaleY);
+        brush.Stretch = Stretch.Fill;
+        brush.Freeze();
+        return brush;
+    }
+
+    internal static void Apply(FrameworkElement target, DependencyProperty property, bool light) =>
+        Mounted.GetValue(target, el => new Grain(el, property)).Refresh(light, VisualTreeHelper.GetDpi(target));
+
+    private sealed class Grain
+    {
+        private readonly FrameworkElement _target;
+        private readonly DependencyProperty _property;
+        private Window? _window;
+        private ImageBrush? _brush;
+        private bool _light;
+        private DpiScale _dpi;
+
+        internal Grain(FrameworkElement target, DependencyProperty property)
+        {
+            _target = target;
+            _property = property;
+            target.Loaded += (_, _) => Attach();
+            target.Unloaded += (_, _) => Detach();
+            if (target.IsLoaded) Attach();
+        }
+
+        private void Attach()
+        {
+            Detach();
+            _window = Window.GetWindow(_target);
+            if (_window != null) _window.DpiChanged += OnDpiChanged;
+            Refresh(_light, VisualTreeHelper.GetDpi(_target));
+        }
+
+        private void Detach()
+        {
+            if (_window != null) _window.DpiChanged -= OnDpiChanged;
+            _window = null;
+        }
+
+        private void OnDpiChanged(object sender, DpiChangedEventArgs e) => Refresh(_light, e.NewDpi);
+
+        internal void Refresh(bool light, DpiScale dpi)
+        {
+            if (_brush is null || light != _light || _dpi.DpiScaleX != dpi.DpiScaleX || _dpi.DpiScaleY != dpi.DpiScaleY)
+                _brush = ForDpi(_light = light, _dpi = dpi);
+            _target.SetCurrentValue(_property, _brush);
+        }
+    }
 
     private const int TileMask = TileSize - 1;
     private const int TileArea = TileSize * TileSize;

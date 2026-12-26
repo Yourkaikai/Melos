@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Wpf.Ui.Appearance;
+using AFMediaBar.Classes.Settings;
 
 namespace AFMediaBar.Classes.Utils;
 
@@ -24,10 +25,7 @@ internal static class BitmapHelper
 
     // 按 (图像内容哈希, 请求颜色数) 复合键惰性缓存主色，避免 GetDominantColors(1) 污染 GetDominantColors(2/3/4) 的多色提取结果。
     // Lazily keyed by (thumbnail content hash, requested colorCount) so single-color warmups never poison multi-color palette requests.
-    private static LruCache<(int Hash, int ColorCount), List<SolidColorBrush>>? _dominantColorsCache;
-
-    // current or latest dominant colors
-    private static List<SolidColorBrush>? _currentDominantColors;
+    private static LruCache<(int Hash, int ColorCount, bool Dark), List<SolidColorBrush>>? _dominantColorsCache;
 
     internal static int CachedPaletteCount
     {
@@ -41,29 +39,20 @@ internal static class BitmapHelper
     }
 
     /// <summary>
-    /// 是否使用专辑封面提取强调色（后续可接入设置，默认开启）。
+    /// 是否使用专辑封面提取强调色（实时读取外观偏好）。
     /// Whether to extract accent colors from album artwork (enabled by default).
     /// </summary>
-    public static bool UseAlbumArtAsAccentColor { get; set; } = true;
+    public static bool UseAlbumArtAsAccentColor =>
+        SettingsManager.Current.Appearance.AccentColorMode == AccentColorMode.FollowArtwork;
 
     /// <summary>
-    /// 获取最近一次计算出的主色画刷。
-    /// Gets the dominant-color brushes calculated most recently.
+    /// 按需读取当前封面的主色，切歌时不提前解码。
+    /// Resolve the current palette on demand without eager decoding on track changes.
     /// </summary>
-    public static List<SolidColorBrush> SavedDominantColors
-    {
-        get => _currentDominantColors ??= [];
-    }
+    public static List<SolidColorBrush> SavedDominantColors => GetDominantColors(1);
 
     /// <summary>
-    /// 丢弃主色缓存，但保留最近一次的结果。
-    /// Drops the dominant-color cache while keeping the most recent result.
-    ///
-    /// `SavedDominantColors` 是界面此刻正在用的画刷（媒体栏的强调色取自它），把它清掉界面就会当场失去颜色；缓存里存的只是"以前某张封面算过什么"，
-    /// 那份随时可以重算，而且只在切换曲目时才被读到。
-    /// `SavedDominantColors` is what the interface is painting with right now — the media bar takes its accent from it — so clearing it would strip the
-    /// colors on the spot. What the cache holds is only "what some earlier cover computed to", which can always be recomputed and is read only when
-    /// the track changes.
+    /// 清理主色缓存。 / Clear the palette cache.
     /// </summary>
     internal static void ClearCache()
     {
@@ -97,7 +86,8 @@ internal static class BitmapHelper
             int kept = 0;
             for (int count = 1; count <= 4; count++)
             {
-                if (_dominantColorsCache.TryGetValue((activeHash, count), out _))
+                if (_dominantColorsCache.TryGetValue((activeHash, count, true), out _)) kept++;
+                if (_dominantColorsCache.TryGetValue((activeHash, count, false), out _))
                 {
                     kept++;
                 }
@@ -143,8 +133,7 @@ internal static class BitmapHelper
             var accent = ResolveAccentFallback("AfAccentHoverBrush");
             var accent2 = ResolveAccentFallback("AfAccentBrush");
 
-            _currentDominantColors = [accent, accent2];
-            return _currentDominantColors;
+            return [accent, accent2];
         }
 
         // start timing
@@ -154,7 +143,8 @@ internal static class BitmapHelper
 
         try
         {
-            var cacheKey = (hashCode, normalizedColorCount);
+            var dark = ApplicationThemeManager.GetSystemTheme() == SystemTheme.Dark;
+            var cacheKey = (hashCode, normalizedColorCount, dark);
             List<SolidColorBrush>? cachedColors = null;
             lock (CacheGate)
             {
@@ -166,15 +156,14 @@ internal static class BitmapHelper
 
             if (cachedColors != null)
             {
-                _currentDominantColors = cachedColors;
-                return _currentDominantColors;
+                return cachedColors;
             }
 
             // convert BitmapImage to BGRA byte array
             if (!ArtworkLoader.TryGetCachedThumbnail(hashCode, out var sourceBitmap) || sourceBitmap == null)
             {
                 Debug.WriteLine("[BitmapHelper] Thumbnail cache miss while extracting dominant colors");
-                return _currentDominantColors ?? [];
+                return [];
             }
 
             // 取色只需要大致的颜色分布：先把封面缩到 ≤64 px 再采样。临时缓冲因此从 256 KB（会直接进大对象堆）降到 16 KB，
@@ -199,7 +188,7 @@ internal static class BitmapHelper
                     height,
                     normalizedColorCount,
                     maxIterations,
-                    ApplicationThemeManager.GetSystemTheme() == SystemTheme.Dark);
+                    dark);
             }
             finally
             {
@@ -214,20 +203,19 @@ internal static class BitmapHelper
                 return brush;
             }).ToList();
 
-            _currentDominantColors = brushes;
 
             // save brushes to cache with (hash, colorCount) composite key
             lock (CacheGate)
             {
-                (_dominantColorsCache ??= new LruCache<(int Hash, int ColorCount), List<SolidColorBrush>>(DominantColorsCacheCapacity))
-                    .Set(cacheKey, _currentDominantColors);
+                (_dominantColorsCache ??= new LruCache<(int Hash, int ColorCount, bool Dark), List<SolidColorBrush>>(DominantColorsCacheCapacity))
+                    .Set(cacheKey, brushes);
             }
 
 #if DEBUG
             stopwatch.Stop();
             Debug.WriteLine($"Dominant color extraction took {stopwatch.Elapsed.TotalMilliseconds} ms");
 #endif
-            return _currentDominantColors;
+            return brushes;
         }
         catch (Exception ex)
         {
@@ -267,7 +255,7 @@ internal static class BitmapHelper
     /// </summary>
     private static SolidColorBrush ResolveAccentFallback(string resourceKey)
     {
-        var brush = Application.Current?.TryFindResource(resourceKey) as SolidColorBrush
+        var brush = (Application.Current is { } app && app.Dispatcher.CheckAccess() ? app.TryFindResource(resourceKey) as SolidColorBrush : null)
             ?? new SolidColorBrush(SystemColors.HighlightColor);
         if (!brush.IsFrozen)
         {

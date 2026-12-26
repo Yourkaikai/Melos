@@ -43,6 +43,7 @@ export function usePreviewPlayer() {
     };
     const failed = () => {
       if (!player.error || !player.hasAttribute('src')) return;
+      player.pause();
       setError(true);
       setPlaying(false);
       setBuffering(false);
@@ -93,7 +94,7 @@ export function usePreviewPlayer() {
     const player = audio.current;
     if (!player || next === currentIndex.current || next < 0) return;
 
-    const continuePlaying = !player.paused && !player.ended;
+    const continuePlaying = !player.paused && !player.ended && !player.error;
     const nextTrack = DEMO_TRACKS[next];
     currentIndex.current = next;
     setIndex(next);
@@ -113,7 +114,12 @@ export function usePreviewPlayer() {
   }, [play]);
 
   function step(direction: number) {
-    select(DEMO_TRACKS[(currentIndex.current + direction + DEMO_TRACKS.length) % DEMO_TRACKS.length].id);
+    // The linked QQ Music sleeve is selectable in the gallery but has no local audio.
+    const tracks = DEMO_TRACKS.filter((item) => !item.source);
+    if (!tracks.length) return;
+    const current = tracks.indexOf(DEMO_TRACKS[currentIndex.current]);
+    const next = current < 0 ? (direction > 0 ? 0 : tracks.length - 1) : (current + direction + tracks.length) % tracks.length;
+    select(tracks[next].id);
   }
 
   function seek(seconds: number) {
@@ -125,7 +131,10 @@ export function usePreviewPlayer() {
 
   const changeVolume = useCallback((value: number) => {
     if (value > 0) lastVolume.current = value;
-    if (audio.current) audio.current.volume = value;
+    if (audio.current) {
+      audio.current.muted = value === 0;
+      audio.current.volume = value;
+    }
     setVolume(value);
   }, []);
 
@@ -144,11 +153,11 @@ export function usePreviewPlayer() {
     toggle: () => {
       const player = audio.current;
       if (!player?.hasAttribute('src')) return;
-      if (player.paused) play();
+      if (player.paused || player.error) play();
       else player.pause();
     },
     changeVolume,
-    toggleMute: () => changeVolume(audio.current?.volume === 0 ? lastVolume.current : 0),
+    toggleMute: () => changeVolume(volume === 0 ? lastVolume.current : 0),
     toggleRepeat: () => setRepeat((value) => !value),
   };
 }

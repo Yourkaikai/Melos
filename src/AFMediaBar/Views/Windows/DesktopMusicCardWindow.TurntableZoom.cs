@@ -16,7 +16,9 @@ public partial class DesktopMusicCardWindow
     private void OpenTurntableZoom()
     {
         if (_isClosing || _deck == null || _zoomHost!=null || IsCardPullActive || !IsVisible) return;
-        var area=MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle).workArea;
+        var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
+        var area = monitor.workArea;
+        double system = Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
         if (area.Width<100 || area.Height<100) return;
         var pane=_zoomDeck=new DeckFace(this,true);
         pane.Clip=new RectangleGeometry(new Rect(0,0,pane.Width,pane.Height),18,18);
@@ -41,13 +43,17 @@ public partial class DesktopMusicCardWindow
         backdrop.Children.Add(back);
         var host=_zoomHost=new Window
         {
-            Title="Melos",Owner=this, ShowInTaskbar=false, ShowActivated=true, WindowStyle=WindowStyle.None,
+            Title="Melos",Owner=this, ShowInTaskbar=false, ShowActivated=!_isAutoSecondarySession, WindowStyle=WindowStyle.None,
             ResizeMode=ResizeMode.NoResize, AllowsTransparency=true, Background=Brushes.Transparent,
             Content=backdrop, WindowStartupLocation=WindowStartupLocation.Manual,
-            Width=Width, Height=Height, Left=Left,Top=Top, Topmost=Topmost
+            Width=area.Width / Math.Max(1,monitor.dpiX / 96d), Height=area.Height / Math.Max(1,monitor.dpiY / 96d),
+            Left=area.Left/system, Top=area.Top/system, Topmost=Topmost
         };
         host.SourceInitialized+=(_,_)=>{
             var handle=new WindowInteropHelper(host).Handle;
+            if (_isAutoSecondarySession)
+                NativeMethods.SetWindowLong(handle, NativeMethods.GWL_EXSTYLE,
+                    NativeMethods.GetWindowLong(handle, NativeMethods.GWL_EXSTYLE) | NativeMethods.WS_EX_NOACTIVATE);
             NativeMethods.SetWindowPos(handle,0,(int)area.Left,(int)area.Top,(int)area.Width,(int)area.Height,
                 NativeMethods.SWP_NOZORDER|NativeMethods.SWP_NOACTIVATE);
         };
@@ -63,6 +69,7 @@ public partial class DesktopMusicCardWindow
         dim.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;CloseTurntableZoom(true);};
         host.Closed+=(_,_)=>{
             pane.Cancel();
+            pane.DetachPress();
             _zoomHost=null;
             _zoomDeck=null;
             _zoomClosing=false;
@@ -76,9 +83,10 @@ public partial class DesktopMusicCardWindow
         host.Loaded+=(_,_)=>{
             if (_zoomHost!=host) return;
             ZoomMotion(true);
+            if (_zoomHost != host) return;
             CardRoot.BeginAnimation(OpacityProperty,null);
             CardRoot.Opacity=0;
-            pane.Focus();
+            if (!_isAutoSecondarySession) pane.Focus();
         };
         host.Show();
     }
@@ -86,8 +94,18 @@ public partial class DesktopMusicCardWindow
     private void ZoomMotion(bool open)
     {
         if (_zoomHost?.Content is not Grid root || _zoomDeck is not { } face) return;
-        var pos=root.PointFromScreen(CardDeck.PointToScreen(new Point(CardDeck.ActualWidth/2,CardDeck.ActualHeight/2)));
-        var right=root.PointFromScreen(CardDeck.PointToScreen(new Point(CardDeck.ActualWidth,CardDeck.ActualHeight)));
+        if (PresentationSource.FromVisual(root) is null || PresentationSource.FromVisual(CardDeck) is null)
+        {
+            CloseTurntableZoom();
+            return;
+        }
+        Point pos, right;
+        try
+        {
+            pos=root.PointFromScreen(CardDeck.PointToScreen(new Point(CardDeck.ActualWidth/2,CardDeck.ActualHeight/2)));
+            right=root.PointFromScreen(CardDeck.PointToScreen(new Point(CardDeck.ActualWidth,CardDeck.ActualHeight)));
+        }
+        catch (InvalidOperationException) { CloseTurntableZoom(); return; }
         var dx=pos.X-root.ActualWidth/2;
         var dy=pos.Y-root.ActualHeight/2;
         double startX=(right.X-pos.X)/(face.Width/2), startY=(right.Y-pos.Y)/(face.Height/2);

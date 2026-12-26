@@ -42,6 +42,12 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
         _mouseInput = mouseInput;
         InitializeComponent();
         _preferredMaxHeight = MaxHeight;
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() =>
+            {
+                if (IsVisible && !_isHiding && !_allowClose)
+                    TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, alignRight: false, _taskbarEdge);
+            }));
         appearanceService.AttachCustomRoundedSurface(this);
     }
 
@@ -113,11 +119,14 @@ public partial class TaskbarCompactFlyoutWindow : LayeredGlassWindow, IDisposabl
     /// <summary>更新滚轮预览的媒体音量。 / Updates the wheel-previewed media volume.</summary>
     public void SetVolumePreview(int volume)
     {
+        bool resize = VolumeSlider.Visibility != Visibility.Visible || Width != 132 || VolumeStatusText.IsVisible;
         _isUpdating = true;
         ApplyVolume(volume);
         VolumeStatusText.Visibility = Visibility.Collapsed;
         Width = 132;
         _isUpdating = false;
+        if (resize && IsVisible)
+            TaskbarPopupPlacement.PositionFlyout(this, FlyoutContainer, _anchor, MaxWidth, _preferredMaxHeight, alignRight: false, _taskbarEdge);
     }
 
     internal void ShowDeviceReadFailure() =>

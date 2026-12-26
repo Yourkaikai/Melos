@@ -167,6 +167,7 @@ Source: "{#PublishDir}\Assets\Melos-Shortcut.ico"; DestDir: "{app}\Assets"; Flag
 Source: "{#PublishDir}\COPYING"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\THIRD-PARTY-NOTICES-GradFlow.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishDir}\Licenses\WebView2-*.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
 Source: "{#PublishDir}\Licenses\OFL-*.txt"; DestDir: "{app}\Licenses"; Flags: ignoreversion
 
 [InstallDelete]
@@ -248,6 +249,7 @@ begin
     Result := True;
     Exit;
   end;
+  if IsAdminInstallMode then Exit;
   if RegQueryStringValue(HKCU, WebView2RegKey, 'pv', Version) and
      (Trim(Version) <> '') and (Trim(Version) <> '0.0.0.0') then begin
     Result := True;
@@ -273,6 +275,8 @@ procedure CleanDotNetExtractCache;
 var
   LocalTempCache, EnvTemp, EnvTempCache: String;
 begin
+  { An over-the-shoulder elevation can switch users. Do not touch that profile. }
+  if IsAdminInstallMode then Exit;
   { Clear stale .NET single-file self-extract cache so corrupted DLLs never trigger Unknown Hard Error. }
   LocalTempCache := ExpandConstant('{localappdata}\Temp\.net\AFMediaBar');
   if DirExists(LocalTempCache) then begin
@@ -531,6 +535,7 @@ function InitializeSetup: Boolean;
 var
   ProcessId: Integer;
   Parent: THandle;
+  Attempts, LastError: Integer;
 begin
   Result := True;
   ProcessId := StrToIntDef(ExpandConstant('{param:WAITFORPID|0}'), 0);
@@ -538,11 +543,21 @@ begin
 
   { Windows holds the initiating process's image until it exits. }
   Parent := OpenProcess($100000, False, ProcessId); { SYNCHRONIZE }
+  LastError := DLLGetLastError;
+  Attempts := 0;
+  { Another user's process may refuse SYNCHRONIZE. Wait for confirmed exit.
+    Access denied is never treated as a successful hand-off. }
+  while (Parent = 0) and (LastError = 5) and (Attempts < 240) do begin
+    Sleep(250);
+    Attempts := Attempts + 1;
+    Parent := OpenProcess($100000, False, ProcessId);
+    LastError := DLLGetLastError;
+  end;
   if Parent = 0 then
-    Result := DLLGetLastError = 87 { ERROR_INVALID_PARAMETER: process has already exited }
+    Result := LastError = 87 { ERROR_INVALID_PARAMETER: process has already exited }
   else begin
     try
-      Result := WaitForSingleObject(Parent, 60000) = 0;
+      Result := WaitForSingleObject(Parent, 60000 - Attempts * 250) = 0;
     finally
       CloseHandle(Parent);
     end;
@@ -558,7 +573,8 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  while CheckForMutexes('AFMediaBar.InstallCoordinator') do
+  while CheckForMutexes('AFMediaBar.InstallCoordinator') or
+        (IsAdminInstallMode and CheckForMutexes('Global\AFMediaBar.InstallCoordinator')) do
     if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['{#MyAppName}']),
        mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
       Result := False;
@@ -566,19 +582,61 @@ begin
     end;
 end;
 
+function StartupTargetsInstall(Command, Expected: String): Boolean;
+var
+  Target, Tail: String;
+begin
+  Result := False;
+  Command := Trim(Command);
+  if (Command = '') or (Expected = '') then Exit;
+
+  { Preserve exact legacy entries. Never infer ownership from an unquoted
+    path with spaces followed by arbitrary arguments. }
+  if (CompareText(Command, Expected) = 0) or
+     (CompareText(Command, Expected + ' --startup') = 0) then begin
+    Result := True;
+    Exit;
+  end;
+  if Command[1] = '"' then
+    Target := '"' + Expected + '"'
+  else begin
+    if (Pos(' ', Expected) <> 0) or (Pos(#9, Expected) <> 0) then Exit;
+    Target := Expected;
+  end;
+  if CompareText(Copy(Command, 1, Length(Target)), Target) <> 0 then Exit;
+  Tail := Copy(Command, Length(Target) + 1, 1);
+  Result := (Tail = '') or (Tail = ' ') or (Tail = #9);
+end;
+
+procedure RemoveMatchingStartup(Root: Integer; Key: String);
+var
+  Command, Current: String;
+begin
+  if not RegQueryStringValue(Root, Key, 'AFMediaBar', Command) then Exit;
+  if not StartupTargetsInstall(Command, ExpandConstant('{app}\{#MyAppExeName}')) then Exit;
+  { Another copy may have taken over the shared value during uninstall. }
+  if not RegQueryStringValue(Root, Key, 'AFMediaBar', Current) then Exit;
+  if Current <> Command then Exit;
+  if not RegDeleteValue(Root, Key, 'AFMediaBar') then
+    Log('Could not remove the startup entry for the uninstalled copy.');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Command, Expected: String;
+  Profiles: TArrayOfString;
+  I: Integer;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
-  if not RegQueryStringValue(HKCU, RunKey, 'AFMediaBar', Command) then Exit;
-
-  { StartupRegistrationPolicy writes this quoted command. A portable copy can
-    take over the same Run value, so preserve it if it points elsewhere. }
-  Expected := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '" --startup';
-  if CompareText(Trim(Command), Expected) = 0 then
-    if not RegDeleteValue(HKCU, RunKey, 'AFMediaBar') then
-      Log('Could not remove the startup entry for the uninstalled copy.');
+  if not IsAdminInstallMode then begin
+    RemoveMatchingStartup(HKCU, RunKey);
+    Exit;
+  end;
+  { Machine-wide copy only. Never mount a hive or touch a different install. }
+  if RegGetSubkeyNames(HKU, '', Profiles) then
+    for I := 0 to GetArrayLength(Profiles) - 1 do
+      if (Pos('S-1-5-21-', Profiles[I]) = 1) or (Pos('S-1-12-1-', Profiles[I]) = 1) then
+        if Pos('_', Profiles[I]) = 0 then
+          RemoveMatchingStartup(HKU, Profiles[I] + '\' + RunKey);
 end;
 
 // 原位更新在用户点重启或下次启动时交接，传入 AUTORELAUNCH=1 以启动新版本。

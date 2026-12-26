@@ -26,6 +26,7 @@ public sealed class AudioDeviceService
     private int _cacheVersion;
     private Task<IReadOnlyList<AudioDeviceOption>>? _pendingList;
     private Task<string?>? _pendingDefault;
+    private readonly SemaphoreSlim _defaultReads = new(2, 2);
 
     internal bool IsCurrentRenderList(IReadOnlyList<AudioDeviceOption> devices)
     {
@@ -57,14 +58,26 @@ public sealed class AudioDeviceService
         {
             if (_pendingList is { IsCompleted: false }) return _pendingList;
             var version = _cacheVersion;
-            return _pendingList = Task.Run(() => EnumerateRenderDevicesAsync(version));
+            return _pendingList = AudioRefresh.Observe(Task.Run(() => EnumerateRenderDevicesAsync(version)));
         }
     }
 
-    private Task<string?> GetDefaultIdAsync()
+    internal Task<string?> GetDefaultIdAsync()
     {
         lock (_cacheGate)
-            return _pendingDefault is { IsCompleted: false } ? _pendingDefault : _pendingDefault = Task.Run(ReadDefaultId);
+            return _pendingDefault is { IsCompleted: false } ? _pendingDefault : _pendingDefault = AudioRefresh.Observe(
+                ReadBoundedAsync(_defaultReads, ReadDefaultId, TimeSpan.FromMilliseconds(1200)));
+    }
+
+    internal static async Task<string?> ReadBoundedAsync(SemaphoreSlim slots, Func<string?> read, TimeSpan limit)
+    {
+        if (!slots.Wait(0)) throw new TimeoutException();
+        var worker = AudioRefresh.Observe(Task.Run(() =>
+        {
+            try { return read(); }
+            finally { slots.Release(); }
+        }));
+        return await worker.WaitAsync(limit).ConfigureAwait(false);
     }
 
     // Display only. Never use a partial list for wheel order or to confirm a write.
@@ -76,11 +89,11 @@ public sealed class AudioDeviceService
     {
         try
         {
-            return await all.WaitAsync(limit).ConfigureAwait(false);
+            return await AudioRefresh.Observe(all).WaitAsync(limit).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or COMException or UnauthorizedAccessException)
         {
-            var id = await readDefault().WaitAsync(TimeSpan.FromMilliseconds(650)).ConfigureAwait(false);
+            var id = await AudioRefresh.Observe(readDefault()).WaitAsync(TimeSpan.FromMilliseconds(650)).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(id)) throw;
             AppLogService.Current?.Warn("Audio", "read.Devices.defaultOnly");
             return [new AudioDeviceOption(id, GetPolicyDeviceId(id), Translations.Get("Audio.Device.SystemDefault"), true)];

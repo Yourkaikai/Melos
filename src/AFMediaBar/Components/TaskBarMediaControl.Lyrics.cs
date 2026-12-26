@@ -23,6 +23,10 @@ public partial class TaskBarMediaControl
     private double _capsuleVocalDuration;
     private bool _capsuleVocalAtPosition;
 
+    // BUG-927: keep the old line's glyphs and marquee on its own clock. Transport already follows the next track.
+    private double DisplayedLyricPosition => _pendingSpotifySnapshot is not null
+        ? _heldSpotifyLyricPosition : TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+
     internal bool CapsuleHasVocalLine => _currentMode == WindowMode.Taskbar && _isConnected && BelievedPlaying &&
         SettingsManager.Current.LyricsEnabled && SongLyricsPanel.IsVisible && _capsuleVocalAtPosition &&
         ReferenceEquals(_capsuleVocalDocument, _snapshot.Lyrics?.Document);
@@ -213,7 +217,7 @@ public partial class TaskBarMediaControl
         _karaokeBaseForeground ??= _inlineLyricForeground ?? SongLyrics.Foreground;
         if (UsesCapsuleGlyphs)
         {
-            PresentCapsuleGlyphs(TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow));
+            PresentCapsuleGlyphs(DisplayedLyricPosition);
             return;
         }
         if (_capsuleGlyphKey is not null) ClearCapsuleGlyphs();
@@ -273,7 +277,7 @@ public partial class TaskBarMediaControl
         }
 
         var line = _currentLyricLine!;
-        var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+        var position = DisplayedLyricPosition;
         if (!presentation.ShowHighlight)
         {
             _lyricHighlightTimer.Stop();
@@ -347,7 +351,7 @@ public partial class TaskBarMediaControl
         if (_currentLyricLine is not { } line)
             return null;
 
-        var position = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+        var position = DisplayedLyricPosition;
         if (UsesCapsuleGlyphs)
         {
             if (!double.IsFinite(position)) return null;

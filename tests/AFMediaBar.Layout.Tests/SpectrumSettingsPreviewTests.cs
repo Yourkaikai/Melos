@@ -97,6 +97,43 @@ public sealed class SpectrumSettingsPreviewTests
         StringAssert.Contains(source, "MotionPolicy.ResolveCurrent()");
     }
 
+    [TestMethod]
+    public void VoiceprintIsOptInAndPersistsIndependentlyOfTheCompactSpectrum()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<SpectrumComponentSettings>(
+            """{"BandCount":24,"ContentHeightDip":30,"SensitivityPercent":140,"RefreshRateHz":15}""");
+        Assert.IsFalse(old.Normalize().VoiceprintEnabled);
+        var enabled = old with { VoiceprintEnabled = true };
+        var restored = System.Text.Json.JsonSerializer.Deserialize<SpectrumComponentSettings>(
+            System.Text.Json.JsonSerializer.Serialize(enabled)).Normalize();
+        Assert.AreEqual(enabled, restored);
+        Assert.IsFalse(SpectrumComponentSettings.Default.VoiceprintEnabled);
+    }
+
+    [STATestMethod]
+    public void VoiceprintRendersRealBandPositionsAndClearsOnSignalLoss()
+    {
+        Assert.IsFalse(CapsuleVoiceprint.Fits(new Size(23, 26)));
+        Assert.IsTrue(CapsuleVoiceprint.Fits(new Size(24, 26)));
+        var wave = new CapsuleVoiceprint();
+        wave.SetTint(Color.FromArgb(42, 255, 245, 235));
+        Assert.AreEqual(0, Render(wave).Max());
+        var sample = new float[PanelMelodyPolicy.MelodyBandCount];
+        sample[4] = .9f;
+        wave.SetFrame(sample, .1);
+        var first = Render(wave);
+        Assert.IsTrue(first.Max() is > 0 and <= 42);
+        Array.Clear(sample);
+        sample[^5] = .9f;
+        wave.SetFrame(sample, .25);
+        var second = Render(wave);
+        Assert.IsFalse(first.SequenceEqual(second));
+        Assert.IsTrue(first.Select((a, i) => (i % PixelWidth < PixelWidth / 2 ? 1 : -1) * a).Sum() > 0);
+        Assert.IsTrue(second.Select((a, i) => (i % PixelWidth < PixelWidth / 2 ? 1 : -1) * a).Sum() < 0);
+        wave.SetFrame([], .1);
+        Assert.AreEqual(0, Render(wave).Max());
+    }
+
     private const int PixelWidth = 440;
     private const int PixelHeight = 128;
 

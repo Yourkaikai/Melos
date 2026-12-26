@@ -12,8 +12,17 @@ public sealed class UpdateWaveform : FrameworkElement
     private static readonly Brush Ink = InkBrush(35, 34, 31);
     private static readonly Brush Quiet = InkBrush(184, 181, 170);
     private static readonly Brush Needle = InkBrush(213, 57, 18);
+    private Brush _played = Ink;
+    private Brush _remaining = Quiet;
+    private Brush _marker = Needle;
     private double _fraction;
     private bool _waiting;
+
+    internal void SetInk(Brush played, Brush remaining, Brush marker)
+    {
+        (_played, _remaining, _marker) = (played, remaining, marker);
+        InvalidateVisual();
+    }
 
     internal void SetPosition(double fraction, bool waiting)
     {
@@ -40,14 +49,14 @@ public sealed class UpdateWaveform : FrameworkElement
             double envelope = .5 + .26 * Math.Sin(18 * u - .9) + .18 * Math.Sin(43 * u);
             double amplitude = .35 + .65 * Math.Abs(Math.Sin(1.41 * i) * Math.Cos(2.18 * i));
             double h = 1.3 + (center - 4) * envelope * amplitude;
-            var brush = !_waiting && x <= cursor ? Ink : Quiet;
+            var brush = !_waiting && x <= cursor ? _played : _remaining;
             dc.DrawRoundedRectangle(brush, null, new Rect(x - .95, center - h, 1.9, h * 2), .95, .95);
         }
 
         if (!_waiting)
         {
-            dc.DrawRectangle(Needle, null, new Rect(cursor - 1, 1, 2, ActualHeight - 2));
-            dc.DrawEllipse(Needle, null, new Point(cursor, 2.5), 2.5, 2.5);
+            dc.DrawRectangle(_marker, null, new Rect(cursor - 1, 1, 2, ActualHeight - 2));
+            dc.DrawEllipse(_marker, null, new Point(cursor, 2.5), 2.5, 2.5);
         }
     }
 

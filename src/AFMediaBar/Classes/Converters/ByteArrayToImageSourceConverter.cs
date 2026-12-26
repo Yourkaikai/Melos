@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Utils;
 using System.Globalization;
 using System.IO;
 using System.Windows.Data;
@@ -22,7 +23,8 @@ public sealed class ByteArrayToImageSourceConverter : IValueConverter
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.DecodePixelWidth = 32;
-            image.StreamSource = stream;
+            using var decoder = new ArtworkLoader.ThumbnailDecodeStream(stream);
+            image.StreamSource = decoder;
             image.EndInit();
             image.Freeze();
             return image;

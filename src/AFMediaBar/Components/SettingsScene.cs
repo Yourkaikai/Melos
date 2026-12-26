@@ -34,6 +34,7 @@ public sealed class SettingsScene : Decorator
     private readonly Grid _layers = new() { Background = InstantFallbackBackdrop };
     private readonly Border _blurLayer;
     private readonly Image _still = new() { Stretch = Stretch.Fill, Margin = new Thickness(-Overscan) };
+    private MemoryPruneCoordinator? _power;
     private readonly DispatcherTimer _clock;
     private Window? _window;
     private long _lastFrame;
@@ -82,6 +83,8 @@ public sealed class SettingsScene : Decorator
 
     private void Attach(object sender, RoutedEventArgs args)
     {
+        _power = MemoryPruneCoordinator.Current;
+        if (_power is not null) _power.LevelChanged += OnPlaybackConditionChanged;
         _window = Window.GetWindow(this);
         if (_window is not null)
             _window.StateChanged += OnPlaybackConditionChanged;
@@ -95,6 +98,8 @@ public sealed class SettingsScene : Decorator
     {
         if (_window is not null)
             _window.StateChanged -= OnPlaybackConditionChanged;
+        if (_power is not null) _power.LevelChanged -= OnPlaybackConditionChanged;
+        _power = null;
         _window = null;
         RenderCapability.TierChanged -= OnPlaybackConditionChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
@@ -120,7 +125,8 @@ public sealed class SettingsScene : Decorator
 
     private void RefreshPlayback()
     {
-        if (!IsLoaded || !IsVisible || _window?.WindowState == WindowState.Minimized)
+        if (_power?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff ||
+            !IsLoaded || !IsVisible || _window?.WindowState == WindowState.Minimized)
         {
             _clock.Stop();
             return;

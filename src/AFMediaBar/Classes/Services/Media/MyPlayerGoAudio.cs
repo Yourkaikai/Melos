@@ -1,0 +1,94 @@
+using System.IO;
+using System.Text.Json;
+using Windows.Media;
+
+namespace AFMediaBar.Classes.Services;
+
+/// <summary>
+/// MyPlayerGO 的视频也报告 Music。只在媒体变更时查证当前音轨，不缓存跨曲判断。
+/// MyPlayerGO reports Music for videos too. Check the current file on metadata changes only.
+/// </summary>
+internal static partial class MyPlayerGoAudio
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    internal enum Evidence { Unknown, Unavailable, Audio, Rejected }
+
+    internal static bool IsSource(string? sourceId) =>
+        string.Equals(sourceId, "WhiteBr1ck.MyPlayerGO", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(sourceId, "MyPlayerGO.exe", StringComparison.OrdinalIgnoreCase) ||
+        (sourceId is { Length: > 3 } && char.IsAsciiLetter(sourceId[0]) && sourceId[1] == ':' &&
+         sourceId[2] is '\\' or '/' && string.Equals(Path.GetFileName(sourceId), "MyPlayerGO.exe", StringComparison.OrdinalIgnoreCase));
+
+    internal static async Task<bool> IsMusicAsync(string? sourceId, MediaPlaybackType? playbackType, string? title,
+        string? artist, string? album, CancellationToken cancellationToken = default)
+    {
+        if (!IsSource(sourceId) || string.IsNullOrWhiteSpace(title) ||
+            playbackType is not (null or MediaPlaybackType.Music) || cancellationToken.IsCancellationRequested) return false;
+
+        try
+        {
+            if (!await Gate.WaitAsync(180, cancellationToken).ConfigureAwait(false)) return false;
+            // A blocked native call must retain the only slot until the worker actually returns.
+            var worker = Task.Run(async () =>
+            {
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(220);
+                    var result = await ProbeAsync(title, timeout.Token).ConfigureAwait(false);
+                    return timeout.IsCancellationRequested ? Evidence.Rejected : result;
+                }
+                catch (Exception) { return Evidence.Rejected; } // Never log player metadata or pipe contents.
+                finally { Gate.Release(); }
+            });
+            var evidence = await worker.WaitAsync(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
+            return !cancellationToken.IsCancellationRequested && Accept(evidence, playbackType, artist, album);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return false; }
+    }
+
+    // MyPlayerGO v0.2.1 mediaObserve only fills these tags for audio. Never override video or stale IPC.
+    internal static bool Accept(Evidence evidence, MediaPlaybackType? type, string? artist, string? album) =>
+        type is null or MediaPlaybackType.Music && (evidence == Evidence.Audio ||
+        (evidence == Evidence.Unavailable && type == MediaPlaybackType.Music &&
+        (!string.IsNullOrWhiteSpace(artist) || !string.IsNullOrWhiteSpace(album))));
+
+    internal static bool AudioTracks(JsonElement tracks)
+    {
+        if (tracks.ValueKind != JsonValueKind.Array) return false;
+        bool audio = false;
+        foreach (var track in tracks.EnumerateArray())
+        {
+            if (track.ValueKind != JsonValueKind.Object || !track.TryGetProperty("type", out var type)) return false;
+            if (type.ValueKind != JsonValueKind.String) return false;
+            switch (type.GetString())
+            {
+                case "audio": audio = true; break;
+                case "sub": break;
+                case "video":
+                    if (!(track.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.True ||
+                          track.TryGetProperty("albumart", out var art) && art.ValueKind == JsonValueKind.True))
+                        return false; // Even an unselected moving-picture track makes this video.
+                    break;
+                default: return false;
+            }
+        }
+        return audio;
+    }
+
+    // The title sent to SMTC can be the display name without its extension or the embedded song title.
+    internal static bool SameTitle(string expected, string? current)
+    {
+        if (string.IsNullOrWhiteSpace(current) || string.IsNullOrWhiteSpace(expected)) return false;
+        static string Clean(string text)
+        {
+            var ext = Path.GetExtension(text).ToLowerInvariant();
+            if (ext is ".mp3" or ".flac" or ".m4a" or ".aac" or ".alac" or ".wav" or ".aif" or ".aiff" or
+                ".ape" or ".ogg" or ".oga" or ".opus" or ".wma" or ".dsf" or ".dff" or ".wv")
+                text = text[..^ext.Length];
+            return string.Join(' ', text.Replace('_', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        string name = Clean(expected);
+        return name.Length != 0 && name.Equals(Clean(current), StringComparison.OrdinalIgnoreCase);
+    }
+}

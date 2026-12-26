@@ -81,8 +81,8 @@ public static class ArtworkColorExtractor
             bool hasAlpha = source.Format == PixelFormats.Bgra32;
             if (source.Format != PixelFormats.Bgr32 && !hasAlpha)
             {
-                source = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr32, null, 0);
-                hasAlpha = false;
+                source = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+                hasAlpha = true;
             }
 
             // 缩放到固定小尺寸 SampleSize x SampleSize 进行轻量采样。/ Scale down to a fixed small SampleSize x SampleSize for lightweight sampling.
@@ -100,6 +100,7 @@ public static class ArtworkColorExtractor
 
             const int binCount = 24;
             Span<ColorCandidate> buckets = stackalloc ColorCandidate[binCount];
+            buckets.Clear();
             int visibleCount = 0;
 
             for (int i = 0; i < pixels.Length; i += 4)

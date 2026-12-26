@@ -135,8 +135,9 @@ internal static class GradFlowReferenceRenderer
         {
             float tt=t*(1-3.5f/(n+1));
             i=p+new Vector2(MathF.Cos(tt-i.X)+MathF.Sin(tt+i.Y),MathF.Sin(tt-i.Y)+MathF.Cos(tt+i.X));
-            var v=p*.005f/new Vector2(MathF.Sin(i.X+tt),MathF.Cos(i.Y+tt));
-            c+=1/v.Length();
+            var divisor=Vector2.Abs(new Vector2(MathF.Sin(i.X+tt),MathF.Cos(i.Y+tt)));
+            var v=p*.005f/Vector2.Max(divisor,new Vector2(.00001f));
+            c+=1/Math.Max(v.Length(),.00001f);
         }
         c=1.17f-MathF.Pow(c/5,1.4f); float light=MathF.Pow(MathF.Abs(c),8);
         var color=Vector3.Lerp(c2,c1,Sat(light*1.4f+uv.Y*.3f));

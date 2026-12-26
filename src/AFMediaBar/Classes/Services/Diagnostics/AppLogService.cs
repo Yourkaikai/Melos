@@ -77,6 +77,7 @@ public sealed class AppLogService : IDisposable
     private readonly object _ringGate = new();
     private readonly Task _writer;
     private bool _dirty;
+    private bool _historyPending = true;
     private volatile bool _disposed;
 
     /// <summary>
@@ -95,6 +96,7 @@ public sealed class AppLogService : IDisposable
         {
             Directory.CreateDirectory(DirectoryPath);
             LoadExistingTail();
+            _historyPending = false;
         }
         catch (Exception ex)
         {
@@ -159,7 +161,7 @@ public sealed class AppLogService : IDisposable
 #endif
         Info("App", $"===== 启动 / session start: Melos {version} ({(isDebug ? "Debug" : "Release")}) =====");
         Info("App", $"系统 / OS: {Environment.OSVersion.VersionString} (.NET {Environment.Version}), 64-bit={Environment.Is64BitProcess}");
-        Info("App", $"日志文件 / log file: {FilePath}（只保留最近 {MaximumLines} 条 / newest {MaximumLines} lines only）");
+        Info("App", $"日志文件 / log file: app.log（只保留最近 {MaximumLines} 条 / newest {MaximumLines} lines only）");
     }
 
     /// <summary>
@@ -177,7 +179,7 @@ public sealed class AppLogService : IDisposable
         try
         {
             Directory.CreateDirectory(DirectoryPath);
-            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"\"{DirectoryPath}\"", UseShellExecute = true });
+            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true, ArgumentList = { DirectoryPath } });
         }
         catch (Exception ex)
         {
@@ -195,19 +197,15 @@ public sealed class AppLogService : IDisposable
     /// <param name="timeout">最长等待时间。/ Maximum wait.</param>
     public void Flush(TimeSpan timeout)
     {
-        var deadline = DateTime.UtcNow + timeout;
-        while (_pending.Count > 0 && DateTime.UtcNow < deadline)
+        if (timeout <= TimeSpan.Zero) return;
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = Stopwatch.GetTimestamp();
+        lock (_lifecycleGate)
         {
-            Thread.Sleep(20);
+            if (_disposed || !_pending.TryAdd(new LogEntry("", true, barrier), timeout)) return;
         }
-
-        lock (_ringGate)
-        {
-            if (_dirty)
-            {
-                RewriteFile();
-            }
-        }
+        var left = timeout - Stopwatch.GetElapsedTime(started);
+        if (left > TimeSpan.Zero) barrier.Task.Wait(left);
     }
 
     /// <inheritdoc />
@@ -242,15 +240,9 @@ public sealed class AppLogService : IDisposable
             Debug.WriteLine($"[Log] 写入线程未能收尾 / the writer thread did not finish: {ex.Message}");
         }
 
-        lock (_ringGate)
-        {
-            if (_dirty)
-            {
-                RewriteFile();
-            }
-        }
-
-        _pending.Dispose();
+        // The worker owns the queue until it finishes, even on a slow disk.
+        _ = _writer.ContinueWith(_ => _pending.Dispose(), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private void Write(AppLogLevel level, string category, string message, Exception? exception, bool forceRewrite = false)
@@ -337,7 +329,13 @@ public sealed class AppLogService : IDisposable
                 {
                     lock (_ringGate)
                     {
-                        AppendLine(entry.Line);
+                        if (entry.Barrier is { } barrier)
+                        {
+                            if (_dirty) RewriteFile();
+                            barrier.TrySetResult();
+                            continue;
+                        }
+                        AppendLine(Sanitize(entry.Line));
                         // 持续写入时 TryTake 的超时分支永远轮不到（每次都在几微秒内取到行），
                         // 合并窗口必须按"距上次落盘的时间"判定，否则日志风暴期间文件一次也不落盘，
                         // 崩溃时磁盘上还是几小时前的旧内容。
@@ -405,9 +403,21 @@ public sealed class AppLogService : IDisposable
         try
         {
             Directory.CreateDirectory(DirectoryPath);
-            var temp = FilePath + ".tmp";
-            File.WriteAllLines(temp, _lines, Encoding.UTF8);
-            File.Move(temp, FilePath, overwrite: true);
+            if (_historyPending)
+            {
+                var history = ReadHistory();
+                var fresh = _lines.ToArray();
+                _lines.Clear();
+                foreach (var item in history.Concat(fresh)) AppendLine(item);
+                _historyPending = false;
+            }
+            var temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(temp, _lines, Encoding.UTF8);
+                File.Move(temp, FilePath, overwrite: true);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
             _dirty = false;
             _lastRewriteAtUtc = DateTimeOffset.UtcNow;
         }
@@ -422,27 +432,38 @@ public sealed class AppLogService : IDisposable
     /// <summary>启动时读回上一次运行的尾部，让它留在新的窗口里：崩溃可能发生在退出路径或上一次运行，那正是最需要的上下文。/ Reads the previous run's tail at startup so it stays in the new window: a crash on the exit path or in the previous run is exactly the context that matters most.</summary>
     private void LoadExistingTail()
     {
-        if (!File.Exists(FilePath))
-        {
-            return;
-        }
-
-        // 只接续一半窗口：另一半留给本次会话，避免一次很长的会话把这次的现场挤掉。
-        // Only half the window is carried over, leaving the other half for this session so one very long run cannot squeeze out the current one.
-        var previous = File.ReadAllLines(FilePath);
-        var carryOver = Math.Min(previous.Length, MaximumLines / 2);
-        foreach (var line in previous[^carryOver..])
-        {
-            AppendLine(line);
-        }
-
-        // 接续进来的内容与原文件一致，因此不需要立刻重写。
-        // What was carried over matches the file already, so no rewrite is needed yet.
+        foreach (var line in ReadHistory()) AppendLine(line);
         _dirty = false;
     }
 
-    /// <summary>一条待写入的日志行及其是否立刻落盘。/ One pending log line and whether it has to land on disk immediately.</summary>
-    /// <param name="Line">日志行文本。/ The log line text.</param>
-    /// <param name="ForceRewrite">是否立刻重写文件。/ Whether the file has to be rewritten right away.</param>
-    private readonly record struct LogEntry(string Line, bool ForceRewrite);
+    private string[] ReadHistory()
+    {
+        try
+        {
+            var options = new FileStreamOptions { Access = FileAccess.Read, Mode = FileMode.Open,
+                Share = FileShare.ReadWrite | FileShare.Delete };
+            return ReadLines().TakeLast(MaximumLines / 2).Select(Sanitize).ToArray();
+
+            IEnumerable<string> ReadLines()
+            {
+                using var reader = new StreamReader(FilePath, Encoding.UTF8, true, options);
+                while (reader.ReadLine() is { } line) yield return line;
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PrivateFields = new(
+        @"(?i)\b(?:uin|uid|nick(?:name)?|music_u|token|access_token|cookie)\s*[:=]\s*[^,;\r\n]+|https?://[^\s?]+\?[^\s]+",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+    private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    internal static string Sanitize(string line)
+    {
+        if (Profile.Length != 0) line = line.Replace(Profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+        try { return PrivateFields.Replace(line, "[redacted]"); }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return "[redacted]"; }
+    }
+
+    private readonly record struct LogEntry(string Line, bool ForceRewrite, TaskCompletionSource? Barrier = null);
 }

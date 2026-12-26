@@ -106,7 +106,7 @@ public partial class TaskbarFullPanelWindow
             });
             return;
         }
-        if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode))
+        if (e.PropertyName is nameof(AppSettings.LyricsLanguageMode) or nameof(AppSettings.LyricsSyllableHighlightEnabled))
         {
             Dispatcher.InvokeAsync(() =>
             {
@@ -612,7 +612,7 @@ public partial class TaskbarFullPanelWindow
 
     private void PanelSystemParameters_Changed(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SystemParameters.HighContrast))
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
         {
             Dispatcher.InvokeAsync(() =>
             {
@@ -623,6 +623,7 @@ public partial class TaskbarFullPanelWindow
                     ApplyQQMusicLegacyStripTheme();
                     RefreshCardPopupGlass();
                     SyncStandbyVisualState();
+                    RefreshPanelMotion();
                     UpdatePlaybackMotion();
                 }
             });

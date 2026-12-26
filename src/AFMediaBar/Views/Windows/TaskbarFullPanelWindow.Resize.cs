@@ -393,6 +393,8 @@ public partial class TaskbarFullPanelWindow
     {
         base.OnDpiChanged(oldDpi, newDpi);
         RefreshPanelResizeCursors();
+        _lastEnvPhysW = 0;
+        if (!_isClosing && IsVisible) PanelMonitorsChanged(this, EventArgs.Empty);
     }
 
     private void EnsurePanelResizeCursors()
@@ -417,10 +419,12 @@ public partial class TaskbarFullPanelWindow
             PanelResizeGripBottomRight);
     }
 
-    private double GetSourceFollowStripExtraHeight() =>
-        SourceFollowStrip is { Visibility: Visibility.Visible }
-            ? (SourceFollowStrip.ActualHeight > 0 ? SourceFollowStrip.ActualHeight : SourceFollowStrip.DesiredSize.Height) + 8.0
-            : 0.0;
+    internal static double StripHeight(FrameworkElement? strip) =>
+        strip is { Visibility: Visibility.Visible }
+            ? strip.ActualHeight > 0 ? strip.ActualHeight + strip.Margin.Top + strip.Margin.Bottom : strip.DesiredSize.Height
+            : 0;
+
+    private double GetSourceFollowStripExtraHeight() => StripHeight(SourceFollowStrip) + StripHeight(QQMusicLegacyStrip);
 
     private Point GetResizeScreenCursorDip()
     {
@@ -1054,7 +1058,8 @@ public partial class TaskbarFullPanelWindow
                 Math.Clamp((cardCur.Left + cardCur.Width * _panelPivot.X - _gpuResizeEnvOriginDipX) / Math.Max(1, envDipW), 0, 1),
                 Math.Clamp((cardCur.Top + cardCur.Height * _panelPivot.Y - _gpuResizeEnvOriginDipY) / Math.Max(1, envDipH), 0, 1));
 
-            if (physX != _lastEnvPhysX || physY != _lastEnvPhysY || physW != _lastEnvPhysW || physH != _lastEnvPhysH)
+            if (physX != _lastEnvPhysX || physY != _lastEnvPhysY || physW != _lastEnvPhysW || physH != _lastEnvPhysH ||
+                !double.IsFinite(Width) || !double.IsFinite(Height) || Math.Abs(Width - envDipW) > .01 || Math.Abs(Height - envDipH) > .01)
             {
                 _lastEnvPhysX = physX;
                 _lastEnvPhysY = physY;
@@ -1496,6 +1501,7 @@ public partial class TaskbarFullPanelWindow
 
         StopPanelScaleSpringReset();
 
+        if (!grip.CaptureMouse() || !grip.IsMouseCaptured) return;
         _isResizing = true;
         _resizeDragCommitted = false;
         _activeResizeGrip = grip;
@@ -1511,7 +1517,6 @@ public partial class TaskbarFullPanelWindow
         _lastLiveResizeCommitTicks = 0;
         _pendingLiveResizeScale = double.NaN;
 
-        grip.CaptureMouse();
         SyncPanelResizeOpticalBrushes();
         UpdatePanelOpticalSpotlight(e, edge, activeDrag: true);
         ResetOtherResizeCues(edge, animate: ResolvePanelMotion().UseTransitions);
@@ -1617,10 +1622,7 @@ public partial class TaskbarFullPanelWindow
 
     private void PanelResizeGrip_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (!_isResizing)
-            return;
-
-        FinishActivePanelResize(persist: true);
+        if (_isResizing && ReferenceEquals(sender, _activeResizeGrip)) CancelActivePanelResize();
     }
 
     private void CancelActivePanelResize(bool restoreStartScale = true)
@@ -1648,6 +1650,7 @@ public partial class TaskbarFullPanelWindow
         double pendingScale = _pendingLiveResizeScale;
 
         _isResizing = false;
+        if (wasResizing && !_isClosing) ReviewPanelFocusAfterPopup();
         _resizeDragCommitted = false;
         _activeResizeGrip = null;
         _activeResizeEdge = string.Empty;
@@ -1787,6 +1790,7 @@ public partial class TaskbarFullPanelWindow
             return;
 
         _isSpringResetting = false;
+        if (!_isClosing) ReviewPanelFocusAfterPopup();
         CompositionTarget.Rendering -= OnPanelResizeSpringResetTick;
         if (restoreEnvelope && _gpuResizeActive && !_isResizing)
             EndGpuPanelResizeEnvelope(_effectivePanelScale);

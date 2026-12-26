@@ -10,6 +10,95 @@ namespace AFMediaBar.Layout.Tests;
 
 public sealed partial class SpotifyTransportTests
 {
+    [TestMethod]
+    public async Task Bug758_StaleSmallStepSeekFailsAndA401ReadRetriesOnce()
+    {
+        Seed(scope: SpotifyAuthorization.Scope);
+        var player = new PlayerState();
+        int library = 0;
+        using var http = PlayerHttp(player.Read, request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v1/me/player/seek") return new(HttpStatusCode.NoContent);
+            return ++library == 1 ? new(HttpStatusCode.Unauthorized) : Json(new[] { true });
+        });
+        var service = Create(http);
+        var track = (await service.ReadTrackAsync(Song))!;
+        Assert.AreEqual(true, await service.ReadFavoriteAsync(Song, track));
+        Assert.AreEqual(2, library);
+        Assert.AreEqual(false, await service.SeekAsync(Song, 22, () => true, track));
+        Assert.IsTrue(SpotifyTransport.ConfirmedSeek(track,
+            track with { PositionSeconds = 45, ObservedAt = track.ObservedAt.AddSeconds(5) }, 40));
+    }
+
+    [TestMethod]
+    public async Task Bug926_DesktopHandoffRequiresCurrentAudioWhenConnectRemainsIdle()
+    {
+        Seed();
+        bool phone = false, local = false, selected = true;
+        using var http = PlayerHttp(() => phone
+            ? new PlayerState { Device = Device("phone") }.Read()
+            : new(HttpStatusCode.NoContent), _ => throw new AssertFailedException("Unexpected Connect write"));
+        var service = Create(http);
+        var playing = Song with { IsPlaying = true };
+        Task<bool?> Skip() => service.SendAsync("next", () => selected, playing, preferWindows: true,
+            audibleHere: () => Task.FromResult(local));
+        Assert.AreEqual(false, await Skip());
+        local = true;
+        Assert.IsNull(await Skip());
+        Assert.AreEqual(false, await service.SendAsync("next", () => selected, playing, preferWindows: true,
+            audibleHere: () => { selected = false; return Task.FromResult(true); }));
+        selected = true;
+        phone = true;
+        Assert.AreEqual(false, await Skip());
+        phone = false;
+        Assert.AreEqual(false, await Skip());
+    }
+
+    [TestMethod]
+    public async Task Bug926_OnlyFreshLocalMatchingEvidenceCanAvoidConnectDispatch()
+    {
+        Seed();
+        int reads = 0, writes = 0;
+        var player = new PlayerState();
+        using var http = PlayerHttp(() => { reads++; return player.Read(); },
+            _ => { writes++; return new(HttpStatusCode.NoContent); });
+        var service = Create(http);
+        var playing = Song with { IsPlaying = true };
+        var track = await service.ReadTrackAsync(playing);
+        Assert.IsNotNull(track);
+        Assert.IsNull(await service.SendAsync("next", () => true, playing, track, preferWindows: true));
+        Assert.IsNull(await service.SendAsync("pause", () => true, playing, track, preferWindows: true));
+        Assert.AreEqual(1, reads);
+        Assert.AreEqual(0, writes);
+        Assert.IsFalse(service.HasLocalPlayback(playing, "next", track with { Uri = "different" }));
+        Assert.IsFalse(service.HasLocalPlayback(playing, "next", track with { ConnectionGeneration = -1 }));
+        Assert.AreEqual(false, await service.SendAsync("next", () => false, playing, track, preferWindows: true));
+        Assert.AreEqual(true, await service.SendAsync("next", () => true, playing, track));
+        Assert.AreEqual(1, writes);
+    }
+
+    [TestMethod]
+    public async Task Bug926_SameNamesWithDifferentLengthsCannotShareTrackOrIdleLookup()
+    {
+        foreach (bool idle in new[] { true, false })
+        {
+            Seed();
+            int reads = 0;
+            using var http = PlayerHttp(() => ++reads == 1
+                ? idle ? new(HttpStatusCode.NoContent) : new PlayerState().Read()
+                : new PlayerState { Device = Device("phone") }.Read(),
+                _ => throw new AssertFailedException("Unexpected write"));
+            var service = Create(http);
+            var track = await service.ReadTrackAsync(Song);
+            Assert.AreEqual(idle, track is null);
+            var other = Song with { Duration = 240 };
+            Assert.IsFalse(service.HasLocalPlayback(other, "next", track));
+            Assert.IsNull(await service.ReadTrackAsync(other));
+            Assert.AreEqual(2, reads);
+            Assert.IsFalse(service.HasLocalPlayback(Song, "next", track));
+        }
+    }
+
     private const string TrackUri = "spotify:track:1234567890ABCDEFGHIJKL";
     private static MediaSnapshot Song => MediaSnapshot.Disconnected with
     {

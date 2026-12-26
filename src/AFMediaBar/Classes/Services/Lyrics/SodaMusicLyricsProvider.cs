@@ -40,7 +40,7 @@ public sealed class SodaMusicLyricsProvider : ILyricsProvider
             query => SearchCatalogAsync(query, cancellationToken),
             minimumMatch,
             cancellationToken,
-            request.ArtistSeparators);
+            request.ArtistSeparators, cancelableSearch: SearchCatalogAsync);
         if (match is not SodaMusicSearchResult soda || string.IsNullOrWhiteSpace(soda.Id))
         {
             return null;

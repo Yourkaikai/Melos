@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Reflection;
+using AFMediaBar.Classes.Abstractions;
 using System.IO;
 using System.Security.Cryptography;
 using System.Windows.Threading;
@@ -12,7 +14,7 @@ namespace AFMediaBar.Classes.Services.Updates;
 /// 协调版本检查、下载、校验和安装交接，并向设置页发布更新状态。
 /// Coordinates checking, downloading, verification and installer hand-off, and publishes the state to Settings.
 /// </summary>
-public sealed class UpdateService : IDisposable
+public sealed class UpdateService : IDisposable, IMemoryPrunable
 {
     private static readonly TimeSpan ScheduleTickInterval = TimeSpan.FromMinutes(5);
 
@@ -65,9 +67,10 @@ public sealed class UpdateService : IDisposable
         _preferences = preferences;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
 
-        var assemblyVersion = typeof(UpdateService).Assembly.GetName().Version;
-        var formatted = UpdateVersionPolicy.Format(assemblyVersion);
-        CurrentVersion = formatted.Length > 0 ? formatted : "0.0";
+        var assembly = typeof(UpdateService).Assembly;
+        CurrentVersion = UpdateVersionPolicy.RunningVersion(
+            assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            assembly.GetName().Version);
         _state = UpdateState.Initial(CurrentVersion);
     }
 
@@ -75,6 +78,7 @@ public sealed class UpdateService : IDisposable
     public string CurrentVersion { get; }
 
     public bool IsPortable => !GetInstallInfo().IsInstalled;
+    internal bool IsMachineWide => GetInstallInfo().IsMachineWide;
 
     internal bool IsIsolated => _store.IsIsolated;
 
@@ -104,6 +108,7 @@ public sealed class UpdateService : IDisposable
     public void Start()
     {
         UpdatePendingFileRecord? pending = null;
+        UpdateState initial;
         bool reviewed = false;
         lock (_gate)
         {
@@ -112,6 +117,7 @@ public sealed class UpdateService : IDisposable
                 return;
             }
 
+            initial = _state;
             _started = true;
 
             // Settings recovery can delay Start until after a manual download has begun.
@@ -122,6 +128,11 @@ public sealed class UpdateService : IDisposable
                 pending = _store.ReadPendingRecord(out var unavailable);
                 if (!unavailable)
                 {
+                    if (pending is not null && !UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, pending.Version))
+                    {
+                        _store.Retire(pending);
+                        pending = null;
+                    }
                     if (SettingsManager.Current.Update.PendingInstallNeedsReview)
                         reviewed = _store.TryRequireManualInstall(ref pending);
                     _store.CleanupObsolete(pending?.Path);
@@ -136,7 +147,7 @@ public sealed class UpdateService : IDisposable
         if (IsIsolated) return;
         RefreshInstallInfo();
 
-        var current = CurrentState;
+        var current = initial;
         if (current.Phase == UpdatePhase.Idle && pending is not null &&
             File.Exists(pending.Path) &&
             UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, pending.Version) &&
@@ -147,7 +158,7 @@ public sealed class UpdateService : IDisposable
             // The previous run already downloaded and verified this file, so it starts out ready instead of making
             // the user download 70 MB again. The full manifest returns with the next check, so the pending record's
             // version and hash build the minimal manifest that drives the ready state and the install hand-off.
-            PublishState(CreateReadyState(pending));
+            PublishState(CreateReadyState(pending), initial);
         }
         else if (!current.IsInstallerActive && current.Phase is UpdatePhase.Ready or UpdatePhase.Available or UpdatePhase.ManualOnly)
         {
@@ -155,7 +166,7 @@ public sealed class UpdateService : IDisposable
             // Keep the offer, but reconcile its skip and startup behaviour with the saved choice.
             var updated = WithInstallOptions(current, pending);
             if (updated != current)
-                PublishState(updated);
+                PublishState(updated, initial);
         }
 
         _scheduleTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
@@ -163,7 +174,7 @@ public sealed class UpdateService : IDisposable
             Interval = ScheduleTickInterval
         };
         _scheduleTimer.Tick += OnScheduleTick;
-        _scheduleTimer.Start();
+        if (!_screenOff) _scheduleTimer.Start();
 
         // 首检延迟让媒体会话、任务栏停靠与主题先完成初始化；这段时间里的任何失败都只会写进调试输出。
         // The delay lets media sessions, taskbar docking and the theme finish initializing; any failure in the
@@ -177,7 +188,7 @@ public sealed class UpdateService : IDisposable
             _firstCheck?.Stop();
             _ = TryAutoCheckAsync();
         };
-        _firstCheck.Start();
+        if (!_screenOff) _firstCheck.Start();
     }
 
     /// <summary>
@@ -224,6 +235,7 @@ public sealed class UpdateService : IDisposable
                 Manifest = null,
                 ActiveSource = null,
                 FailureReason = fetch.FailureReason,
+                FailureDetail = fetch.FailureDetail,
                 ProgressPercent = 0d
             });
             return;
@@ -368,8 +380,7 @@ public sealed class UpdateService : IDisposable
 
         if (!UpdateVersionPolicy.IsUpdateAvailable(CurrentVersion, record.Version))
         {
-            _store.RemoveInstaller(record.Path);
-            _store.ClearPendingRecord();
+            _store.Retire(record);
             return Task.FromResult(false);
         }
 
@@ -403,7 +414,7 @@ public sealed class UpdateService : IDisposable
         }
 
         var asset = ready.Manifest!.Packages[0];
-        if (record is null || record.Version != ready.Manifest.Version ||
+        if (record is null || !UpdateVersionPolicy.IsSameVersion(record.Version, ready.Manifest.Version) ||
             !string.Equals(record.Sha256, asset.Sha256, StringComparison.OrdinalIgnoreCase))
         {
             PublishPackageFailure(ready, "Update.Reason.PendingRecordMissing");
@@ -456,7 +467,7 @@ public sealed class UpdateService : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Pending installer could not be read: {ex.Message}");
+            ServiceFailureLog.Report("UpdateService", ex);
             if (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 if (!record.InstallAttempted)
@@ -518,7 +529,7 @@ public sealed class UpdateService : IDisposable
             Phase = UpdatePhase.Failed,
             Manifest = string.IsNullOrWhiteSpace(ready.Manifest!.Packages[0].Url) ? null : ready.Manifest,
             ProgressPercent = 0,
-            FailureReason = Translations.Get(key)
+            FailureDetail = new UpdateFailure(key)
         });
 
     private Task? StartInstaller(UpdatePendingFileRecord record, InstalledApplicationInfo installation,
@@ -556,7 +567,7 @@ public sealed class UpdateService : IDisposable
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[Update] Installer could not be started: {exception.Message}");
+            ServiceFailureLog.Report("UpdateService", exception);
         }
 
         PublishInstallFailure(ready, "Update.Reason.InstallerStartFailed");
@@ -627,9 +638,30 @@ public sealed class UpdateService : IDisposable
         _scheduleTimer = null;
     }
 
+    public string PruneParticipantName => nameof(UpdateService);
+    private bool _screenOff;
+
+    public void Prune(MemoryPruneLevel level)
+    {
+        var off = level >= MemoryPruneLevel.DisplayOff;
+        if (_screenOff == off || _disposed) return;
+        _screenOff = off;
+        if (off)
+        {
+            _firstCheck?.Stop();
+            _scheduleTimer?.Stop();
+        }
+        else if (_scheduleTimer is not null)
+        {
+            _scheduleTimer.Start();
+            // Respect the normal startup grace period after a wake.
+            _firstCheck?.Start();
+        }
+    }
+
     private async Task TryAutoCheckAsync()
     {
-        if (UpdateManifestClient.ResolveEndpoints().Count == 0 ||
+        if (_screenOff || _disposed || UpdateManifestClient.ResolveEndpoints().Count == 0 ||
             !UpdateCheckSchedulePolicy.ShouldCheck(SettingsManager.Current.Update, DateTimeOffset.UtcNow))
         {
             return;
@@ -727,7 +759,7 @@ public sealed class UpdateService : IDisposable
         // 复用已下载的安装包；需要下载时，由用户在关于页发起。
         // Restore a cached package when available. The user starts a new download from About.
         var pending = _store.ReadPendingRecord();
-        if (pending?.Version == manifest.Version && _store.Evaluate(manifest.Packages[0]) == UpdatePendingFileAction.Reuse)
+        if (pending is not null && UpdateVersionPolicy.IsSameVersion(pending.Version, manifest.Version) && _store.Evaluate(manifest.Packages[0]) == UpdatePendingFileAction.Reuse)
         {
             PublishState(WithInstallOptions(state with { Phase = UpdatePhase.Ready, ProgressPercent = 100d }, pending));
             return;
@@ -758,7 +790,7 @@ public sealed class UpdateService : IDisposable
         var progress = new DownloadProgress(this);
         var pending = _store.ReadPendingRecord(out var unavailable);
         UpdateDownloadOutcome? outcome = null;
-        if (pending?.Version == manifest.Version)
+        if (pending is not null && UpdateVersionPolicy.IsSameVersion(pending.Version, manifest.Version))
         {
             switch (_store.Evaluate(asset))
             {
@@ -779,7 +811,7 @@ public sealed class UpdateService : IDisposable
             if (CurrentState.Phase == UpdatePhase.Verifying)
                 SetPhase(UpdatePhase.Downloading, 0, null);
             var plan = UpdateSourcePlanPolicy.BuildDownloadPlan(manifest);
-            if (plan.Any(s => s.IsAccelerated))
+            if (plan.Count > 1)
                 plan = UpdateSourcePlanPolicy.Prioritize(plan, UpdateSourcePlanPolicy.IsMainlandRegion(),
                     SettingsManager.Current.Update.LastVerifiedDownloadHost);
             outcome = await _downloader.DownloadFromPlanAsync(
@@ -802,13 +834,15 @@ public sealed class UpdateService : IDisposable
             PublishState(CurrentState with
             {
                 Phase = UpdatePhase.Failed, ProgressPercent = 0, ActiveSource = null,
-                FailureReason = outcome?.FailureReason ?? Translations.Get("Update.Reason.NoUsableSource")
+                FailureReason = outcome?.FailureReason,
+                FailureDetail = outcome?.FailureDetail ?? (outcome?.FailureReason is null ? new UpdateFailure("Update.Reason.NoUsableSource") : null)
             });
             return;
         }
 
         // Only a fresh, fully verified transfer can change the next download's first choice.
-        if (active is not null && (active.IsAccelerated || GitHubAcceleratorPolicy.CanAccelerate(active.Url)) &&
+        if (active is not null && (active.IsAccelerated || GitHubAcceleratorPolicy.CanAccelerate(active.Url) ||
+            active.HostName.Equals("cnb.cool", StringComparison.OrdinalIgnoreCase)) &&
             outcome.SourceHost is { } host && SettingsManager.Current.Update.LastVerifiedDownloadHost != host)
             await WriteUpdateSettingsAsync(settings => settings with { LastVerifiedDownloadHost = host })
                 .ConfigureAwait(false);
@@ -917,25 +951,13 @@ public sealed class UpdateService : IDisposable
 
     private string? ResolveBlockedReason() => UpdateInstallPlanPolicy.GetBlockedReason(GetInstallInfo());
 
-    private static bool TryOpenUrl(string url)
-    {
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            return true;
-        }
-        catch (Exception exception)
-        {
-            Debug.WriteLine($"[Update] Could not open {url}: {exception.Message}");
-            return false;
-        }
-    }
+    private static bool TryOpenUrl(string url) => AFMediaBar.Classes.Utils.ExternalLinkLauncher.TryOpen(url);
 
-    private void PublishState(UpdateState state)
+    private void PublishState(UpdateState state, UpdateState? expected = null)
     {
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || expected is not null && !ReferenceEquals(expected, _state))
             {
                 return;
             }

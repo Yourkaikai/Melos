@@ -60,6 +60,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     private readonly byte[] _remoteBuffer = new byte[RemoteMapSize];
 
     private CancellationTokenSource? _cancellation;
+    private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
     private readonly ProviderSnapshotState _snapshots = new();
@@ -109,21 +110,18 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     }
 
     /// <inheritdoc />
+    private bool CanPoll() => !_isDisposed && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+        MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+
     public void Start()
     {
-        if (_isDisposed || _cancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
-        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
+        MediaProviderPolling.Start(ref _cancellation, CanPoll, PollAsync);
     }
 
     /// <inheritdoc />
     public void Prune(MemoryPruneLevel level)
     {
+        _pruneLevel = level;
         if (_isDisposed)
         {
             return;
@@ -174,7 +172,8 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     /// <inheritdoc />
     public Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
-        var hwnd = NativeMethods.FindWindow(RemoteWindowClass, null);
+        if (cancellationToken.IsCancellationRequested || !CanPoll()) return Task.FromResult(false);
+        var hwnd = FindVerifiedRemote();
         if (hwnd == IntPtr.Zero)
         {
             return Task.FromResult(false);
@@ -207,12 +206,13 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         Func<bool>? stillSelected = null,
         CancellationToken cancellationToken = default)
     {
-        if (!double.IsFinite(positionSeconds) || positionSeconds < 0 || (stillSelected is not null && !stillSelected()))
+        if (!CanPoll() || cancellationToken.IsCancellationRequested || !MediaProviderPolling.SameTrack(_snapshots.Current, snapshot) ||
+            !double.IsFinite(positionSeconds) || positionSeconds < 0 || (stillSelected is not null && !stillSelected()))
         {
             return Task.FromResult(false);
         }
 
-        var hwnd = NativeMethods.FindWindow(RemoteWindowClass, null);
+        var hwnd = FindVerifiedRemote();
         if (hwnd == IntPtr.Zero)
         {
             return Task.FromResult(false);
@@ -236,7 +236,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     /// <inheritdoc />
     public void ForceRefreshNow()
     {
-        if (_isDisposed)
+        if (!CanPoll())
         {
             return;
         }
@@ -258,8 +258,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         CancelLyricsLookup();
         _artworkCache.Clear();
         _lyricsCache.Clear();
-        _cancellation?.Cancel();
-        _cancellation = null;
+        StopPolling();
         _wakeSignal.Dispose();
     }
 
@@ -290,13 +289,23 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
     private void StopPolling()
     {
-        var cancellation = _cancellation;
-        _cancellation = null;
-        cancellation?.Cancel();
+        MediaProviderPolling.Stop(ref _cancellation);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
+            e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+        {
+            if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+            {
+                StopPolling();
+                ClearActiveTrack();
+                return;
+            }
+            ForceRefreshNow();
+        }
+
         if (!LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
         {
             return;
@@ -310,9 +319,9 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     {
         try
         {
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && CanPoll())
             {
-                var hwnd = NativeMethods.FindWindow(RemoteWindowClass, null);
+                var hwnd = FindVerifiedRemote();
                 if (hwnd == IntPtr.Zero)
                 {
                     ClearActiveTrack();
@@ -320,7 +329,9 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                     continue;
                 }
 
-                if (TryReadSnapshot(hwnd, out var track))
+                var read = TryReadSnapshot(hwnd, out var track);
+                token.ThrowIfCancellationRequested();
+                if (read)
                 {
                     PublishTrack(track, DateTimeOffset.UtcNow, token);
                     var delay = track.IsPlaying
@@ -335,16 +346,15 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_isDisposed || token.IsCancellationRequested)
         {
         }
         finally
         {
-            if (ReferenceEquals(_cancellation, cancellation))
-            {
-                _cancellation = null;
-            }
-
+            Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
     }
@@ -367,6 +377,18 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         }
     }
 
+    private static nint FindVerifiedRemote()
+    {
+        var hwnd = NativeMethods.FindWindow(RemoteWindowClass, null);
+        if (hwnd == 0 || NativeMethods.GetWindowThreadProcessId(hwnd, out int pid) == 0) return 0;
+        var name = System.IO.Path.GetFileNameWithoutExtension(PlayerWindowAccess.Executable(pid));
+        return name?.ToUpperInvariant() is "AIMP" or "AIMP2" or "AIMP3" or "AIMP4" or "AIMP5" or "AIMP64" ? hwnd : 0;
+    }
+
+    internal static bool ConsistentFileInfo(AimpRemoteFileInfo first, AimpRemoteFileInfo second, double duration) =>
+        first.Active && first == second && (first.DurationMilliseconds == 0 || duration <= 0 ||
+            Math.Abs(first.DurationMilliseconds / 1000d - duration) <= 1);
+
     private bool TryReadSnapshot(nint hwnd, out AimpRuntimeTrack track)
     {
         track = default;
@@ -382,7 +404,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             return false;
         }
 
-        if (!TryReadRemoteFileInfo(out var fileInfo))
+        if (!TryReadRemoteFileInfo(out var fileInfo) || !fileInfo.Active)
         {
             return false;
         }
@@ -408,6 +430,9 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
                     : queriedPosition;
             }
         }
+
+        if (!TryReadRemoteFileInfo(out var confirmed) || !ConsistentFileInfo(fileInfo, confirmed, durationSeconds))
+            return false;
 
         var rawTitle = !string.IsNullOrWhiteSpace(fileInfo.Title)
             ? fileInfo.Title.Trim()
@@ -478,7 +503,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
             _ = LoadArtworkAsync(track, version, token);
         }
 
-        if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(track.Artist))
+        if (!hasCachedLyrics && !string.IsNullOrWhiteSpace(track.Title))
         {
             CancellationTokenSource? lookup = null;
             lock (_lookupGate)
@@ -550,20 +575,25 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
 
         try
         {
+            var settings = SettingsManager.Current;
             var request = new LyricsRequest(
                 track.Title,
                 track.Artist,
                 track.Album,
                 track.DurationSeconds > 0 ? track.DurationSeconds : null,
                 NetEaseSongId: null,
-                SourceAppId: AimpSourceId);
+                MatchStrictness: settings.LyricsMatchStrictness,
+                FilterInfoLines: settings.LyricsInfoLineFilterEnabled,
+                SourceAppId: AimpSourceId,
+                ArtistSeparators: settings.LyricsArtistSeparators.Separators);
+            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
                 return;
             }
 
-            _lyricsCache.Set(track.Key, result);
+            _lyricsCache.Set(track.Key, result, binding);
             ShowLyrics(result);
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)
@@ -708,7 +738,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
         _ = ReadUtf16(buffer, ref cursor, (int)genreLen);
         var title = ReadUtf16(buffer, ref cursor, (int)titleLen);
 
-        if (!IsPlausibleText(title) || !IsPlausibleText(artist) || !IsPlausibleText(fileName) ||
+        if (!IsPlausibleText(album) || !IsPlausibleText(title) || !IsPlausibleText(artist) || !IsPlausibleText(fileName) ||
             (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(fileName)))
         {
             return false;
@@ -735,7 +765,7 @@ public sealed class AimpMediaProvider : IControllableMediaSourceProvider, IMemor
     {
         foreach (var ch in text)
         {
-            if (ch == '\0' || (char.IsControl(ch) && ch is not ('\t' or '\r' or '\n')))
+            if (ch is '\0' or '\uFFFD' || (char.IsControl(ch) && ch is not ('\t' or '\r' or '\n')))
             {
                 return false;
             }

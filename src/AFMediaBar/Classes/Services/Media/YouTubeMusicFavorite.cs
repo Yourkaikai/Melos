@@ -70,6 +70,8 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         }
         if (IsYouTubeMusicSource(source))
         {
+            foreach (var host in WebBrowsers)
+                if (source.StartsWith(host + ".", StringComparison.OrdinalIgnoreCase)) return [host];
             if (source.Contains("Chrome", StringComparison.OrdinalIgnoreCase)) return ["chrome"];
             if (source.Contains("Edge", StringComparison.OrdinalIgnoreCase)) return ["msedge"];
             return ["chrome", "msedge", "YouTube Music", "pear-desktop", "ytmdesktop"];
@@ -276,7 +278,21 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
         return (0, 0);
     }
 
+    internal static bool IsUnavailable(Exception error)
+    {
+        if (error is UnauthorizedAccessException)
+            AppLogService.Current?.Info("YouTubeMusicWeb", "Browser denied access to its controls.");
+        return error is UnauthorizedAccessException or ElementNotAvailableException or COMException or
+            InvalidOperationException or ArgumentException or InvalidCastException;
+    }
+
     internal async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
+    {
+        try { return await ApplyCoreAsync(track, target, token).ConfigureAwait(false); }
+        catch (Exception error) when (IsUnavailable(error)) { return null; }
+    }
+
+    private async Task<bool?> ApplyCoreAsync(MediaSnapshot track, bool? target, CancellationToken token)
     {
         var bound = _document;
         var page = bound is not null ? ReadPage(bound, track.SourceId, selectedPage?.Window ?? 0) :
@@ -412,13 +428,13 @@ internal sealed class YouTubeMusicFavorite(YouTubeMusicPage? selectedPage)
                         if (page is null || (expected is not null && !Matches(page, expected))) continue;
                         matches.Add(page);
                     }
-                    catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or ArgumentException)
+                    catch (Exception ex) when (IsUnavailable(ex))
                     {
                         // Ignore a transient subframe/tab closing while inspecting sibling documents in the same window.
                     }
                 }
             }
-            catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or ArgumentException)
+            catch (Exception ex) when (IsUnavailable(ex))
             {
                 // Browser tab or window closed during UIA inspection.
             }

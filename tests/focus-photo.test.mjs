@@ -90,3 +90,13 @@ test('interlude photos start on the album and navigate to the adjacent real cues
   key('ArrowRight');
   assert.ok(elements['.photo-words'].hidden);
 });
+
+test('BUG-815 a short breath preserves the current line and local navigation', () => {
+  const { open, key, elements } = load();
+  open(12.5, [lines[0], lines[1], { ...lines[2], start: 13 }]);
+  assert.equal(elements['#photo-line'].textContent, '小路');
+  key('ArrowRight');
+  assert.equal(elements['#photo-line'].textContent, '回家');
+  key('ArrowLeft');
+  assert.equal(elements['#photo-line'].textContent, '小路');
+});

@@ -153,6 +153,7 @@ public partial class TaskbarFullPanelWindow
             PanelPreferences.InterludeStyle == PanelMelodyStyle.Dots && PanelPreferences.DotsInLyricLine;
         bool changed = update.Changed || !sameTrack || languageChanged || text != _lastPanelLyric ||
             preview != EmphasizesNextLyric || inlineOutro != ShowsOutroLyric;
+        using var wave = KineticLyricStage.BatchWaveUpdates();
         if (changed)
         {
             var rows = inlineOutro ? ResolveOutroRows(document!) :
@@ -290,12 +291,14 @@ public partial class TaskbarFullPanelWindow
             for (int i = currentIndex - 1; i >= 0; i--)
             {
                 if (string.IsNullOrWhiteSpace(lines[i].Text)) continue;
+                if (lines[i].Start >= (prev ?? lines[currentIndex]).Start) continue;
                 if (prev is null) prev = lines[i];
                 else { prev2 = lines[i]; break; }
             }
             for (int i = currentIndex + 1; i < lineCount; i++)
             {
                 if (string.IsNullOrWhiteSpace(lines[i].Text)) continue;
+                if (lines[i].Start <= (next ?? lines[currentIndex]).Start) continue;
                 if (next is null) next = lines[i];
                 else { next2 = lines[i]; break; }
             }
@@ -549,8 +552,8 @@ public partial class TaskbarFullPanelWindow
         }
         return _panelLyricLatchedPosition is { } position
             ? Math.Clamp(position + (_panelLyricLatchedPlaying ? (now - _panelLyricLatchedAt).TotalSeconds * _snapshot.PlaybackRate : 0),
-                0, Math.Max(0, _snapshot.Duration))
-            : _seekConfirmation.Peek(_snapshot, now).Position;
+                0, _snapshot.Duration > 0 ? _snapshot.Duration : double.MaxValue)
+            : TaskbarExperiencePolicy.GetLyricPosition(_snapshot, now);
     }
 
     private void LatchPanelLyricPlayback(bool playing)

@@ -33,7 +33,7 @@ public readonly record struct FullPanelPresentationSettings
     public GradFlowMaterialSettings AuroraMaterial { get; init; } = GradFlowMaterialSettings.Aurora;
     public GradFlowMaterialSettings GetMaterial() => VisualTheme == PlayerVisualTheme.Caustics ? CausticsMaterial : AuroraMaterial;
     public FullPanelPresentationSettings WithMaterial(GradFlowMaterialSettings material) => VisualTheme == PlayerVisualTheme.Caustics
-        ? this with { CausticsMaterial = material.Normalize() } : this with { AuroraMaterial = material.Normalize() };
+        ? this with { CausticsMaterial = material.Normalize(GradFlowMaterialSettings.Caustics) } : this with { AuroraMaterial = material.Normalize() };
     public bool Compact { get; init; }
     public bool StayOpen { get; init; }
     public bool SquareSleeve { get; init; }
@@ -74,7 +74,7 @@ public readonly record struct FullPanelPresentationSettings
 
     public FullPanelPresentationSettings Normalize() => this with
     {
-        CausticsMaterial = CausticsMaterial.Normalize(),
+        CausticsMaterial = CausticsMaterial.Normalize(GradFlowMaterialSettings.Caustics),
         AuroraMaterial = AuroraMaterial.Normalize(),
         VisualTheme = Enum.IsDefined(VisualTheme) ? VisualTheme : PlayerVisualTheme.Default,
         SolidBackgroundColor = Classes.Utils.ColorHex.TryParse(SolidBackgroundColor, out var solidColor)

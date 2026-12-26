@@ -41,10 +41,7 @@ public sealed class SpatialAudioService
                 return new SpatialAudioSnapshot(false, Translations.Get("Audio.Spatial.Unsupported"), null);
             }
 
-            var active = configuration.ActiveSpatialAudioFormat;
-            var selected = string.IsNullOrWhiteSpace(active)
-                ? configuration.DefaultSpatialAudioFormat
-                : active;
+            var selected = ActiveFormat(configuration.ActiveSpatialAudioFormat);
             var name = string.IsNullOrWhiteSpace(selected)
                 ? Translations.Get("Audio.Spatial.Off")
                 : TryGetKnownFormatName(selected, out var known)
@@ -67,6 +64,9 @@ public sealed class SpatialAudioService
     {
         Process.Start(new ProcessStartInfo("ms-settings:sound-devices") { UseShellExecute = true });
     }
+
+    internal static string? ActiveFormat(string? active) =>
+        string.IsNullOrWhiteSpace(active) || Guid.TryParse(active, out var id) && id == Guid.Empty ? null : active;
 
     private static bool TryGetKnownFormatName(string subtype, out string name)
     {

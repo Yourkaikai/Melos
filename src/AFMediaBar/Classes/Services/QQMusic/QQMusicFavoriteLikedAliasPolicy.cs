@@ -247,21 +247,20 @@ public static class QQMusicFavoriteLikedAliasPolicy
         }
 
         var cleaned = StripParentheticals(artist)
-            .Replace("featuring", " ", StringComparison.OrdinalIgnoreCase)
-            .Replace("feat.", " ", StringComparison.OrdinalIgnoreCase)
-            .Replace("ft.", " ", StringComparison.OrdinalIgnoreCase)
-            .Replace(" with ", " ", StringComparison.OrdinalIgnoreCase)
-            .Replace('&', ' ')
-            .Replace('＆', ' ')
-            .Replace(',', ' ')
-            .Replace('，', ' ')
-            .Replace('/', ' ')
-            .Replace('、', ' ')
-            .Replace('；', ' ')
-            .Replace(';', ' ')
-            .Replace('×', ' ');
+            .Replace("featuring", "/", StringComparison.OrdinalIgnoreCase)
+            .Replace("feat.", "/", StringComparison.OrdinalIgnoreCase)
+            .Replace("ft.", "/", StringComparison.OrdinalIgnoreCase)
+            .Replace(" with ", "/", StringComparison.OrdinalIgnoreCase)
+            .Replace('&', '/')
+            .Replace('＆', '/')
+            .Replace(',', '/')
+            .Replace('，', '/')
+            .Replace('、', '/')
+            .Replace('；', '/')
+            .Replace(';', '/')
+            .Replace('×', '/');
 
-        foreach (var part in cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var part in cleaned.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var key = CollapseKey(part);
             if (key.Length > 0)

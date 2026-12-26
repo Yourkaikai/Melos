@@ -35,7 +35,9 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdle
     private const int MaximumConcurrentDownloads = 4;
 
     private readonly string _directoryPath;
-    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private const int MaxBytes = 2 * 1024 * 1024;
+    private readonly HttpClient _httpClient = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = MaxBytes };
     private readonly object _memoryGate = new();
     private LruCache<string, BitmapImage?>? _memory;
     private readonly SemaphoreSlim _concurrency = new(MaximumConcurrentDownloads, MaximumConcurrentDownloads);
@@ -75,7 +77,7 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdle
     public async Task<BitmapImage?> LoadAsync(string? avatarUrl, CancellationToken cancellationToken)
     {
         var requestUrl = CreditsPresentationPolicy.ResolveAvatarRequestUrl(avatarUrl);
-        if (_disposed || requestUrl.Length == 0)
+        if (_disposed || !IsAvatarSource(requestUrl))
         {
             return null;
         }
@@ -215,11 +217,16 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdle
         _httpClient.Dispose();
     }
 
+    internal static bool IsAvatarSource(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
+        uri.IdnHost.Equals("avatars.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+
     private static BitmapImage? TryReadFromDisk(string path)
     {
         try
         {
-            return File.Exists(path) ? Decode(File.ReadAllBytes(path)) : null;
+            return new FileInfo(path) is { Exists: true, Length: > 0 and <= MaxBytes } ? Decode(File.ReadAllBytes(path)) : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -239,7 +246,8 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdle
             // DecodePixelWidth 让解码时就缩到列表需要的大小：原图可能是 460×460，按原尺寸留着只是白占内存。
             // DecodePixelWidth scales during decoding to what the list needs: the source can be 460×460, and keeping it at that size only wastes memory.
             image.DecodePixelWidth = CreditsPresentationPolicy.AvatarPixelSize;
-            image.StreamSource = stream;
+            using var decoder = new ArtworkLoader.ThumbnailDecodeStream(stream);
+            image.StreamSource = decoder;
             image.EndInit();
             image.Freeze();
             return image;
@@ -288,6 +296,11 @@ public sealed class AvatarImageLoader : IDisposable, IMemoryPrunable, IPanelIdle
             Directory.CreateDirectory(_directoryPath);
             File.WriteAllBytes(temp, bytes);
             File.Move(temp, path, overwrite: true);
+            foreach (var old in new DirectoryInfo(_directoryPath).EnumerateFiles("*.img")
+                .Where(f => f.Name.Length == Path.GetFileName(path).Length &&
+                    Path.GetFileNameWithoutExtension(f.Name).All(Uri.IsHexDigit))
+                .OrderByDescending(f => f.LastWriteTimeUtc).Skip(128))
+                old.Delete();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

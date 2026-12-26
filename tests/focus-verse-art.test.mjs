@@ -339,3 +339,19 @@ test('gold grains follow word cues, reuse each mask and disperse without repaint
   assert.deepEqual(draw(.5), held);
   assert.equal(reads, 4);
 });
+
+test('BUG-810 BUG-816 preserve shaped and oversized lyrics without allocating per-character cues', () => {
+  const { prepareLyrics, adjacentLines } = timeline().focusMediaTimeline;
+  const words = [{ start: 1, end: 2, text: 'مرحبا' }];
+  const lines = prepareLyrics([
+    { start: 0, end: 1, text: '前句' }, { start: 1, end: 3, text: 'مرحبا', words },
+    { start: 1, end: 3, text: 'אור' }, { start: 3, end: 6, text: '风'.repeat(1500) },
+  ]);
+  assert.equal(adjacentLines(lines, 1.5).previous, lines[0]);
+  assert.equal(adjacentLines(lines, 1.5).next, lines[3]);
+  for (const line of lines.slice(1)) {
+    assert.equal(line.native, true);
+    assert.equal(line.wordCues, undefined);
+    assert.deepEqual(line.parts, [line.text]);
+  }
+});

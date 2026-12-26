@@ -376,7 +376,11 @@ public partial class DesktopMusicCardWindow
                 (d, args) =>
                 {
                     var face = (DeckFace)d;
-                    bool preset = !face._near && string.IsNullOrEmpty(SettingsManager.Current.Appearance.CustomPlayerFont);
+                    var appearance = SettingsManager.Current.Appearance;
+                    bool preset = !face._near && string.IsNullOrEmpty(appearance.ActivePlayerFont) &&
+                        (!appearance.ApplyFontsToPlayerAndLyrics ||
+                        (appearance.LatinFont == AppearanceSettings.Default.LatinFont &&
+                         appearance.CjkFont == AppearanceSettings.Default.CjkFont));
                     face._customTypeface = preset ? SongType : args.NewValue is FontFamily family
                         ? new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
                         : null;
@@ -437,7 +441,7 @@ public partial class DesktopMusicCardWindow
             if (_text.Count > 92) _text.Clear();
 
             var glyph = new FormattedText(text.ReplaceLineEndings(" "), CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight, song ? (size == 12 && ink == _lightInk && _customTypeface == SongType ? ArtistFace :
+                Components.KineticLyricPresenter.UseRtlShaping(text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight, song ? (size == 12 && ink == _lightInk && _customTypeface == SongType ? ArtistFace :
                     (active ? _leadTypeface : _customTypeface) ?? SongType) : UIType,
                 size, ink, _pixels);
             if (song && width > 0 && glyph.Width > width)
@@ -650,10 +654,12 @@ public partial class DesktopMusicCardWindow
         {
             // Short lines and normal two-line phrases keep their original typesetting.
             // Only a line that would exceed both rows needs a moving window.
-            var glyph = Measure(line.Text, LeadSize, column, _ink, true, active: true);
+            var words = LyricLanguagePresentationPolicy.ResolveLine(line,
+                LyricLanguagePresentationPolicy.OutsideCapsule(SettingsManager.Current.LyricsLanguageMode));
+            var glyph = Measure(words.PrimaryText, LeadSize, column, _ink, true, active: true);
             if (glyph.MaxLineCount > 2 && glyph.Height > 2 * glyph.LineHeight)
             {
-                var full = Measure(line.Text, 16, 0, _ink, true, active: true);
+                var full = Measure(words.PrimaryText, 16, 0, _ink, true, active: true);
                 double progress = LyricHighlightPolicy.ResolveProgress(line, Seconds) ?? 0;
                 double offset = Components.LyricScrollViewport.Offset(full.Width, column, progress,
                     DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast);
@@ -662,6 +668,12 @@ public partial class DesktopMusicCardWindow
                 g.DrawText(full, new Point(left - offset, center - full.Height / 2));
                 g.Pop();
                 return;
+            }
+            if (!string.IsNullOrWhiteSpace(words.SecondaryText) && glyph.Height < 32)
+            {
+                center -= 7;
+                g.DrawText(Measure(words.SecondaryText, 13, column, _ink, true, single: true),
+                    new Point(TextX - column / 2, center + 15));
             }
             g.DrawText(glyph, new Point(TextX - column / 2, center - glyph.Height / 2));
         }

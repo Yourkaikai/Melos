@@ -353,7 +353,16 @@ public partial class TaskbarFullPanelWindow
         }
 
         // Measure resting geometry after bilingual/single-line layout so every row starts from its exact on-screen origin.
-        LyricTheaterRoot.UpdateLayout();
+        // Only this sub-tree needs fresh row centers. Do not flush unrelated windows.
+        if (LyricTheaterRoot.RenderSize is { Width: > 0, Height: > 0 })
+        {
+            var slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(LyricTheaterRoot);
+            if (!slot.IsEmpty && slot.Width > 0 && slot.Height > 0)
+            {
+                LyricTheaterRoot.Measure(slot.Size);
+                LyricTheaterRoot.Arrange(slot);
+            }
+        }
         double strength = PanelMotionStrength;
         double drumStrength = EffectiveDrumStrength;
         bool flatMode = drumStrength <= 0.01;

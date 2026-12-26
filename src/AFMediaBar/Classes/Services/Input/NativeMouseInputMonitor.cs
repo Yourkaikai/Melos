@@ -33,6 +33,15 @@ public sealed class NativeMouseInputMonitor : IDisposable
     private uint _hookThreadId;
     private IntPtr _hook;
     private volatile bool _disposed;
+    private const uint RefreshHook = 0x8000 + 185;
+    private void QueueHookRefresh()
+    {
+        var id = Volatile.Read(ref _hookThreadId);
+        if (!_disposed && id != 0) NativeMethods.PostThreadMessage(id, RefreshHook, UIntPtr.Zero, IntPtr.Zero);
+    }
+
+    private static long ReadButton(long value, int key) =>
+        (value & 1) != 0 && (NativeMethods.GetAsyncKeyState(key) & 0x8000) == 0 ? value & ~1L : value;
     // The low bit records whether the current press is held. The upper bits identify the press.
     private long _leftButtonState;
     private long _rightButtonState;
@@ -51,7 +60,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
     public event EventHandler<NativeMouseButtonEventArgs>? LeftButtonPressed;
 
     /// <summary>鼠标左键当前是否按住（钩子线程维护的物理状态）。 / Whether the left button is currently held, as tracked by the hook thread.</summary>
-    public bool IsLeftButtonDown => (Volatile.Read(ref _leftButtonState) & 1) != 0;
+    public bool IsLeftButtonDown => (ReadButton(Volatile.Read(ref _leftButtonState), 1) & 1) != 0;
 
     internal long LastLeftButtonPressId => Volatile.Read(ref _leftButtonState) >> 1;
 
@@ -59,13 +68,13 @@ public sealed class NativeMouseInputMonitor : IDisposable
     {
         get
         {
-            long state = Volatile.Read(ref _leftButtonState);
+            long state = ReadButton(Volatile.Read(ref _leftButtonState), 1);
             return (state & 1) != 0 ? state >> 1 : 0;
         }
     }
 
     /// <summary>鼠标右键当前是否按住。 / Whether the right button is currently held.</summary>
-    public bool IsRightButtonDown => (Volatile.Read(ref _rightButtonState) & 1) != 0;
+    public bool IsRightButtonDown => (ReadButton(Volatile.Read(ref _rightButtonState), 2) & 1) != 0;
 
     internal long LastRightButtonPressId => Volatile.Read(ref _rightButtonState) >> 1;
 
@@ -107,6 +116,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
                 IsBackground = true,
                 Name = "AFMediaBar.MouseHook"
             };
+            ProcessMemoryTrimmer.LongCollection += QueueHookRefresh;
             _hookThread.Start();
         }
     }
@@ -138,6 +148,14 @@ public sealed class NativeMouseInputMonitor : IDisposable
 
             while (NativeMethods.GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
             {
+                if (message.Message == RefreshHook && !_disposed)
+                {
+                    var fresh = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _callback,
+                        NativeMethods.GetModuleHandle(null), 0);
+                    if (fresh != IntPtr.Zero)
+                        NativeMethods.UnhookWindowsHookEx(Interlocked.Exchange(ref _hook, fresh));
+                    continue;
+                }
                 NativeMethods.TranslateMessage(ref message);
                 NativeMethods.DispatchMessage(ref message);
             }
@@ -193,14 +211,15 @@ public sealed class NativeMouseInputMonitor : IDisposable
                         break;
                     }
 
-                    case NativeMethods.WM_MOUSEWHEEL:
+                    case NativeMethods.WM_MOUSEHWHEEL when IsShiftDown:
+                case NativeMethods.WM_MOUSEWHEEL:
                     {
                         if (WheelChanged is null)
                             break;
 
                         var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                         TrayWheel.Observe(data.Point.X, data.Point.Y, unchecked((short)(data.MouseData >> 16)),
-                            Volatile.Read(ref _leftButtonState), Volatile.Read(ref _rightButtonState));
+                            ReadButton(Volatile.Read(ref _leftButtonState), 1), ReadButton(Volatile.Read(ref _rightButtonState), 2));
                         break;
                     }
                 }
@@ -244,6 +263,7 @@ public sealed class NativeMouseInputMonitor : IDisposable
             hookThread = _hookThread;
         }
 
+        ProcessMemoryTrimmer.LongCollection -= QueueHookRefresh;
         TrayWheel.Stop();
         if (hookThread is not null)
         {

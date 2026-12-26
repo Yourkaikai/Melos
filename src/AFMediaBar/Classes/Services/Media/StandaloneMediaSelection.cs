@@ -8,29 +8,26 @@ internal sealed class StandaloneMediaSelection
 
     internal MediaSnapshot? Resolve(IEnumerable<MediaSnapshot?> sources, bool allowPausedFallback)
     {
-        MediaSnapshot? firstConnected = null;
-        MediaSnapshot? followedTrack = null;
+        MediaSnapshot? firstConnected = null, firstPlaying = null, followed = null;
         foreach (var source in sources)
         {
-            if (source is not { IsConnected: true })
-                continue;
-
-            var track = (source.SourceId, source.Title, source.Artist);
-            if (source.IsPlaying)
-            {
-                _lastPlayingTrack = track;
-                return source;
-            }
-
+            if (source is not { IsConnected: true }) continue;
             firstConnected ??= source;
-            if (_lastPlayingTrack is { } lastPlayingTrack && lastPlayingTrack == track)
-                followedTrack = source;
+            if (source.IsPlaying) firstPlaying ??= source;
+            if (_lastPlayingTrack is not { } previous ||
+                !string.Equals(source.SourceId, previous.SourceId, StringComparison.OrdinalIgnoreCase)) continue;
+            // Preserve BUG-284: an unrelated paused recording is not evidence
+            // this player is still active. While playing, ownership follows the player.
+            if (source.IsPlaying || source.Title == previous.Title && source.Artist == previous.Artist) followed = source;
+            if (source.IsPlaying) break;
         }
 
-        // Keep the resume control on the same paused track while there is no playing replacement.
-        if (followedTrack is not null)
-            return followedTrack;
-
+        var selected = followed is { IsPlaying: true } ? followed : firstPlaying ?? followed;
+        if (selected is not null)
+        {
+            _lastPlayingTrack = (selected.SourceId, selected.Title, selected.Artist);
+            return selected;
+        }
         Clear();
         return allowPausedFallback ? firstConnected : null;
     }

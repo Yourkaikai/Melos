@@ -50,13 +50,15 @@ internal sealed class SessionOptionPlayback(
         {
             bool playing = readPlaying(session) == true;
             return new Reading(playing, playing && browser ? readTimeline(session).UtcTicks : 0);
-        });
+        }, notifyUnavailable: true);
         _retry.Add(session, probe);
         probe.Read(() =>
         {
-            if (probe.Read(null) is not { Playing: true } result) return;
+            if (!_retry.TryGetValue(session, out var current) || !ReferenceEquals(probe, current)) return;
             _retry.Remove(session);
+            var result = probe.Read(null);
             probe.Dispose();
+            if (result is not { Playing: true }) return;
             _playing.AddOrUpdate(session, new PlayingClaim(browser) { TimelineUtcTicks = result.TimelineUtcTicks });
             recovered(session);
         });

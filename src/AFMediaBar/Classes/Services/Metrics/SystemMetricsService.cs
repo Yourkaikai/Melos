@@ -17,6 +17,7 @@ public sealed class SystemMetricsService : IDisposable
     private ulong _previousUser;
     private bool _hasPreviousCpuSample;
     private GpuUsageSampler? _gpuUsageSampler;
+    private long _retryGpuAt;
 
     public SystemMetricsSnapshot Sample(bool includeGpu = true)
     {
@@ -51,8 +52,15 @@ public sealed class SystemMetricsService : IDisposable
             return null;
         }
 
+        if (Environment.TickCount64 < _retryGpuAt) return null;
         _gpuUsageSampler ??= new GpuUsageSampler();
-        return _gpuUsageSampler.Sample();
+        var sample = _gpuUsageSampler.Sample();
+        if (_gpuUsageSampler.Failed)
+        {
+            ReleaseGpu();
+            _retryGpuAt = Environment.TickCount64 + 3000;
+        }
+        return sample;
     }
 
     /// <summary>在没有消费者请求 GPU 时立即释放 PDH 查询。 / Releases the PDH GPU query when no consumer requests it.</summary>
@@ -85,7 +93,7 @@ public sealed class SystemMetricsService : IDisposable
         var currentKernel = kernel.ToUInt64();
         var currentUser = user.ToUInt64();
 
-        if (!_hasPreviousCpuSample)
+        if (!_hasPreviousCpuSample || currentIdle < _previousIdle || currentKernel < _previousKernel || currentUser < _previousUser)
         {
             _previousIdle = currentIdle;
             _previousKernel = currentKernel;
@@ -103,7 +111,12 @@ public sealed class SystemMetricsService : IDisposable
         _previousKernel = currentKernel;
         _previousUser = currentUser;
 
-        if (totalDelta == 0)
+        return CpuPercent(totalDelta, idleDelta);
+    }
+
+    internal static int CpuPercent(ulong totalDelta, ulong idleDelta)
+    {
+        if (totalDelta <= idleDelta)
         {
             return 0;
         }
@@ -117,7 +130,7 @@ public sealed class SystemMetricsService : IDisposable
         _currentProcess.Dispose();
     }
 
-    private sealed class GpuUsageSampler : IDisposable
+    internal sealed class GpuUsageSampler : IDisposable
     {
         private const string CounterPath = @"\GPU Engine(*)\Utilization Percentage";
         private const ulong FnvOffsetBasis = 14695981039346656037UL;
@@ -131,6 +144,13 @@ public sealed class SystemMetricsService : IDisposable
         private nint _buffer;
         private uint _bufferCapacity;
         private bool _hasBaseline;
+        internal bool Failed { get; private set; }
+
+        private int? Fail()
+        {
+            Failed = true;
+            return null;
+        }
 
         internal GpuUsageSampler()
         {
@@ -160,7 +180,7 @@ public sealed class SystemMetricsService : IDisposable
             if (_query == nint.Zero ||
                 NativeMethods.PdhCollectQueryData(_query) != NativeMethods.ErrorSuccess)
             {
-                return null;
+                return Fail();
             }
 
             if (!_hasBaseline)
@@ -177,9 +197,9 @@ public sealed class SystemMetricsService : IDisposable
                 ref bufferSize,
                 ref itemCount,
                 nint.Zero);
-            if (status != NativeMethods.PdhMoreData || bufferSize == 0 || itemCount == 0)
+            if (status != NativeMethods.PdhMoreData || bufferSize is 0 or > 64 * 1024 * 1024 || itemCount == 0)
             {
-                return null;
+                return Fail();
             }
 
             EnsureBufferCapacity(bufferSize);
@@ -190,9 +210,9 @@ public sealed class SystemMetricsService : IDisposable
                 ref bufferSize,
                 ref itemCount,
                 _buffer);
-            if (status != NativeMethods.ErrorSuccess)
+            if (status != NativeMethods.ErrorSuccess || bufferSize > _bufferCapacity || itemCount > bufferSize / ItemSize)
             {
-                return null;
+                return Fail();
             }
 
             _engineTotals.Clear();
@@ -208,7 +228,8 @@ public sealed class SystemMetricsService : IDisposable
                     continue;
                 }
 
-                var key = GetEngineKey(item.Name);
+                if (!double.IsFinite(item.Value.DoubleValue) ||
+                    !TryGetEngineKey(_buffer, bufferSize, checked(count * ItemSize), item.Name, out var key)) continue;
                 _engineTotals.TryGetValue(key, out var total);
                 _engineTotals[key] = total + Math.Max(0, item.Value.DoubleValue);
             }
@@ -229,71 +250,28 @@ public sealed class SystemMetricsService : IDisposable
                 return;
             }
 
-            if (_buffer != nint.Zero)
-            {
-                Marshal.FreeHGlobal(_buffer);
-            }
-
-            _buffer = Marshal.AllocHGlobal(checked((int)requiredCapacity));
+            var next = Marshal.AllocHGlobal(checked((int)requiredCapacity));
+            if (_buffer != nint.Zero) Marshal.FreeHGlobal(_buffer);
+            _buffer = next;
             _bufferCapacity = requiredCapacity;
         }
 
-        private static EngineKey GetEngineKey(nint instanceName)
+        internal static unsafe bool TryGetEngineKey(nint buffer, uint bytes, int dataStart, nint name, out EngineKey key)
         {
-            var start = FindLuidOffset(instanceName);
+            key = default;
+            var offset = (nuint)name - (nuint)buffer;
+            if (buffer == 0 || name == 0 || (offset & 1) != 0 || offset < (nuint)dataStart || offset >= bytes) return false;
+            var text = new ReadOnlySpan<char>((void*)name, (int)((bytes - offset) / sizeof(char)));
+            var end = text.IndexOf('\0');
+            if (end <= 0) return false;
+            text = text[..end];
+            int luid = text.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+            if (luid >= 0) text = text[luid..];
             var hash = FnvOffsetBasis;
-            var length = 0;
-            for (var offset = start; ; offset += sizeof(char))
-            {
-                var character = unchecked((char)(ushort)Marshal.ReadInt16(instanceName, offset));
-                if (character == '\0')
-                {
-                    break;
-                }
-
-                if (character is >= 'A' and <= 'Z')
-                {
-                    character = (char)(character + ('a' - 'A'));
-                }
-
-                hash ^= character;
-                hash *= FnvPrime;
-                length++;
-            }
-
-            return new EngineKey(hash, length);
-        }
-
-        private static int FindLuidOffset(nint instanceName)
-        {
-            ReadOnlySpan<char> token = "luid_";
-            for (var offset = 0; ; offset += sizeof(char))
-            {
-                var character = unchecked((char)(ushort)Marshal.ReadInt16(instanceName, offset));
-                if (character == '\0')
-                {
-                    return 0;
-                }
-
-                var matches = true;
-                for (var tokenIndex = 0; tokenIndex < token.Length; tokenIndex++)
-                {
-                    var candidate = unchecked((char)(ushort)Marshal.ReadInt16(
-                        instanceName,
-                        offset + tokenIndex * sizeof(char)));
-                    if (candidate == '\0' ||
-                        char.ToLowerInvariant(candidate) != token[tokenIndex])
-                    {
-                        matches = false;
-                        break;
-                    }
-                }
-
-                if (matches)
-                {
-                    return offset;
-                }
-            }
+            foreach (var ch in text)
+                hash = unchecked((hash ^ char.ToLowerInvariant(ch)) * FnvPrime);
+            key = new EngineKey(hash, text.Length);
+            return true;
         }
 
         public void Dispose()
@@ -313,6 +291,6 @@ public sealed class SystemMetricsService : IDisposable
             }
         }
 
-        private readonly record struct EngineKey(ulong Hash, int Length);
+        internal readonly record struct EngineKey(ulong Hash, int Length);
     }
 }

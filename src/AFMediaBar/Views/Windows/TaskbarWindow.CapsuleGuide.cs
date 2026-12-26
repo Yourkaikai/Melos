@@ -73,6 +73,12 @@ public partial class TaskbarWindow
             _guideAnchor = bounds;
             _guideAutomatic = automatic;
             TrayTrackPreview.PreparePassiveWindow(window);
+            if (window != _capsuleGuide) return;
+            if (!CanPresentGuide || !GuideAnchorStillValid() || (automatic && !_lastSnapshot.IsPlaying))
+            {
+                DismissCapsuleGuide();
+                return;
+            }
             window.Show();
             if (window != _capsuleGuide) return;
             TaskbarPopupPlacement.PositionFlyout(window, guide, bounds, guide.Width, guide.Height, false, CurrentTaskbarEdge);

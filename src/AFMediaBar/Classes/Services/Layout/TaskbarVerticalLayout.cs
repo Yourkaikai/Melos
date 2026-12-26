@@ -91,6 +91,9 @@ public static class TaskbarVerticalLayout
     internal static double FitSlot(double widthDip, double availableHeightDip, bool showProgress,
         double primaryTextHeightDip, double fullTextHeightDip)
     {
+        if (!double.IsFinite(widthDip) || !double.IsFinite(availableHeightDip)) return 0;
+        if (!double.IsFinite(primaryTextHeightDip)) primaryTextHeightDip = 0;
+        if (!double.IsFinite(fullTextHeightDip)) fullTextHeightDip = primaryTextHeightDip;
         if (availableHeightDip < MinimumCoverHeightDip || widthDip < MinimumCoverHeightDip) return 0;
         if (primaryTextHeightDip <= 0 || UsesCompactPureCover(widthDip, availableHeightDip, showProgress, primaryTextHeightDip))
             return Math.Min(widthDip, availableHeightDip);
@@ -110,7 +113,7 @@ public static class TaskbarVerticalLayout
     /// </summary>
     public static double ResolveThicknessScalePercent(double availableCrossSizeDip, double requestedPercent)
     {
-        requestedPercent = Math.Clamp(requestedPercent, MinimumScalePercent, 125);
+        requestedPercent = double.IsFinite(requestedPercent) ? Math.Clamp(requestedPercent, MinimumScalePercent, 125) : 100;
         if (availableCrossSizeDip <= 0 || double.IsNaN(availableCrossSizeDip) || double.IsInfinity(availableCrossSizeDip))
             return Math.Clamp(requestedPercent, 70, 125);
 

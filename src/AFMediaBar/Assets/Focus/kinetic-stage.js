@@ -75,6 +75,12 @@
       ink = builder();
       inkByLayout.set(plan, ink);
     }
+    const end = plan.warming ? ink.cursor + 1 : plan.glyphs.length;
+    while (ink.cursor < end && ink.cursor < plan.glyphs.length) {
+      const i = ink.cursor++;
+      const glyph = plan.glyphs[i];
+      if (!glyph.isColorEmoji && glyph.inkBounds) ink[i] = ink.build(glyph, i);
+    }
     return ink;
   }
 
@@ -329,7 +335,7 @@
   }
 
   function bakeInkGlyphs(plan, build) {
-    return plan.glyphs.map(glyph => glyph.isColorEmoji || !glyph.inkBounds ? null : build(glyph, glyph.index));
+    return Object.assign([], { build, cursor: 0 });
   }
 
   // In a stack a visible neighbor becomes the singing row. Crossfade its
@@ -558,6 +564,7 @@
         etch: stage.ink?.etch ? makeEtchHalo(glyph.mask, stage.ink.etch, Math.max(1.2, glyph.mask.width * 0.009)) : null,
       }))
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
@@ -709,6 +716,7 @@
     const baked = ensureCache(plan, () =>
       bakeInkGlyphs(plan, (g, i) => buildDustGlyph(g, plan.size, i, stage, dustColors))
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const { w, h } = frame;
@@ -859,6 +867,7 @@
     const baked = ensureCache(plan, () =>
       bakeInkGlyphs(plan, g => bakeMistGlyph(g, stage, g.char.codePointAt(0)))
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const t = frame.reduced ? 0 : frame.t;
@@ -955,6 +964,7 @@
         chanB: variant === 'prism' ? makeTintedMask(glyph.mask, c3) : null,
       }));
     });
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
@@ -1116,6 +1126,7 @@
         etch: stage.ink?.etch ? makeEtchHalo(glyph.mask, stage.ink.etch, Math.max(1.1, glyph.mask.width * 0.0085)) : null,
       }))
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
@@ -1269,6 +1280,7 @@
           }
       )
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const rect = prepareStrip(ctx, plan);
@@ -1383,6 +1395,7 @@
         vermilion: makeTintedMask(glyph.mask, stage.ink?.rim || '#f0501e'),
       }))
     );
+    if (plan.warming) return;
 
     const { enters, leaves, telemetry } = timing;
     const inkColor = stage.ink?.stops?.[0] || '#131b3c';
@@ -1506,10 +1519,14 @@
   }
 
   function drawFiber(ctx, frame, plan, stage, mode, timing, mods) {
-    const colors = stage.ink?.dust || ['#9ba1a1', '#c4c4bf', '#d3d2cb', '#e2dfd9', '#eeece5', '#afb7b8'];
+    const stops = stage.ink?.stops;
+    const colors = stage.ink?.dust || (stops?.length >= 3
+      ? [stops[2], stops[2], stops[1], stops[1], stops[0], stops[0]]
+      : ['#9ba1a1', '#c4c4bf', '#d3d2cb', '#e2dfd9', '#eeece5', '#afb7b8']);
     const baked = ensureCache(plan, () =>
       bakeInkGlyphs(plan, (g, i) => buildSilverFibers(g, plan.size, i, colors))
     );
+    if (plan.warming) return;
     const { enters, leaves, telemetry } = timing;
     const { w, h } = frame;
     const size = plan.size;
@@ -1596,7 +1613,7 @@
   function draw(ctx, frame, stage, mode, inkOverride, semanticMode = 'cute') {
     if (!frame.text) return null;
     const inkStyle = !inkOverride || inkOverride === 'auto' ? stage.inkStyle : inkOverride;
-    const plan = window.focusStageType.layout(ctx, frame, stage, inkStyle, semanticMode === 'cute');
+    const plan = frame.warmingPlan || window.focusStageType.layout(ctx, frame, stage, inkStyle, semanticMode === 'cute');
     if (!plan.glyphs.length) return null;
 
     const effectiveStage = inkStyle === stage.inkStyle
@@ -1618,6 +1635,10 @@
     if (window.focusAirStage && window.focusCoverFields) {
       if (inkStyle === 'prism' && effectiveStage.inkVariant === 'water') airTheme = 'tide';
       if (inkStyle === 'curtain' && effectiveStage.inkVariant === 'film') airTheme = 'dusk';
+    }
+    if (plan.warming) {
+      if (airTheme) return window.focusAirStage.draw(ctx, frame, airTheme, plan);
+      return (INK_ENGINES[inkStyle] || drawSilk)(ctx, frame, plan, effectiveStage);
     }
     let [atk, rel, stag] = TIMING_PROFILES[airTheme || inkStyle] || TIMING_PROFILES.silk;
     // Live lyrics share a short hand-off with their translation. Keep the full
@@ -1658,7 +1679,7 @@
     // A solo line reveals only the words whose cues have started (BUG-701).
     if (frame.verse) drawReadingGuide(ctx, plan, effectiveStage, timing);
     if (airTheme) {
-      window.focusAirStage.draw(ctx, frame, airTheme, plan, timing);
+      window.focusAirStage.draw(ctx, frame, airTheme, plan, timing, mods, withGlyphMod);
     } else {
       if (plan.colorGlyphs.length < plan.glyphs.length) {
         const drawInk = INK_ENGINES[inkStyle] || drawSilk;
@@ -1734,5 +1755,86 @@
     return telemetry;
   }
 
-  window.focusKineticStage = { draw, clear: clearStripBuffers };
+  // Keep exactly one upcoming layout. An idle slice bakes one or a few
+  // glyphs. Seeking or changing the scene cancels remaining work, and
+  // ensureCache completes any unfinished glyphs on demand at the cue.
+  let pending;
+  function cancelNext() {
+    if (!pending) return;
+    if (pending.id) cancelIdleCallback(pending.id);
+    pending = null;
+    window.focusStageType.discardPrepared();
+  }
+
+  function prepareNext(ctx, frame, line, stage, brush, verses, semantic, bilingual, relay, from) {
+    if (!line || document.hidden || frame.paused || frame.reduced || line.native ||
+        typeof requestIdleCallback !== 'function') return cancelNext();
+    const { w, h, lyricType: type, index } = frame;
+    if (pending?.line === line && pending.stage === stage && pending.brush === brush &&
+        pending.w === w && pending.h === h && pending.type === type && pending.verses === verses &&
+        pending.semantic === semantic && pending.bilingual === bilingual) return;
+    cancelNext();
+    const job = pending = { line, stage, brush, w, h, type, verses, semantic, bilingual };
+    const style = brush === 'auto' ? stage.inkStyle : brush;
+    const view = { ...frame, text: line.text, parts: line.parts, hasTranslation: Boolean(bilingual && line.translation) };
+    let cursor = 0, plan;
+    function run(deadline) {
+      job.id = 0;
+      if (pending !== job || document.hidden) return;
+      if (!plan) {
+        if (verses) {
+          view.verse = verses.geometryAt(index + 1, view);
+          if (!view.verse || view.verse.glyphs.length !== window.focusEmojiCatalog.splitGraphemes(line.text).length) return;
+        }
+        plan = window.focusStageType.layout(ctx, view, stage, style, !verses && semantic === 'cute', false, true);
+        if (!plan.glyphs.length) return;
+        view.warmingPlan = plan;
+      } else if (cursor < plan.glyphs.length) {
+        const start = performance.now();
+        try {
+          plan.warming = true;
+          do {
+            draw(ctx, view, stage, null, brush, semantic);
+            cursor++;
+          } while (cursor < plan.glyphs.length && deadline.timeRemaining() > 2 && performance.now() - start < 1.4);
+        } finally { plan.warming = false; }
+      } else {
+        if (relay && from) window.focusGoldMorph.prepare(ctx, frame, stage, verses, semantic === 'cute', bilingual, from, line);
+        return;
+      }
+      job.id = requestIdleCallback(run);
+    }
+    job.id = requestIdleCallback(run);
+  }
+
+  function release(plan) {
+    const baked = inkByLayout.get(plan);
+    if (baked) {
+      for (const item of baked) {
+        if (!item) continue;
+        for (const value of Object.values(item)) {
+          if (value?.getContext) value.width = value.height = 0;
+        }
+        for (const layer of item.layers || []) freeLayer(layer);
+      }
+      inkByLayout.delete(plan);
+    }
+    for (const { mask } of plan.glyphs) {
+      const entry = glowMaskCache.get(mask);
+      if (entry) {
+        freeLayer(entry.tints);
+        glowMaskCache.delete(mask);
+      }
+    }
+    window.focusAirStage?.release?.(plan, freeLayer);
+    window.focusGold?.release?.(plan, freeLayer);
+  }
+
+  function freeLayer(layer) {
+    for (const value of Object.values(layer)) {
+      if (value?.getContext) value.width = value.height = 0;
+    }
+  }
+
+  window.focusKineticStage = { draw, prepareNext, release, clear() { cancelNext(); clearStripBuffers(); } };
 })();

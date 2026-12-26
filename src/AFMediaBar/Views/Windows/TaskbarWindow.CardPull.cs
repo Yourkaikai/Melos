@@ -31,7 +31,12 @@ public partial class TaskbarWindow
     internal Func<bool>? HasOpenPanel { get; set; }
 
     private bool CanShowCardPeek => !_fullscreenGameFocused && CanPullCapsule;
-    private bool CanPullCapsule => CanAnchorPanel && !_isDragging &&
+    private bool CanFinishHiddenPull => (_taskbarMotionState.IsMoving || _taskbarMotionState.IsHidden) &&
+        !_capsuleDisabled && !IsBackgroundPruned && !HostUnavailable && !_fullscreenCoversTaskbar &&
+        SettingsManager.Current.TaskbarBarEnabled && _independentDock is { IsCurrent: true } &&
+        TryGetConfirmedTaskbarViewport(out _);
+
+    private bool CanPullCapsule => (CanAnchorPanel || _cardPhase == CardPhase.Held && CanFinishHiddenPull) && !_isDragging &&
         !PlayerMenu.IsOpen && !MediaControl.IsUpdateOverlayActive &&
         _lastSnapshot.IsConnected && !string.IsNullOrWhiteSpace(_lastSnapshot.Title);
 
@@ -163,7 +168,13 @@ public partial class TaskbarWindow
         void ShowPrepared()
         {
             if (Stale()) { window.Close(); return; }
-            PresentCapsule(window);
+            try { PresentCapsule(window); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!Stale()) CancelCardGesture();
+                AppLogService.Current?.Warn("Taskbar", $"Pull unavailable: {ex.GetType().Name}");
+                return;
+            }
             // Showing a native window can itself deliver a release or a change of track.
             if (Stale()) { window.Close(); return; }
             _pulling = window;
@@ -222,6 +233,16 @@ public partial class TaskbarWindow
     private static bool EscapeHeld => (GetAsyncKeyState(0x1B) & 0x8000) != 0;
 
     private async void CardPulse(object? sender, EventArgs e)
+    {
+        try { await AdvanceCardPulseAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            CancelCardGesture();
+            AppLogService.Current?.Warn("Taskbar", $"Preview unavailable: {ex.GetType().Name}");
+        }
+    }
+
+    private async Task AdvanceCardPulseAsync()
     {
         if (_cardPhase == CardPhase.Idle) return;
         if (!CanPullCapsule || EscapeHeld || Mouse.RightButton == MouseButtonState.Pressed)
@@ -354,7 +375,7 @@ public partial class TaskbarWindow
         // callback returns. A stream of input must not leave it over the card.
         window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (!window.IsVisible) return;
+            if (!window.IsVisible) { window.Close(); return; }
             using var operation = new UiFreezeWatchdog.Operation("Panel.ClosePreview");
             if (window.Content is TrayPreviewContent preview) preview.Retire(window);
             else window.Close();
@@ -446,7 +467,19 @@ public partial class TaskbarWindow
         }
         if (_pulling == null || _pulling.Opacity == 0)
         {
-            _pulling ??= CreateCapsule(0,MonitorUtil.GetMonitorAt(new() { X=point.X,Y=point.Y }));
+            if (_pulling == null)
+            {
+                var phase = _cardPhase;
+                var press = _cardPressedAt;
+                var created = CreateCapsule(0, MonitorUtil.GetMonitorAt(new() { X=point.X,Y=point.Y }));
+                if (phase != _cardPhase || press != _cardPressedAt || _pulling != null ||
+                    HostUnavailable || IsBackgroundPruned || _capsuleDisabled || !_lastSnapshot.IsConnected)
+                {
+                    created.Close();
+                    return false;
+                }
+                _pulling = created;
+            }
             _pulling.LiftFrom(MediaControl,_pullAnchor,route?.Screens);
         }
         _pulling.Follow(point,_pullAnchor,route?.Target == null ? null : route.Hint);
@@ -507,10 +540,11 @@ public partial class TaskbarWindow
         }
         // Keep native Show/Close and settings writes outside child HWND input callbacks.
         HideCardPeek();
-        if (capsule == null && release == null) return;
+        if (!held && capsule == null && release == null) return;
+        var press = _cardPressedAt;
         Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
         {
-            if (release is { } point && CanPullCapsule)
+            if (release is { } point && press == _cardPressedAt && _cardPhase == CardPhase.Idle && (CanPullCapsule || CanFinishHiddenPull && _lastSnapshot.IsConnected))
             {
                 _pulling = capsule;
                 bool commit = FollowCardPull(point, longPress, route);
@@ -520,6 +554,8 @@ public partial class TaskbarWindow
                 HideCardPeek();
             }
             else LandCapsule(capsule,false,null);
+            if (held && _cardPhase == CardPhase.Idle && CanFinishHiddenPull)
+                ApplyTaskbarPresentationState(_taskbarMotionState);
         }));
     }
 }

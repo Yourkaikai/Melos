@@ -22,7 +22,7 @@ internal static class QQMusicProgress
     internal static readonly TimeSpan SeekLayoutBudget = TimeSpan.FromMilliseconds(1500);
     internal static readonly TimeSpan OptionalFooterBudget = TimeSpan.FromMilliseconds(500);
     private static readonly object BarCacheGate = new();
-    private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan BarCacheLifetime = TimeSpan.FromMilliseconds(450);
     private static (QQMusicProcessRecovery.Owner Owner, bool Supported)? _support;
     private static (nint Window, int Pid, Bar Bar, long CachedAt)? _cachedBar;
     private static long _lastPrewarmAttemptTicks;
@@ -59,7 +59,7 @@ internal static class QQMusicProgress
             try
             {
                 using var process = Process.GetProcessById(owner.Pid);
-                if (!IsOwner(process, owner) || process.MainModule?.FileName is not { } executable) return false;
+                if (!IsOwner(process, owner) || !PlayerWindowAccess.CanControl(owner.Pid) || PlayerWindowAccess.Executable(owner.Pid) is not { } executable) return false;
                 var version = FileVersionInfo.GetVersionInfo(executable);
                 // FindBar 已对底部时钟与滑块结构做严格校验；放开大版本限制（20+）避免 QQ 音乐小版本升级后静默退化到慢速 SMTC。
                 // FindBar strictly validates the footer clock/slider structure; allow major >= 20 so QQ minor updates keep fast native seek.
@@ -289,37 +289,28 @@ internal static class QQMusicProgress
             // Only an explicit seek may wake it. Keep the existing readback proof.
             if (!CanSend() || !background.NotifyLayoutVisible())
                 return Unconfirmed("player did not resume its layout");
-            await Task.Delay(95).ConfigureAwait(false);
+            if (!QQMusicPlaybackModeMenu.RevealControls(window, processId)) return Unconfirmed("footer remains hidden");
+            await Task.Delay(240).ConfigureAwait(false);
         }
         if (!CanSend()) return Unconfirmed("selection changed during layout");
 
         // 优先复用同窗口同客户区尺寸的近期进度条几何，避免每次拖拽都整棵树跑一次跨进程 UIA 全扫描。
-        // Reuse recent bar geometry for the same window and client size to avoid a full cross-process UIA tree scan on every drag.
-        var usedCachedBar = false;
-        var resolved = TryGetCachedBar(window, owner.Pid);
-
-        if (resolved.HasValue)
+        // Cache only the route through the accessibility tree. QQ can replace the
+        // entire bottom row without changing the size, DPI or even the track.
+        var hint = background.NeedsLayout ? null : TryGetCachedBar(window, owner.Pid);
+        var resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected,
+            RemainingLayoutBudget(), hint).ConfigureAwait(false);
+        if (resolved is null)
         {
-            usedCachedBar = true;
-        }
-        else
-        {
-            // Locate the native time row before reading the dispatch clock. QQ may
-            // advance by several seconds during a cross-process accessibility query.
+            ClearBarCache();
+            if (!CanSend() || !Responsive() || !QQMusicPlaybackModeMenu.RevealControls(window, processId))
+                return Unconfirmed("footer unavailable or window stopped responding");
+            await Task.Delay(200).ConfigureAwait(false);
+            if (!CanSend() || !Responsive()) return Unconfirmed("window unavailable after footer reveal");
             resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected, RemainingLayoutBudget()).ConfigureAwait(false);
-            if (resolved is null)
-            {
-                if (!CanSend() || !Responsive() || !QQMusicPlaybackModeMenu.RevealControls(window, processId))
-                    return Unconfirmed("footer unavailable or window stopped responding");
-                // In song details, QQ slides the whole footer out of the window.
-                // Read the actual control again after revealing it without moving the cursor.
-                await Task.Delay(200).ConfigureAwait(false);
-                if (!CanSend() || !Responsive()) return Unconfirmed("window unavailable after footer reveal");
-                resolved = await ReadFooterAsync(window, snapshot.Duration, stillSelected, RemainingLayoutBudget()).ConfigureAwait(false);
-            }
-            if (resolved is { } found)
-                CacheBar(window, owner.Pid, found);
         }
+        if (resolved is { } found)
+            CacheBar(window, owner.Pid, found);
         if (!CanSend() || !Responsive()) return Unconfirmed("window or selection changed after layout");
         if (resolved is not { } bar) return Skip("seek row unavailable after layout check");
         // BUG-609: the selected wrapper can still report Playing after QQ has paused
@@ -345,7 +336,7 @@ internal static class QQMusicProgress
         var projectedPosition = snapshotNewerThanSmtc
             ? QQMusicSeekConfirmation.Project(snapshot.Position, snapshot.TimelineUpdatedAt, dispatchedAt, !paused, duration)
             : QQMusicSeekConfirmation.Project(position, timeline.LastUpdatedTime, dispatchedAt, !paused, duration);
-        var nativePosition = usedCachedBar || paused ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
+        var nativePosition = paused ? projectedPosition : QQMusicSeekConfirmation.ResolveOrigin(projectedPosition, bar.Elapsed);
         if (!snapshotNewerThanSmtc && timeline.LastUpdatedTime != default && nativePosition == projectedPosition &&
             projectedPosition == target && HasTrack())
         {
@@ -360,7 +351,7 @@ internal static class QQMusicProgress
         if (!bar.Layout.IsCurrent(window)) return Unconfirmed("layout changed before click");
         var (pressed, released) = DispatchSliderClick(window, point, bar.Y);
         AppLogService.Current?.Info("QQSeek",
-            $"Click layoutMs={Stopwatch.GetElapsedTime(layoutStarted).TotalMilliseconds:F0} cached={usedCachedBar} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
+            $"Click layoutMs={Stopwatch.GetElapsedTime(layoutStarted).TotalMilliseconds:F0} hint={hint.HasValue} down={pressed} up={released} paused={paused} width={bar.Width} origin={nativePosition:F2} duration={duration:F2}");
         if (!pressed || !released) return Unconfirmed("incomplete pointer dispatch");
         var effectivePreviousUpdate = snapshotNewerThanSmtc ? snapshot.TimelineUpdatedAt : timeline.LastUpdatedTime;
 
@@ -502,8 +493,8 @@ internal static class QQMusicProgress
                     {
                         lastNativeElapsed = verifyBar.Elapsed;
                         var nowUtc = DateTimeOffset.UtcNow;
-                        bool geometryMoved = usedCachedBar &&
-                            (verifyBar.X != bar.X || verifyBar.Y != bar.Y || verifyBar.Width != bar.Width);
+                        bool geometryMoved = verifyBar.Layout != bar.Layout ||
+                            !SameSlider(bar.X, bar.Y, bar.Width, verifyBar.X, verifyBar.Y, verifyBar.Width);
                         if (geometryMoved)
                         {
                             bar = verifyBar;
@@ -540,7 +531,7 @@ internal static class QQMusicProgress
                             retried = true;
                         }
                     }
-                    else if (usedCachedBar && stillSelected())
+                    else if (stillSelected())
                     {
                         ClearBarCache();
                     }
@@ -615,9 +606,9 @@ internal static class QQMusicProgress
                 }
             }
 
-            if (usedCachedBar && stillSelected())
+            if (stillSelected())
                 ClearBarCache();
-            return Unconfirmed($"no matching readback for {target:F2}s (down={pressed}, up={released}, actual={lastActual:F2}, native={lastNativeElapsed?.ToString(CultureInfo.InvariantCulture) ?? "none"}, cached={usedCachedBar}, layout={background.NeedsLayout}, retried={retried}, updated={lastUpdated:HH:mm:ss.fff})");
+            return Unconfirmed($"no matching readback for {target:F2}s (down={pressed}, up={released}, actual={lastActual:F2}, native={lastNativeElapsed?.ToString(CultureInfo.InvariantCulture) ?? "none"}, hint={hint.HasValue}, layout={background.NeedsLayout}, retried={retried}, updated={lastUpdated:HH:mm:ss.fff})");
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or Win32Exception)
         {
@@ -660,10 +651,10 @@ internal static class QQMusicProgress
         }
     }
 
-    private static Task<Bar?> ReadFooterAsync(nint window, double duration, Func<bool> current, TimeSpan budget) =>
-        Footer.ReadAsync(keepReading => FindBar(window, duration, keepReading), current, budget);
+    private static Task<Bar?> ReadFooterAsync(nint window, double duration, Func<bool> current, TimeSpan budget, Bar? hint = null) =>
+        Footer.ReadAsync(keepReading => FindBar(window, duration, keepReading, hint), current, budget);
 
-    private static Bar? FindBar(nint window, double duration, Func<bool> shouldContinue)
+    private static Bar? FindBar(nint window, double duration, Func<bool> shouldContinue, Bar? hint)
     {
         if (!shouldContinue())
             return null;
@@ -680,7 +671,15 @@ internal static class QQMusicProgress
             if (!shouldContinue()) return null;
             var element = AutomationElement.FromHandle(window);
             if (!shouldContinue()) return null;
-            var result = TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
+            Bar? result = null;
+            if (hint is { Path: { Length: > 0 } path } cached && cached.Layout == layout)
+            {
+                var row = TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue, path);
+                if (row is { } fresh && SameSlider(cached.X, cached.Y, cached.Width, fresh.X, fresh.Y, fresh.Width))
+                    result = fresh;
+            }
+            if (!shouldContinue()) return null;
+            result ??= TryFindBarInFooterSubtree(element, origin, client, window, duration, shouldContinue);
             if (result is null || !shouldContinue()) return null;
             // UIA reports screen coordinates. A move during the walk invalidates the
             // original offset, even if the new client has exactly the same size.
@@ -694,8 +693,12 @@ internal static class QQMusicProgress
         }
     }
 
+    internal static bool SameSlider(int x, int y, int width, int freshX, int freshY, int freshWidth) =>
+        width > 0 && x == freshX && y == freshY && width == freshWidth;
+
     private static Bar? TryFindBarInFooterSubtree(AutomationElement root,
-        Point origin, NativeMethods.RECT client, nint window, double duration, Func<bool> shouldContinue)
+        Point origin, NativeMethods.RECT client, nint window, double duration, Func<bool> shouldContinue,
+        int[]? route = null)
     {
         // Fetch each direct sibling group together. Per-property Current calls
         // across TXGui were consuming the entire deadline before reaching the clocks.
@@ -703,24 +706,26 @@ internal static class QQMusicProgress
         cache.Add(AutomationElement.ControlTypeProperty);
         cache.Add(AutomationElement.BoundingRectangleProperty);
         using var scope = cache.Activate();
-        var stack = new Stack<AutomationElement>();
-        stack.Push(root);
+        var stack = new Stack<(AutomationElement Node, int[] Path)>();
+        stack.Push((root, []));
         int remaining = 450;
         Bar? found = null;
-        while (stack.TryPop(out var parent))
+        while (stack.TryPop(out var item))
         {
             if (!shouldContinue()) return null;
             AutomationElementCollection children;
-            try { children = parent.FindAll(TreeScope.Children, Automation.ControlViewCondition); }
+            try { children = item.Node.FindAll(TreeScope.Children, Automation.ControlViewCondition); }
             catch (ElementNotAvailableException) { continue; }
             remaining -= children.Count;
             if (remaining < 0 || !shouldContinue()) return null;
             for (int i = 0; i < children.Count; i++)
             {
+                bool following = route is not null && item.Path.Length < route.Length;
+                if (following && i != route![item.Path.Length]) continue;
                 var child = children[i];
                 var type = child.Cached.ControlType;
                 var rect = child.Cached.BoundingRectangle;
-                if (type == ControlType.Text && i >= 2 && IsSliderHost(children[i - 1].Cached.ControlType) &&
+                if (!following && type == ControlType.Text && i >= 2 && IsSliderHost(children[i - 1].Cached.ControlType) &&
                     children[i - 2].Cached.ControlType == ControlType.Text)
                 {
                     if (!CanBracketSlider(children[i - 2].Cached.BoundingRectangle, rect, origin.Y, client.Bottom) ||
@@ -730,13 +735,13 @@ internal static class QQMusicProgress
                         cache, origin, client, window, duration, shouldContinue);
                     if (!candidate.HasValue) continue;
                     if (found.HasValue) return null;
-                    found = candidate;
+                    found = candidate.Value with { Path = item.Path };
                 }
                 else if ((type == ControlType.Pane || type == ControlType.Group ||
                           type == ControlType.Custom || type == ControlType.Window) &&
                          CanContainFooter(rect, origin.Y, client.Right, client.Bottom))
                 {
-                    stack.Push(child);
+                    if (route is null || following) stack.Push((child, [.. item.Path, i]));
                 }
             }
         }
@@ -874,7 +879,9 @@ internal static class QQMusicProgress
                 var props = await MediaSessionGuard.WaitForReadAsync(
                     candidate.TryGetMediaPropertiesAsync(), timeout.Token).ConfigureAwait(false);
 
-                if (props is null || QQMusicTrackPreview.Track.From(props.Title, props.Artist) != track)
+                if (props is null || QQMusicTrackPreview.Track.From(props.Title, props.Artist) != track ||
+                    QQMusicTrackTimeline.IsDifferentEdition(expected.QQAlbumTitle, expected.QQTrackNumber,
+                        props.AlbumTitle, props.TrackNumber))
                 {
                     continue;
                 }
@@ -945,7 +952,7 @@ internal static class QQMusicProgress
         }
     }
 
-    private readonly record struct Bar(int X, int Y, int Width, int Elapsed, BarLayout Layout = default)
+    private readonly record struct Bar(int X, int Y, int Width, int Elapsed, BarLayout Layout = default, int[]? Path = null)
     {
         internal int PositionAt(double fraction) => X + (int)Math.Round((Width - 1) * Math.Clamp(fraction, 0, 1));
     }

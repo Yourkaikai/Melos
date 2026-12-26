@@ -20,6 +20,14 @@ internal static partial class SettingsGlassPalette
             _ => !cardIsLightSurface
         };
 
+    private static Color ConfiguredAccent()
+    {
+        var appearance = SettingsManager.Current.Appearance;
+        return AccentColorPolicy.ResolveRequested(
+            (Application.Current?.TryFindResource("AfAccentBrush") as SolidColorBrush)?.Color ?? SystemColors.HighlightColor,
+            appearance.AccentColorMode, appearance.AccentColor);
+    }
+
     internal static Color ResolveAccent(ImageSource? artwork)
     {
         var preferences = SettingsManager.Current.FullPanelPresentation;
@@ -36,6 +44,7 @@ internal static partial class SettingsGlassPalette
         if (BitmapHelper.UseAlbumArtAsAccentColor && artwork != null)
             return PanelArtworkPalettePolicy.Resolve(artwork).Accent;
 
+        if (!BitmapHelper.UseAlbumArtAsAccentColor) return ConfiguredAccent();
         return Color.FromRgb(184, 190, 198);
     }
 
@@ -148,7 +157,9 @@ internal static partial class SettingsGlassPalette
         Put("Hover", Tone("#18FFFFFF", "#12484B51"), SystemColors.ControlBrush);
         Put("ControlFill", control, SystemColors.ControlBrush);
         Put("ControlHover", controlHover, SystemColors.ControlLightBrush);
-        Put("ControlPressed", controlPressed, SystemColors.ControlDarkBrush);
+        Put("ControlPressed", controlPressed, SystemColors.WindowBrush);
+        Put("PopupPressed", controlPressed, SystemColors.HighlightBrush);
+        Put("PopupButtonHover", controlHover, SystemColors.HighlightBrush);
         Put("CaptionHover", Glass(158, "#514F6D7B", "#41546572", "#5CAABAC1", "#367B929D"), SystemColors.HighlightBrush);
         Put("CaptionPressed", Glass(158, "#A842606D", "#96485F6A", "#AF8FABB6", "#9E7C959F"), SystemColors.HighlightBrush);
         Put("ButtonFill", control, SystemColors.ControlBrush);

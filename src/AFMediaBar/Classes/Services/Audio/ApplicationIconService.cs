@@ -201,7 +201,7 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
         return stream.ToArray();
     }
 
-    private static string? NormalizeIconPath(string? value)
+    internal static string? NormalizeIconPath(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -212,7 +212,8 @@ public sealed class ApplicationIconService : IMemoryPrunable, IPanelIdleMemoryPr
         var resourceSeparator = path.LastIndexOf(',');
         if (resourceSeparator > 0 && int.TryParse(path[(resourceSeparator + 1)..], out _))
         {
-            path = path[..resourceSeparator];
+            path = path[..resourceSeparator].Trim('"');
+            if (path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) return null;
         }
 
         return path.Trim('"');

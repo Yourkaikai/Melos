@@ -258,7 +258,7 @@ public sealed partial class CapsuleVolumeWaterOverlay
         dc.DrawGeometry(null, OpticalPen(CreateHorizontalTaperedBrush(_palette.BackSurfaceRim, 0.48 * exposure), 0.62),
             BuildCurveGeometry(_rear));
         var frontCurve = BuildCurveGeometry(_front);
-        dc.PushTransform(new TranslateTransform(0, 0.78));
+        dc.PushTransform(Frozen(new TranslateTransform(0, 0.78)));
         dc.DrawGeometry(null, OpticalPen(lip, 1.22), frontCurve);
         dc.Pop();
         dc.DrawGeometry(null, OpticalPen(edge, 0.93), frontCurve);

@@ -44,7 +44,7 @@ public sealed class LyricsService
     {
         if (_perSourceBudget == DefaultPerSourceBudget &&
             (provider.SourceName == LyricsSourceCatalog.Kugou || automatic && provider is LrclibLyricsProvider))
-            return remaining;
+            return automatic && remaining > TimeSpan.FromSeconds(8) ? TimeSpan.FromSeconds(8) : remaining;
         return remaining < _perSourceBudget ? remaining : _perSourceBudget;
     }
 
@@ -97,7 +97,7 @@ public sealed class LyricsService
         var settings = SettingsManager.Current;
         request = Prepare(request, settings);
         var providers = Sources(request, settings, out var preferred);
-        var choice = SongLyricsChoice.Find(settings, request);
+        var choice = SongLyricsChoice.Match(settings.SongLyricsChoices, request);
         int chosenIndex = choice is null ? -1 : Array.FindIndex(providers, p => p.SourceName == choice.Provider);
         var startedAt = Stopwatch.GetTimestamp();
         Task<LyricsResult?>? chosenLookup = null;
@@ -109,7 +109,7 @@ public sealed class LyricsService
             if (providers.Length > 1 && preferredBudget > _perSourceBudget)
                 preferredBudget = TimeSpan.FromTicks(Math.Max(_perSourceBudget.Ticks, (_totalBudget - _perSourceBudget).Ticks));
             chosenLookup = TryProviderAsync(providers[chosenIndex], request, preferredBudget, cancellationToken);
-            var chosen = await chosenLookup.ConfigureAwait(false);
+            var chosen = await chosenLookup;
             cancellationToken.ThrowIfCancellationRequested();
             if (chosen?.TimingKey == choice!.Entry && LyricsAlternative.CanDisplay(chosen)) return chosen;
         }
@@ -214,7 +214,13 @@ public sealed class LyricsService
                 }
             }
 
-            if (nativeLines is not null) return Hit(nativeLines);
+            if (nativeLines is not null)
+            {
+                var upgrade = candidates.Where(c => c.Result.MatchScore == 100 &&
+                    LyricsAdoptionPolicy.CanUpgradeNativeLines(nativeLines, c.Result, request.DurationSeconds))
+                    .OrderBy(c => c.Index).FirstOrDefault();
+                return Hit(upgrade.Result ?? nativeLines);
+            }
             var winner = LyricsAdoptionPolicy.Adopt(
                 candidates.Select(candidate => (order[candidate.Index], candidate.Result.MatchScore)).ToArray(),
                 preferred, order);
@@ -279,11 +285,14 @@ public sealed class LyricsService
                 _ = task.ContinueWith(static abandoned => _ = abandoned.Exception, CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             cancellationToken.ThrowIfCancellationRequested();
+            AppLogService.Current?.Warn("Lyrics", $"{provider.SourceName} timeout ({budget.TotalMilliseconds:0} ms)");
             return null;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogService.Current?.Warn("Lyrics", $"{provider.SourceName} failed ({ex.GetType().Name})");
             return null;
         }
+        finally { await attempt.CancelAsync().ConfigureAwait(false); }
     }
 }

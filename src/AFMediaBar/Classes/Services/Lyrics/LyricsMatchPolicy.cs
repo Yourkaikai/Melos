@@ -21,7 +21,7 @@ public static partial class LyricsMatchPolicy
     // Credits can move between the title and the artist field in different catalogs.
     // Other bracketed or trailing text stays in the title, including the venue or remix name.
     [GeneratedRegex(
-        @"(?:[\(\[【]\s*(?:feat(?:uring)?\.?|ft\.?|with)\s+(?<guest>[^)\]】]+)[)\]】]|\s+(?:-\s*)?(?:feat(?:uring)?\.?|ft\.?)\s+(?<guest>[^\(\[【]+)$)",
+        @"(?:[\(\[【]\s*(?:(?:feat(?:uring)?|ft)(?:\.\s*|\s+)|with\s+)(?<guest>[^)\]】]+)[)\]】]|\s+(?:-\s*)?(?:feat(?:uring)?|ft)(?:\.\s*|\s+)(?<guest>[^\(\[【]+)(?=$|[\(\[【]))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FeaturedCreditRegex();
 
@@ -30,7 +30,7 @@ public static partial class LyricsMatchPolicy
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SoundtrackNoteRegex();
 
-    [GeneratedRegex(@"\s*[\(\)\[\]【】]\s*|\s+[-–—]\s+|\s+")]
+    [GeneratedRegex(@"\s*[\(\)\[\]【】「」『』《》〈〉]\s*|\s+[-–—]\s+|\s+")]
     private static partial Regex TitleSeparatorsRegex();
 
     [GeneratedRegex(@"^(.+?)\s*[\(\[【]([^\(\)\[\]【】]+)[\)\]】]$")]
@@ -53,12 +53,12 @@ public static partial class LyricsMatchPolicy
     private static partial Regex ChineseSuffixRegex();
 
     [GeneratedRegex(
-        @"演唱[会會]|[现現][场場]|\blive(?=\s*(?:$|[)\]】]|\d{4}\b|\b(?:at|in|from|on|tour|concert|sessions?|album|recordings?|version)\b))|\bunplugged\b",
+        @"演唱[会會]|[现現][场場]|ライブ|ライヴ|라이브|\blive(?=\s*(?:$|[)\]】]|\d{4}\b|\b(?:at|in|from|on|tour|concert|sessions?|album|recordings?|version)\b))|\bunplugged\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LiveReleaseRegex();
 
     [GeneratedRegex(
-        @"伴奏|[纯純][音樂乐]+|カラオケ|\b(?:instrumentals?|karaoke|off vocal)\b",
+        @"伴奏|[纯純][音樂乐]+|カラオケ|インスト|(?<!무)반주|\b(?:instrumentals?|inst|karaoke|off vocal|минусовка)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InstrumentalReleaseRegex();
 
@@ -263,7 +263,7 @@ public static partial class LyricsMatchPolicy
     /// suffix on the candidate title when the candidate carries no conflicting edition/version tag, all credited artists
     /// match, and duration agrees within 1500 ms. Never strips instrumental suffixes.
     /// </summary>
-    internal static bool MatchesSameHashOmittedGenericLiveSuffix(TrackMetadata recording, ISearchResult candidate)
+    internal static bool MatchesSameHashOmittedGenericLiveSuffix(TrackMetadata recording, ISearchResult candidate, IReadOnlyList<string>? artistSeparators = null)
     {
         if (string.IsNullOrWhiteSpace(recording.Title) || string.IsNullOrWhiteSpace(candidate.Title) ||
             recording.DurationMs is not > 0 || candidate.DurationMs is not > 0 ||
@@ -292,7 +292,7 @@ public static partial class LyricsMatchPolicy
             Album = recording.Album,
             DurationMs = recording.DurationMs
         };
-        return Evaluate(baseTrack, candidate) >= CompareHelper.MatchType.High;
+        return Evaluate(baseTrack, candidate, artistSeparators) >= CompareHelper.MatchType.High;
     }
 
     private static string TitleKey(string title)
@@ -355,8 +355,9 @@ public static partial class LyricsMatchPolicy
     private static string TextKey(string value) =>
         TitleSeparatorsRegex().Replace(NormalizeText(value), " ").Trim();
 
-    private static string NormalizeText(string text) =>
-        text.Normalize(NormalizationForm.FormKC).Replace('’', '\'').Trim().ToSC(true);
+    internal static string NormalizeText(string text) =>
+        text.Normalize(NormalizationForm.FormKC).Replace('’', '\'').Replace('‘', '\'').Replace('〜', '~')
+            .Replace('・', '·').Replace('−', '-').Replace('桜', '樱').Replace('気', '气').Replace('駅', '驿').Trim().ToSC(true);
 
     private static List<HashSet<string>> Credits(
         IEnumerable<string> artists, string title, IReadOnlyList<string>? separators)

@@ -52,11 +52,18 @@ public partial class ApplicationVolumeItemViewModel : ObservableObject
         IsCurrentMedia = snapshot.IsCurrentMedia;
         if (!ReferenceEquals(IconData, snapshot.IconData) && !(IconData is not null && snapshot.IconData is not null &&
             IconData.AsSpan().SequenceEqual(snapshot.IconData))) IconData = snapshot.IconData;
-        if (refreshVolume && !_applyImmediately)
+        if (!Snapshot.SameRoute(snapshot) || (refreshVolume && !_applyImmediately))
         {
             Snapshot = snapshot;
             SynchronizeVolume(snapshot.VolumePercent);
         }
+    }
+
+    internal void ConfirmVolume(ApplicationVolumeSnapshot expected, int value)
+    {
+        if (!ReferenceEquals(expected, Snapshot)) return;
+        // Only explicit unmute on a snapshot that was muted can turn that flag off.
+        Snapshot = expected with { VolumePercent = value, IsMuted = value <= 0 && expected.IsMuted };
     }
 
     public void SynchronizeVolume(int value)

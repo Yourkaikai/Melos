@@ -86,11 +86,11 @@ public static class TrackMetadataNormalizer
 
     private static readonly Regex ChineseWebMusicSuffixRegex = new(
         @"(?:\s*[-–—|·]\s*(?:单曲|专辑|歌单|MV|电台)\s*[-–—|·]\s*(?:网易云音乐|云音乐)|\s*[-–—|·]\s*(?:网易云音乐|云音乐|QQ\s*音乐(?:[-–—][^\r\n]*)?|酷狗音乐|酷我音乐|波点音乐|汽水音乐|咪咕音乐))+$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex SiteSuffixRegex = new(
         @"(?:\s*[-–—|·•]\s*(?:YouTube\s*Music|YouTube|bilibili|B站|Apple\s*Music(?:\s+Web\s*Player)?|music\.apple\.com|Web\s*Player|Spotify|SoundCloud|TIDAL|Deezer|Qobuz|单曲\s*[-–—|·]\s*(?:网易云音乐|云音乐)|专辑\s*[-–—|·]\s*(?:网易云音乐|云音乐)|歌单\s*[-–—|·]\s*(?:网易云音乐|云音乐)|网易云音乐|云音乐|QQ\s*音乐(?:[-–—][^\r\n]*)?|酷狗音乐|酷我音乐|波点音乐|汽水音乐|咪咕音乐)|\s+on\s+(?:Apple\s*Music|Spotify|SoundCloud)|\s*[\(\[（【]\s*(?:Apple\s*Music\s+)?Web\s*Player\s*[\)\]）】]|_哔哩哔哩_bilibili)+$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex SpotifyWebTitleRegex = new(
         @"^(?<title>.+?)\s*[-–—]\s*song(?:\s+and\s+lyrics)?\s+by\s+(?<artist>.+?)$",

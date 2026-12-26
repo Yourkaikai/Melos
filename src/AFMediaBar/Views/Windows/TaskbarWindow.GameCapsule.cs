@@ -1,4 +1,6 @@
+using AFMediaBar.Classes.Models.Layout;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Services.Layout;
 using AFMediaBar.Classes.Utils;
 
@@ -32,7 +34,31 @@ public partial class TaskbarWindow
         _floating = null;
     }
 
-    private void LandCapsule(GameCapsuleWindow? window, bool commit, TurntableGesture? route)
+    internal void RestoreDesktopCapsule()
+    {
+        if (HostUnavailable || IsBackgroundPruned || _floating != null || _pulling != null ||
+            !SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled ||
+            SettingsManager.Current.WindowMode != WindowMode.Taskbar ||
+            Application.Current.Windows.OfType<TaskbarWindow>().Any(w => w._floating != null || w._pulling != null))
+            return;
+
+        GameCapsuleWindow? surface = null;
+        try
+        {
+            var saved = SettingsManager.Current.TaskbarExperience.FloatingCapsulePosition;
+            var screen = GameCapsuleGesture.DesktopScreen(MonitorUtil.GetMonitors(), saved?.DeviceId, _targetMonitorDeviceId);
+            if (screen.monitorArea.Width <= 0 || screen.monitorArea.Height <= 0) return;
+            surface = CreateCapsule(0, screen);
+            LandCapsule(surface, true, null, restore: true);
+        }
+        catch (Exception ex)
+        {
+            surface?.Close();
+            AppLogService.Current?.Info("DesktopCapsule", $"Cannot restore capsule: {ex.GetType().Name}");
+        }
+    }
+
+    private void LandCapsule(GameCapsuleWindow? window, bool commit, TurntableGesture? route, bool restore = false)
     {
         if (window == null) return;
         if (_isClosing) { window.Close(); return; }
@@ -45,7 +71,19 @@ public partial class TaskbarWindow
         if (CapsuleDockPoint() is { } center && TryGetConfirmedTaskbarViewport(out var viewport))
             _returnAnchor = (viewport, center);
         _floating = window;
-        window.Land(route?.Target);
+        if (restore)
+        {
+            if (!IsBackgroundPruned)
+            {
+                _fullscreenProbeTimer.Start();
+                ProbeFullscreenForeground();
+            }
+            window.RestoreDesktop();
+        }
+        else window.Land(route?.Target);
+        window.Controls.AudioPresentationChanged += OnAudioPresentationChanged;
+        UpdateAudioSampling();
+        SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
         if (HiddenByFloatingCapsule) ApplyMediaBarVisibility();
         // Someone who has already pulled it out does not need a first-use interruption.
         MarkCapsuleGuideSeen();
@@ -63,7 +101,8 @@ public partial class TaskbarWindow
     {
         if (_floating != null)
         {
-            _floating.SetPassive(foreground != 0);
+            _floating.SetPassive(_floating.CoveredBy(foreground));
+            UpdateAudioSampling();
             DismissGameCapsule();
             return;
         }
@@ -131,7 +170,14 @@ public partial class TaskbarWindow
             {
                 bool restore = HiddenByFloatingCapsule;
                 _floating = null;
+                if (_capsuleDisabled) _fullscreenProbeTimer.Stop();
+                window.Controls.AudioPresentationChanged -= OnAudioPresentationChanged;
+                UpdateAudioSampling();
+                SynchronizeMetricsSubscription(SettingsManager.Current.PerformanceComponent.Normalize());
                 _returnAnchor = null;
+                // A fast off/on can arrive before the return animation retires this HWND.
+                if (window.IsReturning && !HostUnavailable && SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled)
+                    Dispatcher.BeginInvoke(RestoreDesktopCapsule, System.Windows.Threading.DispatcherPriority.Background);
                 // Rebuild the native input region after the floating HWND has retired.
                 if (restore && !HostUnavailable) Dispatcher.BeginInvoke(UpdatePosition, System.Windows.Threading.DispatcherPriority.Input);
             }
@@ -139,6 +185,8 @@ public partial class TaskbarWindow
         };
         try
         {
+            window.Controls.ApplyQuickLaunchEntries(SettingsManager.Current.QuickLaunch.Entries ?? []);
+            window.Controls.ApplyFavoriteState(_favorites.CurrentState);
             window.Present(_lastSnapshot, MediaControl.ActualWidth, MediaControl);
             return window;
         }

@@ -53,7 +53,7 @@
     const scale=Math.min(1.15,1540/Math.max(w,h));
     const plate=canvas(w*scale,h*scale);
     const {width,height}=plate;
-    const g=plate.getContext('2d');
+    const g=plate.getContext('2d',{willReadFrequently:true});
     const random=randomFrom(4819);
     const base=g.createLinearGradient(0,0,width*.8,height);
     base.addColorStop(0,'#1c2933');base.addColorStop(.31,'#151c25');
@@ -284,7 +284,10 @@
 
   function draw(ctx, { w, h, t, current, age, duration, text, reduced, paused, music }) {
     if (w < 1 || h < 1) return;
-    if (!atmosphere || atmosphere.w !== w || atmosphere.h !== h) atmosphere = makeAtmosphere(w, h);
+    if (!atmosphere || Math.abs(atmosphere.w-w)>w*.035 || Math.abs(atmosphere.h-h)>h*.035) {
+      releaseSurface(atmosphere);
+      atmosphere = makeAtmosphere(w, h);
+    }
     const time = reduced ? 0 : t;
     const { kick = 0, spark = 0, drive = 0 } = (!reduced && music) || {};
     // Send a single short reflection down each bank on the attack.
@@ -365,7 +368,10 @@
       return;
     }
 
-    if (!lyric || lyric.w !== w || lyric.h !== h || lyric.text !== text) lyric = makeLyric(w, h, text);
+    if (!lyric || lyric.w !== w || lyric.h !== h || lyric.text !== text) {
+      releaseSurface(lyric);
+      lyric = makeLyric(w, h, text);
+    }
     const { core, settled, grains, sparkles, logicalWidth, logicalHeight } = lyric;
     ctx.translate(Math.round((w - logicalWidth) / 2), Math.round(h * .49 - logicalHeight / 2));
     const gather = reduced ? 1 : age / Math.min(1.14, duration * .33);
@@ -406,6 +412,9 @@
     ctx.restore();
   }
 
-  window.focusPhoton = { draw, deactivate() { atmosphere = lyric = undefined; } };
+  function releaseSurface(cache) {
+    for (const value of Object.values(cache || {})) if (value?.getContext) value.width=value.height=0;
+  }
+  window.focusPhoton = { draw, deactivate() { releaseSurface(atmosphere); releaseSurface(lyric); atmosphere = lyric = undefined; } };
 })();
 

@@ -16,11 +16,12 @@ namespace AFMediaBar.Classes.Services;
 /// Verified source for a YouTube Music web tab when its browser lacks a dedicated music SMTC session,
 /// including verified artwork enrichment, lyrics lookup, end-of-track stall recovery, and memory pruning.
 /// </summary>
-internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider, IMemoryPrunable
+internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
 {
     private const int ActiveDiscoveryCooldownMilliseconds = 5_000;
     private const int IdleDiscoveryCooldownMilliseconds = 15_000;
     private const int ActivityDiscoveryFloorMilliseconds = 600;
+    private const int PostDisconnectRecoveryWindowMilliseconds = 15_000;
     private const int ArtworkCacheCapacity = 4;
 
     private readonly record struct CachedWebArtwork(ImageSource? Image, int Hash);
@@ -29,6 +30,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     {
         Interval = TimeSpan.FromMilliseconds(YouTubeMusicWebPollPolicy.ActivePollMilliseconds)
     };
+    private readonly DispatcherTimer _stallRecoveryTimer = new(DispatcherPriority.Background);
     private readonly CancellationTokenSource _stop = new();
     private readonly MediaSessionCatalog? _catalog;
     private readonly LyricsService? _lyricsService;
@@ -54,7 +56,10 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     private bool _prunedSuspended;
     private bool _idlePruned;
     private long _nextDiscovery;
-    private long _lastSeen;
+    private long _lastDiscoveryStartTick;
+    private long _nullHoldStartedTick;
+    private string? _recentDisconnectedBrowser;
+    private long _recentDisconnectUntilTick;
     private DateTimeOffset _lastClockProgressUtc;
     private string? _suppressedStalledRawSignature;
     private string? _dismissedStalledRawSignature;
@@ -62,6 +67,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     private MediaSnapshotBuilder? _lyrics;
     private bool _lyricRefreshQueued;
     private bool _artworkRefreshQueued;
+    private bool _refreshArtwork;
 
     public YouTubeMusicWebProvider(
         MediaSessionCatalog? catalog = null,
@@ -72,6 +78,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         _lyricsService = lyricsService;
         _onlineArtworkService = onlineArtworkService;
         _timer.Tick += PollSelected;
+        _stallRecoveryTimer.Tick += OnStallRecoveryTick;
     }
 
     internal YouTubeMusicWebProvider(
@@ -170,13 +177,13 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             _artworkTrackKey = key;
         }
 
-        if (_currentArtwork is not null)
+        if (!_refreshArtwork && _currentArtwork is not null)
         {
             PromoteArtworkHash(_currentArtworkHash);
             return _currentArtwork;
         }
 
-        if (TryGetCachedArtwork(key, out var cached))
+        if (!_refreshArtwork && TryGetCachedArtwork(key, out var cached))
         {
             _currentArtwork = cached.Image;
             _currentArtworkHash = cached.Hash;
@@ -188,14 +195,15 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             _artworkAttempts >= MaxArtworkAttemptsPerTrack ||
             Environment.TickCount64 < _nextArtworkRetryTick)
         {
-            return null;
+            return _currentArtwork;
         }
 
+        _refreshArtwork = false;
         _artworkAttempts++;
         var lookup = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _artworkLookup = lookup;
         _ = LoadArtworkAsync(key, page, lookup);
-        return null;
+        return _currentArtwork;
     }
 
     private async Task LoadArtworkAsync(string key, YouTubeMusicPage page, CancellationTokenSource lookup)
@@ -242,7 +250,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
                             return;
 
                         // Cache non-null covers so returning to a recent recording is instant; null results stay retryable if SMTC artwork arrives slightly later.
-                        if (loaded.Image is not null)
+                        if (stillCurrent && loaded.Image is not null)
                         {
                             SetCachedArtwork(key, new CachedWebArtwork(loaded.Image, loaded.Hash));
                         }
@@ -253,10 +261,10 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
                             return;
                         }
 
-                        _currentArtwork = loaded.Image;
-                        _currentArtworkHash = loaded.Hash;
                         if (loaded.Image is not null)
                         {
+                            _currentArtwork = loaded.Image;
+                            _currentArtworkHash = loaded.Hash;
                             PromoteArtworkHash(loaded.Hash);
                             QueueArtworkPublish();
                         }
@@ -358,7 +366,6 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             return;
 
         ArtworkLoader.SetCurrentHash(hash);
-        BitmapHelper.GetDominantColorsForHash(hash, 1);
     }
 
     private void QueueArtworkPublish()
@@ -395,11 +402,19 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
 
     public bool CanHandle(string sourceId) => sourceId.StartsWith(YouTubeMusicFavorite.WebSource, StringComparison.Ordinal);
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
+    internal event Action? StallRecoveryDue;
     internal YouTubeMusicPage? SelectedPage => _selected ? _page : null;
+    internal TimeSpan CurrentPollIntervalForTesting => _timer.Interval;
 
     internal bool IsTrackingBrowser(string? browserFamily) =>
         _selected && _page is { } page &&
         string.Equals(YouTubeMusicFavorite.TryGetWebBrowserName(page.Track.SourceId), browserFamily, StringComparison.OrdinalIgnoreCase);
+
+    internal bool IsRecentDisconnectedBrowser(string? browserFamily) =>
+        !string.IsNullOrWhiteSpace(browserFamily) &&
+        _recentDisconnectedBrowser is not null &&
+        Environment.TickCount64 <= _recentDisconnectUntilTick &&
+        string.Equals(_recentDisconnectedBrowser, browserFamily, StringComparison.OrdinalIgnoreCase);
 
     public void Start() { }
     public void UpdateSessionSnapshot(MediaSnapshot snapshot) { }
@@ -416,7 +431,18 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     /// 当受支持浏览器触发 SMTC 切歌或播放状态事件时，立即唤醒当前已选中的 YouTube Music 网页轮询或清除发现冷却。
     /// Wakes the active YouTube Music web poller immediately (or clears discovery cooldown) when a supported browser raises an SMTC track/state change.
     /// </summary>
-    internal void NotifyBrowserActivity(string? browserFamily)
+    // Only a metadata event bypasses an existing cover. State/timeline ticks must never trigger network lookups.
+    internal void RefreshBrowserCover()
+    {
+        if (!_selected || _page is null || _disposed || _prunedSuspended) return;
+        CancelArtworkLookup();
+        _artworkAttempts = 0;
+        _nextArtworkRetryTick = 0;
+        _refreshArtwork = true;
+        QueueArtworkPublish();
+    }
+
+    internal void NotifyBrowserActivity(string? browserFamily, bool allowCooldownClear = true, bool metadataChanged = false)
     {
         if (_disposed || _prunedSuspended || string.IsNullOrWhiteSpace(browserFamily) ||
             !YouTubeMusicFavorite.WebBrowsers.Contains(browserFamily, StringComparer.OrdinalIgnoreCase))
@@ -427,7 +453,8 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         if (_selected && IsTrackingBrowser(browserFamily))
         {
             // Browser SMTC metadata often populates Thumbnail slightly after title change; allow one fresh artwork check if still missing.
-            if (_currentArtwork is null && _artworkLookup is null && _artworkAttempts < MaxArtworkAttemptsPerTrack)
+            if (metadataChanged) RefreshBrowserCover();
+            else if (_currentArtwork is null && _artworkLookup is null && _artworkAttempts < MaxArtworkAttemptsPerTrack)
             {
                 _nextArtworkRetryTick = 0;
                 QueueArtworkPublish();
@@ -443,11 +470,17 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             return;
         }
 
-        if (!_selected)
+        if (!_selected && allowCooldownClear)
         {
-            var floor = Environment.TickCount64 + ActivityDiscoveryFloorMilliseconds;
-            if (_nextDiscovery > floor)
+            // Only bypass the normal 5s/15s/tier-scaled discovery cooldown during the short recovery window
+            // right after a YouTube Music session in this browser disconnected, preventing ordinary video tabs
+            // from turning browser SMTC traffic into 600ms UIA scans.
+            var nowTick = Environment.TickCount64;
+            if (IsRecentDisconnectedBrowser(browserFamily) &&
+                (_lastDiscoveryStartTick == 0 || nowTick - _lastDiscoveryStartTick >= ActivityDiscoveryFloorMilliseconds))
+            {
                 _nextDiscovery = 0;
+            }
         }
     }
 
@@ -457,6 +490,13 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     /// releasing artwork and lyrics caches at Idle and above.
     /// </summary>
     /// <param name="level">目标剪枝档位。/ Target memory-prune level.</param>
+    void IPanelIdleMemoryPrunable.PruneAfterPanelIdle()
+    {
+        if (_disposed) return;
+        _lyrics?.PruneStandaloneLyrics(suspended: false);
+        ClearArtworkCache();
+    }
+
     public void Prune(MemoryPruneLevel level)
     {
         if (_disposed)
@@ -469,9 +509,12 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         if (_prunedSuspended)
         {
             _timer.Stop();
-            _lyrics?.ResetSelectedLyrics();
+            _stallRecoveryTimer.Stop();
+            _lyrics?.PruneStandaloneLyrics(suspended: true);
             _suppressedStalledRawSignature = null;
             _dismissedStalledRawSignature = null;
+            _nullHoldStartedTick = 0;
+            ClearRecentDisconnect();
             ResetCurrentArtworkState();
             ClearArtworkCache();
             _nextDiscovery = long.MaxValue;
@@ -480,13 +523,18 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
 
         if (_idlePruned)
         {
+            _lyrics?.PruneStandaloneLyrics(suspended: false);
             ClearArtworkCache();
         }
 
         UpdateTimerInterval();
 
         if (wasSuspended)
+        {
             _nextDiscovery = 0;
+            if (_selected && _page is not null) QueueArtworkPublish();
+            else ScheduleRecovery(500);
+        }
 
         if (_selected && !_timer.IsEnabled)
             _timer.Start();
@@ -499,12 +547,15 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             _lyrics?.ResetSelectedLyrics();
             ResetCurrentArtworkState();
             _recheckRequested = false;
+            _nullHoldStartedTick = 0;
             _suppressedStalledRawSignature = null;
         }
 
         _selected = selected;
         if (selected && !_disposed && !_prunedSuspended)
         {
+            _stallRecoveryTimer.Stop();
+            ClearRecentDisconnect();
             UpdateTimerInterval();
             _timer.Start();
         }
@@ -532,7 +583,9 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         if (!CanDiscover) return;
         double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
         int baseCooldown = _idlePruned ? IdleDiscoveryCooldownMilliseconds : ActiveDiscoveryCooldownMilliseconds;
-        _nextDiscovery = Environment.TickCount64 + (long)Math.Round(baseCooldown * multiplier);
+        var nowTick = Environment.TickCount64;
+        _lastDiscoveryStartTick = nowTick;
+        _nextDiscovery = nowTick + (long)Math.Round(baseCooldown * multiplier);
         var occupied = nativeIds.Where(YouTubeMusicFavorite.IsYouTubeMusicSource)
             .SelectMany(YouTubeMusicFavorite.BrowserProcesses).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var filter = SettingsManager.Current.SmtcSourceFilter;
@@ -549,9 +602,49 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             _page,
             _idlePruned,
             HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            holdingNullTransition: _nullHoldStartedTick != 0);
         if (_timer.Interval != interval)
             _timer.Interval = interval;
+    }
+
+    internal void RunPollTickForTesting() => PollSelected(this, EventArgs.Empty);
+
+    private void ClearRecentDisconnect()
+    {
+        _recentDisconnectedBrowser = null;
+        _recentDisconnectUntilTick = 0;
+    }
+
+    private void NoteRecentDisconnect(string? sourceId)
+    {
+        var browser = YouTubeMusicFavorite.TryGetWebBrowserName(sourceId);
+        if (browser is null)
+            return;
+
+        _recentDisconnectedBrowser = browser;
+        _recentDisconnectUntilTick = Environment.TickCount64 + PostDisconnectRecoveryWindowMilliseconds;
+    }
+
+    private void OnStallRecoveryTick(object? sender, EventArgs e)
+    {
+        _stallRecoveryTimer.Stop();
+        if (_disposed || _prunedSuspended || _selected) return;
+        if (!CanDiscover)
+        {
+            // Another discovery may have extended the cooldown or still be reading.
+            ScheduleRecovery(Math.Max(500, _nextDiscovery - Environment.TickCount64 + 100));
+            return;
+        }
+        StallRecoveryDue?.Invoke();
+    }
+
+    private void ScheduleRecovery(long delay)
+    {
+        if (_disposed || _prunedSuspended) return;
+        _stallRecoveryTimer.Stop();
+        _stallRecoveryTimer.Interval = TimeSpan.FromMilliseconds(delay);
+        _stallRecoveryTimer.Start();
     }
 
     private void PollSelected(object? sender, EventArgs e)
@@ -626,14 +719,14 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
             }
         }
         catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException
-            or OperationCanceledException or UnauthorizedAccessException) { }
+            or OperationCanceledException) { }
         catch (Exception ex)
         {
             AppLogService.Current?.Info("YouTubeMusicWeb", $"Read failed: {ex.GetType().Name}");
         }
         finally { _reading = false; }
 
-        if (_disposed) return;
+        if (_disposed || _prunedSuspended) return;
         ApplyReadResult(previous, next, browserSmtc, DateTimeOffset.UtcNow);
     }
 
@@ -643,15 +736,24 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         IReadOnlyList<BrowserSmtcSnapshot>? browserSmtc,
         DateTimeOffset completedAt)
     {
-        if (next is null && _selected && previous is not null &&
-            YouTubeMusicWebPollPolicy.ShouldHoldNullRead(previous, browserSmtc, Environment.TickCount64 - _lastSeen))
+        if (next is null && _selected && previous is not null)
         {
-            ScheduleDeferredRecheckIfNeeded();
-            return;
+            var nowTick = Environment.TickCount64;
+            if (_nullHoldStartedTick == 0)
+                _nullHoldStartedTick = nowTick;
+
+            if (YouTubeMusicWebPollPolicy.ShouldHoldNullRead(previous, browserSmtc, nowTick - _nullHoldStartedTick))
+            {
+                UpdateTimerInterval();
+                ScheduleDeferredRecheckIfNeeded();
+                return;
+            }
         }
 
         if (next is not null)
-            _lastSeen = Environment.TickCount64;
+        {
+            _nullHoldStartedTick = 0;
+        }
 
         if (next is null && previous is null)
         {
@@ -662,8 +764,11 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         if (next is null)
         {
             _page = null;
+            _nullHoldStartedTick = 0;
             _lastClockProgressUtc = default;
             _suppressedStalledRawSignature = null;
+            NoteRecentDisconnect(previous?.Track.SourceId);
+            if (_recentDisconnectedBrowser is not null) ScheduleRecovery(2500);
             // Allow immediate re-discovery when track #2 finishes loading or user returns to the tab.
             _nextDiscovery = 0;
             ResetCurrentArtworkState();
@@ -728,6 +833,9 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         }
 
         _page = next;
+        _nullHoldStartedTick = 0;
+        _stallRecoveryTimer.Stop();
+        ClearRecentDisconnect();
         _lastClockProgressUtc = completedAt;
         UpdateTimerInterval();
         SnapshotChanged?.Invoke(this, next.Track);
@@ -737,12 +845,21 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     private void DismissStalledPage(YouTubeMusicPage frozenSample)
     {
         _page = null;
+        _nullHoldStartedTick = 0;
         _lastClockProgressUtc = default;
         _suppressedStalledRawSignature = null;
         _dismissedStalledRawSignature = YouTubeMusicWebPollPolicy.BuildRawSampleSignature(frozenSample);
+        NoteRecentDisconnect(frozenSample.Track.SourceId);
         double multiplier = Math.Max(1.0, HardwarePerformanceTierPolicy.CurrentBudget.MediaPollIntervalMultiplier);
         int baseCooldown = _idlePruned ? IdleDiscoveryCooldownMilliseconds : ActiveDiscoveryCooldownMilliseconds;
-        _nextDiscovery = Environment.TickCount64 + (long)Math.Round(baseCooldown * multiplier);
+        long cooldownMs = (long)Math.Round(baseCooldown * multiplier);
+        _nextDiscovery = Environment.TickCount64 + cooldownMs;
+        // Song B's SMTC metadata event can arrive before the 2.5s stall window expires; schedule one non-repeating
+        // recovery probe after the cooldown so Song B can self-heal once Chromium updates the DOM.
+        if (!_disposed && !_prunedSuspended && _recentDisconnectedBrowser is not null)
+        {
+            ScheduleRecovery(cooldownMs + 100);
+        }
         ResetCurrentArtworkState();
         SnapshotChanged?.Invoke(this, null);
     }
@@ -770,7 +887,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
                 if (current is not null)
                     return current;
             }
-            catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
+            catch (Exception ex) when (YouTubeMusicFavorite.IsUnavailable(ex))
             {
                 // Chromium replaced or invalidated the accessible Document during track transition or tab focus change.
             }
@@ -790,7 +907,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     {
         if (!_selected || _page is not { } page || _disposed) return false;
         try { return await Task.Run(() => YouTubeMusicFavorite.Transport(page, command), cancellationToken); }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException) { return false; }
+        catch (Exception ex) when (YouTubeMusicFavorite.IsUnavailable(ex)) { return false; }
     }
 
     public Task<bool> TrySeekAsync(MediaSnapshot track, double positionSeconds, Func<bool>? stillSelected = null,
@@ -828,6 +945,7 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
     private void ResetCurrentArtworkState()
     {
         CancelArtworkLookup();
+        _refreshArtwork = false;
         _artworkTrackKey = null;
         _currentArtwork = null;
         _currentArtworkHash = 0;
@@ -857,6 +975,10 @@ internal sealed class YouTubeMusicWebProvider : IControllableMediaSourceProvider
         _disposed = true;
         _timer.Stop();
         _timer.Tick -= PollSelected;
+        _stallRecoveryTimer.Stop();
+        _stallRecoveryTimer.Tick -= OnStallRecoveryTick;
+        _nullHoldStartedTick = 0;
+        ClearRecentDisconnect();
         _suppressedStalledRawSignature = null;
         _dismissedStalledRawSignature = null;
         ResetCurrentArtworkState();

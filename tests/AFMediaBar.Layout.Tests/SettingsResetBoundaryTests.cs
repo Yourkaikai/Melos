@@ -240,7 +240,7 @@ public sealed class SettingsResetBoundaryTests
             Assert.IsFalse(SettingsResetPolicy.CanRestoreSurface(other, expected, SettingsManager.Current), other.ToString());
         Assert.IsFalse(SettingsManager.Current.TaskbarBarEnabled);
         Assert.IsTrue(SettingsManager.Current.DesktopCard.IsOpen);
-        Assert.AreEqual(PlayerVisualTheme.SolidColor, SettingsManager.Current.FullPanelPresentation.VisualTheme);
+        Assert.AreEqual(expected.FullPanelPresentation.VisualTheme, SettingsManager.Current.FullPanelPresentation.VisualTheme);
         Assert.AreEqual(87, SettingsManager.Current.TaskbarExperience.MediaFontSizePercent);
         Assert.AreEqual(12, SettingsManager.Current.LyricTimingOffsets["song"]);
     }
@@ -299,6 +299,7 @@ public sealed class SettingsResetBoundaryTests
         Assert.IsTrue(after.TaskbarExperience.SpectrumVisible);
         Assert.AreEqual(87, after.TaskbarExperience.MediaFontSizePercent);
         Assert.IsTrue(after.QQMusicFavorite.Enabled);
+        Assert.IsTrue(after.NetEaseFavorite.Enabled);
         Assert.AreEqual("qq-current", after.QQMusicFavorite.CookieCipher);
         Assert.AreEqual("cloud-current", after.NetEaseFavorite.CookieCipher);
         Assert.IsFalse(after.TaskbarExperience.CapsuleProgressSeekEnabled);
@@ -340,7 +341,7 @@ public sealed class SettingsResetBoundaryTests
     }
 
     [TestMethod]
-    public void PanelResetAndUndoAreLimitedToPanelPreferences()
+    public void Bug901_PanelResetAndUndoIncludeThemeAndBilingualFocus()
     {
         var before = SettingsManager.Current.Clone();
         SettingsManager.SetUserDefaults(new AppSettings
@@ -356,8 +357,8 @@ public sealed class SettingsResetBoundaryTests
         Assert.IsTrue(panel.StayOpen);
         Assert.IsFalse(panel.Compact);
         Assert.IsFalse(panel.LyricDrumEnabled);
-        Assert.IsTrue(panel.FocusBilingualEnabled);
-        Assert.AreEqual(PlayerVisualTheme.Default, panel.VisualTheme);
+        Assert.IsFalse(panel.FocusBilingualEnabled);
+        Assert.AreEqual(PlayerVisualTheme.SolidColor, panel.VisualTheme);
         Assert.AreEqual(LyricsLanguageMode.Bilingual, SettingsManager.Current.LyricsLanguageMode);
         Assert.IsTrue(SettingsManager.Current.CapsuleNextLinePreviewEnabled);
         Assert.AreEqual(TaskbarFullPanelSettings.Full, SettingsManager.Current.TaskbarExperience.FullPanel);
@@ -365,7 +366,7 @@ public sealed class SettingsResetBoundaryTests
 
         SettingsManager.SetFullPanelPresentationSettings(panel with { LyricDrumEnabled = true, FocusBilingualEnabled = false });
         SettingsManager.ResetFullPanel(before);
-        Assert.AreEqual(before.FullPanelPresentation with { LyricDrumEnabled = true, FocusBilingualEnabled = false },
+        Assert.AreEqual(before.FullPanelPresentation with { LyricDrumEnabled = true },
             SettingsManager.Current.FullPanelPresentation);
         Assert.AreEqual(TaskbarFullPanelSettings.Compact, SettingsManager.Current.TaskbarExperience.FullPanel);
     }
@@ -462,7 +463,7 @@ public sealed class SettingsResetBoundaryTests
             SettingsManager.SetPlayerLyricTimingOffset("player", 4);
             SettingsManager.ResetFullPanel();
             SettingsManager.ResetDesktopCard();
-            Assert.AreEqual(FullPanelPresentationSettings.Default with { StayOpen = true },
+            Assert.AreEqual(original,
                 SettingsManager.Current.FullPanelPresentation);
 
             app.ResetAll();

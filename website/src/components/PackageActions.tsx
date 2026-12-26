@@ -3,9 +3,10 @@ import { ArrowDown, ArrowUpRight, Check, Pause, Play } from 'lucide-react';
 import { RELEASE, type Download } from '../data/release';
 import { createTransfer, DigestMismatch, eligibleFile } from '../data/verifiedDownload';
 
-type Phase = 'connecting' | 'receiving' | 'switching' | 'verifying' | 'paused' | 'failed' | 'damaged' | 'ready';
+type Phase = 'connecting' | 'receiving' | 'switching' | 'verifying' | 'paused' | 'failed' | 'damaged' | 'memory' | 'ready';
 type Job = { filename: string; phase: Phase; received: number; speed?: number; seconds?: number; slow?: boolean; url?: string };
 type Session = {
+  finishing?: Promise<void>;
   transfer?: ReturnType<typeof createTransfer>;
   request?: AbortController;
   url?: string;
@@ -50,8 +51,11 @@ export function usePackageDownload() {
     let lastEstimate = began;
     const history = [{ time: began, bytes: saved }];
     try {
+      if (session.finishing) await session.finishing;
+      if (!current()) return;
+      request.signal.throwIfAborted();
       session.transfer ??= createTransfer(file, RELEASE.version, filename);
-      const blob = await session.transfer(request.signal, state => {
+      const run = session.transfer(request.signal, state => {
         if (!current()) return;
         const now = performance.now();
         if (now - previous >= 750) {
@@ -79,6 +83,10 @@ export function usePackageDownload() {
           slow: phase === 'receiving' && now - began > 9000 &&
             (file.size - state.received) * (now - began) > 120000 * (state.received - saved) });
       });
+      // Aborting fetch cannot cancel a digest already copying the entire
+      // package. Serialize subsequent allocations until that promise settles.
+      session.finishing = run.then(() => {}, () => {});
+      const blob = await run;
       if (!current() || request.signal.aborted) return;
       session.transfer = undefined;
       const url = session.url = URL.createObjectURL(blob);
@@ -91,7 +99,10 @@ export function usePackageDownload() {
       a.click();
     } catch (e) {
       if (!current()) return;
-      if (e instanceof DigestMismatch) {
+      if (e instanceof RangeError || (e instanceof DOMException && e.name === 'QuotaExceededError')) {
+        clear(session);
+        setJob({ filename, received: 0, phase: 'memory' });
+      } else if (e instanceof DigestMismatch) {
         clear(session);
         setJob({ filename, received: 0, phase: 'damaged' });
       } else {
@@ -121,7 +132,7 @@ export function PackageActions({ controller, zh, quick, mirror, file }: PackageA
   const { job, start, cancel, pause } = controller;
   const { download, filename } = file;
   const here = job?.filename === filename ? job : undefined;
-  const busy = job && !here && job.phase !== 'ready' && job.phase !== 'damaged';
+  const busy = job && !here && job.phase !== 'ready' && job.phase !== 'damaged' && job.phase !== 'memory';
   const canVerify = quick && eligibleFile(download, RELEASE.version, filename);
   const button = file.primary ? 'btn-porcelain dl-btn' : 'btn-hairline dl-btn';
   const phase = here?.phase;
@@ -150,12 +161,14 @@ export function PackageActions({ controller, zh, quick, mirror, file }: PackageA
     connecting: '正在连接下载线路…', receiving: '正在下载', switching: '正在切换线路…',
     verifying: '正在校验 SHA-256…', paused: '已暂停，留在本页可继续。',
     failed: '连接中断。可继续下载，或复制直链到迅雷。',
+    memory: '可用内存不足，请使用直连下载。',
     damaged: '校验失败，已丢弃文件。请重试或改用 GitHub。',
     ready: '校验通过。请查看浏览器下载列表，未保存可再点一次。',
   } : {
     connecting: 'Connecting…', receiving: 'Downloading', switching: 'Switching routes…',
     verifying: 'Checking SHA-256…', paused: 'Paused. Stay on this page to resume.',
     failed: 'Interrupted. Resume here or use an alternative link.',
+    memory: 'Not enough memory. Use a direct download link.',
     damaged: 'Checksum mismatch. File discarded. Retry or use GitHub.',
     ready: 'Verified. Check your browser downloads or save again.',
   };
@@ -193,7 +206,7 @@ export function PackageActions({ controller, zh, quick, mirror, file }: PackageA
             <ArrowDown size={14} aria-hidden="true" />{file.label}
           </a>
         )}
-        {here && !here.url && phase !== 'damaged' && (
+        {here && !here.url && phase !== 'damaged' && phase !== 'memory' && (
           <button type="button" className="text-link" onClick={() => {
             setDirectRequested(false);
             cancel();
@@ -214,7 +227,7 @@ export function PackageActions({ controller, zh, quick, mirror, file }: PackageA
       </div>
       {canVerify && (
         <div className="dl-transfer">
-          {here && phase !== 'damaged' && (
+          {here && phase !== 'damaged' && phase !== 'memory' && (
             <progress value={here.received} max={download.size} aria-label={file.name} />
           )}
           <div className="dl-transfer__line">
@@ -235,7 +248,7 @@ export function PackageActions({ controller, zh, quick, mirror, file }: PackageA
               (zh ? '另一个版本正在下载，可先取消该任务。' : 'Finish or cancel the other download first.') :
               domesticFirst ? '直连由 CNB 提供。多线下载支持暂停和自动校验。' :
               (zh ? '快速下载使用第三方加速线路，保存前自动校验。' : 'Uses third-party mirrors. SHA-256 verified before saving.')}</span>
-            {here && phase !== 'ready' && phase !== 'damaged' && phase !== 'verifying' && (
+            {here && phase !== 'ready' && phase !== 'damaged' && phase !== 'memory' && phase !== 'verifying' && (
               <span className="dl-transfer__stats">
                 {remaining && remaining + ' · '}
                 {phase === 'receiving' && here.speed !== undefined && here.speed > 0 &&

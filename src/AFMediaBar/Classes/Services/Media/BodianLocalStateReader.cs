@@ -54,6 +54,8 @@ internal sealed class BodianLocalStateReader
     private int _trackedProcessId;
     private DateTimeOffset _trackedProcessStartUtc;
     private long _logOffset;
+    private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
+    private bool _skipOversizedLine;
     private string _partialLine = string.Empty;
 
     private BodianTrackInfo? _logTrack;
@@ -96,6 +98,8 @@ internal sealed class BodianLocalStateReader
         _trackedProcessId = 0;
         _trackedProcessStartUtc = default;
         _logOffset = 0;
+        _decoder.Reset();
+        _skipOversizedLine = false;
         _partialLine = string.Empty;
         _logTrack = null;
         _supersededLogBeforeUtc = null;
@@ -272,6 +276,8 @@ internal sealed class BodianLocalStateReader
             {
                 // Log rotated or truncated by mixin_logger.
                 _logOffset = 0;
+                _decoder.Reset();
+                _skipOversizedLine = false;
                 _partialLine = string.Empty;
             }
 
@@ -296,12 +302,22 @@ internal sealed class BodianLocalStateReader
             if (read <= 0) return;
 
             _logOffset = stream.Position;
-            var chunk = Encoding.UTF8.GetString(buffer, 0, read);
+            var chars = new char[Encoding.UTF8.GetMaxCharCount(read)];
+            var count = _decoder.GetChars(buffer, 0, read, chars, 0, flush: false);
+            var chunk = new string(chars, 0, count);
+            if (_skipOversizedLine)
+            {
+                var newline = chunk.IndexOf('\n');
+                if (newline < 0) return;
+                chunk = chunk[(newline + 1)..];
+                _skipOversizedLine = false;
+            }
             var combined = _partialLine.Length > 0 ? _partialLine + chunk : chunk;
             var lines = combined.Split('\n');
             if (!combined.EndsWith('\n'))
             {
-                _partialLine = lines[^1];
+                _skipOversizedLine = lines[^1].Length > 64 * 1024;
+                _partialLine = _skipOversizedLine ? string.Empty : lines[^1];
                 ProcessLogLines(lines.AsSpan(0, lines.Length - 1), processStartUtc, nowUtc);
             }
             else
@@ -440,8 +456,11 @@ internal sealed class BodianLocalStateReader
 
     private readonly record struct DbSample((long Ord, BodianTrackInfo Track)? Entry, bool LastKnownOnly);
 
+    private static int _sqliteUnavailable;
+
     private DbSample ReadLatestSongDbTrack(DateTimeOffset nowUtc)
     {
+        if (Volatile.Read(ref _sqliteUnavailable) != 0) return LastGood();
         if (_lastDbProbeUtc is { } previous)
         {
             if (nowUtc < previous) ClearDbResult(); // Wall-clock adjustment: never prolong a stale entry.
@@ -475,8 +494,11 @@ internal sealed class BodianLocalStateReader
             // Do not carry a deleted/replaced database's song into another session.
             ClearDbResult();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
+            if (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException &&
+                Interlocked.Exchange(ref _sqliteUnavailable, 1) == 0)
+                AppLogService.Current?.Warn("BodianLocalStateReader", $"Optional SQLite reader disabled ({ex.GetType().Name}).");
             _dbStamp = null;
         }
         return LastGood();

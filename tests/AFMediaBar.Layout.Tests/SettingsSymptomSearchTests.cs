@@ -151,6 +151,8 @@ public sealed class SettingsSymptomSearchTests
     [DataRow("browser videos keep taking over my music", "Media.AllowOtherSources.Title")]
     [DataRow("戴着蓝牙耳机歌词比伴奏快", "Panel.LyricTiming.Title")]
     [DataRow("唱完才出歌詞，想提早半秒", "Panel.LyricTiming.Title")]
+    [DataRow("lyrics are 0.5 seconds behind the vocals.", "Panel.LyricTiming.Title")]
+    [DataRow("lyrics are 0.5 seconds、behind the vocals.", "Panel.LyricTiming.Title")]
     [DataRow("lyrics are 0.5 seconds behind the vocals", "Panel.LyricTiming.Title")]
     public void Bug356_UseTheSymptomAndContextToFindTheSetting(string query, string key)
         => Bug335_DescribeTheProblemWithoutKnowingTheLabel(query, key);

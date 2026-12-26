@@ -27,7 +27,7 @@ internal static class ShareLinkExtractor
         if (IsSingleRawUrlToken(trimmed))
         {
             return trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && trimmed.Length <= MaxUrlLength
-                ? [trimmed]
+                ? [TrimTrailingUrlPunctuation(trimmed)]
                 : [];
         }
 
@@ -107,6 +107,11 @@ internal static class ShareLinkExtractor
 
         // CJK unified ideographs and common full-width / Chinese punctuation act as natural URL boundaries in share copy.
         if (ch is >= '\u4E00' and <= '\u9FFF' or >= '\u3400' and <= '\u4DBF' or >= '\u3000' and <= '\u303F' or >= '\uFF00' and <= '\uFFEF')
+            return true;
+
+        if (char.IsSurrogate(ch) || ch is '·' or '\uFE0F' or >= '\u3040' and <= '\u30FF' or
+            >= '\uAC00' and <= '\uD7AF' or >= '\u1100' and <= '\u11FF' or >= '\u3130' and <= '\u318F' or
+            >= '\u2600' and <= '\u27BF')
             return true;
 
         return ch is '<' or '>' or '"' or '\'' or '“' or '”' or '‘' or '’' or '—' or '…';

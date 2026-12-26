@@ -58,6 +58,9 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
 
     // Blocks are keyed by their exclusive end, always aligned to the end of
     // the package. Count only the part the primary stream hasn't covered.
+    internal static bool HasCompletePrefix(long received, long end, long size) =>
+        received == (end == long.MaxValue ? size : end);
+
     internal long ReceivedBytes(long prefix)
     {
         var total = prefix + CompletedBytes;
@@ -109,7 +112,7 @@ internal sealed class UpdateRangeDownload(HttpClient client, string url, long? d
             report();
         }
         token.ThrowIfCancellationRequested();
-        if (count == 0 && _stop is not null && received != PrefixEnd) throw new EndOfStreamException();
+        if (count == 0 && _stop is not null && !HasCompletePrefix(received, PrefixEnd, _size)) throw new EndOfStreamException();
         return (int)Math.Min(count, PrefixEnd - received);
     }
 

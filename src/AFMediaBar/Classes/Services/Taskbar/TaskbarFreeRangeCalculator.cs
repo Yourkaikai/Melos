@@ -19,15 +19,17 @@ public static class TaskbarFreeRangeCalculator
         int edgePaddingPixels,
         int gapPixels)
     {
-        var start = Math.Clamp(edgePaddingPixels, 0, Math.Max(0, primaryLength));
-        var end = Math.Clamp(primaryLength - edgePaddingPixels, start, primaryLength);
+        if (primaryLength <= 0) return [];
+        var start = Math.Clamp(edgePaddingPixels, 0, primaryLength);
+        var end = Math.Max(start, primaryLength - start);
+        gapPixels = Math.Max(0, gapPixels);
         if (end <= start)
             return [];
 
         var merged = occupied
             .Select(range => new TaskbarPrimaryRange(
-                Math.Clamp(range.Start - gapPixels, start, end),
-                Math.Clamp(range.End + gapPixels, start, end)))
+                (int)Math.Clamp((long)range.Start - gapPixels, start, end),
+                (int)Math.Clamp((long)range.End + gapPixels, start, end)))
             .Where(range => range.End > range.Start)
             .OrderBy(range => range.Start)
             .ToList();

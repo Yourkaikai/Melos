@@ -17,6 +17,7 @@ export function eligibleFile(file: Download, version: string, filename: string):
 }
 
 export class DigestMismatch extends Error {}
+class RangeOverflow extends Error {}
 
 interface Part { next: number; end: number }
 
@@ -66,7 +67,7 @@ async function readPart(url: string, bytes: Uint8Array, part: Part, stop: AbortS
       const { done, value } = await stream.read();
       if (done) break;
       if (!value.length) continue;
-      if (part.next + value.length > end) throw new Error('Range overflow');
+      if (part.next + value.length > end) throw new RangeOverflow('Range overflow');
       lastData = performance.now();
       bytes.set(value, part.next);
       part.next += value.length;
@@ -114,7 +115,7 @@ export function createTransfer(file: Download, version: string, filename: string
       url: prefix + file.href, active: 0, failures: 0, speed: 0, lastHit: -Infinity, lastFailure: -Infinity,
     }));
     let lastReport = -Infinity;
-    let lastByte = performance.now();
+    let lastByte = performance.now(), highWater = received;
     // Route failures may overlap. Bound the total wait with no new bytes,
     // independently of per-request retry budgets.
     const stall = setInterval(() => {
@@ -123,7 +124,10 @@ export function createTransfer(file: Download, version: string, filename: string
     function update(n: number) {
       received += n;
       const now = performance.now();
-      if (n) lastByte = now;
+      if (received > highWater) {
+        highWater = received;
+        lastByte = now;
+      }
       if (n && now - lastReport < 150) return;
       lastReport = now;
       report({ received, verifying: false, recovering: n === 0 && sources.some(r => r.failures > 0) });
@@ -145,7 +149,21 @@ export function createTransfer(file: Download, version: string, filename: string
             const penalty = (s: typeof sources[number]) => now - s.lastFailure < 18000 ? s.failures : 0;
             const source = options.sort((a, b) =>
               penalty(a) - penalty(b) || rank(b) - rank(a) || a.active - b.active)[0];
-            if (!source) throw new Error('All routes failed');
+            if (!source) {
+              // A single healthy mirror can fail transiently too. Preserve the
+              // exclusive range owner until the shared no-progress deadline.
+              await new Promise<void>(resolve => {
+                const wake = () => {
+                  clearTimeout(timer);
+                  batch.signal.removeEventListener('abort', wake);
+                  resolve();
+                };
+                const timer = setTimeout(wake, 750);
+                batch.signal.addEventListener('abort', wake, { once: true });
+              });
+              tried.clear();
+              continue;
+            }
             // Keep slow or recently interrupted links on short requests. Split
             // only ranges we own and put the untouched suffix back in the queue.
             const rate = source.speed;
@@ -161,8 +179,8 @@ export function createTransfer(file: Download, version: string, filename: string
             source.active++;
             try {
               await readPart(source.url, bytes, part, batch.signal, update,
-                () => Math.max(0, ...options.map(s =>
-                  s !== source && performance.now() - s.lastHit < 8000 ? s.speed : 0)),
+                () => Math.max(0, ...sources.map(s =>
+                  performance.now() - s.lastHit < 8000 ? s.speed : 0)),
                 () => pending.length === 0 && bytes.length - received <= mib);
               const measured = (part.next - offset) / Math.max(performance.now() - start, 1);
               source.lastHit = performance.now();
@@ -170,11 +188,11 @@ export function createTransfer(file: Download, version: string, filename: string
               source.failures = 0;
             } catch (error) {
               // Missing a clean end-of-stream must not count as a completed block.
-              if (part.next === part.end) {
+              if (error instanceof RangeOverflow || part.next === part.end) {
                 received -= part.next - offset;
                 part.next = offset;
               }
-              if (batch.signal.aborted) throw error;
+              if (batch.signal.aborted || error instanceof RangeError) throw error;
               source.lastFailure = performance.now();
               source.speed *= 0.5;
               source.failures++;
@@ -186,8 +204,6 @@ export function createTransfer(file: Download, version: string, filename: string
           }
         } catch (error) {
           pending.unshift(part);
-          // Other healthy workers may finish this piece. When all routes are down,
-          // each worker stops after at most one try per route.
           throw error;
         }
       }
@@ -195,7 +211,18 @@ export function createTransfer(file: Download, version: string, filename: string
     try {
       update(0);
       // Wait for all abort handlers to finish before a retry can reuse the buffer.
-      await Promise.allSettled(Array.from({ length: Math.min(pending.length, lanes) }, worker));
+      // A resumed suffix may be the only range left. Split before workers
+      // start, while no in-flight request owns any of the pending bytes.
+      while (pending.length && pending.length < lanes) {
+        const part = pending.reduce((a,b) => a.end - a.next > b.end - b.next ? a : b);
+        if (part.end - part.next < mib / 2) break;
+        const middle = part.next + Math.floor((part.end - part.next) / 2);
+        pending.push({ next: middle, end: part.end });
+        part.end = middle;
+      }
+      const results = await Promise.allSettled(Array.from({ length: Math.min(pending.length, lanes) }, worker));
+      for (const result of results)
+        if (result.status === 'rejected' && result.reason instanceof RangeError) throw result.reason;
       if (signal.aborted || pending.length || received !== bytes.length) {
         // The last throttled paint can predate several partial reads. Report
         // exactly what a retry will keep, after every worker has stopped.

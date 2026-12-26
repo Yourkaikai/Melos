@@ -58,6 +58,21 @@ public readonly record struct MediaAutoSwitchSignals(
 /// </summary>
 public static class MediaAutoSwitchPolicy
 {
+    // A playing music source always wins against a tab picked by the idle fallback.
+    // Wait before entering a tab so a short track transition does not move the controls.
+    internal static MediaAutoSwitchDecision ResolveWithIdleBrowser(MediaAutoSwitchSignals signals, bool browserCandidate)
+    {
+        if (signals.IsManualSelection) return MediaAutoSwitchDecision.Stay;
+        if (signals.CurrentIsBrowserSource)
+            return !browserCandidate && signals.HasPlayingReplacement
+                ? MediaAutoSwitchDecision.Switch : MediaAutoSwitchDecision.Stay;
+        if (!browserCandidate) return Resolve(signals);
+        if (!signals.HasPlayingReplacement || signals.CurrentIsPlaying || signals.CurrentPlayingClaimIsStale)
+            return MediaAutoSwitchDecision.Stay;
+        return signals.ReplacementMatchesPending && signals.SincePending >= signals.GracePeriod
+            ? MediaAutoSwitchDecision.Switch : MediaAutoSwitchDecision.WaitForGrace;
+    }
+
     /// <summary>
     /// 按信号给出这一次的判定。
     /// Resolves this round's decision from the signals.

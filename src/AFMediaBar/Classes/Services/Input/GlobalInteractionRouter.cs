@@ -24,7 +24,8 @@ public sealed class GlobalInteractionRouter
         int delta,
         bool isShiftDown,
         bool isLeftButtonDown,
-        bool isRightButtonDown)
+        bool isRightButtonDown,
+        Action<WheelTooltipResult>? previewOutput = null)
     {
         var settings = SettingsManager.Current.Interaction;
         var action = GlobalWheelGesturePolicy.Resolve(
@@ -84,7 +85,9 @@ public sealed class GlobalInteractionRouter
             {
                 try
                 {
-                    var detail = await _audioInteractionService.CycleOutputDeviceAsync(delta > 0 ? -steps : steps, deferApply: true);
+                    var detail = await _audioInteractionService.CycleOutputDeviceAsync(delta > 0 ? -steps : steps,
+                        deferApply: true, label => previewOutput?.Invoke(new WheelTooltipResult(Translations.Get("Common.OutputDevice"), label)));
+                    if (detail is null) return null;
                     return new WheelTooltipResult(Translations.Get("Common.OutputDevice"), StripLabel(detail));
                 }
                 catch (Exception exception)
@@ -171,7 +174,8 @@ public static class GlobalWheelGesturePolicy
         GlobalInteractionSettings settings,
         bool isShiftDown,
         bool isLeftButtonDown,
-        bool isRightButtonDown)
+        bool isRightButtonDown,
+        Action<WheelTooltipResult>? previewOutput = null)
     {
         settings = settings.Normalize();
         return IsChordHeld(settings, isShiftDown, isLeftButtonDown, isRightButtonDown)
@@ -193,7 +197,8 @@ public static class GlobalWheelGesturePolicy
         GlobalInteractionSettings settings,
         bool isShiftDown,
         bool isLeftButtonDown,
-        bool isRightButtonDown)
+        bool isRightButtonDown,
+        Action<WheelTooltipResult>? previewOutput = null)
     {
         settings = settings.Normalize();
         return settings.Modifier switch
@@ -225,7 +230,8 @@ public static class GlobalWheelGesturePolicy
         GlobalInteractionSettings settings,
         bool isShiftDown,
         bool isLeftButtonDown,
-        bool isRightButtonDown)
+        bool isRightButtonDown,
+        Action<WheelTooltipResult>? previewOutput = null)
     {
         settings = settings.Normalize();
         return IsChordHeld(settings, isShiftDown, isLeftButtonDown, isRightButtonDown)

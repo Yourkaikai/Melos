@@ -79,6 +79,43 @@ internal static class GameCapsuleGesture
         return new(Math.Clamp(target.X, travel.Left, travel.Right), Math.Clamp(target.Y, travel.Top, travel.Bottom));
     }
 
+    // Snap on release only. The pointer must be able to cross a monitor seam
+    // uninterrupted, and docking/Focus gestures get first refusal.
+    internal static Pixel SnapDesktop(Pixel point, Rect work, int width, int height, double dpi)
+    {
+        var range = Travel(work, width, height, dpi);
+        double radius = 12 * dpi;
+        int Snap(int value, int min, int max)
+        {
+            int inside = Math.Clamp(value, min, max);
+            if (Math.Min(inside - min, max - inside) > radius) return inside;
+            return inside - min <= max - inside ? min : max;
+        }
+        return new(Snap(point.X, range.Left, range.Right), Snap(point.Y, range.Top, range.Bottom));
+    }
+
+    internal static Pixel RestoreDesktop(DesktopCapsulePosition? saved, Rect work, int width, int height, double dpi) =>
+        Restore(new(saved?.X ?? 1, saved?.Y ?? 1), work, width, height, dpi);
+
+    internal static MonitorUtil.MonitorInfo DesktopScreen(IReadOnlyList<MonitorUtil.MonitorInfo> monitors,
+        string? preferred, string? fallback)
+    {
+        // Do not persist this fallback. Reconnecting the preferred display restores its anchor.
+        MonitorUtil.MonitorInfo best = default;
+        int rank = 0;
+        foreach (var screen in monitors)
+        {
+            if (screen.monitorArea.Width <= 0 || screen.monitorArea.Height <= 0) continue;
+            int score = string.Equals(screen.deviceId, preferred, StringComparison.OrdinalIgnoreCase) ? 4 :
+                string.Equals(screen.deviceId, fallback, StringComparison.OrdinalIgnoreCase) ? 3 :
+                screen.isPrimary ? 2 : 1;
+            if (score <= rank) continue;
+            best = screen;
+            rank = score;
+        }
+        return best;
+    }
+
     internal static FullscreenCapsulePosition Remember(Pixel point, Rect display, int width, int height, double dpi,
         FullscreenCapsulePosition? previous)
     {

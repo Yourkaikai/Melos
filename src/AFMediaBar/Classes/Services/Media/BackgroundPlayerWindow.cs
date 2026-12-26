@@ -14,6 +14,11 @@ internal sealed class BackgroundPlayerWindow(
     private const int ExtendedStyle = -20;
     private const int Layered = 0x80000;
     private const int NoActivate = 0x08000000;
+    private const int AppWindow = 0x00040000;
+    private const int ToolWindow = 0x80;
+
+    internal static int ProbeStyle(int original, bool hidden) =>
+        (hidden ? (original | ToolWindow) & ~AppWindow : original) | Layered | NoActivate;
 
     internal bool NeedsLayout => temporaryStyle != 0;
 
@@ -29,9 +34,10 @@ internal sealed class BackgroundPlayerWindow(
         // Resume its window layout with a transparent, nonactivated window.
         var style = NativeMethods.GetWindowLong(window, ExtendedStyle);
         if ((style & Layered) != 0) return null;
-        var changes = Layered | (NoActivate & ~style);
-        NativeMethods.SetWindowLong(window, ExtendedStyle, style | changes);
-        if ((NativeMethods.GetWindowLong(window, ExtendedStyle) & changes) != changes ||
+        var probe = ProbeStyle(style, !visible);
+        var changes = style ^ probe;
+        NativeMethods.SetWindowLong(window, ExtendedStyle, probe);
+        if ((NativeMethods.GetWindowLong(window, ExtendedStyle) & changes) != (probe & changes) ||
             !SetLayeredWindowAttributes(window, 0, 0, 2))
         {
             NativeMethods.SetWindowLong(window, ExtendedStyle, style);
@@ -56,7 +62,7 @@ internal sealed class BackgroundPlayerWindow(
     public void Dispose()
     {
         if (temporaryStyle == 0 || !Owns(window, processId)) return;
-        if (!Owns(NativeMethods.GetForegroundWindow(), processId))
+        if (NativeMethods.GetForegroundWindow() != window)
         {
             // QQ can be both iconic and hidden in the tray. SW_HIDE alone leaves
             // it restored. Re-minimize it while it is still transparent.
@@ -67,7 +73,7 @@ internal sealed class BackgroundPlayerWindow(
             DwmFlush();
         }
         NativeMethods.SetWindowLong(window, ExtendedStyle,
-            NativeMethods.GetWindowLong(window, ExtendedStyle) & ~temporaryStyle);
+            (NativeMethods.GetWindowLong(window, ExtendedStyle) & ~temporaryStyle) | (temporaryStyle & AppWindow));
     }
 
     private static HashSet<nint> SnapshotVisibleOwnedWindows(int processId)
@@ -118,7 +124,13 @@ internal sealed class BackgroundPlayerWindow(
     internal static bool SendPointer(nint window, uint message, nint buttons, int x, int y)
     {
         nint point = (ushort)x | (y << 16);
-        return SendMessageTimeoutW(window, message, buttons, point, 2, 300, out _) != 0;
+        if (SendMessageTimeoutW(window, message, buttons, point, 2, 300, out _) != 0) return true;
+        if (Marshal.GetLastWin32Error() == 5)
+        {
+            NativeMethods.GetWindowThreadProcessId(window, out int pid);
+            PlayerWindowAccess.Warn("Player denied pointer message", pid);
+        }
+        return false;
     }
 
     [DllImport("user32.dll")]
@@ -129,7 +141,7 @@ internal sealed class BackgroundPlayerWindow(
     private static extern bool SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
     [DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(nint window);
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern nint SendMessageTimeoutW(nint window, uint message, nint word, nint point, uint flags,
         uint timeout, out nint result);
     [DllImport("dwmapi.dll")]

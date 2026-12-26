@@ -23,6 +23,8 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     private static readonly GradientStopCollection StaticApertureMaskStops = CreateStaticApertureMaskStops();
 
     private readonly CapsuleWaterPhysics _physics = new();
+    private readonly System.Windows.Threading.DispatcherTimer _staticHold = new()
+        { Interval = TimeSpan.FromSeconds(CapsuleWaterPhysics.DefaultHoldSeconds) };
     private CapsuleWaterPalette _palette = CapsuleWaterPalettePolicy.Resolve(null, isDarkSurface: true);
     private FontFamily _readoutFont = new("Inter, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
     private Typeface? _cachedRegularTypeface;
@@ -88,14 +90,21 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     }
 
     /// <summary>创建全胶囊极致晶莹无色纯净水覆盖层。 / Initializes the high-craft 3D crystal-glass pure-water capsule overlay.</summary>
+    private static T Frozen<T>(T value) where T : Freezable
+    {
+        value.Freeze();
+        return value;
+    }
+
     public CapsuleVolumeWaterOverlay()
     {
         Visibility = Visibility.Collapsed;
+        _staticHold.Tick += (_, _) => Dismiss(immediate: true);
         Unloaded += (_, _) => StopRendering(dismiss: true);
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
-                StopRendering(dismiss: false);
+                StopRendering(dismiss: true);
             else if (_physics.IsActive)
                 EnsureRendering();
         };
@@ -129,7 +138,9 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     /// <summary>触发或续期全胶囊自下而上注水音量动画。 / Triggers or refreshes the bottom-to-top liquid volume animation.</summary>
     public void ShowVolume(int volumePercent, int deltaSteps, int? previousPercent = null, bool reducedMotion = false)
     {
+        StopRendering(dismiss: false);
         _physics.TriggerVolume(volumePercent, deltaSteps, previousPercent, reducedMotion);
+        if (reducedMotion && IsLoaded) _staticHold.Start();
         Visibility = Visibility.Visible;
         NotifyRevealIfChanged();
         InvalidateVisual();
@@ -149,6 +160,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
     /// <summary>优雅收起或立即清理水流覆盖层。 / Dismisses the water animation gracefully or immediately.</summary>
     public void Dismiss(bool immediate = false)
     {
+        immediate |= _staticHold.IsEnabled;
         _physics.Dismiss(immediate);
         if (immediate)
         {
@@ -183,7 +195,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
     private void EnsureRendering()
     {
-        if (_renderingSubscribed || !IsLoaded || !IsVisible)
+        if (_staticHold.IsEnabled || _renderingSubscribed || !IsLoaded || !IsVisible)
             return;
 
         _lastFrameTicks = 0;
@@ -193,6 +205,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
 
     private void StopRendering(bool dismiss)
     {
+        _staticHold.Stop();
         if (_renderingSubscribed)
         {
             CompositionTarget.Rendering -= OnRenderFrame;
@@ -366,7 +379,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         double x0 = rect.Left;
         double yBottom = rect.Bottom;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        bool verticalHost = h > w;
+        bool verticalHost = h > w || w < 96;
 
         // 1. Deep, ultra-clean blown-glass interior cavity — uses smooth S-curve so chamber never lingers dark over returning media!
         double chamberAlpha = SmoothStep(stage.ShellPresence);
@@ -450,7 +463,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
             if (uiAlpha < 0.999)
                 dc.PushOpacity(uiAlpha);
             if (Math.Abs(uiGlideY) > 0.01)
-                dc.PushTransform(new TranslateTransform(0.0, uiGlideY));
+                dc.PushTransform(Frozen(new TranslateTransform(0.0, uiGlideY)));
 
             if (verticalHost)
                 DrawVerticalReadout(dc, rect, frontWaterGeometry, dpi);
@@ -611,7 +624,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         };
         crownLinePen.Freeze();
         dc.DrawLine(crownLinePen, new Point(x0 + radius * 0.85, y0 + 0.65), new Point(rect.Right - radius * 0.85, y0 + 0.65));
-        dc.Pop();
+
 
         // 2. REFINED BOTTOM THICK-GLASS RIM (crisp focused crystal refraction lip instead of a flat white stripe).
         double botRimH = Math.Clamp(h * 0.13, 3.6, 6.0);
@@ -629,7 +642,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         botRim.GradientStops.Add(new GradientStop(ScaleAlpha(_palette.MeniscusHighlight, botStrength * 0.55), 1.0));
         botRim.Freeze();
 
-        dc.PushOpacityMask(hFadeMask);
+
         dc.DrawRoundedRectangle(botRim, null, botRect, botRimH * 0.5, botRimH * 0.5);
         dc.Pop();
 
@@ -922,7 +935,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
         string numText = _physics.VolumePercent.ToString(CultureInfo.InvariantCulture);
         double fontSize = Math.Clamp(rect.Width * 0.28, 9.0, 13.5);
         double pctSize = fontSize * 0.72;
-        bool showSpeaker = rect.Height >= 46.0;
+        bool showSpeaker = rect.Height >= 46.0 && rect.Height > rect.Width;
 
         void RenderCluster(Brush mainBrush, Brush pctBrush, Color mutedColor, bool isSubmerged, Pen? cachedPen)
         {
@@ -939,7 +952,7 @@ public sealed partial class CapsuleVolumeWaterOverlay : FrameworkElement
                 double speakerScale = Math.Clamp(rect.Width / 56.0, 0.72, 1.0);
                 var speakerCenter = new Point(rect.Left + rect.Width * 0.5, numTop - 9.0 * speakerScale);
                 if (speakerScale < 0.99)
-                    dc.PushTransform(new ScaleTransform(speakerScale, speakerScale, speakerCenter.X, speakerCenter.Y));
+                    dc.PushTransform(Frozen(new ScaleTransform(speakerScale, speakerScale, speakerCenter.X, speakerCenter.Y)));
                 DrawHorologicalSpeakerGlyph(dc, speakerCenter, mainBrush, mutedColor, isSubmerged, cachedPen);
                 if (speakerScale < 0.99)
                     dc.Pop();

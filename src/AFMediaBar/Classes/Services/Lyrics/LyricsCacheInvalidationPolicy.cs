@@ -34,7 +34,6 @@ public static class LyricsCacheInvalidationPolicy
 
         return propertyName is
             nameof(AppSettings.LyricsSource) or
-            nameof(AppSettings.SongLyricsChoices) or
             nameof(AppSettings.LyricsMatchStrictness) or
             nameof(AppSettings.LyricsInfoLineFilterEnabled) or
             nameof(AppSettings.LyricsArtistSeparators);

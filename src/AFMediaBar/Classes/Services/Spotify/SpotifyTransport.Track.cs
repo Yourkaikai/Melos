@@ -23,8 +23,17 @@ internal sealed partial class SpotifyTransport
 {
     private const string Library = "https://api.spotify.com/v1/me/library";
     private long _connectionGeneration;
-    private (string Source, string Title, string Artist) _trackCacheKey;
-    private DateTimeOffset _trackCacheUntil, _favoriteCacheUntil;
+    // Different recordings can have identical localised labels. Unknown durations
+    // must not split the same song while Windows is still obtaining the timeline.
+    private readonly record struct RecordingKey(string Source, string Title, string Artist, double Duration)
+    {
+        internal bool Matches(MediaSnapshot snapshot) =>
+            Source == snapshot.SourceId && Title == snapshot.Title && Artist == snapshot.Artist &&
+            (Duration <= 0 || snapshot.Duration <= 0 || Math.Abs(Duration - snapshot.Duration) <= 2);
+    }
+
+    private RecordingKey _trackCacheKey;
+    private long _trackCacheUntil, _favoriteCacheUntil;
     private SpotifyTrackState? _cachedTrack;
     private string? _favoriteUri;
     private bool? _favorite;
@@ -86,13 +95,22 @@ internal sealed partial class SpotifyTransport
         long milliseconds = (long)Math.Clamp(seconds * 1000, 0, Math.Round(current.DurationSeconds * 1000) - 1);
         bool sent = await WriteLockedAsync(HttpMethod.Put, PlayerCommand($"seek?position_ms={milliseconds}", current),
             stillSelected).ConfigureAwait(false);
-        bool AtTarget(SpotifyTrackState seen) => seen.PositionSeconds is { } position &&
-            Math.Abs(position - milliseconds / 1000d) <= 2;
+        bool AtTarget(SpotifyTrackState seen) => ConfirmedSeek(current, seen, milliseconds / 1000d);
         var result = await ConfirmTrackAsync(snapshot, current, stillSelected, sent, AtTarget).ConfigureAwait(false);
         if (!sent || result is null || !AtTarget(result)) return false;
         confirmed?.Invoke(result);
         return true;
     }, failure: false);
+
+    internal static bool ConfirmedSeek(SpotifyTrackState before, SpotifyTrackState after, double target)
+    {
+        if (before.PositionSeconds is not { } origin || after.PositionSeconds is not { } position) return false;
+        var elapsed = before.IsPlaying ? Math.Max(0, (after.ObservedAt - before.ObservedAt).TotalSeconds) : 0;
+        var natural = Math.Min(before.DurationSeconds, origin + elapsed);
+        var projected = Math.Min(before.DurationSeconds, target + elapsed);
+        return position >= target - 2 && position <= projected + 2 &&
+            SeekMovement.IsProven(origin, target, natural, position);
+    }
 
     private static string PlayerCommand(string command, SpotifyTrackState track) =>
         $"{Player}/{command}&device_id={Uri.EscapeDataString(track.DeviceId)}";
@@ -124,42 +142,44 @@ internal sealed partial class SpotifyTransport
             Observe(response);
             return response.IsSuccessStatusCode;
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException) { return false; }
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+        {
+            if (e is not (FileNotFoundException or DirectoryNotFoundException or OperationCanceledException))
+                ServiceFailureLog.Report("Spotify", e);
+            return false;
+        }
     }
 
     private async Task<bool?> ReadLibraryLockedAsync(string uri, bool fresh)
     {
-        if (!fresh && _favoriteUri == uri && _favoriteCacheUntil > DateTimeOffset.UtcNow) return _favorite;
+        if (!fresh && _favoriteUri == uri && _favoriteCacheUntil > Environment.TickCount64) return _favorite;
+        using var response = await ReadAuthorizedAsync(Library + "/contains?uris=" + Uri.EscapeDataString(uri), true, default)
+            .ConfigureAwait(false);
+        if (response?.StatusCode != HttpStatusCode.OK ||
+            await response.Content.ReadFromJsonAsync<bool?[]>(Json).ConfigureAwait(false) is not [bool saved]) return null;
         _favoriteUri = uri;
-        _favorite = null;
-        _favoriteCacheUntil = DateTimeOffset.UtcNow.AddSeconds(10);
-        if (await AccessTokenAsync(default).ConfigureAwait(false) is not { } token || _connection?.HasLibraryScopes != true)
-            return null;
-        using var request = ApiRequest(HttpMethod.Get, Library + "/contains?uris=" + Uri.EscapeDataString(uri), token);
-        using var response = await http.SendAsync(request).ConfigureAwait(false);
-        Observe(response);
-        if (response.StatusCode != HttpStatusCode.OK) return null;
-        if (await response.Content.ReadFromJsonAsync<bool?[]>(Json).ConfigureAwait(false) is [bool saved])
-            _favorite = saved;
-        return _favorite;
+        _favoriteCacheUntil = Environment.TickCount64 + 10_000;
+        return _favorite = saved;
     }
 
-    private static (string, string, string) TrackKey(MediaSnapshot snapshot) =>
-        (snapshot.SourceId, snapshot.Title, snapshot.Artist);
+    private static RecordingKey TrackKey(MediaSnapshot snapshot) =>
+        new(snapshot.SourceId, snapshot.Title, snapshot.Artist, snapshot.Duration);
 
     private SpotifyTrackState? LastObservedTrack(MediaSnapshot snapshot) =>
-        _trackCacheKey == TrackKey(snapshot) ? _cachedTrack : null;
+        _trackCacheKey.Matches(snapshot) ? _cachedTrack : null;
 
     private async Task<SpotifyTrackState?> ReadTrackLockedAsync(MediaSnapshot snapshot, bool fresh)
     {
         if (!snapshot.IsConnected || !IsDesktopSource(snapshot.SourceId) || _connection?.DeviceId is not { Length: > 0 } pinned)
             return null;
         var key = TrackKey(snapshot);
-        if (!fresh && _trackCacheKey == key && _trackCacheUntil > DateTimeOffset.UtcNow) return _cachedTrack;
+        if (!fresh && _trackCacheKey.Matches(snapshot) && _trackCacheUntil > Environment.TickCount64) return _cachedTrack;
         _trackCacheKey = key;
         _cachedTrack = null;
-        _trackCacheUntil = DateTimeOffset.UtcNow.AddSeconds(5);
+        _trackCacheUntil = Environment.TickCount64 + 5000;
         var read = await ReadPlayerLockedAsync(pinned, snapshot).ConfigureAwait(false);
+        if (read.Track is { DurationSeconds: > 0 } actual && key.Duration <= 0)
+            _trackCacheKey = key with { Duration = actual.DurationSeconds };
         return _cachedTrack = read.Idle ? null : read.Track;
     }
 
@@ -168,7 +188,12 @@ internal sealed partial class SpotifyTransport
         await _gate.WaitAsync().ConfigureAwait(false);
         try { return await operation().ConfigureAwait(false); }
         catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or JsonException
-            or UnauthorizedAccessException or InvalidOperationException) { return failure; }
+            or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (e is not (FileNotFoundException or DirectoryNotFoundException or OperationCanceledException))
+                ServiceFailureLog.Report("Spotify", e);
+            return failure;
+        }
         finally { _gate.Release(); }
     }
 
@@ -188,11 +213,18 @@ internal sealed partial class SpotifyTransport
             artists.Any(a => string.IsNullOrWhiteSpace(a?.Name))) return null;
         bool title = !SameText(item.Name, snapshot.Title);
         bool artist = !MatchArtists(artists, snapshot.Artist);
-        if (title && HasHan(snapshot.Title) || artist && HasHan(snapshot.Artist))
-            return language.Equals("zh-CN", StringComparison.OrdinalIgnoreCase) ? null : "zh-CN";
-        if (title && HasHan(item.Name) || artist && artists.Any(a => HasHan(a.Name)))
-            return language.Length == 0 ? null : string.Empty;
-        return null;
+        string local = (title ? snapshot.Title : "") + (artist ? snapshot.Artist : "");
+        string remote = (title ? item.Name : "") + (artist ? string.Join("", artists.Select(a => a.Name)) : "");
+        static bool Kana(char c) => c is >= '\u3040' and <= '\u30ff' or >= '\uff66' and <= '\uff9f';
+        static bool Hangul(char c) => c is >= '\uac00' and <= '\ud7af' or >= '\u1100' and <= '\u11ff';
+        string? preferred = local.Any(Kana) ? "ja-JP" : local.Any(Hangul) ? "ko-KR" :
+            HasHan(local) ? language.ToLowerInvariant() switch
+            {
+                "zh-cn" or "zh-hans" => "zh-TW",
+                "zh-hk" or "zh-tw" or "zh-hant" => "zh-CN",
+                _ => "zh-CN"
+            } : HasHan(remote) || remote.Any(Kana) || remote.Any(Hangul) ? string.Empty : null;
+        return string.Equals(preferred, language, StringComparison.OrdinalIgnoreCase) ? null : preferred;
     }
 
     private SpotifyTrackState? MatchTrack(MediaSnapshot snapshot, Playback state)

@@ -9,5 +9,5 @@ namespace AFMediaBar.Classes.Models.Layout;
 public readonly record struct TaskbarPrimaryRange(int Start, int End)
 {
     /// <summary>获取非负区间长度。/ Gets the non-negative interval length.</summary>
-    public int Length => Math.Max(0, End - Start);
+    public int Length => (int)Math.Clamp((long)End - Start, 0, int.MaxValue);
 }

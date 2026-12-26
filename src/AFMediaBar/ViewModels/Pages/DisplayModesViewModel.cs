@@ -77,6 +77,7 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(HostingModeText));
         OnPropertyChanged(nameof(CurrentWindowMode));
         OnPropertyChanged(nameof(IsTaskbarHostingActive));
+        OnPropertyChanged(nameof(FloatingCapsuleHint));
     }
     public DisplayModeSelection SelectedMode => _selectedMode;
     public bool IsTaskbarMode => SelectedMode == DisplayModeSelection.Taskbar;
@@ -476,6 +477,17 @@ public partial class DisplayModesViewModel : ObservableObject
         get => SettingsManager.Current.TaskbarExperience.TaskbarCornerEnabled;
         set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { TaskbarCornerEnabled = value });
     }
+
+    public bool FloatingCapsuleEnabled
+    {
+        get => SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled;
+        set => UpdateExperience(SettingsManager.Current.TaskbarExperience with { FloatingCapsuleEnabled = value });
+    }
+
+    private bool _hasHiddenTaskbar;
+    public string FloatingCapsuleHint => Translations.Get(!IsTaskbarHostingActive ? "FloatingCapsule.SwitchHost" :
+        !FloatingCapsuleEnabled && (!IsCapsuleEnabled || _hasHiddenTaskbar) ? "FloatingCapsule.HiddenHint" :
+        "FloatingCapsule.DesktopHint");
 
     public bool FullscreenCapsuleClickable
     {
@@ -1095,11 +1107,11 @@ public partial class DisplayModesViewModel : ObservableObject
 
     public TaskbarBarPosition TaskbarPosition
     {
-        get => SettingsManager.Current.Position;
+        get => SettingsManager.Current.MonitorDocks.FirstOrDefault()?.Position ?? SettingsManager.Current.Position;
         set
         {
             if (_isRefreshing || !IsTaskbarMode ||
-                SettingsManager.Current.TaskbarDock == (value, 0, null))
+                SettingsManager.Current.MonitorDocks.Count == 0 && SettingsManager.Current.TaskbarDock == (value, 0, null))
                 return;
             EditCapsule(() => SettingsManager.Current.TaskbarDock = (value, 0, null));
         }
@@ -1109,7 +1121,7 @@ public partial class DisplayModesViewModel : ObservableObject
     private void ChooseTaskbarPosition(TaskbarBarPosition position) => TaskbarPosition = position;
 
     public string TaskbarDockHint =>
-        SettingsManager.Current.TaskbarBarManualPadding != 0 || SettingsManager.Current.TaskbarBarSlotCenter is not null
+        SettingsManager.Current.MonitorDocks.Count > 0 || SettingsManager.Current.TaskbarBarManualPadding != 0 || SettingsManager.Current.TaskbarBarSlotCenter is not null
         ? Translations.Format("DisplayModes.Placement.Manual", TaskbarPosition switch
         {
             TaskbarBarPosition.Start => DockStartLabel,
@@ -1361,7 +1373,10 @@ public partial class DisplayModesViewModel : ObservableObject
         else if (e.PropertyName == nameof(AppSettings.CapsulePlacement))
             RaiseCapsulePlacement();
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarEnabled))
+        {
             OnPropertyChanged(nameof(IsCapsuleEnabled));
+            OnPropertyChanged(nameof(FloatingCapsuleHint));
+        }
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarPositionLocked))
             OnPropertyChanged(nameof(IsTaskbarPositionLocked));
         else if (e.PropertyName == nameof(AppSettings.TaskbarBarAvoidIcons))
@@ -1479,6 +1494,8 @@ public partial class DisplayModesViewModel : ObservableObject
         var disconnectedSuffix = Translations.Get("DisplayModes.Monitor.DisconnectedSuffix");
         var monitors = _displayMonitorService.GetMonitors();
         RefreshEffectiveOrientation(monitors);
+        _hasHiddenTaskbar = monitors.Count == 0 || monitors.Any(m => m.MonitorArea == m.WorkArea);
+        OnPropertyChanged(nameof(FloatingCapsuleHint));
         var availableOptions = monitors
             .Select((monitor, index) => new DisplayMonitorOption(
                 monitor.DeviceId,
@@ -1691,6 +1708,8 @@ public partial class DisplayModesViewModel : ObservableObject
         OnPropertyChanged(nameof(TaskbarCornerEnabled));
         OnPropertyChanged(nameof(FullscreenCapsuleClickable));
         OnPropertyChanged(nameof(FullscreenCapsuleEnabled));
+        OnPropertyChanged(nameof(FloatingCapsuleEnabled));
+        OnPropertyChanged(nameof(FloatingCapsuleHint));
         OnPropertyChanged(nameof(CapsuleProgressSeekEnabled));
         OnPropertyChanged(nameof(CapsuleMotionMode));
         OnPropertyChanged(nameof(IsKineticStageMode));

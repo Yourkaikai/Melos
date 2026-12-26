@@ -48,6 +48,7 @@ public partial class TaskBarMediaControl
 
         if (_updateBannerState.IsActive)
         {
+            CancelProgressScrub(immediate: true);
             if (_isTaskbarHoverVisible || HoverRevealHost.Visibility == Visibility.Visible)
                 SettleTaskbarPointerVisuals(fadeCapsule: false);
 

@@ -105,6 +105,13 @@ internal sealed partial class GameCapsuleWindow : Window
         _back.RenderTransformOrigin = new(.5,.5);
         _back.RenderTransform = new TransformGroup { Children = { _press, _arrival } };
         _watch.Tick += Poll;
+        _manualGap.Tick += (_, _) =>
+        {
+            _manualGap.Stop();
+            if (_closed) return;
+            if (!SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled) Close();
+            else Update(MediaSnapshot.Disconnected);
+        };
     }
 
     internal bool Matches(nint foreground, MonitorUtil.MonitorInfo screen) => _foreground == foreground &&
@@ -132,6 +139,12 @@ internal sealed partial class GameCapsuleWindow : Window
             _back.Opacity = settings.FloatingCapsuleOpacityPercent / 100d;
             ApplyWidth(_preferredWidth);
         }
+        if (area.Width > 0 && area.Height > 0 && double.IsNaN(Left) && double.IsNaN(Top))
+        {
+            double system = Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
+            Left = (area.Left + area.Width * .25) / system;
+            Top = (area.Top + area.Height * .25) / system;
+        }
         TrayTrackPreview.PreparePassiveWindow(this);
         _handle = new WindowInteropHelper(this).Handle;
         if (HwndSource.FromHwnd(_handle) is { } source)
@@ -142,6 +155,7 @@ internal sealed partial class GameCapsuleWindow : Window
         Opacity = 0;
         Show();
         UpdateLayout();
+        if (!Automatic) _dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         // A manual capsule stays transparent until LiftFrom positions it at the grip.
         if (Automatic)
         {
@@ -168,6 +182,11 @@ internal sealed partial class GameCapsuleWindow : Window
         // wait on WPF's render thread (SyncFlush or CompleteRender). Keep
         // a fixed physical grip through the crossing. A desktop drop applies
         // the destination DPI after the move, outside the native callback.
+        const int wmSettingChange = 0x001A, spiSetWorkArea = 0x002F;
+        if (!Automatic && _landed && (message == NativeMethods.WM_DISPLAYCHANGE ||
+            message == NativeMethods.WM_DPICHANGED && _dragGrip == null && !_animating ||
+            message == wmSettingChange && wParam == spiSetWorkArea))
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RecoverDesktopPosition));
         if (message == NativeMethods.WM_DPICHANGED && !Automatic && hwnd == _handle &&
             (_dragGrip.HasValue || _inFlight || _returning || _animating))
         {
@@ -179,8 +198,31 @@ internal sealed partial class GameCapsuleWindow : Window
         return new IntPtr(3); // MA_NOACTIVATE, deliver the click without switching focus.
     }
 
-    // Keep the last frame for a brief gap between tracks. Repeated disconnected
-    // snapshots cannot extend the deadline. Poll already runs for automatic overlays.
+    private void RecoverDesktopPosition()
+    {
+        if (_closed || !_landed || _returning || _inFlight || _landing || _dragGrip.HasValue) return;
+        var saved = SettingsManager.Current.TaskbarExperience.FloatingCapsulePosition;
+        var screen = GameCapsuleGesture.DesktopScreen(MonitorUtil.GetMonitors(), saved?.DeviceId, _current.deviceId);
+        if (screen.monitorArea.Width <= 0 || screen.monitorArea.Height <= 0) return;
+        StopMotion();
+        _current = screen;
+        _dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        ApplyWidth(_preferredWidth);
+        RestoreAnchor(saved);
+        SyncFocus();
+    }
+
+    private readonly DispatcherTimer _manualGap = new() { Interval = TimeSpan.FromMilliseconds(TrackGapMs) };
+
+    internal void DeferManualDisconnect()
+    {
+        if (Automatic || _closed || _manualGap.IsEnabled || _snapshot?.IsConnected != true) return;
+        _awaitingTrack = true;
+        CancelTransportPress();
+        _bar.CancelProgressScrub(immediate: true);
+        _manualGap.Start();
+    }
+
     internal void DeferDisconnect()
     {
         if (!Automatic || _closed || _awaitingTrack) return;
@@ -201,11 +243,30 @@ internal sealed partial class GameCapsuleWindow : Window
             if (snapshot.IsPlaying) _inactiveDeadline = null;
             else _inactiveDeadline ??= Environment.TickCount64 + TrackGapMs;
         }
+        if (snapshot.IsConnected)
+        {
+            _awaitingTrack = false;
+            _manualGap.Stop();
+        }
         if (_atPress != null && !SameTrack(_atPress, snapshot)) CancelTransportPress();
         _snapshot = snapshot;
         if (refreshPresentation || !_bar.TryApplyTimelineSnapshot(snapshot)) _bar.UpdateSongInfo(snapshot);
         if (_pressedButton is { IsEnabled: false } or { IsVisible: false }) CancelTransportPress();
         UpdateBackdrop();
+        ShowStandby(!snapshot.IsConnected);
+    }
+
+    internal void RefreshPresentation()
+    {
+        if (_snapshot is { } current) _bar.UpdateSongInfo(current);
+        UpdateBackdrop();
+        if (!Automatic || _closed || _fullscreenDragOwner.HasValue || !IsLoaded) return;
+        var restored = GameCapsuleGesture.Restore(SettingsManager.Current.TaskbarExperience.FullscreenPosition,
+            _screen.monitorArea, (int)Math.Ceiling(ActualWidth * _dpi), (int)Math.Ceiling(ActualHeight * _dpi), _dpi);
+        if (restored == _goal) return;
+        _goal = restored;
+        MoveTo(_goal);
+        ConfirmPosition(_goal);
     }
 
     internal void RefreshPlayerAppearance()
@@ -218,12 +279,15 @@ internal sealed partial class GameCapsuleWindow : Window
     {
         _back.Background = _bar.SongTitle.Foreground is SolidColorBrush ink &&
             ink.Color.R*.2126+ink.Color.G*.7152+ink.Color.B*.0722 < 128 ? Pale : Dark;
+        if (_standby != null) _standby.Foreground = _back.Background == Dark ? Brushes.White : Brushes.Black;
     }
 
     private void Place(Pixel point, Rect? screen = null)
     {
-        MoveTo(GameCapsuleGesture.Constrain(point,screen ?? _screen.monitorArea,
-            (int)Math.Ceiling(ActualWidth*_dpi),(int)Math.Ceiling(ActualHeight*_dpi),_dpi));
+        _goal = GameCapsuleGesture.Constrain(point,screen ?? _screen.monitorArea,
+            (int)Math.Ceiling(ActualWidth*_dpi),(int)Math.Ceiling(ActualHeight*_dpi),_dpi);
+        MoveTo(_goal);
+        ConfirmPosition(_goal);
     }
 
     // Avoid waiting for the render thread in WM_WINDOWPOSCHANGING on every drag sample.
@@ -286,7 +350,22 @@ internal sealed partial class GameCapsuleWindow : Window
             _preferences?.Close();
             _back.ToolTip = null;
         }
-        Cursor = enable || playbackOnly ? Cursors.SizeAll : Cursors.Arrow;
+        Cursor = (enable || playbackOnly) && !PositionLocked ? Cursors.SizeAll : Cursors.Arrow;
+    }
+
+    internal bool CanSampleAudio => !_closed && !_passive && !_returning && !_inFlight && IsVisible && Opacity > 0;
+
+    internal bool CoveredBy(nint foreground) =>
+        foreground != 0 && _handle != 0 && NativeMethods.GetWindowRect(foreground, out var bounds) &&
+        FullscreenSuspensionPolicy.IsUncoveredTaskbar(new Rect(bounds.Left, bounds.Top,
+            Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top)),
+            _current.monitorArea) == false;
+
+    internal bool IsGameOverlay(nint foreground)
+    {
+        if (foreground == 0 || foreground == _foreground || !Automatic || !NativeMethods.IsWindowVisible(_foreground)) return false;
+        NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
+        return TaskbarOccupiedAreaProbe.ReadProcessName(pid)?.ToUpperInvariant() is "GAMEBAR" or "GAMEBARFTSERVER" or "NVIDIA SHARE" or "NVIDIA OVERLAY";
     }
 
     internal void SetPassive(bool fullscreen)
@@ -304,7 +383,15 @@ internal sealed partial class GameCapsuleWindow : Window
 
     private void Poll(object? sender,EventArgs e)
     {
-        if (Automatic && ShouldDismiss(NativeMethods.GetForegroundWindow(), Environment.TickCount64))
+        var active = Automatic ? NativeMethods.GetForegroundWindow() : 0;
+        if (Automatic && NativeMethods.DesktopUnavailable(active))
+        {
+            if (_fullscreenDragOwner.HasValue) EndFullscreenMove(false);
+            return;
+        }
+        if (Automatic && ShouldDismiss(active, Environment.TickCount64) &&
+            (!SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+                !SettingsManager.Current.TaskbarBarEnabled || Environment.TickCount64 >= _inactiveDeadline || !IsGameOverlay(active)))
         {
             Close();
             return;
@@ -342,6 +429,7 @@ internal sealed partial class GameCapsuleWindow : Window
     // pickup, resize, taskbar return, seek or switch to fullscreen lyrics.
     private void BeginFullscreenMove(Point point)
     {
+        if (PositionLocked) return;
         var foreground = NativeMethods.GetForegroundWindow();
         if (!SettingsManager.Current.TaskbarExperience.FullscreenCapsuleClickable ||
             (Automatic && foreground != _foreground) || !NativeMethods.GetWindowRect(_handle, out var bounds))
@@ -395,6 +483,7 @@ internal sealed partial class GameCapsuleWindow : Window
         _dropChecks = 14;
         _watch.Interval = TimeSpan.FromMilliseconds(16);
 
+        if (commit && !Automatic && _position == _goal && _position != _origin) SaveDesktop(_position);
         if (commit && Automatic && _position == _goal && _position != _origin)
         {
             var current = SettingsManager.Current.TaskbarExperience;
@@ -595,7 +684,7 @@ internal sealed partial class GameCapsuleWindow : Window
         }
         _landing = false;
         _landed = true;
-        SetPassive(false);
+        SetPassive(_passive);
         if (destination is not { } target || FocusFlightTransitionWindow.IsFlightActive) { DropOnDesktop(); return; }
         var connected = MonitorUtil.GetMonitors().FirstOrDefault(m =>
             m.deviceId == target.deviceId && m.monitorArea == target.monitorArea);
@@ -612,6 +701,7 @@ internal sealed partial class GameCapsuleWindow : Window
     {
         if (_closed || !_inFlight || _returning) return;
         using var operation = new UiFreezeWatchdog.Operation("Capsule.StartFocus");
+        ForgetDesktopSession();
         if (FocusLyricsWindow.TryActivateExisting(connected,enterFullscreen:true))
         {
             Close();
@@ -652,6 +742,7 @@ internal sealed partial class GameCapsuleWindow : Window
             return;
         }
 
+        if (PositionLocked) { e.Handled = true; return; }
         if (!NativeMethods.GetCursorPos(out var p) || !CaptureMouse()) return;
         e.Handled = true;
         StopMotion();
@@ -783,6 +874,7 @@ internal sealed partial class GameCapsuleWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _manualGap.Stop();
         StopGripChecks();
         _pointerAvoidance.Restore();
         CancelTransportPress();
@@ -799,6 +891,7 @@ internal sealed partial class GameCapsuleWindow : Window
         FocusLyricsWindow.PresentationChanged -= SyncFocus;
         _bar.CancelProgressScrub(immediate: true);
         _bar.EndLift(false);
+        _bar.ReleaseCapsuleResources();
         _bar.RequestPlaybackAsync = null;
         _watch.Stop();
         _watch.Tick -= Poll;

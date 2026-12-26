@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using AFMediaBar.Classes.Interop;
@@ -49,7 +48,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[DisplayMonitorService] Monitor enumeration failed: {exception}");
+            ServiceFailureLog.Report("DisplayMonitorService", exception);
             return;
         }
 
@@ -89,7 +88,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
             }
             catch (Exception exception)
             {
-                Debug.WriteLine($"[DisplayMonitorService] Foreground monitor resolution failed: {exception}");
+                ServiceFailureLog.Report("DisplayMonitorService", exception);
             }
         }
 
@@ -138,17 +137,43 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
                 bounds.Top,
                 bounds.Right - bounds.Left,
                 bounds.Bottom - bounds.Top);
-            return ForegroundFullscreenPolicy.IsFullscreen(windowBounds, monitor.monitorArea) &&
+            int style = NativeMethods.GetWindowLong(foreground, -16);
+            int exStyle = NativeMethods.GetWindowLong(foreground, -20);
+            return (exStyle & (0x80 | NativeMethods.WS_EX_TRANSPARENT)) == 0 &&
+                CoversDisplay(foreground, style, windowBounds, monitor.monitorArea, monitor.workArea) &&
                 !IsShellSurface(className.ToString(), processId);
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[DisplayMonitorService] Fullscreen detection failed: {exception}");
+            ServiceFailureLog.Report("DisplayMonitorService", exception);
             return false;
         }
     }
 
     // Resolve only plausible fullscreen candidates. No UI Automation, title matching or persistent PID cache.
+    [DllImport("user32.dll", EntryPoint = "GetClientRect")]
+    private static extern bool ReadClient(nint hwnd, out NativeMethods.RECT client);
+
+    [DllImport("user32.dll", EntryPoint = "MapWindowPoints", SetLastError = true)]
+    private static extern int MapClient(nint from, nint to, ref NativeMethods.RECT rect, uint count);
+
+    private static Rect Physical(NativeMethods.RECT bounds) => new(bounds.Left, bounds.Top,
+        Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top));
+
+    internal static bool CoversDisplay(nint hwnd, int style, NativeMethods.RECT window, NativeMethods.MONITORINFOEX info) =>
+        CoversDisplay(hwnd, style, Physical(window), Physical(info.rcMonitor), Physical(info.rcWork));
+
+    private static bool CoversDisplay(nint hwnd, int style, Rect frame, Rect monitor, Rect workArea)
+    {
+        bool caption = (style & 0x00C00000) == 0x00C00000;
+        var client = Rect.Empty;
+        if (caption && ForegroundFullscreenPolicy.IsFullscreen(frame, monitor) &&
+            ReadClient(hwnd, out var area) && (MapClient(hwnd, 0, ref area, 2) != 0 || Marshal.GetLastPInvokeError() == 0))
+            client = Physical(area);
+        return FullscreenSuspensionPolicy.CoversDisplay(frame, client, monitor, workArea,
+            caption, (style & 0x01000000) != 0);
+    }
+
     internal static bool IsShellSurface(string windowClass, int processId) =>
         FullscreenSuspensionPolicy.IsShellSurface(windowClass,
             processId > 0 && processId != Environment.ProcessId ? TaskbarOccupiedAreaProbe.ReadProcessName(processId) : null);

@@ -90,8 +90,9 @@ internal static class NetEaseLyricFetcher
         {
             return await request();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogService.Current?.Warn("Lyrics", $"NetEase lookup failed ({ex.GetType().Name})");
             return null;
         }
     }

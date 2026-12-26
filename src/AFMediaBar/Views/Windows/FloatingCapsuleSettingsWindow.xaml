@@ -56,6 +56,63 @@
             <Slider x:Name="OpacitySlider" Style="{DynamicResource AfSettingsRowSliderStyle}"
                     Width="Auto" Margin="-6,3,-6,0" IsSnapToTickEnabled="True" LargeChange="10"
                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.Opacity}" Maximum="100" />
+            <DockPanel Margin="0,14,0,0">
+                <Border DockPanel.Dock="Right" Width="158" Style="{DynamicResource AfSettingsSegmentTrackStyle}">
+                    <UniformGrid Rows="1" Columns="4">
+                        <RadioButton x:Name="TopLeft" Click="Snap_Click" Padding="0" MinWidth="0"
+                                     Style="{DynamicResource AfSettingsCompactOptionStyle}"
+                                     ToolTip="{DynamicResource Loc.FloatingCapsule.TopLeft}"
+                                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.TopLeft}">
+                            <Border Width="20" Height="15" CornerRadius="3" BorderThickness="1"
+                                    BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}">
+                                <Border Width="8" Height="4" Margin="2" CornerRadius="2"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            </Border>
+                        </RadioButton>
+                        <RadioButton x:Name="TopRight" Click="Snap_Click" Padding="0" MinWidth="0"
+                                     Style="{DynamicResource AfSettingsCompactOptionStyle}"
+                                     ToolTip="{DynamicResource Loc.FloatingCapsule.TopRight}"
+                                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.TopRight}">
+                            <Border Width="20" Height="15" CornerRadius="3" BorderThickness="1"
+                                    BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}">
+                                <Border Width="8" Height="4" Margin="2" CornerRadius="2"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                        Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            </Border>
+                        </RadioButton>
+                        <RadioButton x:Name="BottomLeft" Click="Snap_Click" Padding="0" MinWidth="0"
+                                     Style="{DynamicResource AfSettingsCompactOptionStyle}"
+                                     ToolTip="{DynamicResource Loc.FloatingCapsule.BottomLeft}"
+                                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.BottomLeft}">
+                            <Border Width="20" Height="15" CornerRadius="3" BorderThickness="1"
+                                    BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}">
+                                <Border Width="8" Height="4" Margin="2" CornerRadius="2"
+                                        HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                        Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            </Border>
+                        </RadioButton>
+                        <RadioButton x:Name="BottomRight" Click="Snap_Click" Padding="0" MinWidth="0"
+                                     Style="{DynamicResource AfSettingsCompactOptionStyle}"
+                                     ToolTip="{DynamicResource Loc.FloatingCapsule.BottomRight}"
+                                     AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.BottomRight}">
+                            <Border Width="20" Height="15" CornerRadius="3" BorderThickness="1"
+                                    BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}">
+                                <Border Width="8" Height="4" Margin="2" CornerRadius="2"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            </Border>
+                        </RadioButton>
+                    </UniformGrid>
+                </Border>
+                <TextBlock Text="{DynamicResource Loc.FloatingCapsule.Corner}" VerticalAlignment="Center" />
+            </DockPanel>
+            <DockPanel Margin="0,13,0,0">
+                <ui:ToggleSwitch x:Name="LockSwitch" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                 Style="{DynamicResource AfSettingsToggleStyle}"
+                                 AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.Lock}" />
+                <TextBlock Text="{DynamicResource Loc.FloatingCapsule.Lock}" VerticalAlignment="Center" />
+            </DockPanel>
             <Grid Margin="0,18,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="2*" />

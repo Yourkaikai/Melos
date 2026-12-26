@@ -22,6 +22,9 @@ internal static class ArtworkLoader
     private const int DefaultMaxThumbnailSize = 256;
     private const int MaxExplicitDecodePixelWidth = 512;
     private const int CacheEntryLimit = 4;
+    private const int MaxThumbnailBytes = 16 * 1024 * 1024;
+    // Keep compressed bytes only. Focus decodes on its worker without changing the capsule's bitmap or palette.
+    private static readonly LruCache<BitmapSource, (byte[] Data, int Edge)> SleeveSources = new(3, data => data.Data.LongLength, 4 * 1024 * 1024);
 
     private static readonly object CacheGate = new();
     private static LruCache<int, CachedThumbnail>? _thumbnailCache;
@@ -31,7 +34,6 @@ internal static class ArtworkLoader
         Timeout = TimeSpan.FromSeconds(8),
         MaxResponseContentBufferSize = 16 * 1024 * 1024
     };
-    private static readonly AsyncLocal<int> CurrentHashCodeContext = new();
     private static int _currentHashCode;
 
     private readonly record struct CachedThumbnail(BitmapImage? Image, int DecodeCap);
@@ -44,7 +46,7 @@ internal static class ArtworkLoader
     /// BitmapImage keeps its StreamSource reference even after OnLoad, and MemoryStream.Dispose does not clear its backing array.
     /// Borrowing the seekable stream only during EndInit and detaching on Dispose lets original multi-MB buffers be GC'd without changing pixels (from Draft PR #12).
     /// </summary>
-    private sealed class ThumbnailDecodeStream(Stream source) : Stream
+    internal sealed class ThumbnailDecodeStream(Stream source) : Stream
     {
         private Stream? _source = source;
         private Stream Source => _source ?? throw new ObjectDisposedException(nameof(ThumbnailDecodeStream));
@@ -90,7 +92,7 @@ internal static class ArtworkLoader
     /// Gets the most recently loaded thumbnail hash for the current async context, falling back to the process-wide latest value.
     /// </summary>
     internal static int CurrentThumbnailHash =>
-        CurrentHashCodeContext.Value != 0 ? CurrentHashCodeContext.Value : Volatile.Read(ref _currentHashCode);
+        Volatile.Read(ref _currentHashCode);
 
     /// <summary>按当前硬件性能档位解析封面解码目标像素宽度。/ Resolves the target decode pixel width for the active performance tier.</summary>
     internal static int ResolveDecodePixelWidth() =>
@@ -107,11 +109,19 @@ internal static class ArtworkLoader
         try
         {
             using var winrtStream = await thumbnail.OpenReadAsync().AsTask(token).ConfigureAwait(false);
+            var size = winrtStream.Size;
+            if (size > MaxThumbnailBytes) return default;
             using var sourceStream = winrtStream.AsStreamForRead();
             // 跨进程 WinRT SMTC 流在多次同步回绕（SHA256 + WIC 探测 + BitmapImage 解码）下易抛 IOException，先一次性异步缓冲到内存流。
             // Cross-process WinRT SMTC streams intermittently fault on multi-pass synchronous rewinds; buffer once asynchronously into a MemoryStream first.
-            using var bufferedStream = new MemoryStream();
-            await sourceStream.CopyToAsync(bufferedStream, token).ConfigureAwait(false);
+            using var bufferedStream = new MemoryStream((int)size);
+            var chunk = new byte[32 * 1024];
+            int read;
+            while ((read = await sourceStream.ReadAsync(chunk, token).ConfigureAwait(false)) != 0)
+            {
+                if (bufferedStream.Length + read > MaxThumbnailBytes) return default;
+                bufferedStream.Write(chunk, 0, read);
+            }
             token.ThrowIfCancellationRequested();
             bufferedStream.Position = 0;
             var image = DecodeThumbnail(bufferedStream, ResolveDecodePixelWidth(), out var hash, token);
@@ -252,6 +262,13 @@ internal static class ArtworkLoader
 
             if (token.IsCancellationRequested) return null;
             RememberImageHash(image, hashCode);
+            if (Math.Max(naturalWidth, naturalHeight) > effectiveCap && stream.Length <= 2 * 1024 * 1024)
+            {
+                stream.Position = 0;
+                var bytes = new byte[stream.Length];
+                stream.ReadExactly(bytes);
+                SleeveSources.Set(image, (bytes, Math.Max(naturalWidth, naturalHeight)));
+            }
             SetCachedEntry(hashCode, new CachedThumbnail(image, effectiveCap));
             return image;
         }
@@ -272,13 +289,13 @@ internal static class ArtworkLoader
     /// Appends bounded CDN resize parameters to known raw studio-cover URLs (such as NetEase <c>*.music.126.net</c>)
     /// so multi-megabyte 3000×3000 originals are resized at the CDN edge instead of landing on the LOH.
     /// </summary>
-    internal static Uri NormalizeArtworkUri(Uri uri)
+    internal static Uri NormalizeArtworkUri(Uri uri, int edge = 300)
     {
         if ((uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
             string.IsNullOrEmpty(uri.Query) &&
             uri.Host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase))
         {
-            var builder = new UriBuilder(uri) { Query = "param=300y300" };
+            var builder = new UriBuilder(uri) { Query = $"param={edge}y{edge}" };
             return builder.Uri;
         }
 
@@ -301,7 +318,7 @@ internal static class ArtworkLoader
 
         try
         {
-            var primaryUri = NormalizeArtworkUri(uri);
+            var primaryUri = NormalizeArtworkUri(uri, 800);
             using (var response = await HttpClient.GetAsync(primaryUri, cancellationToken).ConfigureAwait(false))
             {
                 if (response.IsSuccessStatusCode)
@@ -314,7 +331,7 @@ internal static class ArtworkLoader
                 ? await DecodeResponseAsync(fallback.Content, cancellationToken).ConfigureAwait(false)
                 : null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -340,8 +357,33 @@ internal static class ArtworkLoader
     /// Drops the thumbnail cache. Bitmaps already handed to the interface stay alive because it holds its own references; what is dropped is only the
     /// copy that saved a re-decode.
     /// </summary>
+    internal static BitmapSource ForFocus(BitmapSource preview)
+    {
+        if (!SleeveSources.TryGetValue(preview, out var data)) return preview;
+        try
+        {
+            using var stream = new MemoryStream(data.Data, writable: false);
+            using var decoder = new ThumbnailDecodeStream(stream);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            var longEdge = Math.Min(1024, data.Edge);
+            if (preview.PixelWidth >= preview.PixelHeight) image.DecodePixelWidth = longEdge;
+            else image.DecodePixelHeight = longEdge;
+            image.StreamSource = decoder;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is IOException or FormatException or NotSupportedException or System.Runtime.InteropServices.COMException)
+        {
+            return preview;
+        }
+    }
+
     internal static void ClearCache()
     {
+        SleeveSources.Clear();
         lock (CacheGate)
         {
             _thumbnailCache?.Clear();
@@ -356,6 +398,7 @@ internal static class ArtworkLoader
     internal static void TrimCacheToActive()
     {
         int activeHash = CurrentThumbnailHash;
+        SleeveSources.TrimToCount(1);
         lock (CacheGate)
         {
             if (_thumbnailCache is null)
@@ -454,6 +497,5 @@ internal static class ArtworkLoader
     internal static void SetCurrentHash(int hashCode)
     {
         Volatile.Write(ref _currentHashCode, hashCode);
-        CurrentHashCodeContext.Value = hashCode;
     }
 }

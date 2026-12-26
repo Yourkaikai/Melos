@@ -631,7 +631,7 @@ public partial class DisplayModesPage : INavigableView<DisplayModesViewModel>
                     WidthPreviewFrostedSheen.Opacity = frost.SheenOpacity;
                     WidthPreviewFrostedSheen.Visibility = Visibility.Visible;
                 }
-                WidthPreviewFrostedGrain.Background = lightText ? BlueNoiseDitherBrush.DarkSurface : BlueNoiseDitherBrush.LightSurface;
+                BlueNoiseDitherBrush.Apply(WidthPreviewFrostedGrain, System.Windows.Controls.Border.BackgroundProperty, !lightText);
                 WidthPreviewFrostedGrain.Opacity = frost.GrainOpacity;
                 WidthPreviewFrostedGrain.Visibility = Visibility.Visible;
                 opacity = 1;

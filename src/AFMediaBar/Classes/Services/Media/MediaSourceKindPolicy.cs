@@ -60,6 +60,7 @@ public static class MediaSourceKindPolicy
         "cinhimbnkkaeohfgghhklpknlkffjgod",
         "hdlinipmgijhmcflchogagdngjpcmmhp",
         "inhdpcdmembkijpcekdcaaaodakbiban",
+        "youtube music",
         "youtube-music",
         "youtubemusic",
         "music.youtube",
@@ -186,6 +187,7 @@ public static class MediaSourceKindPolicy
         if (MatchesSourceId(sourceId, AnyListenIdFragments)) return "anylisten";
         if (MatchesSourceId(sourceId, AimpIdFragments)) return "aimp";
         if (MatchesSourceId(sourceId, FoobarIdFragments)) return "foobar2000";
+        if (MyPlayerGoAudio.IsSource(sourceId)) return "myplayergo";
         if (MatchesSourceId(sourceId, MusicBeeIdFragments)) return "musicbee";
         if (MusicPlayer2ClientControls.IsMusicPlayer2Source(sourceId)) return "musicplayer2";
         if (MatchesSourceId(sourceId, SaltPlayerIdFragments)) return "saltplayer";
@@ -211,8 +213,8 @@ public static class MediaSourceKindPolicy
     /// (Comet, Arc, Brave, Vivaldi, Opera, QQBrowser, 360, Quark, Ego, etc.) carry their own AUMIds.</summary>
     public static readonly string[] BrowserIdFragments =
     {
-        "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet", "zen", "floorp",
-        "chromium", "qqbrowser", "360chrome", "360se", "sogouexplorer", "quark", "librewolf", "waterfox", "ego"
+        "360chrome", "chrome", "msedge", "microsoftedge", "firefox", "brave", "vivaldi", "opera", "arc", "comet", "zen", "floorp",
+        "chromium", "qqbrowser", "360se", "sogouexplorer", "quark", "librewolf", "waterfox", "ego"
     };
 
     /// <summary>来源是否为浏览器（专用音乐 PWA/客户端与夸克网盘等非浏览器应用除外）。/ Whether the source is a browser (excluding dedicated music PWAs/apps and non-browser clients such as Quark Cloud Drive).</summary>
@@ -233,16 +235,18 @@ public static class MediaSourceKindPolicy
     /// 判断来源是否应被排除在自动选源与自动接管之外：
     /// 1. 始终排除被拦截来源；
     /// 2. 内置支持的音乐播放器、专用音乐 PWA 与已核验的 YouTube Music 网页可参与自动选源；
-    /// 3. 普通浏览器标签页、夸克、抖音以及声明为视频/图片的未列举播放器永不参与自动接管（即使已开启其他来源放行，浏览器也仅支持手动切换）。
+    /// 3. 普通浏览器不参与音乐选源。明确开启空闲跟随后另按浏览器播放和音频状态判断。
     /// Determines whether a source is excluded from automatic selection and auto-follow:
-    /// integrated supported music players and dedicated music PWAs remain eligible, while generic browser tabs,
-    /// Quark, Douyin/TikTok, and video/image playback from unlisted players are always excluded from automatic takeover.
+    /// integrated players and dedicated PWAs remain eligible. Idle browser following uses a separate opt-in and audio check.
     /// </summary>
     internal static bool IsExcludedFromAutomaticSelection(
         string sourceId,
         Windows.Media.MediaPlaybackType? playbackType,
         bool allowOtherMediaSources = false)
     {
+        if (MyPlayerGoAudio.IsSource(sourceId) &&
+            playbackType is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image)
+            return true;
         if (IsBlockedSource(sourceId, allowOtherMediaSources))
         {
             return true;
@@ -265,13 +269,20 @@ public static class MediaSourceKindPolicy
 
     /// <summary>浏览器的家族名（用于会话重建宽限期里的"同一浏览器"判定）；非浏览器返回 null。
     /// The browser's family name (for the same-browser test in the session-recreation grace); null when not a browser.</summary>
+    // Mozilla's default Win64 and x86 installation identities. An arbitrary hexadecimal ID is not a browser.
+    internal static bool IsFirefoxInstallId(string value) =>
+        value.Equals("308046B0AF4A39CB", StringComparison.OrdinalIgnoreCase) ||
+        value.Equals("E7CF176E110C211B", StringComparison.OrdinalIgnoreCase);
+
     public static string? GetBrowserFamily(string sourceId)
     {
-        if (string.IsNullOrEmpty(sourceId) || IsDedicatedMusicWebApp(sourceId))
+        if (string.IsNullOrEmpty(sourceId) || IsSupportedMusicSource(sourceId) || IsDedicatedMusicWebApp(sourceId))
         {
             return null;
         }
 
+        if (System.IO.Path.IsPathFullyQualified(sourceId)) sourceId = System.IO.Path.GetFileName(sourceId);
+        if (IsFirefoxInstallId(sourceId)) return "firefox";
         foreach (var fragment in BrowserIdFragments)
         {
             if (sourceId.Contains(fragment, StringComparison.OrdinalIgnoreCase))
@@ -281,11 +292,31 @@ public static class MediaSourceKindPolicy
                     continue;
                 }
 
-                return fragment;
+                if (fragment is "arc" or "zen" or "ego" &&
+                    !sourceId.StartsWith(fragment, StringComparison.OrdinalIgnoreCase) &&
+                    !sourceId.Contains("." + fragment, StringComparison.OrdinalIgnoreCase)) continue;
+                return fragment == "microsoftedge" ? "msedge" : fragment;
             }
         }
 
         return null;
+    }
+
+    // This opt-in is narrower than manual browser recognition: a random executable containing
+    // "chrome" or "opera" must not inherit a real browser's active audio session.
+    internal static bool CanFollowBrowser(string sourceId)
+    {
+        if (GetBrowserFamily(sourceId) is not { } family || family == "quark" ||
+            MatchesSourceId(sourceId, AutoFollowBlockedAppFragments)) return false;
+        if (System.IO.Path.IsPathFullyQualified(sourceId)) sourceId = System.IO.Path.GetFileName(sourceId);
+        if (IsFirefoxInstallId(sourceId)) return true;
+        foreach (var token in sourceId.Split(['.', '!', '_', '-', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals(family, StringComparison.OrdinalIgnoreCase) ||
+                family == "msedge" && token.Equals("MicrosoftEdge", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>两个来源是否属于同一浏览器家族。/ Whether both sources belong to the same browser family.</summary>

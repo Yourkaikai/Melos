@@ -147,7 +147,8 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsNull(TaskbarMonitorPolicy.ResolveOwner([], visible, false));
         var right = new RECT { Left = -2, Top = 1080, Right = 94, Bottom = 2160 };
         var origin = TaskbarMonitorPolicy.InitialOrigin(right, b, new Size(320, 40), 1, 2);
-        Assert.IsTrue(b.Contains(new Rect(origin, new Size(640, 80))));
+        // The initial WPF position is in target DIPs. The lower screen starts at 1080 physical pixels.
+        Assert.IsTrue(b.Contains(new Rect(origin.X * 2, origin.Y * 2, 640, 80)));
     }
 
     [STATestMethod]

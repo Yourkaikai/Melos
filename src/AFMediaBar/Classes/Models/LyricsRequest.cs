@@ -34,4 +34,6 @@ public sealed record LyricsRequest(
 {
     // Positive only when the QQ Music session supplied a track number.
     internal long QQTrackNumber { get; init; }
+    // A short preview clock is evidence for a user selection, not for online search.
+    internal double? ChoiceDurationSeconds { get; init; }
 }

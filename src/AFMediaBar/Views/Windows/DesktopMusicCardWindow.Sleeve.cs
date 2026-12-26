@@ -270,7 +270,7 @@ public partial class DesktopMusicCardWindow
                     g.PushOpacity(opacity);
                     var neighbor = Measure(phrase,15,width,_ink,true,single:true);
                     double size = 1+.13*strength;
-                    g.PushTransform(new ScaleTransform(size,size,x,y));
+                    g.PushTransform(Cold(new ScaleTransform(size,size,x,y)));
                     Write(neighbor,x,y);
                     g.Pop();
                     g.Pop();
@@ -283,7 +283,7 @@ public partial class DesktopMusicCardWindow
                 bool wrapped = lead.Height > 36;
                 bool showTranslation = !wrapped && !string.IsNullOrWhiteSpace(translation);
                 if (showTranslation) y -= 6;
-                g.PushTransform(new ScaleTransform(.78+.22*strength,.78+.22*strength,x,y));
+                g.PushTransform(Cold(new ScaleTransform(.78+.22*strength,.78+.22*strength,x,y)));
                 double offset = 0;
                 if (wrapped && lead.Height>42.1)
                 {
@@ -294,9 +294,12 @@ public partial class DesktopMusicCardWindow
                 _reading.Rect = new Rect(x-2,y-25,range+4,50);
                 g.PushClip(_reading);
                 Write(lead,x-offset,y);
-                if (!wrapped && progress is > 0 and < 1)
+                if (!wrapped && progress is > 0 and < 1 && SettingsManager.Current.LyricsSyllableHighlightEnabled &&
+                    Track.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced && !prelude &&
+                    !SystemParameters.HighContrast && words.TimingLine != null)
                 {
-                    _sung.Rect = new Rect(x-2,y-25,lead.Width*progress+2,50);
+                    double start = Components.KineticLyricPresenter.UseRtlShaping(phrase) ? lead.Width * (1 - progress) : 0;
+                    _sung.Rect = new Rect(x-2+start,y-25,lead.Width*progress+2,50);
                     g.PushClip(_sung);
                     Write(Measure(phrase,25,range,_lightInk,true,active:true),x,y);
                     g.Pop();

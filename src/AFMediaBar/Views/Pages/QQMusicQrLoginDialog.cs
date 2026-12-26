@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Utils;
 namespace AFMediaBar.Views.Pages;
 
 using System.IO;
@@ -203,7 +204,8 @@ internal sealed class MusicQrDialog
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.StreamSource = stream;
+        using var decoder = new ArtworkLoader.ThumbnailDecodeStream(stream);
+        bitmap.StreamSource = decoder;
         bitmap.EndInit();
         bitmap.Freeze();
         _image.Source = bitmap;

@@ -67,7 +67,7 @@ public sealed class NetEaseQrLoginService
         var handler = new HttpClientHandler
         {
             UseCookies = true,
-            AllowAutoRedirect = true
+            AllowAutoRedirect = false
         };
         var client = new HttpClient(handler)
         {
@@ -167,7 +167,7 @@ public sealed class NetEaseQrLoginService
                     : string.Empty;
 
                 var cookieString = NetEaseCookiePolicy.BuildCookieString(musicU, csrf, uid, nickName, starPid);
-                AppLogService.Current?.Info("NetEaseQr", $"网易云扫码登录成功: uid={uid}, nick={nickName}, hasStarPid={!string.IsNullOrEmpty(starPid)}");
+                AppLogService.Current?.Info("NetEaseQr", $"网易云扫码登录成功: hasStarPid={!string.IsNullOrEmpty(starPid)}");
                 return new QQMusicQrPollResult(QQMusicQrPhase.Success, parsed.Value.Message, cookieString, uid, nickName);
             default:
                 return new QQMusicQrPollResult(QQMusicQrPhase.Error, string.IsNullOrWhiteSpace(parsed.Value.Message)
@@ -366,7 +366,7 @@ public sealed class NetEaseQrLoginService
             var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ParseAccountProfile(body);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -403,7 +403,7 @@ public sealed class NetEaseQrLoginService
             var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ParseStarPlaylistId(body, uid);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

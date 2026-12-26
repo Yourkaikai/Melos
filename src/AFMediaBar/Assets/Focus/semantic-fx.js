@@ -310,6 +310,31 @@
   }
 
   // ── BACK LAYER (Drawn BEHIND Lyrics): Spotlight, Rainbow Arch, Sunburst, Planet Back-Ring, Ripples ──
+  // Keep the diffuse beam or arc on a local half-resolution surface.
+  // Once the entrance is complete, only its opacity needs to change.
+  function softPlate(ctx, motif, key, x, y, width, height, opacity, paint) {
+    const scale = .5;
+    const plate = motif.plate ??= document.createElement('canvas');
+    if (motif.plateKey !== key) {
+      const w = Math.max(1, Math.ceil(width * scale)), h = Math.max(1, Math.ceil(height * scale));
+      if (plate.width !== w) plate.width = w;
+      if (plate.height !== h) plate.height = h;
+      const g = plate.getContext('2d');
+      g.resetTransform();
+      g.clearRect(0, 0, w, h);
+      g.save();
+      g.scale(scale, scale);
+      g.translate(-x, -y);
+      paint(g, scale);
+      g.restore();
+      motif.plateKey = key;
+    }
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+    ctx.drawImage(plate, x, y, width, height);
+    ctx.restore();
+  }
+
   function drawBack(ctx, frame, plan, stage, timing, motifs, fxMode) {
     if (fxMode === 'off' || !motifs.length) return;
     const isLight = stage.polarity === 'light';
@@ -339,48 +364,53 @@
         ctx.save();
         ctx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
 
-        ctx.save();
-        if (!lowCostFx) {
-          ctx.filter = `blur(${balancedFx ? Math.min(12, blurOuter) : blurOuter}px)`;
-        }
-        const beamGrad = ctx.createLinearGradient(topX, 0, m.cx, coneH);
-        if (isLight) {
-          beamGrad.addColorStop(0, `rgba(240, 166, 62, ${(lowCostFx ? 0.16 : 0.22) * vis})`);
-          beamGrad.addColorStop(0.65, `rgba(244, 186, 94, ${(lowCostFx ? 0.11 : 0.16) * vis})`);
-          beamGrad.addColorStop(1, 'rgba(244, 186, 94, 0)');
-        } else {
-          beamGrad.addColorStop(0, `rgba(255, 245, 212, ${(lowCostFx ? 0.26 : 0.36) * vis})`);
-          beamGrad.addColorStop(0.55, `rgba(255, 238, 194, ${(lowCostFx ? 0.18 : 0.26) * vis})`);
-          beamGrad.addColorStop(0.86, `rgba(255, 232, 180, ${(lowCostFx ? 0.08 : 0.12) * vis})`);
-          beamGrad.addColorStop(1, 'rgba(255, 232, 180, 0)');
-        }
-        ctx.fillStyle = beamGrad;
-        ctx.beginPath();
-        ctx.moveTo(topX - spreadTop, topY);
-        ctx.lineTo(topX + spreadTop, topY);
-        ctx.lineTo(m.cx + spreadBot, coneH);
-        ctx.lineTo(m.cx - spreadBot * 0.86, coneH);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-
-        if (!balancedFx) {
+        const left = Math.min(topX - size * 1.2, m.cx - size * 2.8);
+        softPlate(ctx, m, [pop, tier, isLight].join(), left, topY - size,
+          m.cx + size * 2.8 - left, coneH - topY + 2 * size, vis, (ctx, scale) => {
           ctx.save();
-          if (!lowCostFx) ctx.filter = `blur(${blurCore}px)`;
-          const coreGrad = ctx.createLinearGradient(topX, 0, m.cx, m.cy + size * 0.72);
-          coreGrad.addColorStop(0, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.13 : 0.18) * vis})` : `rgba(255, 253, 240, ${(lowCostFx ? 0.22 : 0.34) * vis})`);
-          coreGrad.addColorStop(0.72, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.08 : 0.12) * vis})` : `rgba(255, 246, 215, ${(lowCostFx ? 0.14 : 0.22) * vis})`);
-          coreGrad.addColorStop(1, 'rgba(255, 246, 215, 0)');
-          ctx.fillStyle = coreGrad;
+          if (!lowCostFx) {
+            ctx.filter = `blur(${scale * (balancedFx ? Math.min(12, blurOuter) : blurOuter)}px)`;
+          }
+          const beamGrad = ctx.createLinearGradient(topX, 0, m.cx, coneH);
+          if (isLight) {
+            beamGrad.addColorStop(0, `rgba(240, 166, 62, ${(lowCostFx ? 0.16 : 0.22)})`);
+            beamGrad.addColorStop(0.65, `rgba(244, 186, 94, ${(lowCostFx ? 0.11 : 0.16)})`);
+            beamGrad.addColorStop(1, 'rgba(244, 186, 94, 0)');
+          } else {
+            beamGrad.addColorStop(0, `rgba(255, 245, 212, ${(lowCostFx ? 0.26 : 0.36)})`);
+            beamGrad.addColorStop(0.55, `rgba(255, 238, 194, ${(lowCostFx ? 0.18 : 0.26)})`);
+            beamGrad.addColorStop(0.86, `rgba(255, 232, 180, ${(lowCostFx ? 0.08 : 0.12)})`);
+            beamGrad.addColorStop(1, 'rgba(255, 232, 180, 0)');
+          }
+          ctx.fillStyle = beamGrad;
           ctx.beginPath();
-          ctx.moveTo(topX - coreTop, topY);
-          ctx.lineTo(topX + coreTop, topY);
-          ctx.lineTo(m.cx + coreBot, m.cy + size * 0.72);
-          ctx.lineTo(m.cx - coreBot * 0.88, m.cy + size * 0.72);
+          ctx.moveTo(topX - spreadTop, topY);
+          ctx.lineTo(topX + spreadTop, topY);
+          ctx.lineTo(m.cx + spreadBot, coneH);
+          ctx.lineTo(m.cx - spreadBot * 0.86, coneH);
           ctx.closePath();
           ctx.fill();
           ctx.restore();
-        }
+
+          if (!balancedFx) {
+            ctx.save();
+            if (!lowCostFx) ctx.filter = `blur(${scale * blurCore}px)`;
+            const coreGrad = ctx.createLinearGradient(topX, 0, m.cx, m.cy + size * 0.72);
+            coreGrad.addColorStop(0, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.13 : 0.18)})` : `rgba(255, 253, 240, ${(lowCostFx ? 0.22 : 0.34)})`);
+            coreGrad.addColorStop(0.72, isLight ? `rgba(246, 176, 68, ${(lowCostFx ? 0.08 : 0.12)})` : `rgba(255, 246, 215, ${(lowCostFx ? 0.14 : 0.22)})`);
+            coreGrad.addColorStop(1, 'rgba(255, 246, 215, 0)');
+            ctx.fillStyle = coreGrad;
+            ctx.beginPath();
+            ctx.moveTo(topX - coreTop, topY);
+            ctx.lineTo(topX + coreTop, topY);
+            ctx.lineTo(m.cx + coreBot, m.cy + size * 0.72);
+            ctx.lineTo(m.cx - coreBot * 0.88, m.cy + size * 0.72);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+        });
 
         const poolR = size * 1.24 * (0.94 + 0.06 * Math.sin(t * 2.8));
         const pool = ctx.createRadialGradient(m.cx, m.cy, 0, m.cx, m.cy, poolR);
@@ -440,18 +470,22 @@
           const baseY = m.cy - size * 0.14;
           ctx.save();
           ctx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
-          if (!lowCostFx) {
-            const rainbowBlur = Math.round(Math.max(4, size * 0.065));
-            ctx.filter = `blur(${balancedFx ? Math.min(6, rainbowBlur) : rainbowBlur}px)`;
-          }
-          ctx.lineCap = 'round';
-          ctx.globalAlpha = lowCostFx ? vis * 0.78 : vis;
-          bands.forEach((col, bi) => {
-            ctx.strokeStyle = col;
-            ctx.lineWidth = Math.max(3.5, size * (lowCostFx ? 0.088 : 0.066));
-            ctx.beginPath();
-            ctx.arc(m.spanCx, baseY, arcR - bi * size * 0.060, Math.PI, Math.PI + Math.PI * sweep, false);
-            ctx.stroke();
+          const pad = Math.max(16, size * .36);
+          softPlate(ctx, m, [sweep, tier, isLight].join(), m.spanCx - arcR - pad, baseY - arcR - pad,
+            2 * (arcR + pad), arcR + 2 * pad, vis, (ctx, scale) => {
+            if (!lowCostFx) {
+              const rainbowBlur = Math.round(Math.max(4, size * 0.065));
+              ctx.filter = `blur(${scale * (balancedFx ? Math.min(6, rainbowBlur) : rainbowBlur)}px)`;
+            }
+            ctx.lineCap = 'round';
+            ctx.globalAlpha = lowCostFx ? .78 : 1;
+            bands.forEach((col, bi) => {
+              ctx.strokeStyle = col;
+              ctx.lineWidth = Math.max(3.5, size * (lowCostFx ? 0.088 : 0.066));
+              ctx.beginPath();
+              ctx.arc(m.spanCx, baseY, arcR - bi * size * 0.060, Math.PI, Math.PI + Math.PI * sweep, false);
+              ctx.stroke();
+            });
           });
           ctx.restore();
         }

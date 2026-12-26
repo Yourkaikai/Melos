@@ -100,6 +100,7 @@ internal static class LyricTextEncoding
             // A normal accented letter can be followed by real typographic
             // punctuation (e.g. café…”). Don't invent a new script from it.
             if (n != count) continue;
+            if (text[i + 1] == '\u00a0' && lead != 'Ã' && char.IsLetter(lead)) continue;
             if (lead is not ('Ã' or 'Â' or 'Å' or 'Ä' or 'â' or 'ð') &&
                 text[i + 1] > 255 && (output == null || start != i) && (i + count == text.Length || text[i + count] is < 'Â' or > 'ô'))
                 continue;

@@ -7,6 +7,29 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class SessionMetadataReadTests
 {
     [TestMethod]
+    public void MyPlayerGoVideoDoesNotExposeItsTitleOrTriggerAPollingLoop()
+    {
+        var state = new SessionMetadataRead<string>();
+        var now = DateTimeOffset.UtcNow;
+        Assert.IsTrue(state.TryBeginRead(false, now, out var song));
+        Assert.IsTrue(state.TryComplete(song, "song", now));
+        state.Invalidate();
+        Assert.IsTrue(state.TryBeginRead(false, now, out var video));
+        Assert.IsTrue(state.TryComplete(video, "video", now, excluded: true));
+        Assert.IsNull(state.Value);
+        Assert.IsFalse(state.TryBeginRead(false, now.AddMinutes(1), out _));
+
+        state.Invalidate();
+        Assert.IsTrue(state.TryBeginRead(false, now, out var stale));
+        state.Invalidate();
+        Assert.IsFalse(state.TryComplete(stale, "old song", now));
+        Assert.IsNull(state.Value);
+        Assert.IsTrue(state.TryBeginRead(false, now, out var current));
+        Assert.IsTrue(state.TryComplete(current, "new song", now));
+        Assert.AreEqual("new song", state.Value);
+    }
+
+    [TestMethod]
     public void Bug330_AnOldConnectionCannotClearANewerSignalAndNewEventsStillInvalidateAnActiveRead()
     {
         var state = new SessionMetadataRead<string>();

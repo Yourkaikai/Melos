@@ -60,10 +60,7 @@ internal static class KuwoFavorite
 
                 for (int attempt = 0; attempt < 10; attempt++)
                 {
-                    if (token.WaitHandle.WaitOne(180))
-                    {
-                        token.ThrowIfCancellationRequested();
-                    }
+                    Task.Delay(180, token).GetAwaiter().GetResult();
 
                     if (!KuwoClientControls.IsCurrent(current.Window, track, token) ||
                         NativeMethods.IsIconic(current.Window) ||

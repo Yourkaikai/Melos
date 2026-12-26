@@ -104,7 +104,8 @@ public static class NetEaseTrackMetadataReader
         string? json,
         string identity,
         string? expectedTitle,
-        out NetEaseTrackMetadata metadata)
+        out NetEaseTrackMetadata metadata,
+        string? expectedArtist = null)
     {
         metadata = default;
         if (string.IsNullOrWhiteSpace(json))
@@ -142,7 +143,9 @@ public static class NetEaseTrackMetadataReader
             }
 
             track = tracks[queue.CurrentIndex];
-            if (!TitlesDescribeTheSameTrack(expectedTitle, track.Name))
+            if (!TitlesDescribeTheSameTrack(expectedTitle, track.Name) ||
+                !string.IsNullOrWhiteSpace(expectedArtist) &&
+                !NetEaseClientFavorite.SameArtist(string.Join(",", (track.Artists ?? []).Select(a => a?.Name)), expectedArtist))
             {
                 return false;
             }
@@ -211,8 +214,10 @@ public static class NetEaseTrackMetadataReader
 
         var expected = expectedTitle.Trim();
         var actual = queueTitle.Trim();
-        return expected.Contains(actual, StringComparison.OrdinalIgnoreCase) ||
-               actual.Contains(expected, StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)) return true;
+        var (shorter, longer) = expected.Length < actual.Length ? (expected, actual) : (actual, expected);
+        if (!longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase)) return false;
+        return longer[shorter.Length..].TrimStart() is [ '(' or '（' or '[', .. ];
     }
 
     private static string FirstNonEmpty(params string?[] values)

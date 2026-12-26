@@ -390,7 +390,12 @@ public sealed class HistoricalBugRegressionTests
         int start = code.IndexOf("long layoutStarted =", StringComparison.Ordinal);
         int click = code.IndexOf("DispatchSliderClick(window, point, bar.Y)", start, StringComparison.Ordinal);
         StringAssert.Contains(code[start..click], "WaitForReleaseAsync(RemainingLayoutBudget())");
-        Assert.AreEqual(2, code[start..click].Split("stillSelected, RemainingLayoutBudget())").Length - 1);
+        // BUG-905: only the first lookup accepts an index path. After revealing
+        // the footer, rescan without it. Both use the same dispatch deadline.
+        var dispatch = string.Join(" ", code[start..click].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.AreEqual(1, dispatch.Split("stillSelected, RemainingLayoutBudget(), hint)").Length - 1);
+        Assert.AreEqual(1, dispatch.Split("stillSelected, RemainingLayoutBudget())").Length - 1);
+        Assert.AreEqual(2, dispatch.Split("await ReadFooterAsync(").Length - 1);
         int verify = code.IndexOf("if (attempt >= 19", click, StringComparison.Ordinal);
         StringAssert.Contains(code[click..verify], "catch (TimeoutException)");
         StringAssert.Contains(code[click..verify], "if (clockTimedOut) return null;");

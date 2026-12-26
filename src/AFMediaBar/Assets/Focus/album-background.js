@@ -237,7 +237,7 @@
   function loadScript(name) {
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = 'amll/' + name;
+      script.src = 'amll/' + name + '?v=20261226-focus';
       script.onload = resolve;
       script.onerror = () => reject(new Error(name));
       document.head.append(script);
@@ -283,7 +283,11 @@
       mesh.setFPS(30);
       mesh.setLowFreqVolume(.08);
       canvas.addEventListener('webglcontextlost', e => { if (e.target === canvas) contextLost = true; });
-      canvas.addEventListener('webglcontextrestored', e => { if (e.target === canvas) contextLost = false; });
+      canvas.addEventListener('webglcontextrestored', e => { if (e.target === canvas) {
+        contextLost = false;
+        needsStill = true;
+        document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: lastTheme }));
+      } });
       document.body.append(canvas);
     } catch (error) {
       unavailable = true;
@@ -418,6 +422,6 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) deactivate();
   });
-  window.focusAlbum = { setPalette, getPalette: () => sourcePalette, silkFor, recolor, applyLight, lightFor, material,
+  window.focusAlbum = { releaseSleeve() { sleeveSource = ""; }, setPalette, getPalette: () => sourcePalette, silkFor, recolor, applyLight, lightFor, material,
     isTransitioning, resumeAfterPhoto, drawBackground, deactivate, dispose };
 })();

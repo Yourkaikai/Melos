@@ -271,7 +271,10 @@ public static class TaskbarRestLayoutPolicy
             double left = placements.Count == 0 ? 0 : used + sectionGap;
             double width = widthOf(component);
             // A single disc nests in the curved cap. A row of controls needs more clearance at both ends.
-            double endInset = component == TaskbarRestComponent.Artwork && placements.Count == 0 ? 2 : 6;
+            if (!double.IsFinite(width) || width <= 0 || !double.IsFinite(innerWidth)) continue;
+            bool single = placements.Count == 0 && component is TaskbarRestComponent.Artwork or TaskbarRestComponent.Volume
+                or TaskbarRestComponent.OutputDevice or TaskbarRestComponent.Favorite or TaskbarRestComponent.MediaControls;
+            double endInset = single ? 2 : 6;
             if (left + width + 2 * endInset > innerWidth)
                 continue;
 
@@ -344,6 +347,8 @@ public static class TaskbarRestLayoutPolicy
 
         var gap = Math.Max(0, sectionGap);
         var remainingWidth = availableWidth - leadingInset - trailingMargin - fixedWidth - (visible.Count - 1) * gap;
+        if (!double.IsFinite(remainingWidth) || remainingWidth < 0)
+            return ArrangeIcons(visible, widthOf, availableWidth, gap);
         var spectrumIndex = visible.IndexOf(TaskbarRestComponent.Spectrum);
         var controlsIndex = visible.IndexOf(TaskbarRestComponent.MediaControls);
         var transportGapIndex = spectrumIndex >= 0 && controlsIndex >= 0 && Math.Abs(spectrumIndex - controlsIndex) == 1

@@ -14,7 +14,7 @@
         WindowCornerPreference="DoNotRound"
         ExtendsContentIntoTitleBar="True"
         FontFamily="{DynamicResource AfSettingsTypeface}"
-        FontWeight="Normal"
+        FontWeight="{DynamicResource AppTextFontWeight}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="False"
         TextOptions.TextFormattingMode="Ideal"

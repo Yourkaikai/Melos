@@ -134,7 +134,7 @@ internal static class SettingsResetDialog
         };
         keep.SetResourceReference(FrameworkElement.StyleProperty, "AfSettingsRowDescriptionStyle");
         panel.Children.Add(keep);
-        return await dialog.ShowAsync(CancellationToken.None) == ContentDialogResult.Primary && plan.HasSelection;
+        return await dialog.ShowAsync(CancellationToken.None) == ContentDialogResult.Primary && owner.IsLoaded && plan.HasSelection;
     }
 
     internal static Task<bool> ConfirmDefaultsChangeAsync(FrameworkElement owner, bool clear, bool damaged = false) =>
@@ -158,6 +158,6 @@ internal static class SettingsResetDialog
         };
         dialog.SetResourceReference(System.Windows.FrameworkElement.StyleProperty, "AfSettingsDialogStyle");
         return await dialog.ShowAsync(CancellationToken.None) == ContentDialogResult.Primary &&
-               ReferenceEquals(source, SettingsManager.UserDefaults);
+               owner.IsLoaded && ReferenceEquals(source, SettingsManager.UserDefaults);
     }
 }

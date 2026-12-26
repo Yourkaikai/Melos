@@ -2,14 +2,15 @@
 <html lang="zh-Hans">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-orCBWnnT4/TfKy4aONhK6nfKmtg4BJHiBiRReswj64M='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="data:,">
   <title data-i18n="pageTitle">Melos 专注歌词</title>
   <link rel="preload" as="image" href="scene-previews.webp">
-  <link rel="stylesheet" href="stage.css?v=20261224-studio">
-  <link rel="stylesheet" href="verse-art.css?v=20261224-studio">
-  <link rel="stylesheet" href="studio.css?v=20261224-studio">
+  <link rel="stylesheet" href="stage.css?v=20261226-focus">
+  <link rel="stylesheet" href="verse-art.css?v=20261226-focus">
+  <link rel="stylesheet" href="studio.css?v=20261226-focus">
 </head>
 <body data-polarity="dark" class="is-quiet">
   <header class="window-chrome" id="window-chrome" hidden aria-label="窗口控制" data-i18n-aria-label="window">
@@ -45,7 +46,7 @@
       </div>
       <div id="rest-dots" aria-hidden="true" hidden><i></i><i></i><i></i></div>
       <div class="focus-empty" id="focus-empty" aria-hidden="true" hidden>
-        <div class="listening-art"><img id="focus-art" alt="" hidden>
+        <div class="listening-art"><img id="focus-art" draggable="false" alt="" hidden>
           <div class="listening-grooves"><i></i></div>
         </div>
         <strong id="focus-title"></strong>
@@ -227,6 +228,7 @@
       <label class="sr-only" for="custom-lyric-input" data-i18n="enter">输入一句歌词</label>
       <input
         id="custom-lyric-input"
+        maxlength="512"
         type="text"
         autocomplete="off"
         spellcheck="false"
@@ -268,7 +270,7 @@
         <div class="track-strip" id="track-strip" hidden>
           <input type="range" id="track-seek" aria-label="播放进度" min="0" max="1" step="0.1" value="0">
           <div class="track-readout" aria-hidden="true">
-            <div class="track-credit"><img id="track-art" alt="" hidden>
+            <div class="track-credit"><img id="track-art" draggable="false" alt="" hidden>
               <strong id="track-name"></strong><span id="track-artist"></span>
             </div>
             <span id="track-position"></span><span id="track-duration"></span>
@@ -309,7 +311,7 @@
     <button id="photo-trigger" type="button" class="is-icon" hidden aria-keyshortcuts="P" aria-haspopup="dialog" aria-controls="photo" data-i18n-title="photoKey" data-i18n-aria-label="photo">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5 9.5 4h5L16 6.5h3A2.5 2.5 0 0 1 21.5 9v8a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V9A2.5 2.5 0 0 1 5 6.5Z"/><circle cx="12" cy="12.7" r="4"/></svg>
     </button>
-    <button type="button" class="is-icon" id="dock-more" aria-controls="dock-tools" aria-label="更多控制" title="更多控制" aria-expanded="false">
+    <button type="button" class="is-icon" id="dock-more" data-i18n-title="moreControls" data-i18n-aria-label="moreControls" aria-controls="dock-tools" aria-label="更多控制" title="更多控制" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="more-dots" d="M5 12h.1M12 12h.1M19 12h.1"/><path class="more-less" d="M20 12H5m6-6-6 6 6 6"/></svg>
     </button>
   </nav>
@@ -356,7 +358,7 @@
         new Promise((resolve, reject) => {
           const script = document.createElement('script');
           script.async = false;
-          script.src = name + '?v=20261224-studio';
+          script.src = name + '?v=20261226-focus';
           script.onload = resolve;
           script.onerror = () => reject(new Error('Could not load stage module: ' + name));
           document.head.append(script);

@@ -63,7 +63,14 @@ public static class SpectrumAutoGainPolicy
     /// frame lets it decay slowly by the coefficient.
     /// </summary>
     public static float NextPeakHold(float framePeak, float previousPeakHold) =>
-        framePeak > previousPeakHold ? framePeak : previousPeakHold * PeakHoldDecayPerFrame;
+        NextPeakHold(framePeak, previousPeakHold, 1d / 60);
+
+    internal static float NextPeakHold(float framePeak, float previousPeakHold, double elapsedSeconds)
+    {
+        var peak = float.IsFinite(framePeak) ? Math.Max(0, framePeak) : 0;
+        if (!float.IsFinite(previousPeakHold) || peak >= previousPeakHold) return peak;
+        return Math.Max(peak, previousPeakHold * (float)Math.Pow(PeakHoldDecayPerFrame, Math.Max(0, elapsedSeconds) * 60));
+    }
 
     /// <summary>
     /// 由峰值保持计算本帧增益：静音门控为 0；响音乐恒 1；安静音乐按参考电平比例放大、封顶 8。
@@ -71,5 +78,5 @@ public static class SpectrumAutoGainPolicy
     /// proportionally amplified (capped at 8) for quiet music.
     /// </summary>
     public static float ComputeGain(float peakHold) =>
-        peakHold < SilenceFloor ? 0f : Math.Clamp(ReferencePeak / peakHold, 1f, MaxGain);
+        !float.IsFinite(peakHold) || peakHold < SilenceFloor ? 0f : Math.Clamp(ReferencePeak / peakHold, 1f, MaxGain);
 }

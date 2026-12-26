@@ -6,6 +6,7 @@ namespace AFMediaBar.Components;
 public partial class TaskBarMediaControl
 {
     private bool _visualThemeSubscribed;
+    internal void ReleaseCapsuleResources() => CapsuleGradFlow.ReleaseResources();
     private void InitializeCapsuleVisualThemes()
     {
         CapsuleGradFlow.AttachPointer(InteractionSurface);

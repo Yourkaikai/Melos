@@ -62,7 +62,10 @@ internal sealed class PendingSettingsEdits(AppSettings fallback, JsonSerializerO
         var merged = target.Deserialize<AppSettings>(options)!;
         if (Fallback.TaskbarDock != edited.TaskbarDock ||
             _reselected.Overlaps(["position", "taskbarBarManualPadding", "taskbarBarSlotCenter"]))
+        {
             merged.TaskbarDock = edited.TaskbarDock;
+            merged.MonitorDocks = edited.MonitorDocks;
+        }
         // A move owns both coordinates even when only one axis moved.
         var desktop = edited.DesktopCard;
         if (Fallback.DesktopCard.Left != desktop.Left || Fallback.DesktopCard.Top != desktop.Top ||

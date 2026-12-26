@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using AFMediaBar.Classes.Models;
@@ -13,22 +14,36 @@ namespace AFMediaBar.Classes.Services.Lyrics;
 public sealed record SongLyricsChoice(string Track, string Provider, string Entry)
 {
     internal const int Capacity = 64;
+    private static readonly ConditionalWeakTable<SongLyricsChoice, WeakReference<LyricsResult>> Applied = new();
+
+    // Only for players whose actual duration arrives after their SMTC snapshot.
+    // Never store title, album, performer or the song text in the settings file.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OverlayTrack { get; init; }
+
+    internal bool TryGetApplied(out LyricsResult? result)
+    {
+        result = null;
+        return Applied.TryGetValue(this, out var weak) && weak.TryGetTarget(out result);
+    }
 
     internal bool Valid =>
+        (OverlayTrack is null || OverlayTrack.Length == 64 && OverlayTrack.All(char.IsAsciiHexDigit)) &&
         Track is { Length: 64 } && Track.All(char.IsAsciiHexDigit) &&
         LyricsSourceCatalog.IsKnown(Provider) && Entry is { Length: > 0 and <= 256 } &&
         !string.IsNullOrWhiteSpace(Entry);
 
     internal static LyricsRequest Request(MediaSnapshot track)
     {
+        var source = track.LyricsSourceId ?? track.SourceId;
         var album = track.LyricsAlbum ?? track.QQAlbumTitle ?? track.KugouSession?.Album ?? "";
         var metadata = track.NormalizeLyricsMetadata
-            ? TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, track.SourceId, album)
+            ? TrackMetadataNormalizer.NormalizeForEnrichment(track.Title, track.Artist, source, album)
             : new NormalizedTrackMetadata(track.Title, track.Artist);
         return new LyricsRequest(string.IsNullOrWhiteSpace(metadata.Title) ? track.Title : metadata.Title,
-            metadata.Artist, album, track.Duration,
+            metadata.Artist, album, track.LyricsSourceDuration ?? track.Duration,
             track.NetEaseRecordingId is { Length: > 0 } id && id.All(char.IsAsciiDigit) ? id : null,
-            SourceAppId: track.SourceId) { QQTrackNumber = track.QQTrackNumber };
+            SourceAppId: source) { QQTrackNumber = track.QQTrackNumber };
     }
 
     // A stable ID wins. Otherwise keep versions, album, player and a whole-second
@@ -55,21 +70,57 @@ public sealed record SongLyricsChoice(string Track, string Provider, string Entr
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
-    internal static SongLyricsChoice? Find(AppSettings settings, LyricsRequest request)
+    private static string? OverlayKey(LyricsRequest request) =>
+        (SpotifyTransport.IsDesktopSource(request.SourceAppId) || FoobarClientTimeline.IsSource(request.SourceAppId)) &&
+        request.NetEaseSongId is null
+            ? Key(request with { DurationSeconds = 1 }) : null;
+
+    internal static SongLyricsChoice? Find(AppSettings settings, LyricsRequest request) =>
+        Match(settings.SongLyricsChoices, request, allowOverlay: false);
+
+    internal static SongLyricsChoice? Match(IReadOnlyList<SongLyricsChoice> records, LyricsRequest request, bool allowOverlay = true)
     {
-        var records = settings.SongLyricsChoices;
-        if (records.Count == 0 || Key(request) is not { } key) return null;
-        return records.FirstOrDefault(choice => choice.Track == key);
+        if (records.Count == 0) return null;
+        if (request.ChoiceDurationSeconds is > 0 and < 86400)
+            request = request with { DurationSeconds = request.ChoiceDurationSeconds };
+        if (Key(request) is not { } key)
+        {
+            if (!allowOverlay || request.DurationSeconds is > 0 || OverlayKey(request) is not { } overlay)
+                return null;
+            // No clock is available yet. Accept only a unique metadata match, then
+            // LyricsService still rechecks the provider's exact entry ID.
+            var hits = records.Where(x => x.OverlayTrack == overlay).Take(2).ToArray();
+            return hits.Length == 1 ? hits[0] : null;
+        }
+
+        if (records.FirstOrDefault(choice => choice.Track == key) is { } exact) return exact;
+        if (request.NetEaseSongId is not null || request.DurationSeconds is not double duration) return null;
+        // Match the same two-second drift accepted during live playback. Competing
+        // saved recordings never resolve by list order.
+        var rounded = Math.Round(duration, MidpointRounding.AwayFromZero);
+        SongLyricsChoice? match = null;
+        for (int i = -2; i <= 2; i++)
+        {
+            if (i == 0) continue;
+            var adjacent = Key(request with { DurationSeconds = rounded + i });
+            if (records.FirstOrDefault(choice => choice.Track == adjacent) is not { } hit) continue;
+            if (match is not null) return null;
+            match = hit;
+        }
+        return match;
     }
 
     internal static bool Remember(AppSettings settings, LyricsRequest request, LyricsAlternative? selected)
     {
         if (Key(request) is not { } key) return false;
-        var next = settings.SongLyricsChoices.Where(x => x.Track != key).ToList();
+        var previous = Find(settings, request);
+        var next = settings.SongLyricsChoices.Where(x => x.Track != key && x != previous).ToList();
         if (selected is not null)
         {
-            var choice = new SongLyricsChoice(key, selected.Provider, selected.Lyrics.TimingKey ?? "");
+            var choice = new SongLyricsChoice(key, selected.Provider, selected.Lyrics.TimingKey ?? "")
+                { OverlayTrack = OverlayKey(request) };
             if (!choice.Valid) return false;
+            Applied.Add(choice, new WeakReference<LyricsResult>(selected.Lyrics));
             next.Insert(0, choice);
         }
         settings.SongLyricsChoices = next;

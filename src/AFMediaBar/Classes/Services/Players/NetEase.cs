@@ -19,6 +19,7 @@ public sealed class NetEase : IDisposable
     private readonly string _fmQueuePath;
 
     private readonly int _pid;
+    private readonly long _created;
     private readonly ProcessMemory _process;
     private readonly nint _audioPlayerPointer;
     private readonly nint _schedulePointer;
@@ -74,6 +75,9 @@ public sealed class NetEase : IDisposable
         _playlistPath = Path.Combine(fileDirectory, "playingList");
         _fmQueuePath = Path.Combine(fileDirectory, "fmPlay");
 
+        _created = PlayerWindowAccess.CreationTime(pid);
+        if (_created == 0 || !PlayerWindowAccess.MatchesProcess(pid, "cloudmusic"))
+            throw new InvalidOperationException("Player identity unavailable.");
         using var p = Process.GetProcessById(pid);
         ProcessMemory? openedProcess = null;
 
@@ -94,7 +98,7 @@ public sealed class NetEase : IDisposable
 
                 var address = module.BaseAddress;
 
-                if (Memory.FindPattern(AudioPlayerPattern, pid, address, out var app))
+                if (Memory.FindPattern(AudioPlayerPattern, openedProcess, address, module.ModuleMemorySize, out var app))
                 {
                     var textAddress = nint.Add(app, 3);
                     var displacement = openedProcess.ReadInt32(textAddress);
@@ -102,13 +106,17 @@ public sealed class NetEase : IDisposable
                     _audioPlayerPointer = textAddress + displacement + sizeof(int);
                 }
 
-                if (Memory.FindPattern(AudioSchedulePattern, pid, address, out var asp))
+                if (Memory.FindPattern(AudioSchedulePattern, openedProcess, address, module.ModuleMemorySize, out var asp))
                 {
                     var textAddress = nint.Add(asp, 4);
                     var displacement = openedProcess.ReadInt32(textAddress);
                     _schedulePointer = textAddress + displacement + sizeof(int);
                 }
 
+                bool Inside(nint ptr, int size) =>
+                    ptr >= address && ptr - address <= module.ModuleMemorySize - size;
+                if (!Inside(_audioPlayerPointer, 0xB0) || !Inside(_schedulePointer, sizeof(double)) || !Validate(pid))
+                    throw new InvalidDataException("Unexpected player layout.");
                 break;
             }
 
@@ -139,7 +147,7 @@ public sealed class NetEase : IDisposable
     public void Dispose() => _process.Dispose();
 
     public bool Validate(int pid)
-        => pid == _pid;
+        => pid == _pid && _created != 0 && _created == PlayerWindowAccess.CreationTime(pid);
 
     /// <summary>
     /// 读取当前曲目信息；元数据先查正在播放列表，未命中再回退到私人FM 队列，
@@ -190,7 +198,7 @@ public sealed class NetEase : IDisposable
                 if (nowTick >= _nextFallbackUpgradeTick)
                 {
                     if (!TryLoadFromPlayingList(identity) &&
-                        !TryLoadFromFmQueue(identity, normalizedExpectedTitle))
+                        !TryLoadFromFmQueue(identity, normalizedExpectedTitle, normalizedExpectedArtist))
                     {
                         _nextFallbackUpgradeTick = nowTick + 2000;
                     }
@@ -222,7 +230,7 @@ public sealed class NetEase : IDisposable
             }
 
             if (!TryLoadFromPlayingList(identity) &&
-                !TryLoadFromFmQueue(identity, normalizedExpectedTitle))
+                !TryLoadFromFmQueue(identity, normalizedExpectedTitle, normalizedExpectedArtist))
             {
                 if (!string.Equals(_firstMissIdentity, identity, StringComparison.Ordinal))
                 {
@@ -349,14 +357,21 @@ public sealed class NetEase : IDisposable
         return elapsedMissMs < staleGraceWindowMs;
     }
 
+    private static string ReadSharedState(string path)
+    {
+        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd();
+    }
+
     private bool TryLoadFromPlayingList(string identity)
     {
         string? json;
         try
         {
-            json = File.Exists(_playlistPath) ? File.ReadAllText(_playlistPath) : null;
+            json = File.Exists(_playlistPath) ? ReadSharedState(_playlistPath) : null;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 客户端正在写这个文件（共享冲突）：临时的，下一次轮询再试。
             // The client is writing the file right now (a sharing violation): transient, retried on the next poll.
@@ -380,19 +395,19 @@ public sealed class NetEase : IDisposable
     /// <param name="identity">内存里读到的曲目 id。/ Track id read from memory.</param>
     /// <param name="expectedTitle">SMTC 报出的曲名；为空时不做校验。/ Title SMTC reports; empty skips the check.</param>
     /// <returns>是否命中。/ Whether metadata was resolved.</returns>
-    private bool TryLoadFromFmQueue(string identity, string? expectedTitle)
+    private bool TryLoadFromFmQueue(string identity, string? expectedTitle, string? expectedArtist)
     {
         string? json;
         try
         {
-            json = File.Exists(_fmQueuePath) ? File.ReadAllText(_fmQueuePath) : null;
+            json = File.Exists(_fmQueuePath) ? ReadSharedState(_fmQueuePath) : null;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
         }
 
-        if (!NetEaseTrackMetadataReader.TryReadFromFmQueue(json, identity, expectedTitle, out var metadata))
+        if (!NetEaseTrackMetadataReader.TryReadFromFmQueue(json, identity, expectedTitle, out var metadata, expectedArtist))
         {
             return false;
         }
@@ -501,48 +516,38 @@ public sealed class NetEase : IDisposable
     {
         var audioPlayInfo = _process.ReadInt64(_audioPlayerPointer, 0x50);
 
-        if (audioPlayInfo == 0)
-        {
-            return string.Empty;
-        }
+        if (audioPlayInfo < 0x10000 || audioPlayInfo > long.MaxValue - 0x30) return string.Empty;
 
-        var strPtr = audioPlayInfo + 0x10;
+        var strPtr = (nint)(audioPlayInfo + 0x10);
+        var length = _process.ReadInt64(strPtr, 0x10);
+        var capacity = _process.ReadInt64(strPtr, 0x18);
+        if (!TryStringLayout(length, capacity, out bool inline)) return string.Empty;
+        var address = inline ? strPtr : (nint)_process.ReadInt64(strPtr);
+        if (address < 0x10000 || address > long.MaxValue - length) return string.Empty;
 
-        var strLength = _process.ReadInt64((nint)strPtr, 0x10);
-        if (strLength <= 0 || strLength > 512)
-        {
-            return string.Empty;
-        }
+        var data = _process.ReadBytes(address, (int)length);
+        if (_process.ReadInt64(_audioPlayerPointer, 0x50) != audioPlayInfo ||
+            _process.ReadInt64(strPtr, 0x10) != length || _process.ReadInt64(strPtr, 0x18) != capacity ||
+            (!inline && _process.ReadInt64(strPtr) != address)) return string.Empty;
+        return DecodeSongIdentity(data);
+    }
 
-        // small string optimization
-        byte[] strBuffer;
+    internal static bool TryStringLayout(long length, long capacity, out bool inline)
+    {
+        inline = capacity == 15;
+        return length is > 0 and <= 512 && capacity is >= 15 and <= int.MaxValue && length <= capacity;
+    }
 
-        if (strLength <= 15)
-        {
-            strBuffer = _process.ReadBytes((nint)strPtr, (int)strLength);
-        }
-        else
-        {
-            var strAddress = _process.ReadInt64((nint)strPtr);
-            strBuffer = _process.ReadBytes((nint)strAddress, (int)strLength);
-        }
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-        var str = Encoding.UTF8.GetString(strBuffer);
-
-        if (string.IsNullOrEmpty(str))
-        {
-            return string.Empty;
-        }
-
-        // 内存里的字符串形如 "<songid>_…"，id 就是下划线之前的那一段。没有下划线时整段就是 id：
-        // 越界切片会抛 ArgumentOutOfRangeException，而它会被轮询循环当成"内存读取失败"吞掉并重建读取器——
-        // 表现是这一首歌永远没有来源补充，且没有任何一条日志指向真正的原因。
-        // The string in memory looks like "<songid>_…", so the id is what precedes the underscore. Without an underscore the whole
-        // string is the id: slicing out of range throws ArgumentOutOfRangeException, which the poll loop swallows as "the memory read
-        // failed" and rebuilds the reader for — the symptom being a track that never gets source enrichment, with no log line
-        // pointing at the real cause.
-        var separator = str.IndexOf('_');
-        return (separator > 0 ? str[..separator] : str).TrimEnd('\0').Trim();
+    internal static string DecodeSongIdentity(byte[] data)
+    {
+        string value;
+        try { value = StrictUtf8.GetString(data); }
+        catch (DecoderFallbackException) { return string.Empty; }
+        int separator = value.IndexOf('_');
+        var id = separator < 0 ? value : value[..separator];
+        return id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ? id : string.Empty;
     }
 
     #endregion

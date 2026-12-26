@@ -40,7 +40,7 @@ public sealed class MediaCommandSourceTests
         public Task<bool> TryCycleRepeatModeAsync(CancellationToken cancellationToken = default) => Dispatch("Repeat");
 
         public Task<bool> TrySeekAsync(MediaSnapshot snapshot, double positionSeconds, Func<bool>? stillSelected = null,
-            CancellationToken cancellationToken = default) => throw new AssertFailedException("Unexpected seek.");
+            CancellationToken cancellationToken = default) => Dispatch($"seek:{positionSeconds}");
     }
 
     [STATestMethod]
@@ -74,6 +74,42 @@ public sealed class MediaCommandSourceTests
         finally { SettingsManager.Replace(previous); }
     }
 
+    [STATestMethod]
+    [DataRow("return")]
+    [DataRow("fail")]
+    [DataRow("throw")]
+    public Task Bug719_OnlyDispatchedSeeksNotifyAndAlwaysFinish(string outcome) =>
+        RunDelayedCommandAsync("seek", outcome);
+
+    private static async Task CheckSeekDispatchAsync(MediaSessionService service, Player player, string outcome)
+    {
+        var events = new List<bool>();
+        service.SeekDispatchChanged += events.Add;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await service.SeekWithReadbackAsync(0, cancellation: cancelled.Token);
+        Assert.AreEqual(0, events.Count);
+
+        var first = service.SeekWithReadbackAsync(0);
+        var skipped = service.SeekWithReadbackAsync(30);
+        var latest = service.SeekWithReadbackAsync(1);
+        CollectionAssert.AreEqual(new[] { true }, events);
+        if (outcome == "throw")
+        {
+            player.First.SetException(new InvalidOperationException("Test player"));
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => first);
+        }
+        else
+        {
+            player.First.SetResult(outcome == "return");
+            Assert.AreEqual(SeekDispatchResult.Failed, await first, "The newer preview must win.");
+        }
+        Assert.AreEqual(SeekDispatchResult.Failed, await skipped);
+        Assert.AreEqual(SeekDispatchResult.PendingAsync, await latest);
+        CollectionAssert.AreEqual(new[] { "seek:0", "seek:1" }, player.Calls);
+        CollectionAssert.AreEqual(new[] { true, false, true, false }, events);
+    }
+
     private static async Task RunDelayedCommandAsync(string action, string change, int delta = 0)
     {
         // Use the production queues and publishing method without starting a system catalog, player, or WPF app.
@@ -87,7 +123,7 @@ public sealed class MediaCommandSourceTests
         var track = MediaSnapshot.Disconnected with
         {
             IsConnected = true, SourceId = player.PrimarySourceId, Title = "Song", IsPlaying = true,
-            CanPlayPause = true, CanSkipNext = true, CanSkipPrevious = true, CanChangeRepeat = true, RepeatMode = MediaRepeatMode.All
+            CanSeek = action == "seek", Duration = 240, CanPlayPause = true, CanSkipNext = true, CanSkipPrevious = true, CanChangeRepeat = true, RepeatMode = MediaRepeatMode.All
         };
         var confirmation = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         Set("_catalog", catalog);
@@ -111,6 +147,11 @@ public sealed class MediaCommandSourceTests
         try
         {
             Show(track);
+            if (action == "seek")
+            {
+                await CheckSeekDispatchAsync(service, player, change);
+                return;
+            }
             Task<WheelTooltipResult?>? wheel = action == "wheel"
                 ? new GlobalInteractionRouter(service, null!).ExecuteWheelAsync(delta, true, false, false)
                 : null;

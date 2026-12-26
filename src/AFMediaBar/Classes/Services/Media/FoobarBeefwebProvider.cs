@@ -42,7 +42,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private const int ApiDisabledBackoffMilliseconds = 10_000;
     private const int IdlePollMilliseconds = 2_500;
 
-    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromMilliseconds(900) };
+    private static readonly HttpClient SharedHttp = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromMilliseconds(900) };
 
     private readonly HttpClient _http;
     private readonly string _baseUrl;
@@ -58,7 +59,10 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     private readonly object _lookupGate = new();
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
 
+    private readonly object _stateGate = new();
+    private long _repeatGeneration;
     private CancellationTokenSource? _cancellation;
+    private volatile MemoryPruneLevel _pruneLevel;
     private CancellationTokenSource? _lyricsLookup;
     private string? _currentTrackKey;
     private readonly ProviderSnapshotState _snapshots = new();
@@ -169,21 +173,18 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     }
 
     /// <inheritdoc />
+    private bool CanPoll() => !_isDisposed && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+        MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+
     public void Start()
     {
-        if (_isDisposed || _cancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
-        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
+        MediaProviderPolling.Start(ref _cancellation, CanPoll, PollAsync);
     }
 
     /// <inheritdoc />
     public void Prune(MemoryPruneLevel level)
     {
+        _pruneLevel = level;
         if (_isDisposed)
         {
             return;
@@ -234,6 +235,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     /// <inheritdoc />
     public async Task<bool> TryExecuteCommandAsync(MediaTransportCommand command, CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested || !CanPoll()) return false;
         if (_isDisposed || !_isProcessRunning())
         {
             return false;
@@ -294,7 +296,8 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         Func<bool>? stillSelected = null,
         CancellationToken cancellationToken = default)
     {
-        if (_isDisposed || !double.IsFinite(positionSeconds) || positionSeconds < 0 || !_isProcessRunning() ||
+        if (!CanPoll() || cancellationToken.IsCancellationRequested || !MediaProviderPolling.SameTrack(_snapshots.Current, snapshot) ||
+            !double.IsFinite(positionSeconds) || positionSeconds < 0 || !_isProcessRunning() ||
             (!_beefwebAvailable && _lastState is null) ||
             (stillSelected is not null && !stillSelected()))
         {
@@ -325,12 +328,13 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     /// <inheritdoc />
     public async Task<bool> TryCycleRepeatModeAsync(CancellationToken cancellationToken = default)
     {
-        if (_isDisposed || !_isProcessRunning() || (!_beefwebAvailable && _lastState is null))
+        if (cancellationToken.IsCancellationRequested || !CanPoll() || !_isProcessRunning() || (!_beefwebAvailable && _lastState is null))
         {
             return false;
         }
 
-        var state = _lastState;
+        BeefwebPlayerState? state;
+        lock (_stateGate) state = _lastState;
         if (state is null || !state.Value.HasPlaybackOrder)
         {
             var refreshed = await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false);
@@ -340,7 +344,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             }
 
             state = refreshed;
-            _lastState = state;
+            lock (_stateGate) _lastState = state;
         }
 
         if (!TryResolveNextPlaybackOrderIndex(state.Value, out var nextIndex))
@@ -364,7 +368,12 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             // Read back immediately so UI mode glyph/tooltip updates without waiting for the next poll cycle.
             if (await FetchPlayerStateAsync(cancellationToken).ConfigureAwait(false) is { } updated && !updated.IsStopped)
             {
-                PublishState(updated, DateTimeOffset.UtcNow, cancellationToken);
+                lock (_stateGate)
+                {
+                    if (!CanPoll() || cancellationToken.IsCancellationRequested) return false;
+                    _repeatGeneration++;
+                    PublishState(updated, DateTimeOffset.UtcNow, cancellationToken);
+                }
             }
 
             SignalWake();
@@ -379,7 +388,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     /// <inheritdoc />
     public void ForceRefreshNow()
     {
-        if (_isDisposed)
+        if (!CanPoll())
         {
             return;
         }
@@ -466,7 +475,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
     {
         try
         {
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && CanPoll())
             {
                 if (!_isProcessRunning())
                 {
@@ -477,6 +486,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     continue;
                 }
 
+                var generation = Volatile.Read(ref _repeatGeneration);
                 var now = DateTimeOffset.UtcNow;
                 var shouldProbeBeefweb = _beefwebAvailable || now >= _nextBeefwebProbeAt;
                 BeefwebPlayerState? state = null;
@@ -506,12 +516,14 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                         apiReachable = false;
                     }
 
+                    token.ThrowIfCancellationRequested();
                     _beefwebAvailable = apiReachable;
                     _nextBeefwebProbeAt = apiReachable
                         ? DateTimeOffset.MinValue
                         : DateTimeOffset.UtcNow.AddMilliseconds(ApiDisabledBackoffMilliseconds);
                 }
 
+                token.ThrowIfCancellationRequested();
                 if (!apiReachable)
                 {
                     if (_hasNativeSmtcSession || _readWindowFallback is null)
@@ -522,6 +534,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                     }
 
                     var windowState = _readWindowFallback();
+                    token.ThrowIfCancellationRequested();
                     if (windowState is not null)
                     {
                         var playing = PublishWindowFallbackState(windowState, DateTimeOffset.UtcNow, token);
@@ -541,7 +554,11 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 {
                     _consecutiveStoppedPolls = 0;
                     _transientStopGraceUntil = DateTimeOffset.MinValue;
-                    PublishState(active, DateTimeOffset.UtcNow, token);
+                    lock (_stateGate)
+                    {
+                        if (generation != _repeatGeneration || token.IsCancellationRequested) continue;
+                        PublishState(active, DateTimeOffset.UtcNow, token);
+                    }
                     var delay = active.IsPlaying
                         ? ScalePollDelay(_pollIntervalMilliseconds)
                         : Math.Max(_pollIntervalMilliseconds, PausedPollMilliseconds);
@@ -565,16 +582,15 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_isDisposed || token.IsCancellationRequested)
         {
         }
         finally
         {
-            if (ReferenceEquals(_cancellation, cancellation))
-            {
-                _cancellation = null;
-            }
-
+            Interlocked.CompareExchange(ref _cancellation, null, cancellation);
             cancellation.Dispose();
         }
     }
@@ -883,13 +899,14 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 SourceAppId: FoobarSourceId,
                 ArtistSeparators: settings.LyricsArtistSeparators.Separators);
 
+            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
                 return;
             }
 
-            _lyricsCache.Set(trackKey, result);
+            _lyricsCache.Set(trackKey, result, binding);
             if (result is not null)
             {
                 ShowLyrics(result);
@@ -946,19 +963,23 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
 
     private void StopPolling()
     {
-        var cancellation = _cancellation;
-        _cancellation = null;
-        try
-        {
-            cancellation?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        MediaProviderPolling.Stop(ref _cancellation);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
+            e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
+        {
+            if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+            {
+                StopPolling();
+                ClearActiveTrack();
+                return;
+            }
+            ForceRefreshNow();
+        }
+
         if (!LyricsCacheInvalidationPolicy.ShouldClearCache(e.PropertyName, e.ResetScope))
         {
             return;
@@ -1015,8 +1036,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
         {
             try
             {
-                using var cached = Process.GetProcessById(cachedPid);
-                if (!cached.HasExited && string.Equals(cached.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+                if (PlayerWindowAccess.MatchesProcess(cachedPid, ProcessName))
                 {
                     return true;
                 }
@@ -1043,9 +1063,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             var pid = unchecked((int)windowPid);
             try
             {
-                using var candidate = Process.GetProcessById(pid);
-                if (!candidate.HasExited &&
-                    string.Equals(candidate.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
+                if (PlayerWindowAccess.MatchesProcess(pid, ProcessName))
                 {
                     _cachedProcessId = pid;
                     return true;
@@ -1073,7 +1091,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
                 {
                     try
                     {
-                        if (!process.HasExited)
+                        if (PlayerWindowAccess.MatchesProcess(process.Id, ProcessName))
                         {
                             discoveredPid = process.Id;
                         }
@@ -1196,25 +1214,18 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             return MediaRepeatMode.Unavailable;
         }
 
-        var name = orderNames[index].Trim();
-        if (name.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
-            name.Contains("track", StringComparison.OrdinalIgnoreCase))
-        {
-            return MediaRepeatMode.One;
-        }
-
-        if (name.Contains("repeat", StringComparison.OrdinalIgnoreCase))
-        {
-            return MediaRepeatMode.All;
-        }
-
-        if (name.Contains("shuffle", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("random", StringComparison.OrdinalIgnoreCase))
-        {
+        var name = orderNames[index].Trim().ToLowerInvariant();
+        if (name.Contains("shuffle") || name.Contains("random") || name.Contains("随机") ||
+            name.Contains("隨機") || name.Contains("乱序") || name.Contains("亂序"))
             return MediaRepeatMode.Shuffle;
-        }
-
-        return MediaRepeatMode.Off;
+        if (name.Contains("单曲") || name.Contains("單曲") || name.Contains("repeat") && name.Contains("track"))
+            return MediaRepeatMode.One;
+        if (name.Contains("repeat") || name.Contains("循环") || name.Contains("循環") ||
+            name.Contains("重复") || name.Contains("重複"))
+            return MediaRepeatMode.All;
+        if (name.Contains("default") || name.Contains("默认") || name.Contains("預設") ||
+            name.Contains("顺序") || name.Contains("順序")) return MediaRepeatMode.Off;
+        return MediaRepeatMode.Unavailable;
     }
 
     internal static bool TryResolveNextPlaybackOrderIndex(BeefwebPlayerState state, out int targetIndex)
@@ -1226,21 +1237,16 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             return false;
         }
 
-        var defaultIdx = FindOrderIndex(names, n => n.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
-                                                    n.Contains("default", StringComparison.OrdinalIgnoreCase));
-        var repeatPlaylistIdx = FindOrderIndex(names, n => n.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
-                                                           !n.Contains("track", StringComparison.OrdinalIgnoreCase));
-        var repeatTrackIdx = FindOrderIndex(names, n => n.Contains("repeat", StringComparison.OrdinalIgnoreCase) &&
-                                                        n.Contains("track", StringComparison.OrdinalIgnoreCase));
+        int Find(MediaRepeatMode mode) => Array.FindIndex(names, n =>
+            MapPlaybackOrderToRepeatMode([n], 0) == mode);
+        var defaultIdx = Find(MediaRepeatMode.Off);
+        var repeatPlaylistIdx = Find(MediaRepeatMode.All);
+        var repeatTrackIdx = Find(MediaRepeatMode.One);
         var shuffleIdx = FindOrderIndex(names, n => n.Contains("shuffle", StringComparison.OrdinalIgnoreCase) &&
-                                                    n.Contains("track", StringComparison.OrdinalIgnoreCase));
-        if (shuffleIdx < 0)
-        {
-            shuffleIdx = FindOrderIndex(names, n => n.Contains("shuffle", StringComparison.OrdinalIgnoreCase) ||
-                                                    n.Contains("random", StringComparison.OrdinalIgnoreCase));
-        }
+            n.Contains("track", StringComparison.OrdinalIgnoreCase));
+        if (shuffleIdx < 0) shuffleIdx = Find(MediaRepeatMode.Shuffle);
+        if (state.RepeatMode == MediaRepeatMode.Unavailable) return false;
 
-        // Standard 4-step Melos cycle: Default (Off) -> Repeat (playlist) (All) -> Repeat (track) (One) -> Shuffle (tracks) -> Default.
         int[] cycle = state.RepeatMode switch
         {
             MediaRepeatMode.Off => [repeatPlaylistIdx, repeatTrackIdx, shuffleIdx, defaultIdx],
@@ -1259,8 +1265,7 @@ public sealed class FoobarBeefwebProvider : IControllableMediaSourceProvider, IM
             }
         }
 
-        targetIndex = (state.PlaybackOrderIndex + 1) % names.Length;
-        return targetIndex != state.PlaybackOrderIndex;
+        return false;
     }
 
     private static int FindOrderIndex(IReadOnlyList<string> names, Func<string, bool> predicate)

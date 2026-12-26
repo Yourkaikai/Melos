@@ -19,6 +19,8 @@ internal static class SodaClientControls
     private const int LinkRole = 30;
     private const int TextRole = 41;
 
+    internal static readonly SemaphoreSlim SharedAccess = new(1, 1);
+
     internal static SodaClientReading? Read(CancellationToken token) => Access(null, null, token);
 
     internal static SodaClientReading? Favorite(MediaSnapshot track, bool? target, CancellationToken token,
@@ -132,13 +134,23 @@ internal static class SodaClientControls
         while ((host = NativeMethods.FindWindowEx(0, host, "Chrome_WidgetWin_1", "汽水音乐")) != 0)
         {
             if (NativeMethods.GetWindowThreadProcessId(host, out int pid) == 0 || pid <= 0) continue;
-            using var process = Process.GetProcessById(pid);
-            if (!string.Equals(process.ProcessName, "SodaMusic", StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (process.HasExited || !string.Equals(process.ProcessName, "SodaMusic", StringComparison.OrdinalIgnoreCase)) continue;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+            {
+                continue;
+            }
             var renderer = NativeMethods.FindWindowEx(host, 0, "Chrome_RenderWidgetHostHWND", null);
-            if (!BackgroundPlayerWindow.Owns(renderer, pid)) continue;
-            // Two independent installations must never receive each other's transport commands.
-            if (result.HasValue || NativeMethods.FindWindowEx(host, renderer, "Chrome_RenderWidgetHostHWND", null) != 0)
-                return null;
+            if (!BackgroundPlayerWindow.Owns(renderer, pid) ||
+                NativeMethods.FindWindowEx(host, renderer, "Chrome_RenderWidgetHostHWND", null) != 0) continue;
+            if (result is { } previous)
+            {
+                if (previous.Item3 != pid) return null;
+                if (PlayerWindowAccess.Area(previous.Item1) >= PlayerWindowAccess.Area(host)) continue;
+            }
             result = (host, renderer, pid);
         }
         return result;

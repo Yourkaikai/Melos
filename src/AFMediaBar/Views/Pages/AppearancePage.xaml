@@ -230,7 +230,7 @@
                                     <TextBlock
                                         Margin="0,4,0,0"
                                         FontSize="11.5"
-                                        FontWeight="Normal"
+                                        FontWeight="{DynamicResource AppTextFontWeight}"
                                         Foreground="#A8FFFFFF"
                                         Text="{DynamicResource Loc.Appearance.Preview.DarkWallpaper}" />
                                 </StackPanel>
@@ -247,7 +247,7 @@
                                     <TextBlock
                                         Margin="0,4,0,0"
                                         FontSize="11.5"
-                                        FontWeight="Normal"
+                                        FontWeight="{DynamicResource AppTextFontWeight}"
                                         Foreground="#A6191919"
                                         Text="{DynamicResource Loc.Appearance.Preview.LightWallpaper}" />
                                 </StackPanel>

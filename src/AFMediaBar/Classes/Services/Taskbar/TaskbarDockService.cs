@@ -36,8 +36,12 @@ public class TaskbarDockService : ITaskbarDockService
 
     // Follow the tray's actual Z order, including when Explorer yields to a fullscreen
     // application. Do not pin the capsule above Start, flyouts or other topmost windows.
-    internal static bool AlignIndependent(DockBinding binding, RECT area, bool move)
+    internal static bool AlignIndependent(DockBinding binding, RECT area, bool move) =>
+        AlignIndependent(binding, area, move, out _);
+
+    internal static bool AlignIndependent(DockBinding binding, RECT area, bool move, out bool orderMismatch)
     {
+        orderMismatch = false;
         if (!binding.IsCurrent || !IsWindowVisible(binding.Tray) ||
             (move && (area.Right <= area.Left || area.Bottom <= area.Top)))
             return false;
@@ -45,6 +49,7 @@ public class TaskbarDockService : ITaskbarDockService
         bool top = (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0;
         bool wasTop = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0;
         bool aligned = after == binding.Child && top == wasTop;
+        orderMismatch = !aligned;
         if (aligned && !move)
             return true;
         if (after == 0 || after == binding.Child || (!top && (GetWindowLong(after, GWL_EXSTYLE) & Topmost) != 0))
@@ -72,6 +77,14 @@ public class TaskbarDockService : ITaskbarDockService
             return true;
 
         // If Explorer has already yielded its topmost band, the capsule must yield as well.
+        // Never raise above a protected foreground surface intersecting the tray.
+        // Recover a lost topmost band only when the rejected neighbour is clear.
+        if (error == accessDenied && (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) != 0 &&
+            (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) == 0 &&
+            GetWindow(binding.Tray, Previous) == after && GetWindowRect(binding.Tray, out var tray) &&
+            IsClearOfTray(after, tray) && binding.IsCurrent)
+            return PositionPopup(binding.Child, -1, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top,
+                PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE));
         bool demote = (GetWindowLong(binding.Child, GWL_EXSTYLE) & Topmost) != 0 &&
                       (GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost) == 0;
         if (!move && !demote) return true;
@@ -192,11 +205,8 @@ public class TaskbarDockService : ITaskbarDockService
         if (monitors.Count == 2)
         {
             var hwnd = FindWindow("Shell_SecondaryTrayWnd", null);
-            if (hwnd != IntPtr.Zero && Matches(hwnd, false))
+            if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd) && Matches(hwnd, false))
                 return hwnd;
-
-            isMainTaskbarSelected = true;
-            return mainHwnd;
         }
 
         // 多于两个监视器：枚举所有窗口以查找属于选定监视器的 Shell_SecondaryTrayWnd
@@ -207,7 +217,8 @@ public class TaskbarDockService : ITaskbarDockService
         StringBuilder className = new(256); // 256 是最大类名长度 256 is the maximum class name length
         IntPtr CheckWindowClass(IntPtr wnd)
         {
-            GetClassName(wnd, className, className.Capacity);
+            if (!IsWindowVisible(wnd) || GetClassName(wnd, className, className.Capacity) == 0)
+                return IntPtr.Zero;
             if (className.ToString() == "Shell_SecondaryTrayWnd" && Matches(wnd, false))
             {
                 return wnd;

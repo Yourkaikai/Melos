@@ -20,8 +20,17 @@ internal static class SleeveCue
         if (lines.Count==0 || duration<=0) return null;
         int first = LyricLineIndexPolicy.FindIndex(lines,initial);
         int step = (int)Math.Round(angle*3/Math.PI);
-        int next = Math.Clamp(first+step,0,lines.Count-1);
-        if (step==0 || first==next || first<0 && step<0) return null;
+        int next = first;
+        for (int remaining = step; remaining != 0; remaining -= Math.Sign(step))
+        {
+            int candidate = next + Math.Sign(step);
+            while (candidate >= 0 && candidate < lines.Count &&
+                (string.IsNullOrWhiteSpace(lines[candidate].Text) || next >= 0 && lines[candidate].Start == lines[next].Start))
+                candidate += Math.Sign(step);
+            if (candidate < 0 || candidate >= lines.Count) break;
+            next = candidate;
+        }
+        if (first == next || next < 0) return null;
         return Math.Clamp(lines[next].Start,0,duration);
     }
 }

@@ -139,7 +139,7 @@ internal static class QQMusicCatalogLookup
         {
             return (null, false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or Newtonsoft.Json.JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException or Newtonsoft.Json.JsonException)
         {
             return (null, false);
         }
@@ -238,6 +238,6 @@ internal static class QQMusicCatalogLookup
         var separators = request.ArtistSeparators ?? ArtistSeparatorSettings.Default.Separators;
         var expected = ArtistSeparatorPolicy.Split(request.Artist, separators);
         return expected.Length == singers.Length &&
-            expected.Zip(singers, (exp, act) => QQMusicDesktopCatalog.SameArtist(exp, act, allowAlias)).All(match => match);
+            QQMusicDesktopCatalog.MatchArtists(expected, singers, (exp, act) => QQMusicDesktopCatalog.SameArtist(exp, act, allowAlias));
     }
 }

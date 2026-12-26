@@ -2238,3 +2238,1042 @@
 - **根因**　单句在有逐字时间时复用了多句上下文的预读层，按 51% 的峰值透明度画出未到时间的字形。只有行时间的歌曲走另一条路径。
 - **修复**　预读层限于多句。单句按原有逐字时刻入场，保留长音进度、翻译、暂停定位、减少动态效果和无逐字时序的逐行回退。
 - **回归锚点**　FocusHandshakeAndWin10CardTests.Bug701、tests/focus-verse-art.test.mjs 和 tests/focus-paused-cue-timing.test.mjs 覆盖延迟入声、回拖、星尘、整句、上下行与句间空白。
+
+### BUG-719｜进度回拖后若胶囊意外丢层、隐藏或丢失绘制区域，恢复过慢
+
+- **复现**　任务栏胶囊回拖到 0:00 后再次小幅跳转，有一次短暂消失。隔离桌面在按下 430 毫秒后分别模拟层级错位、窗口隐藏和空裁剪，原有高性能档在 1,007 至 1,109 毫秒后才恢复命中。真实现场尚未捕获消失瞬间。
+- **根因**　已确认恢复时机存在空档。鼠标按下后仅连续校正层级约 288 毫秒，拖动、播放器处理和回读可能更久。若原生窗口状态异常且恰好没有收到通知，只能等后续常规定位。尚不能据此确认原反馈的触发原因。
+- **修复**　拖动及实际派发跳转时短时核对原停靠窗口、可见性和绘制区域。完成后再观察 350 毫秒，未收到结束通知时沿用 4 秒超时。沿用正常显示策略、异步任务栏响应确认和层级规则，不重发播放命令。仅异常或意外收起时记本地诊断。
+- **回归锚点**　MediaCommandSourceTests.Bug719、TaskbarDeadlockAndAutoHideTests.Bug719 和 Bug686。覆盖连续回拖、排队取消、失败与异常、超时、停靠更换、菜单遮挡和正常隐藏。隔离桌面使用真实 WPF 宿主与模拟任务栏，另测 30、60、240 帧。
+
+### BUG-722｜设置页点开「分组」或搜索下拉框后，点击页面空白处、标题栏或切窗不自动收起
+
+- **复现**　DBG-036。打开设置页后点击搜索栏右侧「分组」按钮展开 `SearchPopup`，再用鼠标点击设置页空白背景、页头、标题栏或切换到其他应用，下拉框保持常驻不收起。
+- **根因**　为避免 `Popup.StaysOpen="False"` 捕获鼠标导致重击输入框/分组按钮弹回或吞掉外部控件首击，`SearchPopup` 保持 `StaysOpen="True"`；但窗口仅在 `SearchInput` 失去键盘焦点、`Esc` 或再点分组按钮时关闭弹窗。点击设置页内空白区（`NavigationView`/`ScrollViewer`/`SettingsGroup`/`SettingsRow` 等容器默认不夺走键盘焦点）、Win32 非客户区标题栏或切出窗口均不转移 `SearchInput` 键盘/逻辑焦点，导致弹窗常驻或在切回窗口时因逻辑焦点仍停在搜索框而自动弹回。
+- **修复**　在 `SettingsWindow` 新增窗口级 `OnPreviewMouseDown`（排除 `SearchSurface` 与 `SearchPopup.Child` 后立即收起弹窗且不置 `e.Handled`；延迟至 `DispatcherPriority.Input` 复查，若自然鼠标路由未将焦点移给外部可获焦控件则调 `CancelSearch()` 将焦点安全交还页面，保留 `Ctrl+F`/`Tab` 键盘路由与外部控件首击生效）；非客户区标题栏左右键点击直接调 `CancelSearch()`；`OnDeactivated` 关闭弹窗并同步更新 `FocusManager.SetFocusedElement`（不抢外部窗口激活）防切回窗口时弹回。
+- **回归锚点**　SettingsSearchPopupTests.Bug722_ClickOutsideSearchSurfaceOrPopupDismissesWithoutBreakingInternalTargets 覆盖搜索区/弹窗内保留、空白区与非 Visual `Run`/外部按钮判定，以及无 `Keyboard.ClearFocus()`、延迟 `CancelSearch()`、非客户区收起与失活清理逻辑焦点守卫。
+
+### BUG-723｜YouTube Music PWA 诊断面板漏识别，且切歌瞬间易断连并停留在未连接状态
+
+- **复现**　DBG-030。使用浏览器安装的 YouTube Music PWA 时，未连上状态下的连接诊断与手动指引里没有 YouTube Music 项；带空格的 `YouTube Music` 标识未被专用音乐来源表与进程解析表收录；走网页兼容轮询切歌时，若新歌 DOM 加载短暂返回空读或触发停滞断开，胶囊直接掉线且后续切歌不再自动恢复，必须手动点「重新连接播放器」。
+- **根因**　四处叠加：① `MediaSourceKindPolicy.YouTubeMusicIdFragments` 缺少 `"youtube music"`，`MediaSourceProcessResolver` 未复用该表且漏掉 `"pear-desktop"`，`RunningPlayerDiagnosticPolicy.KnownPlayers` 与 `ConnectionPanelStatePolicy.ManualGuideOptions` 未收录 YouTube Music；② `YouTubeMusicWebPollPolicy.SmtcMismatchNullGraceMilliseconds` 仅 1,000 ms，且空读计时基于距上次成功轮询耗时，在常规 1s/Idle 3s/低配档位下首次空读即可直接越过阈值断连；③ 断连后浏览器 SMTC 再次上报新歌 `MediaPropertiesChanged` 时，`QueueMediaChange` 在默认关闭「允许浏览器网页与其他播放器」下提前返回，未触发 `DiscoverPlayingBrowsers`；④ 曲末停滞触发 `DismissStalledPage` 时，新歌元数据往往已提前发出，冷却后缺少单次自愈复查。
+- **修复**　补全 `youtube music` 来源片段、进程解析表、诊断目录（同时识别独立封装进程与已发现的 Chrome/Edge PWA 会话）及三语简明指引；空读宽限改从首次空读打点计时并提至 2,200 ms，且将空读保持期纳入 `ResolvePollInterval` 稳定维持 500 ms 快轮询不被 `PollSelected` 覆写；仅在近期刚从该浏览器断连的 15 秒恢复窗内允许有效元数据/播放事件清除冷却（配 600 ms 防抖）并触发后台重发现，普通无 YTM 历史的浏览器事件严格保持 5s/15s/档位冷却；`DismissStalledPage` 冷却到期补一次单次不循环的 `StallRecoveryDue` 复查（复用 `OnBrowserPlaybackReady` 尊重手动选源与活跃播放器）。
+- **回归锚点**　VerifiedYouTubeMusicFallbackTests.Bug723_YouTubeMusicPwaDetectionDiagnosticAndTrackSwitchReconnect 与 MediaSourceKindPolicyTests / SourcePolicyCopyIsAlignedAcrossAllThreeLocalesWithoutDeadKeys 覆盖来源片段、进程解析、进程与 PWA 诊断、三语指引、Idle 下首次空读保活与 500ms 快轮询稳定、普通浏览器冷却不击穿、断连恢复窗清冷却与 600ms 节流。
+
+### BUG-724｜专注（全屏）歌词区域在窗口化或全屏失焦时鼠标进入即消失，必须点击才可见
+
+- **复现**　DBG-041（小红书 3 群 `心海寰宇` 反馈窗口化与全屏均会遇到「鼠标进入全屏歌词区域就消失，不点一下看不到」）。隔离桌面真实 WPF + WebView2 复现：窗口化进入 `is-quiet` 后鼠标移入歌词区即 `cursor: none` 且非底边 44px 移动永不唤醒；全屏失焦态（如副屏全屏同时在主屏操作，或单屏全屏背后有浮窗）同样带着 `cursor: none`；窗口化/失焦打开 `#photo` 定格浮层亦无条件 `cursor: none`；窗口化静默态悬停可跳转 `.verse` 歌词行时时间戳与二层译文被 `body:not(.is-quiet)` 屏蔽。物理双屏硬件光标与系统浮层切回表现仍待真机确认。
+- **根因**　`Assets/Focus/stage.css` 将电影院光标隐藏写成全局 `body.is-quiet { cursor: none; }`、`body.is-quiet .verse:not(:disabled) { cursor: none; }` 与无条件 `#photo { cursor: none; }`，未区分窗口化与失焦态（仅顶栏有局部 `:hover { cursor: default; }` 补丁）；`FocusLyricsWindow` 亦未向前端同步窗口激活态 `IsActive`；`Assets/Focus/viewer.js` 在 `pointerleave` 时未清零 `lastPtrX/Y`，全屏跨屏从原位像素重入首帧可能命中 `dist < 1` 跳过唤醒；`Assets/Focus/verse-art.css` 两处悬停提示仍硬写 `body:not(.is-quiet)`。
+- **修复**　在 `FocusLyricsWindow.FocusState` 新增 `IsWindowActive`（随 `PublishState` 写入 `IsActive`，并在 `OnWindowActivated` / `OnWindowDeactivated` 轻量同步且保持不重发全量歌词与封面）；`viewer.js` 新增 `syncWindowActive()`（宿主读 `state.isWindowActive`，浏览器独立预览用 `window` `focus`/`blur` + `document.hasFocus()`）并在 `pointerleave` 清零 `lastPtrX/Y = -999`；`stage.css` 将主体、`.verse` 与 `#photo` 的 `cursor: none` 严格收窄到 `body.is-fullscreen.is-window-active`（其中主体与 `.verse` 另需 `.is-quiet`），`stage.css` 与 `verse-art.css` 的多句悬停高亮/时间戳/二层译文统一放开窗口化与失焦态；`focus.html` 四处资源版本统一升至 `?v=20261225-cursor` 避开 WebView2 持久化缓存。
+- **回归锚点**　`tests/focus-interface.test.mjs`（`BUG-724`）与 `FocusHandshakeAndWin10CardTests.Bug724_FocusHostPublishesWindowActiveStateOnActivationAndDeactivation` 覆盖四象限光标规则、`#photo` 与 `verse-art.css` 悬停规则、全屏合成移动防误唤醒与离场原位重入首帧唤醒、宿主激活态推送及缓存版本号对齐。
+
+### BUG-725｜浏览器及其他 SMTC 来源延迟推送真实专辑封面时，胶囊停留在占位图标不更新
+
+- **复现**　DBG-043 / GitHub #47（`jeremyzejunchen`，`V2.0.21` / Win11 26200 / Chrome + Navidrome）。自动切歌时 Chrome 先发布新歌名与 `256×256` 浏览器占位图标，约 1.14 秒后再以相同歌名/歌手/专辑推送 `150×150` 真实专辑封面，但任务栏胶囊仍停留在 Chrome 图标。
+- **根因**　`MediaSessionService.Metadata.cs` 的 `ShouldRefreshArtworkAfterMetadata` 在 `BUG-566` / `BUG-677` 后仍将「同曲目纯缩略图刷新」限定为 Apple Music 与网易云专用，浏览器与其他 SMTC 来源的二次缩略图事件在已有占位封面时被直接丢弃。若仅泛化该开关，还会放大另一隐藏路径：当在线高清封面（`>= 200px`）已替换低清 SMTC 缩略图并命中 `_artworkCache` 后，同曲目再次收到相同低清缩略图时，`MediaSnapshotBuilder.Build` 因 `_smtcArtworkLookup` 在途而跳过在线缓存导致双闪回退糊图，`LoadSmtcArtworkAsync` 也会无条件把全局 `ArtworkLoader._currentHashCode` 与 `BitmapHelper.SavedDominantColors` 冲刷回低清图；另同曲目在首张缩略图解码在途期间收到 `Thumbnail == null` 刷新会打断在途解码。
+- **修复**　将 `ShouldRefreshArtworkAfterMetadata` 的同曲目缩略图放行条件泛化为 `properties?.Thumbnail is not null`（仍只在元数据读取路径触发，不在时间轴跳动触发，相同字节直接命中 `ArtworkLoader` SHA-256 缓存）；在 `MediaSnapshotBuilder` 提取共享 `BuildOnlineArtworkKey` 与 `UpdateSmtcArtworkAndResolve`：同曲目（`sameArtworkIdentity && !albumTitleChanged`）在途 SMTC 解码期间若已有非空在线高清缓存则保持展示高清封面不回退，`LoadSmtcArtworkAsync` 对仍被缓存高清图覆盖的低清结果跳过全局哈希/主色覆写与多余 `EnrichmentCompleted` 通知（换歌返回缓存曲目及延迟到达的清晰 `>= 200px` SMTC 真封面仍正常通知并更新），并通过 `ShouldPreserveInFlightSmtcRead` 保护同曲目在途解码不被 `Thumbnail == null` 取消。
+- **回归锚点**　`ArtworkRecoveryTests.Bug725_BrowserAndWebSourcesReplacePlaceholderIconOnDelayedThumbnailOnlyMetadataUpdate`、`Bug725_RedundantLowResSmtcRefreshPreservesCachedOnlineHdArtworkHashAndColors`、`Bug725_SameTrackNullThumbnailRefreshDoesNotCancelInFlightSmtcDecode`，覆盖浏览器/PWA 延迟换图、在途锁门防双闪与全局哈希/主色防冲刷、换歌返回恢复高清、清晰 SMTC 封面覆盖在线缓存与在途无缩略图保护。真实 Chrome + Navidrome 自动切歌待原反馈者在下一正式版实测确认。
+
+### BUG-726｜账号凭据使用框架提供的 Windows 用户保护
+
+- **触发与原因**　手写系统接口混用窄字符描述与宽字符接口，输出缓冲释放方式也不匹配。
+- **处理**　改用随运行时提供的 ProtectedData，保留当前用户范围和原密文前缀，成功或异常均擦除临时明文数组。
+- **回归锚点**　QQMusicFavoritePolicyTests.Bug726_CurrentUserDpapiHandlesUnicodeAndRejectsCorruptBlobs、DataProtector_RoundtripAndPassthrough
+
+### BUG-727｜设置弹窗互斥、小屏适配与焦点恢复
+
+- **触发与原因**　点击空白恢复离屏焦点会回滚页面，模态显示期间搜索可抢焦点，原缩放只看宽度，分组动画和方向键有残留状态。
+- **处理**　指针收起清除历史焦点，保留 Esc 返回焦点。检查宿主空闲和页面加载状态，约束小屏内容尺寸，滚动跳转可中止并释放动画，统一四方向步长。
+- **回归锚点**　AuditRecoveryTests.Bug727_SearchAndGroupingRespectViewportAndInput、SettingsSearchPopupTests
+
+### BUG-728｜旧配置、缺项和页面恢复默认
+
+- **触发与原因**　较早的配置段缺项会清空开关，损坏主文件和未来版本识别混淆，部分卡片偏好无法单独重置。
+- **处理**　先分辨架构，再按原字段补缺并跳过空分隔符。按材质恢复默认，极端灵敏度先夹取。重置保留账号，恢复心形开关与未覆盖的卡片选项。安装前允许最后一次重读被占用的配置。
+- **回归锚点**　SettingsPersistenceServiceTests.Bug728_PartialSectionsRetainIntentAndSchemaIsCheckedFirst、SettingsResetBoundaryTests、备份与恢复套件
+
+### BUG-729｜账号状态按本机可读结果显示
+
+- **触发与原因**　换机后密文仍在时会把无法读取的登录信息显示为已保存。
+- **处理**　QQ 音乐和网易云依据读取结果显示状态，扫码后无法保存时给出提示，不清空旧凭据。
+- **回归锚点**　AuditRecoveryTests.Bug729_UnreadableLoginIsNotReportedAsSignedIn
+
+### BUG-730｜更新版本别名、地区下载、分段容错与取消恢复
+
+- **触发与原因**　短标签与版本字段不一致，尾块失败后完整主流仍可能判失败。启动回调及下载旧帧可覆盖较新的就绪或取消状态。
+- **处理**　只接受对应版本的完整标签或标准显示别名，保留双源路径、长度和摘要校验。地区优选及可信线路记录覆盖国内源，直连失败后可经现有系统代理整包重试，启动只替换未变状态，取消回到邀请页。
+- **回归锚点**　AuditRecoveryTests.Bug730_FailedSuffixKeepsOnlyCompletePrimaryDownloads、UpdateDownloadRoutingTests、cnb-release.test.mjs
+
+### BUG-731｜发布与离线资源核验覆盖完整测试集
+
+- **触发与原因**　原流程按固定列表选测，旧场景残留和两段版本漏检。
+- **处理**　从文件列表发现脚本用例，打包前对比双向清单，清单文本按 UTF-8 读取，重启证据接受两段版本。
+- **回归锚点**　DeliveryBoundaryTests、verify-focus-assets.tests.ps1、read-restart-evidence.tests.ps1
+
+### BUG-732｜退出日志、账号隐私与单实例生命周期
+
+- **触发与原因**　队列取走尚未落盘时刷新可能抢先返回，历史文件短暂锁定会被当作空文件，进程尚未清理就释放互斥体。
+- **处理**　让刷新经过同一写入队列，延后释放，重读受阻的历史记录并用独立临时文件替换。扫码日志不写账号，过滤参数和主目录。路径使用独立参数。激活不依赖可选前台映射，收尾后再释放安装互斥。
+- **回归锚点**　SettingsPersistenceServiceTests.Bug732_CrashFlushIsOrderedAndRedacted、AuditRecoveryTests.Bug732_OwnerMapUnavailableStillAllowsActivation
+
+### BUG-733｜远程唤醒、卡顿探针与托盘输入恢复
+
+- **触发与原因**　远程桌面与物理显示器状态不同，回收暂停、按键抬起消息丢失和在途托盘查询会影响手势。
+- **处理**　远程会话不因物理屏休眠停采，唤醒校核输入时间。长时间强制回收后在钩子线程重装，按键用系统状态校验，合并同代托盘定位。关闭时停止申请回收，探针识别睡眠与过期回执。
+- **回归锚点**　AuditRecoveryTests.Bug733 系列、TrayWheelDispatchTests、TrayBoundsQueryTests、Stage1LyricDrumAndWatchdogTests
+
+### BUG-734｜歌词匹配与坏数据降级
+
+- **触发与原因**　重复时间戳覆盖译文，破损 XML 和异常时间戳会阻断回退，复合歌手与不同宽度标点影响匹配。
+- **处理**　保留同刻各行顺序、原文间距及原始搜索写法，仅比对时折叠繁简和标点。畸形时间轴返回无匹配，统一自定义分隔符，取词超时前复选有效逐字结果，去掉标题正则嵌套回溯。
+- **回归锚点**　AuditRecoveryTests.Bug734_DamagedXmlAndLocalizedCreditsKeepTheirContent、LyricHighlightPolicyTests、歌词和目录匹配套件
+
+### BUG-735｜取词和名单连接、取消、响应上限与并发释放
+
+- **触发与原因**　过期查询仍会继续，代理和地址族切换连不上时无诊断，取消中的名单请求可能撞上资源释放。
+- **处理**　受管连接按同一目标错峰尝试地址族，限制缓冲并记录来源和异常类型。取词回到原上下文发布，淘汰时取消子请求。限制头像下载来源、缓存和大小，名单门闩等所有在途请求退出后释放。
+- **回归锚点**　AuditRecoveryTests.Bug735_ShareAndAccountRequestsHaveLimits、LyricsService 与 Credits 回归套件
+
+### BUG-736｜音频设备热插拔、阻塞恢复与编辑隔离
+
+- **触发与原因**　列表、预览和写操作使用不同的设备世代，且设备和音量共用队列，端点长时间不返回会连带拖慢操作。
+- **处理**　换输出时重读可见浮窗并关闭旧菜单，按来源和会话校验写入。区分外部静音与主动取消静音，同步滑杆缓存。默认设备读取有时限和在途上限，迟到失败被观察，设备队列独立，熄屏跳过预取。
+- **回归锚点**　AuditRecoveryTests、PanelVolumeDragTests、AudioRefreshTests。需真实热插拔和异常驱动回测。
+
+### BUG-737｜音频信息、资源图标与滚轮预览
+
+- **触发与原因**　关闭空间音效仍可能记录默认格式。无路径会话和 DLL 资源的占位内容被显示，旧选择延后覆盖新预览。
+- **处理**　零格式按关闭显示，未知会话使用本地化名称，带索引 DLL 改用进程图标。设备预览立即显示，过期操作不再回填名称。
+- **回归锚点**　AuditRecoveryTests、音频与托盘回归。当前 SDK 无 DTSXForHomeTheater 成员，未识别的有效格式保留通用已启用状态。
+
+### BUG-738｜低刷新率、并行频谱与进程回环恢复
+
+- **触发与原因**　低频消费者读到已过期的上一帧，不同柱数反复重建边界并争用峰值。高采样率和窄带设备使用同一窗长，数字静音与停流混淆。
+- **处理**　按柱数保留边界及随时间衰减的峰值，覆盖 5 Hz 读数。按采样率调节分析窗，跳过带外频段。分开音频包到达与可听信号，设备失效快速重连，成功接入清空长冷却。
+- **回归锚点**　AuditRecoveryTests、SpectrumAutoGainPolicyTests、SpectrumCancellationTests。需蓝牙、USB 声卡与音频增强实机回测。
+
+### BUG-739｜负载采样、驱动返回和托盘消息边界
+
+- **触发与原因**　计数器回退或空闲增量偏大可造成无符号回绕，驱动传回的字符串缺少边界，瞬时失败后不再采样。
+- **处理**　防止回绕，以采样开始计时。依据 PDH 实际缓冲验证项数、指针、终止符和有限值，先分配再换缓冲，查询失效后限速重建。统一钩子消息宽字符与托盘错误捕获。
+- **回归锚点**　AuditRecoveryTests.CpuAndGpuRejectInvalidSnapshots、系统监控回归。未触发驱动故障。
+
+### BUG-740｜启动目标、外链及进程版本查询
+
+- **触发与原因**　远端或配置目标需限定协议和参数边界，提权进程的模块路径可能不可读。
+- **处理**　外链只用规范化的 HTTP(S) 地址，应用身份校验后通过 ArgumentList 传入。升级和诊断优先读取受限查询句柄能提供的路径。
+- **回归锚点**　AuditRecoveryTests.CachedFontAndLaunchTargetsAreValidated、QuickLaunch、Update 组。
+
+### BUG-741｜字体缓存、高对比度切换和封面热路径
+
+- **触发与原因**　仅校验字体大小，固定主题没有跟随辅助功能，后台取色预热无实际使用方。
+- **处理**　同长字体逐段比对，写入落盘失败退回内嵌资源。保持未知任务栏主题，刷新固定主题下的高对比资源，修正控件文字与系统底色配对。移除后台冗余取色，分开深浅缓存。
+- **回归锚点**　AuditRecoveryTests、SettingsGlassPaletteTests、PerformanceAndStabilityRemediationTests。
+
+### BUG-742｜更新卡片缩放、辅助显示与系统关闭行为
+
+- **触发与原因**　小屏和工作区变更可能切掉操作区，禁用动画残留硬阴影，系统关闭没有沿用下载时的最小化规则。
+- **处理**　按可用空间等比约束，响应 DPI、屏幕和工作区变化。高对比使用系统色并停用纹理噪点，关闭动画时收起两层阴影，下载与校验中按 Alt+F4 收回到胶囊。
+- **回归锚点**　UpdateWindowAndCapsuleTests、AuditRecoveryTests。
+
+### BUG-743｜安装器跨账号提权、卸载占用与便携隔离
+
+- **触发与原因**　所有用户安装时，管理员的缓存、运行库和启动项不代表发起升级的账户。会话内互斥体也不能覆盖远程会话。
+- **处理**　机器安装仅认可机器运行库并跳过用户缓存清理，无法访问发起进程时限时等其确认退出。仅匹配已加载配置中本安装路径的启动命令。机器版额外保留跨会话存在标记，便携版不再阻挡卸载。
+- **回归锚点**　安装器编译、安装边界回归。未实际执行跨账号提权、卸载或 RDP。离线用户配置不加载。
+
+### BUG-744｜长更新日志挤占操作区与专辑配色不一致
+
+- **触发与原因**　更新卡片的标题跟随日志滚动。只列四项且有链接时，剩余内容必须另开页面。空日志后收到内容仍可能保持折叠。
+- **处理**　固定标题、版本和底部操作，日志区在清单原有上限内完整展示并可滚动，首四项参与动效，保留外部详情。沿用大卡片取色，按弹窗打开时的封面一次生成克制的暗色底、唱片封套与进度色，无图回落中性灰。下载时切歌不会改变对话框配色。高对比模式服从系统颜色，减弱动效时停用装饰。
+- **回归锚点**　UpdateAlbumCardTests、UpdateWindowAndCapsuleTests、AuditRecoveryTests.UpdateCardAdaptsWithoutChangingSystemSettings。覆盖三语、空日志到长日志、下载、核对、错误、就绪、小工作区及系统配色恢复。
+
+### BUG-745｜后台换图后异步上下文仍引用上一张专辑颜色
+
+- **触发与原因**　在线高清图已生效，异步读入更清晰的 SMTC 封面后，先前调用上下文内的缩略图标识仍优先于新图，导致取色或修剪命中旧缓存。
+- **处理**　统一读取已提交的当前图标识。仅在需要时取色，保留独立哈希、采样数量和主题缓存键，避免为冗余低清图触发额外通知。
+- **回归锚点**　ArtworkRecoveryTests.Bug725_RedundantLowResSmtcRefreshPreservesCachedOnlineHdArtworkHashAndColors、PerformanceAndStabilityRemediationTests。覆盖跨曲返回、低清刷新、清晰原图替换与后台解码。
+
+### BUG-750｜权限变化和弹窗销毁中断播放器控制
+
+- **复现**　酷狗管理员窗口切模式可能向界面抛出访问异常。取消喜欢时短命弹窗使枚举提前停止。网易云在读取进程启动时间失败时失去按钮引用。
+- **根因**　无障碍错误过滤不全，跨进程资源的所有权移交过早，空白文档没有激活。
+- **修复**　将拒绝访问、失效对象及错误字段归入操作失败，逐弹窗隔离。网易云先验证收藏再转移按钮，复用空树唤醒。
+- **回归锚点**　MediaAuditRegressionTests.Bug750、KugouClientControlsTests、NetEaseTransportTests。高权限客户端未操作。
+
+### BUG-751｜音乐来源和浏览器进程错配
+
+- **复现**　桌面封装客户端与浏览器同开时，音量可能误调浏览器。部分音乐应用漏报。
+- **根因**　品牌映射混入浏览器，Edge 和 360 家族标识不一致，诊断目录漏项。
+- **修复**　优先显式宿主，桌面进程别名与 PWA 分开。复用音乐标识并补充独立源过滤诊断。
+- **回归锚点**　MediaAuditRegressionTests.Bug751、MediaSourceCompatibilityTests、MediaSourceKindPolicyTests。
+
+### BUG-752｜网页切歌断连及同曲封面固定
+
+- **复现**　已验证的 YouTube Music 网页在标题过渡空读、跨冷却、息屏或补发缩略图后仍显示旧内容。
+- **根因**　一次性复查早退，封面已缓存即不再读，时间戳回退校正被当作乱序。
+- **修复**　以实际发现冷却重排待执行的单次复查，空读断线和唤醒也可复查。仅元数据事件触发替换，旧封面保留到成功。允许串行网页校时，逐窗隔离权限拒绝。
+- **回归锚点**　VerifiedYouTubeMusicFallbackTests.Bug752、Bug723。使用注入图像与模拟快照。
+
+### BUG-753｜切歌事件、会话和菜单读取清理
+
+- **复现**　QQ 音乐只更新封面时被缓存遮挡。元数据读提前结束时菜单仍被持有，重启或切源可能遇到跨线程订阅。
+- **根因**　只比较文字，事件注册包在锁内，菜单回调没有覆盖退出路径。
+- **修复**　让缩略图更新驱动一次快照，订阅移到锁外并在代际改变时退订。窗口和进程成对发布，清理只针对本次读取，销毁时解除静态订阅。
+- **回归锚点**　MediaAuditRegressionTests.Bug753、QQMusicPlaybackMonitorTests、SessionMetadataReadTests。
+
+### BUG-754｜播放状态短读和文件占用
+
+- **复现**　网易云更新播放列表、写入电台队列或退出时，半截读数会被当作有效数据。
+- **根因**　缺少返回字节数校验，文件共享方式过窄。
+- **修复**　验证完整读取与原生类型，读取和回收串行化。列表允许并发写入和替换，拒绝访问按缺失处理。
+- **回归锚点**　MediaAuditRegressionTests.Bug754、LegacyAnchorTests.Bug046。只对单测自身进程的无效地址执行失败验证。
+
+### BUG-755｜系统媒体会话重建、异常时钟和命令回读
+
+- **复现**　同 ID 的会话替换后可能命中旧缓存。超长时长和无时间戳的会话导致跳转异常、状态确认延迟。
+- **根因**　缓存只跟随包装层事件，跳转直接做 TimeSpan 算术，回读反复建目录。
+- **修复**　监听原生列表变化，隔离失效条目，过滤哨兵值，回读每轮只建一次目录，空基线不证明跳转。任务超时继续观察迟发异常。
+- **回归锚点**　MediaAuditRegressionTests.Bug755、NativeMediaTransportTests、NetEaseTransportTests、PlayerPresenceProbeTests。
+
+### BUG-756｜专注封面清晰度、在途图片读取和超时回退
+
+- **复现**　全屏放大胶囊预览。一个挂起的播放器会阻塞后续封面。
+- **根因**　解码与网络尺寸都按缩略图处理，所有来源共用单槽，HTTP 超时按用户取消抛出。
+- **修复**　保留最多三张、合计不超过 4 MiB 的压缩原图供专注后台按最长边 1024 以内解码。保持胶囊预算与配色。按来源独立限流，限制流长度为 16 MiB，超时后可走回退。
+- **回归锚点**　ArtworkRecoveryTests.Bug756、Bug725、Rc5UserReportsRegressionTests。模拟图与信号量验证，实际原图像素仍取决于播放器。
+
+### BUG-757｜Spotify 任务栏远端切歌封面闪空
+
+- **复现**　切换新曲后短时间只收到文字，任务栏图像与底色闪空。
+- **根因**　封面晚于元数据，空帧直接清除视觉内容。
+- **修复**　仅 Spotify 桌面任务栏保持上一封面及标题至多 450ms。新曲状态、取消跳转立即生效，换源、离开任务栏及卸载清理等待。
+- **回归锚点**　ArtworkRecoveryTests.Bug757。未合外部 PR，Spotify 实机远端切歌待验。
+
+### BUG-758｜Spotify Connect 跳转、授权及限流
+
+- **复现**　小步拖动假成功，跨语区同曲或授权更新后收藏与绑定失效，切号后可能续用旧设备。
+- **根因**　依据静态位置判成功，语言及设备跨曲跨账号共用，失败读写污染缓存。
+- **修复**　对照自然进度与真实位移确认，限制语言回退范围，读请求仅 401 续一次，有界退避并绑定连接代次，临时解密失败保留原文件和后续持久化机会。
+- **回归锚点**　SpotifyTransportTests.Bug758、SpotifyTrackTests，使用内存 HTTP 替身，未接 Spotify。
+
+### BUG-759｜云端账号切换、超时与重定向
+
+- **复现**　续期或登录网络超时误判退登，切号可遗留前一账号写入。
+- **根因**　手动 Cookie 允许自动跳转，超时与用户取消未区分，后台写入脱离账号生命周期。
+- **修复**　关闭自动跳转并校验 QQ 回调，隔离取消与网络超时，重置时中止旧写入、清内存票、更新渠道和过期字段，等待不再分配内核事件。
+- **回归锚点**　MediaAuditRegressionTests.Bug759、QQMusicQrLoginServiceTests、NetEaseAndWeChatLogin，仅离线校验。
+
+### BUG-760｜QQ 音乐歌单别名和续票
+
+- **复现**　同名不同人假亮红心，短暂续期失败或下架曲导致整张歌单失效。
+- **根因**　别名拒绝后撤回宽松分词，换票冷却过早建立，分页仅信声明数量。
+- **修复**　严格原生映射，歌手按真实分隔符，内存新票优先并串行换票，确认成功的尾部空页允许前缀，限制最大页数。
+- **回归锚点**　MediaAuditRegressionTests.Bug760、QQMusicFavorite 与 QQMusicCatalogJson 离线测试。
+
+### BUG-761｜网易云同名曲目与专辑红心
+
+- **复现**　旧 FM 短标题干扰本地曲、播客与同名多专辑识别，短时故障整曲不复查。
+- **根因**　标题使用任意子串，专辑未传，失败状态复用。
+- **修复**　限制附加标题词界并核对歌手，两条查询传专辑，并对暂时失败安排延迟重查。
+- **回归锚点**　MediaAuditRegressionTests.Bug761、NetEaseTrackMetadata、NetEaseFavorite。
+
+### BUG-762｜切源、息屏与时钟回拨下的模式采样
+
+- **复现**　QQ 单独面板不显循环，切歌或唤醒丢辅助状态，校时后模式停更。
+- **根因**　模式首次触发遗漏 QQ，争锁直接放弃，若干 TTL 假定墙钟不回拨，显示关闭仍会触发辅助采样。
+- **修复**　首次显示同步 QQ，合并在途刷新后的补读。停止熄屏采样，唤醒重发来源并校准进度，时效使用单调时钟或校验负差。
+- **回归锚点**　MediaSourceSelectionTests、VerifiedYouTubeMusicFallbackTests、SpotifyTransportTests。
+
+### BUG-763｜独立播放器轮询退出、唤醒和来源过滤
+
+- **复现**　熄屏后强制刷新可能重开句柄，旧读取覆盖新一代播放状态，屏蔽来源后继续查询。
+- **根因**　轮询所有权与取消未原子交接，过滤器和屏幕状态缺失。
+- **修复**　原子取得和释放轮询所有权，过滤变更撤销查询，网易云锁内先验取消和所有权，空闲裁剪保留当前曲。
+- **回归锚点**　MediaAuditRegressionTests.Bug763、NetEaseTransportTests、BodianMusicProviderTests、LegacyAnchorTests。
+
+### BUG-764｜独立播放器回环连接、播放顺序和歌词身份
+
+- **复现**　代理拦截本机接口，洛雪查词期冻首行和切歌串词，foobar 汉化顺序判错，AIMP 歌词偏好未生效。
+- **根因**　回环走默认代理，临时歌词和完整歌词混存，缺身份检查、语言映射和用户设置。
+- **修复**　回环直连，洛雪实时歌词每轮更新并在整词返回后复读状态，AIMP 传完整偏好，三家对照曲目再跳转，foobar 支持中文并隔离旧轮询。
+- **回归锚点**　MediaAuditRegressionTests.Bug764、FoobarAdaptationTests 与 LegacyAnchorTests，本地假 HTTP 响应。
+
+### BUG-765｜多源保活与跨源播控
+
+- **复现**　双开时未选中播放器误启独立轮询或抢占，切源后旧命令和读回仍占队列。
+- **根因**　将未选中等同于无原生会话，来源切换未传递到在途任务，空目录消耗恢复机会。
+- **修复**　按原生目录抑制后台探测，独立正在播放源保持优先，手选清旧基线，转走后终止 QQ 恢复，切换时取消旧命令并限制跳转等待，唤醒及 RPC 断开重连。
+- **回归锚点**　MediaAuditRegressionTests.Bug765、MediaCommandSourceTests、MediaSourceSelectionTests.Bug284、StandaloneMediaSelectionTests、PanelSeekConfirmationTests。
+
+### BUG-766｜QQ 自动切歌的前后时间轴
+
+- **复现**　自动切歌时下一曲进度先到数秒，旧标题短暂采用下一曲时长，反向顺序也可能继承旧时长。
+- **根因**　候选满三秒直接晋升，旧时长位置归零即当成新曲证据。
+- **修复**　由上一曲预计末尾与时钟归零共同辨认自动切换，到达标题前不晋升，标题先到时同长归零等待新样本。
+- **回归锚点**　MediaAuditRegressionTests.Bug766、QQMusicPlaybackMonitorTests、QQMusicRecordingHandoverTests。未复现用户实机现场。
+
+### BUG-767｜后台播放器临时窗口、多宿主与混合缩放
+
+- **复现**　切模式或拖动时隐藏窗口显形、任务栏闪出按钮，网易云迷你窗遮挡正确主窗，两屏缩放不同导致错误坐标。
+- **根因**　先恢复窗口再关闭菜单，临时样式未抑制任务栏，按 Z 序首个窗口或过期尺寸缓存选取。
+- **修复**　关闭新建菜单后再归还原样式，隐藏态临时抑制任务栏。QQ 采用目标窗口 DPI，隐藏态唤醒后重读控件，限制可见预热缓存。网易云同进程优先有 CEF 树的主窗口并核对 DPI 与客户区。
+- **回归锚点**　MediaAuditRegressionTests.Bug767、QQMusicFooterReaderTests、NetEaseTransportTests。模拟窗口和源码范围验证，混合缩放与托盘实际体验待测。
+
+### BUG-768｜有声内容、分隔符及无歌手标题
+
+- **复现**　有声书和带多处分隔符的曲名在窗口标题、恢复或红心验证时断链。
+- **根因**　只接受单个分隔符及非空歌手，未区分已知曲目和无依据猜测。
+- **修复**　有已知曲目时精确比对完整标题，含分隔符亦可匹配。网易云支持本地 origin 和创作者字段，纯标题兜底需本机活跃音频。
+- **回归锚点**　MediaAuditRegressionTests.Bug768、QQMusicTrackPreviewTests、QQMusicClientFavoriteTests、NetEaseMediaProviderTests。
+
+### BUG-769｜汽水音乐与 Apple Music 的辅助功能超时
+
+- **复现**　慢速 MSAA 读取使汽水高频空转，红心可能与播控重叠，Apple Music 红心遇隐藏窗口或卡顿永久占用。
+- **根因**　超时只清快照，红心未纳入限时互斥，主窗口句柄不足以确定 Apple 播放器。
+- **修复**　汽水超时退避，底层调用退出后立即恢复。红心与播控互斥。Apple Music 同会话枚举窗口，核对歌曲后只调用一次，真正的调用退出才释放锁。
+- **回归锚点**　MediaAuditRegressionTests.Bug769、SodaMusicContentionTests。假工作线程验证超时不并发，未操作真实播放器。
+
+### BUG-770｜波点增量日志和同进程多窗口
+
+- **复现**　日志半写导致中文被拆坏，迷你窗和主窗并存时汽水和波点误判多实例。
+- **根因**　分块解码丢失 UTF-8 半字符，按窗口计数而未按 PID 区分。
+- **修复**　保持解码器状态，轮换重置，超长残行丢弃到下个换行。同进程优先主窗口，跨进程维持歧义拒绝。
+- **回归锚点**　MediaAuditRegressionTests.Bug770 在中文第一个字节中断写入并接续、BodianMusicProviderTests。
+
+### BUG-771｜洛雪收藏的本地曲身份
+
+- **复现**　无歌手本地曲或字符串时长使收藏读取失败。
+- **根因**　null 与空字符串比较失配，仅能解析数字。
+- **修复**　允许空歌手等价，时长按固定文化解析有效数字，偏差超一秒仍不接受。
+- **回归锚点**　MediaAuditRegressionTests.Bug771。Apple 路径见 BUG-769。
+
+### BUG-772｜管理员播放器权限及酷我混合缩放
+
+- **复现**　管理员启动的 QQ/酷我/MusicPlayer2 可能有按钮但动作无反馈，酷我移动到不同缩放显示器仍沿用旧底栏。
+- **根因**　使用 MainModule 获取路径，命令未检查目标权限，底栏缓存只关联尺寸。
+- **修复**　采用有限查询权限读取路径，目标权限较高时拒绝指针或命令并节流记录。酷我缓存关联 DPI，发送前有变化则重读。MusicPlayer2 缺目录不构建监听。
+- **回归锚点**　KuwoFooterWindowTests、PlayerFavoritesAndKuwoTests、MusicPlayer2 目录及 QQ 回归。未提升权限或实际操作播放器。
+
+### BUG-773｜iTunes 退出期被再次激活的窗口保护
+
+- **复现**　经典 iTunes 保存资料库时进程仍存在，ROT 已无实例，可能再次激活本地类厂。
+- **根因**　WaitForInputIdle 首次空闲后无法表明播放器仍能交互。
+- **修复**　ROT 优先，仅在原进程仍拥有已启用主窗口时允许原有本地类厂回退。
+- **回归锚点**　ITunesMediaProviderTests.Bug688 验证活动对象可用。未实测经典客户端退出，窗口检查与调用分属两个 API，仍有微小退出竞态。
+
+### BUG-780｜任务栏重建后截断或位置过期（DBG-042）
+
+- **现象**　任务栏重建后截断或位置过期（DBG-042）（SWM-278、281、313）
+- **原因**　显示器目录与占用区刷新脱节，设置和显示变更共用派发标记，旧恢复任务可能误清新任务。原机固定横坐标硬裁切未复现。
+- **修复**　重载同步清缓存、拆分环境与设置派发。用已确认客户区和 WPF 实际 DPI 校正仍为初始尺寸的宿主，恢复回调受当前任务身份保护。
+- **回归**　DockedRootDoesNotRetainStartupWidthOnMixedDpiMonitors、CapsuleKeepsAllForegroundPixelsAcrossHorizontalOffsetsAt192Dpi，左竖屏 150% + Nexus 原机待验
+
+### BUG-781｜跳转后保护提前停止（DBG-037、BUG-719）
+
+- **现象**　跳转后保护提前停止（DBG-037、BUG-719）（SWM-165）
+- **原因**　重排经 Dispatcher 派发，读回旧空区域立即停表。
+- **修复**　按下一次受限检查读取新区域，输入优先级执行，保留曲目及宿主失效退出。
+- **回归**　TaskbarWindow.SeekRecovery、TaskbarObservationRecoveryTests，真实网易云与 Explorer 待验
+
+### BUG-782｜呼出慢、遮图标与息屏清理不全（DBG-031）
+
+- **现象**　呼出慢、遮图标与息屏清理不全（DBG-031）（SWM-167、309、312、321、334）
+- **原因**　自动隐藏仅等位置事件，外层矩形没变时丢掉图标刷新，隐藏/丢失托盘未完整退订。
+- **修复**　监听显隐，运动期 24 ms 确认，隐藏期低频兜底，尾次探测防吞变更。息屏卸钩，停止校验和引导手势，恢复时重新绑定。
+- **回归**　TaskbarWindow.WindowProc、RegisterTaskbarLocationHook、ApplyBackgroundPruneLevel，Win10/11 实机时延待验
+
+### BUG-783｜跨屏归属和展开卡清理错误
+
+- **现象**　跨屏归属和展开卡清理错误（SWM-055、279、310、317）
+- **原因**　配置键可能为空或与实际宿主设备不同，自动隐藏跨缝时 HWND 大部在邻屏。
+- **修复**　统一实际任务栏设备标识，空键也可关闭清理。归属先看边长，再看主副栏、触发边和重叠。校验副任务栏有效性。
+- **回归**　TaskbarPlacementRecoveryTests、TaskbarMonitorPolicy.ResolveOwner、MainWindow.ResolveEffectiveTaskbarTargets
+
+### BUG-784｜全屏误判和独立停靠层级丢失
+
+- **现象**　全屏误判和独立停靠层级丢失（SWM-164、166、318、320）
+- **原因**　更新、通知、主窗的全屏检测分叉，截图与游戏覆盖层干扰。受保护前驱窗口可能拒绝插入。
+- **修复**　统一客户区和边界全屏规则，排除透明及系统覆盖层。仅当前驱未覆盖托盘且托盘置顶时补位。
+- **回归**　FullscreenSuspensionPolicy、TaskbarDockService.AlignIndependent，管理员前驱、Win+G 与实体游戏待验
+
+### BUG-785｜拖出重入、右键误提交与自动隐藏中断
+
+- **现象**　拖出重入、右键误提交与自动隐藏中断（SWM-060、142、314、330、331）
+- **原因**　创建窗口会同步泵入消息，迟到的回调忽略取消，隐藏时误杀拖出，固定角仍可拖动。
+- **修复**　按手势代次校验并关闭无主窗口，异常清理。隐藏时保留已捕获的拖出，右键取消半途预览，锁定贴角位置。
+- **回归**　TaskbarWindow.CardPull、Window_ContextMenuOpening，实机长按拖出待验
+
+### BUG-786｜悬浮胶囊跨屏错位、抢点或丢失
+
+- **现象**　悬浮胶囊跨屏错位、抢点或丢失（SWM-057、058、059、061、143、332、333）
+- **原因**　初始屏和实际屏不同，拖拽原点、被动态、断连与专注遮挡未随目标屏重算。
+- **修复**　创建前以系统 DPI 放置，拓扑变更找回，按所在屏判断全屏和专注，缩放同步原点。手动形态断连给短宽限，落地保留最新被动态。
+- **回归**　GameCapsuleWindow.Motion、Resize、TaskbarWindow.GameCapsule，实机跨屏待验
+
+### BUG-787｜悬浮外观、声光剧场采样和性能档未跟随
+
+- **现象**　悬浮外观、声光剧场采样和性能档未跟随（SWM-144、285、286）
+- **原因**　音频请求遗漏剧场和独立悬浮面，配置与档位变更没有完整转发。
+- **修复**　同步外观、体验、档位和采样需求，受遮挡的任务栏不重复订阅。
+- **回归**　TaskbarWindow.ApplyExperienceSettings、TaskBarMediaControl.Spectrum，未操作真实 WASAPI 会话
+
+### BUG-788｜展开卡、偏好侧栏及音量弹层错位
+
+- **现象**　展开卡、偏好侧栏及音量弹层错位（SWM-010、011、038、039、040、041、178、181）
+- **原因**　分区、条幅、DPI 和恢复滑块后沿用旧尺寸。捕获失败、关闭反转遗留缩放状态。
+- **修复**　重定位紧凑弹层和侧栏，重新计算锚点、舞台与双条幅高度。取得捕获后再启动缩放，反转时重置变换。
+- **回归**　BothStripsContributeHeightOnlyWhenVisible、FullPanelResizeTests，异 DPI 热插拔待验
+
+### BUG-789｜展开卡跳转、焦点和热切换失步
+
+- **现象**　展开卡跳转、焦点和热切换失步（SWM-009、012、042、179、180、182、218）
+- **原因**　隐藏控制区不继续消费超时，弹出控件收尾缺焦点复核，动效档位和配色基值滞后。
+- **修复**　让待确认跳转继续计时，交互尾声复核焦点，语言更新保留齿轮提示，刷新系统动效/高对比及性能档，颜色动画使用新终值。
+- **回归**　TaskbarFullPanelWindow.Interactions、Preferences、Appearance、PanelSeekConfirmation。真实前台失焦和高刷待验
+
+### BUG-790｜卡片切句重复布局、同时间跳转与 RTL 文字断开
+
+- **现象**　卡片切句重复布局、同时间跳转与 RTL 文字断开（SWM-008、231、233）
+- **原因**　全局同步布局并多次重算。相同起点被当作上一句，RTL 拆字后连写失效。
+- **修复**　只测量歌词子树，合并同批波形刷新。展开卡与桌面唱机跳过相同时间并忽略空行，RTL 保持连写方向。
+- **回归**　DuplicateAndBlankCuesDoNotTrapReverseTurntableSelection、KineticLyricPresenter。胶囊预告和 Focus 由对应组复核
+
+### BUG-791｜桌面卡缩放舞台、放大窗及副屏位置异常
+
+- **现象**　桌面卡缩放舞台、放大窗及副屏位置异常（SWM-032、076、077、109、220、221、303）
+- **原因**　DIP 坐标和 HWND 像素混用，阴影外溢被判屏外，副屏窗口激活抢焦点，拓扑变化遗留隐藏状态。
+- **修复**　用目标屏 DPI 计算可见尺寸，允许阴影越界，建窗前预定位，按副屏锚点复位，非激活放大，显示器变化收回舞台。
+- **回归**　ShadowOverhangKeepsTheSystemCoordinateOnPortraitMonitor、DesktopCardPlacementPolicy，拔屏和真实全屏待验
+
+### BUG-792｜桌面卡弹层丢锚点、指针误避让及动效失效
+
+- **现象**　桌面卡弹层丢锚点、指针误避让及动效失效（SWM-078、080、213、216、223）
+- **原因**　使用脱树按钮定位，弹层中继续自动隐藏。内容动效绑到背景漂浮预算，着色器重叠。
+- **修复**　使用仍在视觉树的锚点，弹层期间保持可操作，区分内容与环境动效预算，热切跟随系统设置，对不透明遮挡和自带噪点材质停额外绘制。
+- **回归**　DesktopMusicCardWindow.Styles、SyncDitherGrain、OnAmbientRendering，真实核显档和高对比热切待验
+
+### BUG-793｜桌面卡片未同步歌词误跳转、逐字开关与双语失步
+
+- **现象**　桌面卡片未同步歌词误跳转、逐字开关与双语失步（SWM-232、234）
+- **原因**　把纯文本合成时间当作可导航时间，个别唱机和封套分支直接取原文。
+- **修复**　桌面卡导航、擦亮检查同步资格，使用当前语言和逐字偏好，按所选文本确定可用时序。
+- **回归**　DesktopMusicCardWindow.Turntable、Sleeve、KineticLyricPresenter，Focus 和共享歌词服务见对应组
+
+### BUG-794｜灵动岛、悬浮球跨屏落点、收起与设置恢复问题
+
+- **现象**　灵动岛、悬浮球跨屏落点、收起与设置恢复问题（SWM-033、034、035、110、222、280、306、316）
+- **原因**　延迟 DPI 回调覆盖新坐标，贴边忽略邻屏和保留区，菜单失焦时误收起，非采样模式持续唤醒。
+- **修复**　用系统坐标持久化并拒绝过期回调，尺寸即时变化也按贴边重算，邻屏或任务栏接缝不外伸，菜单期间保持展开。补齐五字段重置、关卡与高对比响应，按需启停采样。
+- **回归**　DisplayModesRestoreAlsoCopiesIslandPositionAndAppearance、DynamicIslandWindow，原机跨屏拖放待验
+
+### BUG-795｜主题跟随、竖排、绘制生命周期及覆盖层互斥缺漏
+
+- **现象**　主题跟随、竖排、绘制生命周期及覆盖层互斥缺漏（SWM-037、053、054、140、141、207、226、311、315）
+- **原因**　系统强调色覆盖专辑色，关闭后仍写无效渲染目标，按压/拖动和绘制资源未完整收尾。
+- **修复**　禁用系统强调色覆写并按主题重算，释放过期资源，冻结热路径图形，限制竖排字号，水流和更新覆盖层先撤销进度捕获。
+- **回归**　WindowAppearanceService、LayoutRenderEngine、TaskBarMediaControl、CapsuleGestureGuide。GPU 资源长期占用未实测
+
+### BUG-796｜内嵌音频栏异极性字色和按钮交互失效
+
+- **现象**　内嵌音频栏异极性字色和按钮交互失效（SWM-224、338）
+- **原因**　设备名继承独立弹层色，模板命名和触发器顺序阻断反馈。
+- **修复**　内嵌按钮使用色场前景，接通 BorderBrush 与居中变换，按下态优先。
+- **回归**　HiFiPanelResources.xaml、TaskbarFullPanelWindow.xaml，键盘与真实系统主题待验
+
+### BUG-797｜通知窗口无封面留残光、竖栏方形胶囊错轴
+
+- **现象**　通知窗口无封面留残光、竖栏方形胶囊错轴（SWM-036、305）
+- **原因**　清空图片未恢复占位，宽高相等一律按横栏计算，边距可能大于工作区。
+- **修复**　隐藏时同步清理光晕和占位，按最近工作区边推断方形锚点，限制边距及非有限输入。
+- **回归**　SquareAnchorUsesNearestTaskbarEdgeAndClampsOversizedMargins，四角等距时按横栏
+
+### BUG-798｜Explorer 重启后托盘图标可能长期缺失
+
+- **现象**　Explorer 重启后托盘图标可能长期缺失（SWM-079）
+- **原因**　NIM_ADD 失败后没有后续尝试，注册消息为零也可能误响应。
+- **修复**　失败后延时重试，间隔递增至 32 秒，成功或退出停止。注册消息判非零。
+- **回归**　ShellTrayIconService.RetryRegistration，真实 Explorer 重启未执行
+
+### BUG-799｜水纹除零、竖胶囊裁切和软件缩放卡顿
+
+- **现象**　水纹除零、竖胶囊裁切和软件缩放卡顿（SWM-120、138、214）
+- **原因**　三角函数除数可能为零，边界圆角固定用高度，软件帧逐次替换图像。
+- **修复**　WPF、CPU 与 WebGL 给除数下限，字形留 3px，圆角按短边，软件模式复用 Image 并合并连续小幅缩放，宽高比明显改变即重画。已用本地 fxc 更新两份 ps_3_0 字节码。
+- **回归**　VerticalFlowClipUsesTheShortSideForBothRadii、GradFlowCompatibilityTests，真实显卡与 WebGL 联调待验
+
+### BUG-800｜透明 PNG 干扰强调色
+
+- **现象**　透明 PNG 干扰强调色（SWM-137）
+- **原因**　索引与高位深格式被转为不含透明度的 Bgr32。
+- **修复**　使用 Bgra32 保留 alpha，清空统计栈缓冲，只计算可见像素。
+- **回归**　TransparentIndexedAndHighDepthPixelsCannotSupplyAnAccent
+
+### BUG-801｜分数 DPI 下蓝噪点被放大
+
+- **现象**　分数 DPI 下蓝噪点被放大（SWM-217）
+- **原因**　固定 128 DIP 的视口与物理像素不一致。
+- **修复**　六处噪点面按实际 DPI 计算物理像素视口，随窗口 DPI 更新，卸载退订。
+- **回归**　NoiseTileMatchesPhysicalPixelsAtFractionalScales，纹理观感待实屏
+
+### BUG-802｜居中副栏、旧式任务栏和内嵌工具栏锚点问题
+
+- **现象**　居中副栏、旧式任务栏和内嵌工具栏锚点问题（SWM-304、319）
+- **原因**　位置阈值是固定像素，旧列表误信居中注册表，兼容 Start 与真实按钮混淆。
+- **修复**　按缩放识别小组件留白并按区间中心选边，检测可见经典任务列表，保留真实 Start 及可见独立 DeskBand。
+- **回归**　CenteredTrayWithWidgetsAndOneFreeSpanKeepsLeftAnchor，第三方任务栏实机待验
+
+### BUG-803｜窄槽单键整条隐藏、非法长度和溢出
+
+- **现象**　窄槽单键整条隐藏、非法长度和溢出（SWM-307、308）
+- **原因**　首个圆形控件被双扣边距，整数距离和间隙扩张可能回绕，非有限缩放传播。
+- **修复**　首个圆键留 2 DIP，过窄改用图标布局，长整数裁剪，拒绝非法长度并回退无效缩放。
+- **回归**　NarrowSlotPreservesSingleRoundControl、InvalidOrLargeCoordinatesDoNotWrapIntoFreeSpace
+
+### BUG-804｜高对比下读数或描边不清、更新环不停
+
+- **现象**　高对比下读数或描边不清、更新环不停（SWM-205、225）
+- **原因**　卡片材质与系统前景不匹配，胶囊和更新覆盖层沿用装饰色。
+- **修复**　双卡片切系统底板与文字，更新标记跟随系统色和减弱动效，切换时重算计时，胶囊使用不透明边线。
+- **回归**　SolidCardThemePalette.SystemPalette、CapsuleUpdateOverlay，Windows 真实热切待验
+
+### BUG-805｜歌词专辑色与纯色背景对比度不足
+
+- **现象**　歌词专辑色与纯色背景对比度不足（SWM-273、275）
+- **原因**　只校验主文字，最终透明叠加使歌词与控件不足阈值。
+- **修复**　保留底色，校验相应文字在最终混合底上的可读性，按需提高透明度或使用清晰墨色。
+- **回归**　AlbumLyricInkIsCheckedAfterTintAndAlphaComposition、SolidSurfaceKeepsCustomizedBackgroundAndProtectsTextContrast
+- **合并复测**　原有中性灰逐色测试保持通过。彩色背景先按样式透明度校验实际合成对比度，只有低于 4.5 时才提高到刚好可读的透明度，切回可读的背景会恢复原值。
+
+### BUG-806｜水流音量读数窄槽裁切和静态空刷
+
+- **现象**　水流音量读数窄槽裁切和静态空刷（SWM-206、215）
+- **原因**　宽度不足仍画水平扬声器，静态显示仍挂逐帧回调，隐藏没有结束状态。
+- **修复**　窄槽居中显示百分比，低动效以一次定时器收尾，隐藏立即清理，冻结绘制变换并合并上下边缘共用蒙版。
+- **回归**　CapsuleVolumeWaterOverlay，保留反光和滚字的独立蒙版，未进行 GPU 性能计数
+
+### BUG-807｜Win10 透明窗口可能出现灰色外框
+
+- **现象**　Win10 透明窗口可能出现灰色外框（SWM-219）
+- **原因**　部分窗口使用 Fluent 默认客户区装饰。
+- **修复**　LayeredGlassWindow 使用无边框内容模板，Win10 透明窗口禁用非客户区渲染。
+- **回归**　LayeredGlassWindow.OnSourceInitialized，未使用实体 Windows 10
+
+### BUG-808｜进度跳转等待期间读数停住，超时没有反馈
+
+- **现象**　进度跳转等待期间读数停住，超时没有反馈（SWM-228）
+- **原因**　忽略 PanelSeekPresentation 的等待投影和超时结果。
+- **修复**　定时更新时采用推演位置，未确认时用本地化进度提示并限时关闭，保留专用网易云错误信息。
+- **回归**　NetEaseRouteTests、RefreshTaskbarTimeline，真实播放器超时待验
+
+### BUG-809｜歌名悬停后卡在旧宽度
+
+- **现象**　歌名悬停后卡在旧宽度（SWM-337）
+- **原因**　跑马灯结束将展开前尺寸写回，视口缩放后的绑定值丢失。
+- **修复**　恢复时让现有宽度绑定重新读取源，无绑定才还原旧值。
+- **回归**　HoverTitleMarquee.Restore，鼠标动态实机待验
+
+### BUG-810｜专注高刷切句
+
+每句重复量字、扫描像素与烘焙画布，切场时明暗读取错误。只量新行或贴纸变化的行，预先按空闲预算烘焙下一行与星尘接力，中止过时预热并回收图层，超长句回退原生排版，统一读取展示中的场景。回归见 Bug810、focus-verse-art.test。
+
+### BUG-811｜专注笔刷
+
+光晕和文字变换不同，纹理与语义光束重复重建，银纤未使用裁切。共用变换及静态底板，银尘缩放增加迟滞，光束和彩虹缓存局部图层，纤维按范围绘制。回归见 Bug811、focus-verse-art.test。
+
+### BUG-812｜专注宿主恢复
+
+浏览器故障、用户目录不可用与打开失败后可能卡住。GPU单次重载、卡死降级、隔离临时目录重试与失败释放。回归见 Bug812_Bug813_Bug814。
+
+### BUG-813｜专注挂起与恢复
+
+遮挡只看前台，调整大小重复发全量，异常吞掉后续同步，灭屏轮询未停。检查本屏上层窗，恢复时才重送，异常后按最新状态补同步，灭屏停表。回归见 Bug813_VisibleResize、Bug812_Bug813_Bug814。
+
+### BUG-814｜跨屏飞入
+
+直接打开、重复入口、目标断开漏清理或落空。统一回调和失败回收，飞行中阻止重入，落地按实时屏幕修正。回归见 Bug814_Landing、Bug812_Bug813_Bug814。
+
+### BUG-815｜专注键盘与底栏
+
+短停顿定格丢锚点，弹层穿透、键盘不可达、重复触发，悬停时底栏消失。保留短停顿上下文，弹层拦截与Tab导航，忽略长按、修饰键及输入法，补悬停判断。回归见 Bug815、focus-photo.test。
+
+### BUG-816｜专注歌词与跳转
+
+近距离跳转被旧进度误确认，重复时间戳卡住，纯文本伪时序、双向文字断连。按方向和确认序列判断，上一句跳过同时间，纯文本禁用时间操作，RTL使用原生整句排版。回归见 Bug816、focus-interface.test、focus-verse-art.test。
+
+### BUG-817｜专注面板及指针
+
+面板预览层级、提示、极端长宽比可达性及底栏翻译错误。修正预览层序、顶层提示、竖屏和矮窗布局、底栏文本，保留全屏且激活时隐藏光标。回归见 Bug817。
+
+### BUG-818｜专注资源更新
+
+动态资源遗漏版本，换屏只刷新海光。统一入口和动态资源修订号，所有场景跟随像素密度。回归见 Bug818_DynamicFocusAssets。
+
+### BUG-819｜专注光影恢复与释放
+
+编译失败卡在过渡，恢复后静止帧不刷新，过渡资源与闲置预热残留。失败回退，释放过渡帧缓冲，恢复后主动重绘，限有效面板预热。回归见 Bug819。
+
+### BUG-820｜专注背景视频
+
+播放拒绝、换源及异常回退造成黑屏或过时回调。按版本限制重试，等待新元数据，超高清降至高清再用静态图，薄雾错误降级。回归见 Bug820。
+
+### BUG-821｜官网试听
+
+音量与错误提示被遮挡，只读音量设备静音失效，加载失败重试和试听结束资源异常。提高层级，同步静音状态，首次点击即可重试，结束和隐藏时挂起音频。回归见 Bug821、website build。
+
+### BUG-822｜官网图形资源
+
+背景上下文丢失不能恢复，卸载与静止水波占用资源。监听恢复，确认脱离页面后释放，水波平静停帧。回归见 Bug822。
+
+### BUG-823｜官网拖曳与滚轮
+
+失焦或多指粘连，滚轮微动误调。主指针归属检查、失捕清理，归一化并累积滚轮位移。回归见 Bug823。
+
+### BUG-824｜官网下载
+
+镜像顺序假设，短暂断线、越界分片和取消重开造成失败或大缓冲叠加。按包和摘要匹配，有限重试，越界回滚，等待上一笔结束后分配，未知内存直接下载。回归见 Bug824、cnb-release.test。
+
+### BUG-825｜官网导航与复制
+
+剪贴板降级失败无提示，菜单章节、快捷键与弹窗边界错误。同步复制与手动提示，补章节、修饰键保护、断点及失焦收起、弹窗幂等。回归见 Bug825、website build。
+
+### BUG-826｜中文文案
+
+官网与应用中文出现工程术语。改用用户可读说明，保留指向播放器设置项的实际名称。回归见 Bug826、ConnectionFeedbackTests、website build。
+
+### BUG-827｜关于页许可
+
+清单、发布与重启脚本漏项，备注含开发说明。补 WebView2 及 AMLL、Atmosphere、Twemoji 条目，发布与安装携带声明和许可，核对全部包名及版本。回归见 Bug427_PublishAndRelaunch、Bug159 和离线暂存输出 Licenses。
+
+### BUG-828｜设置搜索跳转
+
+任务栏选项被隐藏或前置开关关闭时搜索失焦。定位任务栏形态或对应开关，用户启用后再跟随，保留设置。回归见 Bug828_HiddenAndDisabledOptions。
+
+### BUG-829｜设置索引与标点
+
+漏桌面卡片材质、形态、分隔符及英文句末句号。补索引、按钮定位和材质引导，允许句末句号与顿号并保留异常数字拒绝。回归见 Bug269、SettingsSymptomSearchTests。
+
+### BUG-830｜设置及更新本地化
+
+硬件、浏览器名称固定语言，失败提示沿用原语言。三语资源覆盖硬件与来源，更新状态保留原因键和参数，展示时按当前语言格式化。回归见 HardwarePerformanceTierTests、Bug830_RetainedErrors。
+
+### BUG-831｜检查更新动画
+
+模板触发器读取错误宿主。绑定进度条自身可见性和不确定状态，保留系统动效门控。回归见 Bug831_IndeterminatePulse。
+
+### BUG-832｜设置联动与系统动效
+
+手动折叠破坏主开关联动，外观与频谱预览不跟随系统。附加属性独立绑定，加载时刷新并订阅系统参数，卸载解绑。回归见 Bug832_ManualExpansion、AppearancePage、SpectrumSettingsPreview。
+
+### BUG-833｜点击任务栏后独立胶囊的层级复核有首帧空档（DBG-044）
+
+- **现象**　Win11 26H2 在 V2.0.17 起点击开始菜单或其他任务栏位置瞬闪。与独立停靠版本分界一致，原机未复现。
+- **原因**　鼠标按下通知可早于 Shell 抬高任务栏。若首次异步对齐时层级仍正常，随后又没有有效重排事件，原先要等第一个 48 ms 检查。代码和调度模型能证实这段空档，不能据此确定每次闪烁都由它引起。
+- **修复**　保留 BUG-670 独立顶层窗口、BUG-699 的异步处理和每轮六次上限。将六次复核的名义累计时间前移到 8、24、48、96、176、288 ms，活动期间按渲染优先级合并请求。检查到遮挡或剪枝即停，不改变焦点、鼠标命中、常驻轮询和 Shell 线程隔离。实际延迟受系统计时器与调度负荷影响。优先覆盖前 48 ms，后段检查间隔比原先长。
+- **回归锚点**　TaskbarPopupRecoveryTests.Bug833、TaskbarDeadlockAndAutoHideTests.Bug650/667/686/699。Release 隔离专项与下项合计 75/75 通过。Win11 26H2、Win10 22H2 实际点击和逐帧观感待验。
+
+### BUG-834｜全屏视频控件获焦或重新启用时的普通胶囊让位（DBG-045）
+
+- **现象**　全屏视频左下角控件可能被普通胶囊覆盖，尚无版本、全屏保留开关和 HWND 状态证据。
+- **原因**　BUG-695 已覆盖全屏前台画面。若焦点进入播放器的独立小型 WS_POPUP，原检测只测当前小窗，就会丢失仍然铺满屏幕的所属窗口。重新启用胶囊也可能等到下次两秒轮询才更新覆盖状态。两条为可达分支，尚未证实反馈设备命中哪一条。
+- **修复**　原路径未判全屏时，检查前台弹窗所属根窗口。限同进程、同显示器、可见且未最小化的非工具、非透明窗口，复用 BUG-695 的客户区、工作区和外壳排除规则。监听该全屏窗口边界，不因小窗新建游戏胶囊。重新启用时立即复核一次，不增加常驻轮询或改动用户的全屏保留设置。
+- **回归锚点**　TaskbarPopupRecoveryTests.Bug834、FullscreenSuspensionPolicyTests、TaskbarInputBoundaryTests。验证同进程归属、负坐标屏、工具窗和跨屏排除、全屏客户区与最大化工作区的区别。与上项共 75 项隔离测试通过。未开启真实播放器或操纵用户前台，网页端和客户端原机仍待验。
+
+### BUG-835｜DBG-047 开机设置写入后没有核实登记结果
+
+- **现象**　“已选择开启，但当前版本未登记。”对应设置偏好开启，安装路径匹配且读取到的当前用户 Run 命令为空。未登记的便携副本、另一副本与状态未知各有独立文案。
+- **原因**　当前代码写入或删除后直接返回成功。若写入立即被外部策略撤销、被其他副本替换，设置层收到的成功结果与实际登记可能不一致。内存替身已覆盖该路径。现有截图不足以判定该用户机器具体是哪种原因。SWM-322 的安装器提权账号与清理边界未覆盖此路径。
+- **修复**　StartupRegistrationService 在写入及删除前复核登记所有者，关闭写入句柄后独立重读。未生效时返回已有本地化错误并保留重试路径。非字符串项按未知处理。StartupRegistrationPolicy 忽略等价路径大小写，接受制表符参数边界，拒绝带引号路径后直接拼接异物。自动恢复保留便携版与其他副本限制，关停只删除当前程序自己的命令，不碰 Windows 启动应用审批或循环强制重写。
+- **回归锚点**　StartupRegistrationAuditTests.Bug835 系列、Bug385_AutomaticRestoreCannotMoveAnEntryOrAdoptAPortableCopy、Bug217_StartupOnlyRequestsWriteAccessForAnActualChange、StartupCommandLineQuotesThePathAndMatchingIgnoresDecorations。隔离 Release 8/8 通过，检查仅用内存替身与纯策略，未读写真实启动项、重启登录或在反馈设备验证。若条目在复读后才被移除，仍需靠现有页面刷新识别。
+
+### BUG-836｜时长未知或系统动效恢复后，胶囊歌词停在同一句
+
+- **触发与原因**　SMTC 允许结束时间未知而当前位置有效。过去按总时长判断播放游标，导致有效位置也退到零。系统重新开启动画时，低频跟随可能已停，连续计时器未重启。
+- **处理**　将歌词显示游标与跳转游标分开。只对已连接、有歌词、有有效位置的未知时长曲目保留进度。暂停或缺时间戳不外推，无位置不编造时钟。胶囊、展开卡片、桌面卡片与专注模式复用同一逻辑。控件加载期间监听系统动效变化，卸载时注销。跳转仍须有总时长。
+- **回归锚点**　FixedWidthLyricLayoutTests.Bug836_UnknownEndKeepsReportedLyricClockWithoutEnablingSeek。未知结束时间、长行滚动、重新计时、换句、暂停及无跳转均有离屏或纯策略验证。原机动效设置与播放器待核实。
+
+### BUG-837｜DBG-042 跟随内容缩短再拉长时，右边缘可能被竖切
+
+- 现象与复现。用户补充胶囊长短变化时容易触发。离屏 WPF 测试在 150% 显示器、200% 画布的混合比例下，靠右从 380 缩至 190 DIP，第二帧预期右边缘为 1872 px，实测 1892 px。仅改对齐可消除偏移，但重新拉长第一帧仍出现 RenderSize 宽 208 DIP、VisualTreeHelper.GetClip 宽仅 190 DIP 的竖切。
+- 原因与处理。Canvas 在仅重新排列的帧仍可用上一次 DesiredSize 作为子控件的布局槽，导致收缩时居中偏移、扩展时裁掉右侧。TaskbarWindow.ApplyCapsuleDpi 在实际宽高变化时只使所属画布测量失效，交给 WPF 本帧合并处理，保留默认对齐。PositionBar 在确认视口的动画帧也校正失配的根宽高，继续避开拖动，不强制同步 UpdateLayout。
+- 另测了原生裁剪缓存。弹簧展开从首帧即预留目标矩形，若中途原生 HRGN 被改窄，终帧与缓存键相同会跳过纠正。仅在动画结束且矩形缓存命中时核对实际窗口区域，发现不符才重设。隐藏测试窗口人为注入缩窄 90 px 的 HRGN，验证恢复。未证明用户 Explorer 曾改写该区域。
+- 回归锚点。ShellAuditTests.Bug837_RightAlignedShrinkThenGrowRepairsMixedDpiHostAndNativeClipAtSettle 用实际 TaskBarMediaControl、CapsuleResizeCoordinator、放置计算、WPF 逐帧测量与隐藏 HWND，覆盖 380→190→380 DIP、靠右 End 与 Start 右移 1100 px、显示器/画布 150%/200%、200%/150%、100%/150%、100%/100%。无真实双屏桌面、播放器或第三方任务栏复测，不将离屏重现等同于确认报告机唯一根因。
+
+### BUG-838｜SWM-357 专属滚轮被水流层截断
+
+- 触发与处理。媒体层切到水流时参与命中的按钮消失，下一格可能触发切歌。记录首次专属音量滚轮的控件矩形，水流中只在该区域内延续音量手势。五处输入携带真实按键，宿主终止拖动并按本次按压抑制释放时菜单。
+- 回归锚点。Shell416Tests.Bug838_WaterKeepsDedicatedWheelAndButtonIdentity。
+
+### BUG-839｜SWM-358 角落按钮截走滚轮与还原更新入口
+
+- 触发与处理。左下角命中热区是独立按钮。转发悬停、滚轮，点击优先还原更新卡片。用目标屏比例与画布比例换算热区宽高。
+- 回归锚点。Shell416Tests.Bug839_CornerUsesUpdateRestoreAndTargetDpi。
+
+### BUG-840｜SWM-359 悬停预览和首次引导显示不一致
+
+- 触发与处理。三条字幕动画统一限帧。高对比状态图标与底色取系统色，退出恢复原画刷。引导在创建窗口句柄后、显示前再次确认归属与锚点。192 DPI 播放及暂停预览离屏检查通过，系统高对比仍待实测。
+- 回归锚点。Shell416Tests.Bug840_TrayUsesLimitedAnimationAndStableStatusAt192Dpi。
+
+### BUG-841｜SWM-360 / 365 混合缩放采样和离屏锚点异常
+
+- 触发与处理。仅乘画布 DPI 会漏掉祖先的布局变换。改以屏幕双角坐标确定范围，脱树返回空边界。菜单、紧凑弹层、异步面板与唱机缩放校验目标，锚点无效时放弃显示或回收。隐藏 HWND 测试验证 1.5 × 2 非等比变换及脱树。
+- 回归锚点。Shell416Tests.Bug841_AncestorTransformAndDetachedScreenBounds。
+
+### BUG-842｜SWM-361 / DBG-042 胶囊首次建窗落在混合缩放接缝
+
+- 触发与处理。目标屏内缩后按目标比例换算，建窗时如原生坐标仍不符，在安装环境变化钩子前一次校准，不激活窗口。保留 BUG-837。原测试把 200% 副屏逻辑坐标直接当物理坐标校验，已按目标 DPI 换回物理单位。需要原机双屏重载。
+- 回归锚点。Shell416Tests.Bug842_SeedInsideTargetAvoidsSharedEdges。
+
+### BUG-843｜SWM-362 多屏拖动互相覆盖
+
+- 触发与处理。新拖动按显示器保存逻辑偏移、方向与槽位中心，最多记住 16 屏。旧版没有保存 DPI，保留原物理像素作为无记录屏幕的全局回退。主动重选位置清空各屏覆盖，设置复制、重置和待合并编辑一起处理。
+- 回归锚点。Shell416Tests.Bug843_PerMonitorDockUsesDipAndResetKeepsLegacyFallback。
+
+### BUG-844｜SWM-363 / 372 / 392 探测扩张延迟、失败风暴与句柄缓存
+
+- 触发与处理。待扩张时在 350 ms 快缓存后主动复核，等值二次样本也通知，稳态不重复通知。普通首次重试和冷启动补测保留，连续失败同键 500 ms 至 4 秒退避，异常限频记录。覆盖窗签名缓存满 16 条先淘汰死句柄。
+- 回归锚点。Shell416Tests.Bug844_CooldownIsBoundedAndSecondIdenticalExpansionWakesHost。
+
+### BUG-845｜SWM-364 / 366 偏好拖动与缩放位图异常
+
+- 触发与处理。偏好窗口退出或主键已松开时拒绝拖动并捕获生命周期竞态。桌面卡截图遇到内存或设备异常沿用矢量路径，保留画刷断开和装饰恢复。不主动耗尽显存。
+- 回归锚点。Shell416Tests.Bug845_DragAndSnapshotCanFailIndependently。
+
+### BUG-846｜SWM-367 进度与尺寸拖动的失捕和取消
+
+- 触发与处理。底轨必须取得鼠标捕获才进入拖动。松键、取消与失捕终止预览。两张卡片在失捕时回滚未提交缩放，Esc 优先取消进度，不关闭卡片。
+- 回归锚点。Shell416Tests.Bug846_LostCaptureNeverCommitsAndEscapeCancelsBeforeDismissal。
+
+### BUG-847｜SWM-368 字体列表与唱机不同步
+
+- 触发与处理。隔离坏字体的读取和枚举异常，过滤常见符号字族，系统字体变化时重取列表。唱机按播放器同步开关、实际可用字体和预设选择字形。保留未定制时唱机原有衬线字。
+- 回归锚点。Shell416Tests.Bug847_SymbolFamiliesDoNotReplaceLyrics。
+
+### BUG-848｜SWM-409 独立胶囊状态滞后
+
+- 触发与处理。创建和设置变化时同步快捷启动、收藏状态与展示内容。全屏胶囊在非拖动期间按新保存位置恢复，包括重置为默认位置。
+- 回归锚点。Shell416Tests.Bug848_DetachedCapsulesReceiveCurrentSettingsAndFavorites。
+
+### BUG-849｜SWM-412 桌面切换误结束全屏会话
+
+- 触发与处理。仅当无前景且系统通知状态为用户离席时暂停全屏状态更新，保留游戏胶囊、副屏自动卡片与关闭记忆，暂不显示自动更新卡。普通前景切换仍走原判定，未主动触发 UAC。
+- 回归锚点。Shell416Tests.Bug849_OnlyAbsentDesktopWithNoForegroundKeepsState。
+
+### BUG-850｜DBG-044 前景关闭后独立胶囊延迟恢复
+
+- 触发与处理。原快速复核仅校层级，无法还原被外壳隐藏的原生窗口。绑定前景线程的隐藏通知，退场时重用有界复核，发现原生窗口隐藏则走现有异步探活及区域校验。保持独立窗口及全屏避让。原机 Win11 26H2 开始菜单与固定图标仍需实测。
+- 回归锚点。Shell416Tests.Bug850_ClosingForegroundCanRepairHiddenNativeDockWithoutPositionPolling。
+
+### BUG-858｜酷狗和 foobar2000 在首帧读不到时间轴时持续快轮询
+
+- 处理。前两次保持快速恢复，第三次未读到时记一次诊断，之后按暂停、空闲和连续失败次数逐级延长到最多 15 秒。定时器与事件刷新共用冷却，换曲和唤醒重试。
+- 回归锚点。MediaRecovery416Tests.Bug858_UnreadableTimelineIsBoundedWhileRetainingRecovery。计时策略测试，未接入真实 MSAA 窗口。
+
+### BUG-859｜QQ 音乐系统会话反复初始化或超时
+
+- 处理。按单调时钟将连续失败退避至最多 30 秒。超时挂起请求未完成时不在同一连接堆叠，显式重连允许恢复，过期样本不回写。
+- 回归锚点。MediaRecovery416Tests.Bug859_NativeFailureBacksOffAndReconnectBypassesDelay。模拟初始化异常、计时及显式重连。
+
+### BUG-860｜波点和网易云持续调用不可用的本机组件
+
+- 处理。SQLite 加载或入口永久缺失时只记录一次并停用对应读取，临时文件占用可恢复。网易云读取异常也沿用按实例退避，成功读完再清零。
+- 回归锚点。MediaRecovery416Tests.Bug860_OptionalSqliteAndTransientStateFailuresHaveDifferentRecovery。源码检查，未卸载系统组件。
+
+### BUG-861｜浏览器视频标签切集后无法恢复手选来源
+
+- 处理。选择时记录是否为视频。原有来源、唯一会话和时间窗口都成立后，只重连同媒体类别，保留图片和自动跟随门禁。
+- 回归锚点。MediaRecovery416Tests.Bug861_ManualVideoRecoversOnlyWithVideo。策略测试，浏览器实机待验。
+
+### BUG-862｜手选浏览器断开期间来源列表停更
+
+- 处理。在宽限期内继续刷新会话与播放状态，菜单沿用差异去重，失联期间展开卡保留恢复自动跟随。
+- 回归锚点。MediaRecovery416Tests.Bug862_ManualReconnectKeepsAnExitAndPublishesNewOptions。模拟宽限期与入口检查。
+
+### BUG-863｜Firefox 默认安装标识显示为十六进制
+
+- 处理。已知的 64 位与 32 位安装标识统一按 Firefox 处理，接入手选、显示名和音量进程解析。
+- 回归锚点。MediaRecovery416Tests.Bug863_KnownFirefoxIdsAreNotGenericDesktopPlayers。两个已知标识及未知标识测试，自定义路径未确认。
+
+### BUG-864｜音乐网页应用出现错误的未连接提示
+
+- 处理。按来源标识判断浏览器，独立音乐网页按专属标识参与诊断。未出现会话但受允许列表阻止的来源优先提示限制。
+- 回归锚点。MediaRecovery416Tests.Bug864_WebAndBlockedPlayersGetAccurateDiagnostics。模拟 QQ 网页、Chrome、Spotify 允许列表。
+
+### BUG-865｜连续播放暂停和切歌导致旧意图回写
+
+- 处理。播放、暂停和切换均递增意图版本，派发前及回读时复核。桌面卡片、悬浮球与专注模式按在途目标反向操作，保留切歌队列顺序。
+- 回归锚点。MediaRecovery416Tests.Bug865_RapidPressesWhileNextIsPendingDeliverOnlyTheFinalTarget。模拟阻塞切歌后连按两次、时序及路径测试。
+
+### BUG-866｜云端收藏切歌再切回后显示旧红心
+
+- 处理。将账号缓存版本与当前歌曲代次分开，迟到的同账号写入令缓存失效，回到同曲且未忙时重新核对。不同账号、不同曲目不发布旧结果。
+- 回归锚点。MediaRecovery416Tests.Bug866_StaleCloudWriteOnlyReevaluatesTheSameTrack。代次测试，未写真实收藏。
+
+### BUG-867｜播放模式连按并发读取同一个旧状态
+
+- 处理。系统重复模式与原生入口共用串行门，进入后重验来源并限制等待。桌面卡在途期间拒绝重复点击，结束后解除。
+- 回归锚点。MediaRecovery416Tests.Bug867_SystemAndDesktopRepeatUsePendingGate。入口与队列检查，客户端菜单待验。
+
+### BUG-868｜不同窗口并发切换音频输出
+
+- 处理。串行化默认输出读取与角色写入，轮到写入前重新核对窗口、设备版本和最新请求，窗口状态经所属调度器读取。
+- 回归锚点。MediaRecovery416Tests.Bug868_OutputDeviceCommandsStaySerializedUntilWriteCompletes。源码检查，未切换系统实际音频输出。
+
+### BUG-869｜YouTube Music 私有歌词缓存遗漏空闲回收
+
+- 处理。面板空闲或系统空闲时保留当前歌词并释放网页历史封面，息屏取消在途歌词、清除私有缓存，避免干扰其它播放器共享图像。
+- 回归锚点。MediaRecovery416Tests.Bug869_YouTubeTrimsPrivateBuilderAndArtworkOnIdle。离屏执行剪枝入口和源码检查。
+
+### BUG-870｜网易云复用堆分配的短曲目标识解析错误
+
+- 处理。按长度和容量判断字符串存储，读取前后核对状态并拒绝损坏的编码。仅接受已知架构、合法区间和唯一匹配。进程创建时间变化时撤销旧实例及退避。
+- 回归锚点。MediaRecovery416Tests.Bug870_NetEaseShortIdCanStillUseHeapAndAmbiguousSamplesAreRejected。合成短标识、损坏数据与歧义匹配，未接入真实网易云。
+
+### BUG-871｜部分播放器高权限运行时进程识别失效
+
+- 处理。复用有限查询权限核对路径与创建时间。洛雪负缓存并发安全且绑定进程实例，不改变跨权限控制限制。
+- 回归锚点。MediaRecovery416Tests.Bug871_ProcessIdentityUsesLimitedInformation。本进程身份及创建时间实调，提权客户端待测。
+
+### BUG-872｜AIMP 切歌导致新旧元数据拼接
+
+- 处理。核对远端窗口进程，两次文件信息一致且为有效曲目、时长相符后才发布，忽略损坏的文本。
+- 回归锚点。MediaRecovery416Tests.Bug872_AimpRejectsTornFilesAndInactiveRecords。合成卸歌、切歌及时间冲突。
+
+### BUG-873｜MusicPlayer2 半写列表与不安全路径
+
+- 处理。列表半写引起的解码失败纳入既有重试，列表、音频与歌词文件共同过滤远程路径、设备名、重解析点和数据流。
+- 回归锚点。MediaRecovery416Tests.Bug873_LocalLyricsRejectDevicesAndRemotePaths。路径策略与原有本地文件集，未实操目录链接。
+
+### BUG-874｜收藏匹配参数与无关设置页重置混淆
+
+- 处理。逐项比较收藏配置、歌手分隔符与匹配要求。参数变化时仅重算匹配，无关页面替换保留当前会话和喜欢缓存。
+- 回归锚点。MediaRecovery416Tests.Bug874_LayoutResetDoesNotClearCredentialsWhileLyricsSettingsRefreshMatch。实际替换布局配置及两项歌词参数。
+
+### BUG-875｜长休眠唤醒后进度卡在结尾
+
+- 处理。在已有重连前清理旧元数据与歌词请求，触发封面重取，重置补充时钟。仅在旧时间戳会把曲目推至结尾时以唤醒时刻重新计时。
+- 回归锚点。MediaRecovery416Tests.Bug875_WakeDoesNotProjectASongThroughEightHoursOfSleep。模拟 8 小时与短时息屏，未休眠真机。
+
+### BUG-876｜音乐网页来源与桌面版收藏规则混淆
+
+- 处理。将 QQ 音乐和网易云专属音乐网页识别纳入已有账号的云端收藏，保留客户端命令独立门禁。YouTube Music 按明确的宿主前缀查找浏览器。
+- 回归锚点。MediaRecovery416Tests.Bug876_MusicWebAppsDoNotUseDesktopTransport。网页与桌面门禁、四种额外宿主标识，未写真实账号。
+
+### BUG-880｜分享口令的表情、日韩文和尾标点被并入网址
+
+- **触发与原因**　单条裸链接绕过尾标点修剪，混合文案的分词只覆盖中文和部分标点。
+- **处理**　裸链复用尾标点修剪，识别假名、韩文、补充字符和间隔号，仍拒绝嵌入无效外链的目标 URL。
+- **回归锚点**　LyricsFocusFollowupTests.Bug880_ShareCopyAndSingleRawLinkRespectBoundaries。
+
+### BUG-881｜部分品牌酷狗来源和官方单曲分享无法导入
+
+- **触发与原因**　分享模块独立枚举进程名，直链拒绝追踪参数，汽水短链重定向有不同路径写法。
+- **处理**　酷狗复用桌面端来源识别，保留精确可执行文件名限制。接受追踪参数和片段，拒绝重复或伪装的曲目标识。汽水仅将官方跳转目标重建为 HTTPS 请求，支持尾斜杠和短链接下划线、连字符。
+- **回归锚点**　LyricsFocusFollowupTests.Bug881_OnlyKnownPlayersAndUpgradedRedirects。
+
+### BUG-882｜同时间戳译文被跳过且分享导入忽略信息行设置
+
+- **触发与原因**　酷我只接收递增时间戳，汽水直接构建文档，歌词页未将过滤与歌手分隔设置传给匹配器。
+- **处理**　酷我把同一时间的其余行送入译文轨，酷狗与酷我收到同一播放请求。汽水保留原音节并按公共信息行与占位策略过滤。
+- **回归锚点**　LyricsFocusFollowupTests.Bug882_SameStampTranslationAndPlaceholderFiltering。
+
+### BUG-883｜跨播放手选歌词失效且切换单曲选词清空所有缓存
+
+- **触发与原因**　客户端和系统时钟可能在不同时刻补齐，试听曲也会在搜索时主动省略时长。单曲偏好变更曾按来源优先级变更处理。
+- **处理**　保留原始精确键，容许唯一的邻近整秒记录。新存 Spotify 与 foobar 记录另存播放器、标题、艺人、专辑的摘要，系统无时长时仅接纳唯一记录，联网结果仍校验条目 ID。酷我保留仅供查偏好的试听时长。七条取词路径在查询开始绑定偏好，偏好变化后只在读到对应条目时重算，仅在有录音时长或稳定曲目编号且条目标识吻合时从弱引用取回手选词。无时长的覆盖匹配仍须由来源核实条目，自动词仍可恢复。旧记录若缺摘要，须在有时长时命中或重新选择。
+- **交叉回归**　系统会话归一化时保留洛雪等独立来源的歌词标识与匹配时长，避免按系统进程名误查手选记录。
+- **回归锚点**　LyricsFocusFollowupTests.Bug883_RecordingLookupsAndCacheAreScopedToTheSelectedTrack。
+
+### BUG-884｜正常英文歌词被识别为无歌词占位行
+
+- **触发与原因**　去空格后的短句可跨词命中英文标记。
+- **处理**　英文标记只接受归一化整行相等，短句包含规则只对非英语标记使用。
+- **回归锚点**　LyricsFocusFollowupTests.Bug884_EnglishMarkersMustFillTheWholeLine。
+
+### BUG-885｜专注页捏合或滑动导航后工具栏偏出窗口
+
+- **触发与原因**　常规缩放开关未覆盖触控板捏合和滑动导航。
+- **处理**　初始化时复位浏览器比例，关闭捏合和滑动导航，并在根节点保留水平、垂直平移。
+- **回归锚点**　LyricsFocusFollowupTests.Bug885_Bug886_Bug887_FocusBrowserAndResourceLifecycle。另有 tests/focus-resource-recovery.test.mjs。
+
+### BUG-886｜专注页可意外拖入长文本或触发额外浏览器交互
+
+- **触发与原因**　内嵌浏览器保留默认拖放、弹窗、下载等行为。
+- **处理**　关闭拖放、宿主对象和浏览器自动填写，拦截新窗、框架跳转、下载、权限请求和外部协议，销毁时对称解绑。为本地脚本限定内容安全策略，限制预览输入长度并拒绝图片拖动。
+- **回归锚点**　LyricsFocusFollowupTests.Bug885_Bug886_Bug887_FocusBrowserAndResourceLifecycle。另有 tests/focus-resource-recovery.test.mjs。
+
+### BUG-887｜专注长时间运行持有贴纸、离屏表面和重复封面消息
+
+- **触发与原因**　贴纸无淘汰，溶解与绘图表面销毁时未主动释放像素，歌词修正也会重发大图。
+- **处理**　贴纸上限 32 张，隐藏时清空贴纸、歌词绘图表面和可恢复的封面引用，息屏释放宿主封面和歌词文档。每次丢弃离屏图都重置像素尺寸，仅在封面变化、换曲或完整恢复时重发图像。
+- **回归锚点**　LyricsFocusFollowupTests.Bug885_Bug886_Bug887_FocusBrowserAndResourceLifecycle。另有 tests/focus-resource-recovery.test.mjs。
+
+### BUG-888｜唱机纹理和媒体缩略图反复分配大缓冲区
+
+- **触发与原因**　绘制 512 像素纹理直建 1 MiB 数组，已知大小的缩略图流从零扩容。
+- **处理**　临时纹理由数组池借出，清零透明区域，在 finally 归还。按已验证的流长度预分配并保留实际读取的上限检查。
+- **回归锚点**　LyricsFocusFollowupTests.Bug888_Bug889_PooledSleevesKeepTransparentPixelsAndDetachedDecoder。
+
+### BUG-889｜头像、图标和登录码冻结后仍持有原始图片
+
+- **触发与原因**　缓存解码后的图像仍可通过流引用原始字节，感谢页唱片也按原始尺寸解码。
+- **处理**　头像、图标与登录码复用借用流，初始化后解除对原始字节的引用。感谢页 360 DIP 唱片按 192 DPI 的 720 像素解码。
+- **回归锚点**　LyricsFocusFollowupTests.Bug888_Bug889_PooledSleevesKeepTransparentPixelsAndDetachedDecoder。
+
+### BUG-890｜增强 LRC 内联时间戳直接显示在正文
+
+- **触发与原因**　行级解码器未解析尖括号里的逐字时间戳。
+- **处理**　行级解析后清除真实内联标记并还原音节，沿用文件偏移、词边界修复、过滤、翻译与时间窗处理。
+- **回归锚点**　LyricsFocusFollowupTests.Bug890_EnhancedLrcCuesAndOffsets。
+
+### BUG-891｜重叠音节、早入行和负时长导致逐字跳动
+
+- **触发与原因**　反转非法起止值产生错误音节，重叠区只计算首个未完成音节，短前奏首行相对偏移可能被丢弃。
+- **处理**　负时长 QRC 先归零再过滤，保留正文。较早行允许从零开始且能完整落入行窗的相对音节。两个擦亮路径按已经开始的音节分别计算贡献，非重叠胶囊仍走二分查找。
+- **回归锚点**　LyricsFocusFollowupTests.Bug891_NegativeDurationsAndOverlappingSyllables。
+
+### BUG-892｜会话名、系统提示和滚动文本切开组合字符
+
+- **触发与原因**　按 UTF-16 下标截取且快速判断遗漏连接符后的 BMP 图符与韩文字母。
+- **处理**　两处截断复用完整字素边界，扩展连接符与谚文字母检测。
+- **回归锚点**　LyricsFocusFollowupTests.Bug892_SessionTruncationAndRotationRespectGraphemeBoundaries。
+
+### BUG-893｜歌词候选忽略部分日韩现场、伴奏标记与排版等价关系
+
+- **触发与原因**　发行版本识别和搜索标题标签使用不同词表，专辑冲突判定未统一繁简。
+- **处理**　扩展日韩、英俄版本词，归一常用标点及部分字形。专辑冲突使用统一文本归一。版本后缀前的客串歌手在已有基线可识别，补入回归。
+- **回归锚点**　LyricsFocusFollowupTests.Bug893_VersionMarkersAndPunctuation。
+
+### BUG-894｜带拉丁重音和英日混合艺名的括号别名无法匹配
+
+- **触发与原因**　脚本分类仅接受 ASCII 拉丁字母且未识别日语叠字符及英日混排。
+- **处理**　补充拉丁扩展与叠字符分类，仅在歌手主名允许混排，不放宽曲名和发行版本限制。
+- **回归锚点**　LyricsFocusFollowupTests.Bug894_ArtistScriptAliasesRemainSeparateFromVersions。
+
+### BUG-895｜专注模式选取自定义背景时可能先分配超大解码表面
+
+- **触发与原因**　压缩文件不超过 20 MiB 并不意味着解码开销也小。之前在调用 createImageBitmap 后才按 2560 像素缩放，16384 × 16384 像素的单张图仅 RGBA 像素就需要约 1 GiB。未在用户设备上诱发内存不足。
+- **处理**　解码前读取 PNG、JPEG 和 WebP 头部尺寸，保留原有文件大小限制，额外拒绝零尺寸及超过 67,108,864 像素的原图。JPEG 可跳过较大的 EXIF 和 ICC 段，支持渐进式照片。保留解码后的缩放、回收和现有失败提示。
+- **回归锚点**　tests/focus-interface.test.mjs 验证超大图未调用解码器，tests/focus-resource-recovery.test.mjs 验证含大段元数据的 JPEG、三种 WebP 及约 6300 万像素图的头部判断。测试不分配超大真实表面。
+
+### BUG-900｜锁屏后仍在调度，恢复时重复回收或错过更新提示
+
+- **触发与原因**　隐藏消息窗口需要单独[注册挂起与恢复通知](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registersuspendresumenotification)。同一轮睡眠可能先后收到息屏、锁定、挂起与恢复事件，原先多处计时器只考虑了其中一种信号。
+- **SWM-413**　注册并释放原生挂起通知，锁屏及挂起停表，未锁定息屏保留低频补救。连续息屏、睡眠与开盖仍锁屏不重复深度回收。S0ix 真实硬件耗电待验。
+- **SWM-414**　设置背景与更新卡停帧，自动检查停表。息屏期间返回的可用更新在唤醒后重新检查展示条件，不中断手动下载。
+- **回归锚点**　MaintenanceBoundaryTests.Bug900_ExplicitSuspendRegistrationIsReleasedWithHiddenWindow、UpdatePackageRecoveryTests.Bug900_AutoUpdateTimersStopOnLockAndResumeWithGracePeriod、MemoryPrunePolicyTests.Bug900_LockedResumeAndLongScreenOffDoNotRetrim、PerformanceAndStabilityRemediationTests.Bug900_MissedDisplayMessageRequiresAnAwakeUnlockedSession。
+
+### BUG-901｜重置展开卡片后主题和专注双语保留旧值
+
+- **触发与原因**　配色和双语选项已经出现在编辑界面，重置和撤销缺少对应的分组。
+- **SWM-415**　展开卡片重置新增配色与主题、专注双语两个可选分组。恢复个人默认与撤销覆盖，不改滚轮与时间校准。
+- **回归锚点**　SettingsResetBoundaryTests.Bug901_PanelResetAndUndoIncludeThemeAndBilingualFocus、SurfaceEditHistoryTests.Bug901_ThemeSupportsResetAndUndoWhileVisibilityOnlySupportsUndo。
+
+### BUG-902｜测试版升级排序、缓存复用和旧安装包回收不一致
+
+- **触发与原因**　忽略预发布标识会把测试版当成同号正式版。按原始字符串复用已下载记录又会漏掉等价写法。安装程序运行时，立即清理可能因独占而失败。
+- **SWM-395**　同数字版本正式版高于测试版，构建元数据不参与排序。拒绝含内部空白的脏版本，覆盖最低支持版本判断。
+- **SWM-396**　复用、下载及启动安装前统一按版本等价比较，保留摘要与校验门禁。
+- **SWM-397**　新下载统一受管文件名，旧包被占用时保留退役凭据供下次启动清理，成功替换记录后再回收旧包。文件锁与提交测试。
+- **回归锚点**　MaintenanceBoundaryTests.Bug902_PrereleaseOrderingAndEquivalentVersions、UpdatePackageRecoveryTests.Bug902_PreviousPackageRetiresOnlyAfterReplacementOrUnlock。
+
+### BUG-903｜强调色和字体切换后部分界面仍沿用旧值
+
+- **触发与原因**　旧的全局布尔值和局部资源未读取实时设置，弹层按同一封面复用颜色时也会漏刷新。
+- **SWM-407**　强调色读取实时偏好，展开卡、弹层与专注模式刷新细节色，同封面换色不替换底色。指定材质及高对比优先。
+- **SWM-408**　默认保留原设置字体链，自选预设采用全局字体，设置、通知和菜单正文跟随字重。保留图标、等宽色值等用途。
+- **回归锚点**　MaintenanceBoundaryTests.Bug903_AccentSelectionReflectsLivePreferenceAndExplicitMaterialsRemainSeparate、MaintenanceBoundaryTests.Bug903_PopupAccentChangeDoesNotRequireChangingAlbumOrReplaceItsSurface。
+
+### BUG-904｜采集反复重建与正式版故障诊断缺失
+
+- **触发与原因**　部分异常原先只写调试输出，设备持续不可用时采集线程又会频繁重试。诊断只记录操作、异常类型或状态码，不复制原始异常消息。
+- **SWM-373**　更新、Spotify、音频与系统外壳关键错误按操作每分钟限记。连续采集失败退避到 60 秒，换设备清零。已验证报错信息去敏和时间序列，未人为破坏音频设备。
+- **回归锚点**　MaintenanceBoundaryTests.Bug904_CaptureRestartsBackOffAndDiagnosticsExcludePayloads。
+
+### BUG-905｜后台跳转缺少当前控件与录音核验，iTunes 退出时仍可进入激活路径
+
+- **触发与原因**　窗口尺寸不能证明进度条仍是原来的控件。同名歌曲也可能存在多个录音版本。iTunes 曾经空闲不代表退出时仍可交互。
+- **SWM-017**　只对仍有可响应主窗口的进程使用本地类厂，拒绝对话框、挂起和窗口更换。进程可能在最后检查之后退出，真实 iTunes 存库竞态待验。
+- **SWM-244**　可见缓存只指导 UIA 查找顺序，原生时间行双时钟、总时长、滑块位置及尺寸重新取证。隐藏后禁用提示路径。原机同尺寸切页与托盘首拖待验。
+- **SWM-247**　多分隔符歌名依赖已有曲目信息，缺艺人精确匹配标题。已知专辑或曲号冲突则拒绝。保留 BUG-581 规定的无佐证歧义保护。
+- **回归锚点**　MaintenanceBoundaryTests.Bug905_TrayAndShutdownGuards、HistoricalBugRegressionTests.Bug568_OnlyDispatchMayUseTheLongFooterBudget。
+
+### BUG-906｜检出凭据暴露范围与安装器探测
+
+- **触发与原因**　GitHub 检出默认可保留凭据，打包脚本还依赖特定预装目录。备用安装使用 [WinGet 的 Inno Setup 6.6.1 清单](https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/j/JRSoftware/InnoSetup/6.6.1/JRSoftware.InnoSetup.installer.yaml)。
+- **SWM-393**　构建和发布均禁用检出凭据落盘，发布令牌只在清单步骤传递，CNB 同步不接触 GitHub 写令牌。未执行线上写入。
+- **SWM-394**　探测 Inno 6 与 7，缺失时只允许 WinGet 从固定源按固定版本安装一次，编译器缺失明确终止。未在 CI 触发自动安装。
+- **回归锚点**　MaintenanceBoundaryTests.Bug906_RestrictedCheckoutAndFiniteCompilerDiscovery。
+
+### BUG-907｜手机安全区、内置浏览器下载及旧版 WebKit 兼容
+
+- **触发与原因**　内置浏览器可能阻止安装包下载，旧引擎缺少部分 Canvas 和 CSS 接口，横屏和底部手势区域还会与控件重叠。
+- **SWM-384**　指定 CSS 编译目标，产物核对 WebKit 前缀与不支持混色时的重点控件回退。
+- **SWM-385**　Windows 内置浏览器优先复制页面，手机与内置浏览器显示单包复制入口，普通桌面仍可下载。微信和小红书真实客户端待验。
+- **SWM-386**　导航、底栏及正文边距纳入安全区域，复核编译产物，刘海屏真机待验。
+- **SWM-387**　五处绘制复用圆角降级路径，移除 instant 参数，JS 编译到 ES2020。旧系统浏览器待验证。
+- **回归锚点**　MaintenanceBoundaryTests.Bug907_EmbeddedBrowsersOfferLinksAndOldEnginesCanRender。
+
+### BUG-908｜iTunes 查询已经超时或切换来源，后台仍可能发起激活
+
+- **触发与原因**　SWM-017。经典播放器仅提供本地类厂时，查询运行对象耗时可能跨过息屏、换源或命令超时。原先只在连接前和回调内判断请求，来不及阻止连接中途的激活。模拟阻塞后还发现一次等待者已返回、后台仍获准激活的情况。仅看高精度计时不能保证等待者仍在等待。
+- **处理**　将同一个请求有效性检查传到连接层。进入类厂回退前和核验原窗口后均判断请求是否过期，超时返回前用可跨线程读取的标识使请求失效。命令同时要求来源与录音仍匹配。保留优先读取运行对象以及工作线程真正退出后才释放通道的约束。
+- **回归锚点**　ITunesMediaProviderTests.Bug908_ActivationRequiresTheSameWindowAndALiveRequestAtDispatch、Bug908_ChangingSourceDuringDiscoveryRetiresActivation、DisplayOffRetiresPendingReadAndResumesOnWake、BlockedAutomationTimesOutWithoutQueuingWorkersOrSendingLateClicks。首次模拟发现 1 次过期激活尝试，补强后四个场景连续十轮全部通过。未启动经典 iTunes。最后一次窗口检查和系统激活之间仍有进程退出的时间差。
+
+### BUG-909｜卸载后可能遗留带制表符或额外参数的本安装启动项
+
+- **触发与原因**　SWM-322。客户端按可执行文件路径及参数边界判断启动项，安装器仅匹配四条固定字符串。路径正确但带制表符或其他参数的登记可能遗留在当前账号及已加载的其他账号。
+- **处理**　按完整带引号路径或不含空白的裸路径匹配，可执行文件后只认结尾、空格或制表符。保留旧版精确命令。删除前再次读取原值，若其他副本已改写就保留。仍只查看已加载的用户配置，不离线挂载注册表。
+- **回归锚点**　InstallerPrerequisiteTests.Bug909_UninstallMatchesAnExecutableBoundaryAndRechecksTheLoadedEntry、StartupRegistrationAuditTests.Bug835_ChangedOwnerAndMalformedCommandsDoNotGrantOwnership。提取实际 Inno 函数在隔离进程验证 28 组输入，含大小写、空格、引号、制表符、路径前缀、不同盘符、其他程序与旧命令。正式安装脚本通过编译，未执行跨账号提权安装或卸载。
+
+### BUG-925｜待机连接卡选定播放器后可能打开另一款软件
+
+- **触发与原因**　FEAT-033。更换教程没有改变启动目标，快捷列表只有一项时会直接打开它。列表超过显示上限时，目标也可能被截掉。
+- **处理**　先在完整列表按选中的播放器标识、应用标识或可执行文件名精确筛选。未配置时按该播放器查询本地安装登记，只使用存在的对应程序文件。唯一匹配才提供直开，歧义时保留选择菜单。切换教程后忽略过期结果。网页教程走原有入口。
+- **回归锚点**　ConnectionLaunchTests.Bug925 三例覆盖无关默认项、菜单上限、标识及路径。只读探测找到三款播放器，未实际启动它们。
+
+### BUG-926｜Spotify Connect 闲置时播控失效与同名录音误复用
+
+- **触发与原因**　GitHub #39。桌面客户端正在播放时 Connect 仍可能报告没有活跃设备。等待远端确认也会延迟本机切歌。只用曲名和歌手匹配缓存会误认不同时长的同名录音。
+- **处理**　结合 PR #37、#44 的复测线索，限制本地通道使用条件。核对唯一会话、控件能力、录音和连接，最近匹配本机的证据最多沿用 5 秒。无设备应答时需另有本地音频与播放状态证据，已知远程设备不能走这条分支。不对同一次请求重复下发。收到切歌应答后仅在原会话、原录音仍显示时有限次刷新元数据。已知时长相差超过两秒的缓存分开。
+- **回归锚点**　SpotifyTransportTests.Bug926 三例覆盖无设备、远程、选择变化、连接与曲目变化、同名不同时长和请求次数。使用模拟应答，未验证真实 Spotify 账号。
+
+### BUG-927｜Spotify 远程切歌等待封面时，歌词先换成了下一首
+
+- 关联 GitHub #45，补充 BUG-757，本地候选。触及 TaskBarMediaControl.xaml.cs、TaskBarMediaControl.Lyrics.cs、FixedWidthLyricLayoutTests.cs。
+- 复现。离屏任务栏显示 A 歌已有封面和歌词，播放中的 B 歌歌词先到、封面为空。原代码仅跳过一次直接换行，同轮进度回调仍把 A 歌歌词换成 B 歌。手动播控及布局回调也可触发。
+- 处理。等待原有 450 毫秒封面期间保留标题和歌词，逐字高亮与滚动沿用上一帧时间。按键和进度跟随新歌。图到后沿用原换图动效，超时使用新歌文字与默认唱片。
+- 回归。FixedWidthLyricLayoutTests.Bug927 两例修前失败、修后通过。192 DPI 离屏查看等待、补图及超时，首帧保留原有封面过渡，390 毫秒后新封面和文字均到位。未连接远端 Spotify 设备。
+
+### BUG-928｜浏览器切歌后未再通知时，迟到的封面可能一直停在浏览器图标
+
+- 关联 GitHub #47 和 DBG-043，补充 BUG-725，本地候选。触及 MediaSessionService.cs、ArtworkRecoveryTests.cs。
+- 线索。报告中读取到同一首歌的 256 像素图标约 1.14 秒后变为 150 像素真图。BUG-725 已接受二次通知，但没有该通知时仅靠时间轴不会再次读取。原机是否丢通知尚未确认。
+- 处理。选中浏览器会话或换歌后复用一次性计时器，1.6 秒后核对当前曲目。连切合并，读取冲突沿用一次延后，时间轴与重复封面不续期。沿用退出、息屏、选中会话、读取代次、目录连接和空图检查，标题、歌手、专辑不符时不覆盖。Apple Music 与网易云原有 1.2 秒不变。
+- 回归。ArtworkRecoveryTests.Bug928 覆盖 Chrome、Edge、Firefox 的换歌、重复、会话与错配条件及 WinRT 内存流大图标换小封面，未运行用户 Chrome + Navidrome 实机。无后续通知且真实封面在复核之后才到时仍可能保留图标。
+
+验收目录为 %LOCALAPPDATA%\Melos\验收记录\2026-12-26-P1日用\art。Release 专项 ArtworkRecoveryTests、FixedWidthLyricLayoutTests、MediaRecovery416Tests、NativeSnapshotReadsTests 共 81 项通过。另有独立 192 DPI 离屏两例与首尾帧。未改动安装、线上、实际媒体或主仓。
+
+### BUG-929｜启动时隐藏的托盘宿主和恢复的桌面卡可能申请前台焦点
+
+- **触发与原因**　宿主先 Show，再在 Loaded 收起。恢复上次打开的桌面卡也会经过默认激活路径，且创建窗口句柄时会重算交互属性。
+- **处理**　托盘宿主首次显示禁用激活。桌面卡在启动恢复及创建句柄期间保持不激活，显示完成后恢复原有交互策略。用户主动打开、穿透和副屏自动卡沿用各自逻辑。
+- **回归锚点**　PassiveWindowDpiTests.Bug929_StartupNeverActivatesTheTrayHostOrRestoredDesktopCard。覆盖启动入口和首次显示顺序。未在用户游戏内诱发旧版焦点切换。
+
+### BUG-930｜酷狗切歌只给标题时，窗口能看到歌手但取词请求缺少歌手
+
+- **触发与原因**　系统媒体记录有歌名、无歌手，窗口却使用「歌手 - 歌名」格式。严格匹配把该窗口排除，歌词检索也可能直接跳过。
+- **处理**　只在唯一系统会话、单一曲目窗口、前后歌名含版本及歌手一致、底栏时间可信且没有进度或时长冲突时补齐歌词查询。保留原来的播放、跳转和收藏身份。
+- **回归锚点**　MediaSnapshotBuilderLyricsTests.Bug930 覆盖同名现场版、多窗、错版和旧时钟。未读取反馈者的原机媒体属性。
+
+### BUG-931｜酷狗报告可以拖动但没有有效播放时间时，歌词停在开头
+
+- **触发与原因**　可跳转与时钟有效是两个条件。Windows 的空时间戳会归零，旧逻辑在播放器支持跳转时仍忽略底栏的有效进度。
+- **处理**　播放中、系统零位无时间、同曲最新底栏读数与已知时长相符时，沿用系统时长并补全进度。真正归零时撤销之前的读数。
+- **回归锚点**　KugouTimelineRecoveryTests.Bug931。修前可复现两处失败，补充真实零位、旧结果、时长冲突及末端舍入回归。
+
+### BUG-932｜酷狗换曲后第一次空结果会挡住随后可用的歌词
+
+- **触发与原因**　有完整署名的换曲请求在首次查空时直接进入空缓存。即使短时故障已恢复，胶囊也会较久只显示歌名。
+- **处理**　在仍有歌词视图、同一首歌且尚无任何可显示结果时，三秒后只重试一次。切歌会取消旧任务，失败仍遵守缓存，不循环请求。
+- **回归锚点**　MediaSnapshotBuilderLyricsTests.Bug932_KugouMissRetriesOnceAndCancelsThePreviousRecording。模拟旧录音和新录音连续查空，仅新录音重试命中。

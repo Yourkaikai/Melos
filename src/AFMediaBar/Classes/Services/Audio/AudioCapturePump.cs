@@ -30,6 +30,9 @@ internal sealed class AudioCapturePump(Action<int, AudioCapturePump.Frame> sampl
     private bool _reset;
     private bool _disposed;
 
+    internal static bool IsFresh(int slot, long ageMs) =>
+        ageMs >= 0 && ageMs <= (slot <= SpectrumComponentSettings.MaximumBandCount ? 280 : 180);
+
     internal bool Read(int slot, Span<float> bands, out MusicBandSample value)
     {
         lock (_gate)
@@ -44,7 +47,7 @@ internal sealed class AudioCapturePump(Action<int, AudioCapturePump.Frame> sampl
                 }
                 if (_requests == 0) Monitor.Pulse(_gate);
                 _requests |= 1u << slot;
-                if (_published[slot] is { Available: true } frame && Environment.TickCount64 - frame.Tick <= 180)
+                if (_published[slot] is { Available: true } frame && IsFresh(slot, Environment.TickCount64 - frame.Tick))
                 {
                     frame.Bands.AsSpan(0, bands.Length).CopyTo(bands);
                     value = frame.Sample;

@@ -36,7 +36,7 @@ internal sealed class TrayWheelDispatch(TrayIconBoundsCache bounds, Func<bool> r
         var binding = _binding;
         if (binding is null || delta == 0) return;
         bool cached = bounds.TryGetCached(out var area, out long version);
-        if (cached ? area?.Contains(x, y) != true : _pending is null && bounds.ReadPending) return;
+        if (cached ? area?.Contains(x, y) != true : _pending is null && bounds.ReadBlocked) return;
         long now = Environment.TickCount64;
         if (_pending is { } active && (now >= active.Deadline || active.Count >= active.Items.Length)) return;
         bool shift = readShift();

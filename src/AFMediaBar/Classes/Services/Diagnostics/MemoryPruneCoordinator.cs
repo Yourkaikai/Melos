@@ -44,9 +44,6 @@ public sealed class MemoryPruneCoordinator : IDisposable
     private readonly ProcessMemoryTrimmer _trimmer;
     private readonly IMemoryPrunable[] _participants;
 
-    /// <summary>上一次深度回收的时间点，用于同一档位下的冷却。/ When the last deep reclaim ran, used for the cooldown within one level.</summary>
-    private readonly Stopwatch _sinceLastDeepAction = Stopwatch.StartNew();
-
     /// <summary>上一次"按需回收"的时间点与后台串行回收工作状态，共同保证同一时刻只跑一次回收且绝不阻塞 UI 线程。/ When the last on-demand reclaim ran, and the serialized background worker state, keeping only one reclaim running at a time off the UI thread.</summary>
     private readonly object _trimGate = new();
     private DateTime _lastTrimUtc;
@@ -150,6 +147,16 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <summary>参与者的名称列表，只用于诊断与人工验证。/ The participant names, used for diagnostics and manual verification only.</summary>
     public IReadOnlyList<string> ParticipantNames { get; private set; } = [];
 
+    // A missed display-on message can leave the dock visible but pruned.
+    // Only trust the power monitor's corroborating last-input sample.
+    internal void RecoverMissedDisplayOn()
+    {
+        if (_disposed || _level != MemoryPruneLevel.DisplayOff || _power.IsSuspended ||
+            _power.IsSessionLocked || _power.IsDisplayOff) return;
+        _dispatcher?.VerifyAccess();
+        Apply(MemoryPruneLevel.None, default);
+    }
+
     /// <summary>
     /// 启动协调器：订阅信号、按当前档位设定评估周期并立刻评估一次。必须在 UI 线程上调用。
     /// Starts the coordinator: it subscribes to the signals, sets the evaluation period for the current level, and evaluates once. It must be called
@@ -220,7 +227,7 @@ public sealed class MemoryPruneCoordinator : IDisposable
     /// <returns>本次请求是否被接受（被节流或已在回收中时为 false）。/ Whether the request was accepted; false while throttled or already reclaiming.</returns>
     public bool RequestTrim(MemoryTrimTrigger trigger)
     {
-        if (_disposed)
+        if (_disposed || _dispatcher?.HasShutdownStarted == true || Environment.HasShutdownStarted)
         {
             return false;
         }
@@ -329,8 +336,10 @@ public sealed class MemoryPruneCoordinator : IDisposable
             ReadSmtcPlayback,
             out var signals,
             LogStandalonePlaybackError);
-        if (!MemoryPrunePolicy.ShouldApply(resolved, _level, _sinceLastDeepAction.Elapsed))
+        if (!MemoryPrunePolicy.ShouldApply(resolved, _level))
         {
+            if (resolved >= MemoryPruneLevel.DisplayOff)
+                UpdateEvaluationInterval(resolved);
             return;
         }
 
@@ -393,13 +402,14 @@ public sealed class MemoryPruneCoordinator : IDisposable
             }
         }
 
+        var previous = _level;
         _level = level;
-        if (level >= MemoryPruneLevel.DisplayOff)
-            _sinceLastDeepAction.Restart();
 
         // UI timers resume immediately. Even restoring process priority can wait
         // for a native counter read or working-set trim on the process lock.
-        QueueProcessLevel(new(level, reason, Interlocked.Increment(ref _levelGeneration)));
+        // Suspend → locked resume is one dark interval. Do not evict hot pages again on wake.
+        if (MemoryPrunePolicy.NeedsProcessChange(level, previous))
+            QueueProcessLevel(new(level, reason, Interlocked.Increment(ref _levelGeneration)));
         UpdateEvaluationInterval(level);
         RaiseLevelChanged(level, reason);
     }
@@ -524,7 +534,13 @@ public sealed class MemoryPruneCoordinator : IDisposable
     {
         if (_timer is { } timer)
         {
+            if (level == MemoryPruneLevel.Suspended || (level == MemoryPruneLevel.DisplayOff && _power.IsSessionLocked))
+            {
+                timer.Stop();
+                return;
+            }
             timer.Interval = MemoryPrunePolicy.EvaluationIntervalFor(level);
+            if (!timer.IsEnabled) timer.Start();
         }
     }
 

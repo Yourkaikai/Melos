@@ -170,7 +170,9 @@ internal static class QQMusicClientFavorite
 
     internal static bool MatchesCaption(MediaSnapshot snapshot, string caption)
     {
-        if (string.IsNullOrWhiteSpace(snapshot.Title) || string.IsNullOrWhiteSpace(snapshot.Artist)) return false;
+        if (string.IsNullOrWhiteSpace(snapshot.Title)) return false;
+        if (string.IsNullOrWhiteSpace(snapshot.Artist))
+            return QQMusicTrackPreviewWindow.MatchesCaption(caption, QQMusicTrackPreview.Track.From(snapshot.Title, ""));
         var title = snapshot.Title.Trim();
         var prefix = title + " - ";
         var text = caption.Trim();

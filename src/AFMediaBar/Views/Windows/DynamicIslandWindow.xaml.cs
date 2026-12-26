@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Abstractions;
 using AFMediaBar.Classes.Interop;
@@ -37,6 +38,8 @@ public partial class DynamicIslandWindow : Window
     private bool _isClosing;
     private bool _isDragging;
     private bool _dpiRecoveryQueued;
+    private int _dragVersion;
+    private int _dpiDragVersion;
     private HwndSource? _windowSource;
     private Point? _dpiNormalizedCenter;
     private LayoutOrientation? _appliedOrientation;
@@ -69,12 +72,14 @@ public partial class DynamicIslandWindow : Window
             Height = BallButton.Height;
             IslandSurface.Visibility = Visibility.Collapsed;
             BallButton.Visibility = Visibility.Visible;
+            SyncBallColors();
             _isExpanded = true;
         }
         PreviousItem.IsEnabled = NextItem.IsEnabled = false;
         _pruneCoordinator = pruneCoordinator;
         _trayAudio = trayAudio;
         _trayAudio.OutputDeviceChanged += SyncTrayOutput;
+        _trayAudio.VolumeWriteFailed += OnTrayVolumeWriteFailed;
         _menuAppearance = appearanceService;
         _menuMouseInput = mouseInput;
         _foregroundSamplingSession = new AdaptiveForegroundSamplingSession(
@@ -96,6 +101,9 @@ public partial class DynamicIslandWindow : Window
         _foregroundSamplingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _foregroundSamplingTimer.Tick += (_, _) => _foregroundSamplingSession.RequestRefresh();
         _pruneCoordinator.LevelChanged += OnPruneLevelChanged;
+        SettingsManager.SettingsChanged += IslandSettingChanged;
+        SystemParameters.StaticPropertyChanged += IslandSystemChanged;
+        RestoreSavedPosition();
         Loaded += (_, _) =>
         {
             RestoreSavedPosition();
@@ -126,7 +134,7 @@ public partial class DynamicIslandWindow : Window
         }
 
         if (IsBall) return;
-        _foregroundSamplingTimer.Start();
+        SyncForegroundTimer();
         MediaControl.RefreshDesiredSize();
         if (!_isDragging)
             SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
@@ -139,10 +147,13 @@ public partial class DynamicIslandWindow : Window
         base.OnSourceInitialized(e);
         _windowSource = (HwndSource)PresentationSource.FromDependencyObject(this);
         _windowSource.AddHook(WindowProc);
+        _menuAppearance.ApplyPerPixelSurface(this);
     }
 
     private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg is 0x031A or 0x031E)
+            Dispatcher.InvokeAsync(RefreshSurface);
         if (msg is NativeMethods.WM_DPICHANGED or NativeMethods.WM_DISPLAYCHANGE)
         {
             _foregroundSamplingSession.Invalidate(clearDecision: false);
@@ -158,6 +169,7 @@ public partial class DynamicIslandWindow : Window
             return;
 
         _dpiRecoveryQueued = true;
+        _dpiDragVersion = _dragVersion;
         _sizeAnimationTimer.Stop();
         StopPositionAnimationAtCurrentPosition();
         PlayerMenu.IsOpen = false;
@@ -181,6 +193,12 @@ public partial class DynamicIslandWindow : Window
     private void RecoverAfterDpiChange()
     {
         _dpiRecoveryQueued = false;
+        if (_isDragging || _dpiDragVersion != _dragVersion)
+        {
+            _dpiNormalizedCenter = null;
+            if (!_isDragging && !_isClosing) ApplyPendingSizeRequest();
+            return;
+        }
         if (_isClosing)
             return;
 
@@ -201,8 +219,7 @@ public partial class DynamicIslandWindow : Window
             Height,
             center,
             dockedEdge);
-        SettingsManager.Current.DynamicIslandLeft = restoredPosition.X;
-        SettingsManager.Current.DynamicIslandTop = restoredPosition.Y;
+        SaveIslandPoint(restoredPosition);
         SetPosition(_isExpanded ? restoredPosition : GetCollapsedPosition(), animated: false);
         MediaControl.RefreshDesiredSize();
         ApplyPendingSizeRequest();
@@ -343,8 +360,52 @@ public partial class DynamicIslandWindow : Window
     /// 在主题或外观设置变化后重新应用窗口材质及控件资源。
     /// Reapplies window material and control resources after theme or appearance settings change.
     /// </summary>
+    private void IslandSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SystemParameters.HighContrast)) Dispatcher.InvokeAsync(RefreshSurface);
+    }
+
+    private void IslandSettingChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (e.PropertyName is not (null or nameof(AppSettings.DynamicIslandEdge) or nameof(AppSettings.DynamicIslandEdgeDocked)
+            or nameof(AppSettings.DynamicIslandBackgroundMode))) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_isClosing || _isDragging || IsBall || !IsLoaded) return;
+            ApplyAppearanceSettings();
+            if (!SettingsManager.Current.DynamicIslandEdgeDocked) _isExpanded = true;
+            SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
+        });
+    }
+
+    private void SyncBallColors()
+    {
+        BallButton.Background = SystemParameters.HighContrast ? SystemColors.WindowBrush :
+            new SolidColorBrush(Color.FromArgb(0xF4, 0x14, 0x15, 0x19));
+        BallButton.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brushes.White;
+    }
+
+    private void RefreshSurface()
+    {
+        if (_isClosing) return;
+        _menuAppearance.ApplyPerPixelSurface(this);
+        if (IsBall) SyncBallColors();
+        else _foregroundSamplingSession.ResetForThemeChange(ApplyAppearanceSettings);
+    }
+
+    private void SyncForegroundTimer()
+    {
+        if (IsLoaded && !IsBall && !_isClosing && !DisplaySuspended && !SystemParameters.HighContrast &&
+            SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic &&
+            SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent)
+            _foregroundSamplingTimer.Start();
+        else
+            _foregroundSamplingTimer.Stop();
+    }
+
     public void ApplyAppearanceSettings()
     {
+        SyncForegroundTimer();
         if (IsBall) return;
         MediaControl.ApplyAppearanceSettings();
         if (SettingsManager.Current.Appearance.PlayerForegroundMode == PlayerForegroundMode.Automatic &&
@@ -450,7 +511,7 @@ public partial class DynamicIslandWindow : Window
 
     private void Collapse(bool animated)
     {
-        if (_isDragging || IsBall || SettingsManager.Current.DynamicIslandLeft is null)
+        if (_isDragging || IsBall || PlayerMenu.IsOpen || IsTrayAudioMenuVisible || SettingsManager.Current.DynamicIslandLeft is null)
             return;
 
         if (_sizeAnimationTimer.IsEnabled)
@@ -489,7 +550,7 @@ public partial class DynamicIslandWindow : Window
     private void Ball_Click(object sender, RoutedEventArgs e)
     {
         if (_restoreUpdate) UpdateOverlayRestoreRequested?.Invoke(this, EventArgs.Empty);
-        else if (_lastSnapshot is { IsConnected: true, CanPlayPause: true }) Execute(_viewModel.TogglePlayPauseCommand);
+        else if (_lastSnapshot is { IsConnected: true, CanPlayPause: true }) _ = _viewModel.ToggleDisplayedPlaybackAsync(_lastSnapshot.SourceId, _lastSnapshot.IsPlaying);
         else if (_lastSnapshot is not { IsConnected: true }) Execute(_viewModel.OpenSettingsCommand);
     }
 
@@ -511,6 +572,7 @@ public partial class DynamicIslandWindow : Window
     private void MovePlayer()
     {
         _isDragging = true;
+        _dragVersion++;
         _foregroundSamplingSession.Invalidate(clearDecision: false);
         StopPositionAnimationAtCurrentPosition();
         _isExpanded = true;
@@ -526,6 +588,7 @@ public partial class DynamicIslandWindow : Window
         finally
         {
             _isDragging = false;
+            _dragVersion++;
         }
 
         if (IsBall)
@@ -601,7 +664,11 @@ public partial class DynamicIslandWindow : Window
     {
         _isClosing = true;
         _pruneCoordinator.LevelChanged -= OnPruneLevelChanged;
+        SettingsManager.SettingsChanged -= IslandSettingChanged;
+        SystemParameters.StaticPropertyChanged -= IslandSystemChanged;
+        MediaControl.ReleaseCapsuleResources();
         _trayAudio.OutputDeviceChanged -= SyncTrayOutput;
+        _trayAudio.VolumeWriteFailed -= OnTrayVolumeWriteFailed;
         _trayAudioMenu?.Dispose();
         if (_windowSource is not null)
         {
@@ -647,8 +714,7 @@ public partial class DynamicIslandWindow : Window
             Width,
             Height,
             new Point(Left, Top));
-        SettingsManager.Current.DynamicIslandLeft = position.X;
-        SettingsManager.Current.DynamicIslandTop = position.Y;
+        SaveIslandPoint(position);
     }
 
     private bool SaveDraggedPositionAndEdge()
@@ -661,8 +727,7 @@ public partial class DynamicIslandWindow : Window
             new Point(Left, Top));
         SetPosition(clampedPosition, animated: false);
 
-        SettingsManager.Current.DynamicIslandLeft = clampedPosition.X;
-        SettingsManager.Current.DynamicIslandTop = clampedPosition.Y;
+        SaveIslandPoint(clampedPosition);
         var edge = DynamicIslandPositionCalculator.FindDockedEdge(
             clampedPosition.X,
             clampedPosition.Y,
@@ -676,35 +741,64 @@ public partial class DynamicIslandWindow : Window
         return edge is not null;
     }
 
+    // Before Show WPF consumes system DIPs. A live window uses its own DPI.
+    private double IslandScale => PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ??
+        Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
+
+    private void SaveIslandPoint(Point point)
+    {
+        double ratio = IslandScale / Math.Max(1, NativeMethods.GetDpiForSystem() / 96d);
+        SettingsManager.Current.DynamicIslandLeft = point.X * ratio;
+        SettingsManager.Current.DynamicIslandTop = point.Y * ratio;
+    }
+
+    private Point? ReadIslandPoint()
+    {
+        if (SettingsManager.Current.DynamicIslandLeft is not { } x || SettingsManager.Current.DynamicIslandTop is not { } y)
+            return null;
+        double ratio = Math.Max(1, NativeMethods.GetDpiForSystem() / 96d) / IslandScale;
+        return new Point(x * ratio, y * ratio);
+    }
+
     private void RestoreSavedPosition()
     {
-        if (SettingsManager.Current.DynamicIslandLeft is { } savedLeft &&
-            SettingsManager.Current.DynamicIslandTop is { } savedTop)
-        {
-            SetPosition(new Point(savedLeft, savedTop), animated: false);
-        }
+        if (ReadIslandPoint() is { } saved) SetPosition(saved, animated: false);
     }
 
     private Point GetExpandedPosition()
     {
-        return DynamicIslandPositionCalculator.GetExpandedPosition(
-            GetCurrentWorkArea(),
-            Width,
-            Height,
-            SettingsManager.Current.DynamicIslandLeft,
-            SettingsManager.Current.DynamicIslandTop);
+        var saved = ReadIslandPoint();
+        var work = GetCurrentWorkArea();
+        var point = DynamicIslandPositionCalculator.GetExpandedPosition(work, Width, Height, saved?.X, saved?.Y);
+        if (IsBall || !SettingsManager.Current.DynamicIslandEdgeDocked) return point;
+        return DynamicIslandPositionCalculator.GetDpiRestoredPosition(work, Width, Height,
+            new Point((point.X + Width / 2 - work.Left) / Math.Max(1, work.Width),
+                      (point.Y + Height / 2 - work.Top) / Math.Max(1, work.Height)), SettingsManager.Current.DynamicIslandEdge);
     }
 
     private Point GetCollapsedPosition()
     {
-        return DynamicIslandPositionCalculator.GetCollapsedPosition(
-            GetCurrentWorkArea(),
-            Width,
-            Height,
-            SettingsManager.Current.DynamicIslandEdge,
-            EdgeRevealDip,
-            SettingsManager.Current.DynamicIslandLeft,
-            SettingsManager.Current.DynamicIslandTop);
+        var expanded = GetExpandedPosition();
+        if (IsBall || !SettingsManager.Current.DynamicIslandEdgeDocked) return expanded;
+        var work = GetCurrentWorkArea();
+        var target = DynamicIslandPositionCalculator.GetCollapsedPosition(work, Width, Height,
+            SettingsManager.Current.DynamicIslandEdge, EdgeRevealDip, expanded.X, expanded.Y);
+        if (!IsLoaded) return target;
+        double scale = IslandScale;
+        var monitor = MonitorUtil.GetMonitor(new WindowInteropHelper(this).Handle);
+        var outer = new Rect(target.X * scale, target.Y * scale, Width * scale, Height * scale);
+        bool crossesSeam = MonitorUtil.GetMonitors().Any(m => m.deviceId != monitor.deviceId &&
+            Rect.Intersect(outer, m.monitorArea) is { Width: > 0, Height: > 0 });
+        // A shared edge or a reserved taskbar band is not an off-screen parking space.
+        var area = monitor.monitorArea;
+        bool reserved = SettingsManager.Current.DynamicIslandEdge switch
+        {
+            DynamicIslandEdge.Left => monitor.workArea.Left > area.Left,
+            DynamicIslandEdge.Right => monitor.workArea.Right < area.Right,
+            DynamicIslandEdge.Bottom => monitor.workArea.Bottom < area.Bottom,
+            _ => monitor.workArea.Top > area.Top
+        };
+        return crossesSeam || reserved ? expanded : target;
     }
 
     private Rect GetCurrentWorkArea()

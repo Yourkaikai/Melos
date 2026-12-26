@@ -37,7 +37,7 @@ internal static class CapsulePalette
         bool opposite = light == darkTaskbar;
         var backdrop = opposite ? (darkTaskbar ? Colors.Black : Colors.White) : PlayerForegroundPolicy.BackdropEdge(darkTaskbar);
         if (TryReadableInk(field, backdrop, darkTaskbar, opacityPercent, out var ink))
-            return field with { DockInk = ink };
+            return ValidateLyrics(field with { DockInk = ink }, backdrop, darkTaskbar, opacityPercent);
 
         // A nearly clear light cover on a dark taskbar would put dark text on dark
         // glass. Keep the hue and the requested opacity, and match the taskbar's tone.
@@ -46,7 +46,18 @@ internal static class CapsulePalette
             field = Tint(source, accent, secondary, focus, true, !darkTaskbar);
             TryReadableInk(field, PlayerForegroundPolicy.BackdropEdge(darkTaskbar), darkTaskbar, opacityPercent, out ink);
         }
-        return field with { DockInk = ink };
+        return ValidateLyrics(field with { DockInk = ink }, PlayerForegroundPolicy.BackdropEdge(darkTaskbar),
+            darkTaskbar, opacityPercent);
+    }
+
+    private static Field ValidateLyrics(Field field, Color backdrop, bool darkTaskbar, int percent)
+    {
+        double opacity = AlbumOpacity(field.IsLightSurface, darkTaskbar, percent, playing: false, engaged: false);
+        bool Legible(Color ink, Color fill) => CapsuleContrastPolicy.Legible(ink, fill, backdrop, opacity);
+        Color Safe(Color ink) => Legible(ink, field.FieldStart) && Legible(ink, field.FieldMid) &&
+            Legible(ink, field.FieldEnd) ? ink : field.DockInk;
+        return field with { LyricSung = Safe(field.LyricSung), LyricUnsung = Safe(field.LyricUnsung),
+            LyricPeak = Safe(field.LyricPeak) };
     }
 
     private static bool TryReadableInk(Field field, Color backdrop, bool darkTaskbar, int percent, out Color ink)

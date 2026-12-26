@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { publishBranch, verifyPublicManifest } from '../installer/cnb-manifest.mjs';
+import { publishBranch, verifyPublicManifest, releaseTag } from '../installer/cnb-manifest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -177,6 +177,12 @@ test('site enables domestic direct links only for both verified files in the exa
   assert.equal(good.installer.domestic, proof.installer.url);
   assert.equal(good.portable.domestic, proof.portable.url);
   assert.equal(good.installer.href, files.installer.original);
+  const reordered = snapshot(), alternate = pair();
+  reordered.packages.reverse();
+  for (const entry of [...reordered.packages, reordered.downloads.portableMirror])
+    entry.sha256 = entry.sha256.toUpperCase();
+  applyVerifiedMirrors(tag, alternate, reordered);
+  assert.deepEqual(alternate, good, 'BUG-824 mirror proof is independent of package order and digest case');
   for (const alter of [
     m => delete m.downloads, m => m.packages.shift(), m => m.packages.pop(), m => m.version = '2.0.14',
     m => m.packages[0].url += '?redirect=1', m => m.downloads.portableMirror.url = proof.portable.url.replace(repo, 'alt/repo'),
@@ -224,4 +230,42 @@ test('BUG-690: mirror only verified installers to an isolated, fast-forward-only
   } finally {
     rmSync(remote, { recursive: true, force: true });
   }
+});
+
+test('BUG-730 CNB matches both full release tags and shortened zero-patch labels', () => {
+  assert.equal(releaseTag({version:'2.1.0'}), 'V2.1');
+  assert.equal(releaseTag({version:'2.1.0', releasePageUrl:'https://github.com/Yourkaikai/Melos/releases/tag/V2.1.0'}), 'V2.1.0');
+  assert.equal(releaseTag({version:'2.1.9'}), 'V2.1.9');
+  assert.throws(() => releaseTag({version:'2.1.0/beta'}));
+});
+
+test('BUG-824 verified transfer retries the last live route and rejects an overflowing partial writer', async () => {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { readFile } = await import('node:fs/promises');
+  const ts = await readFile(new URL('../website/src/data/verifiedDownload.ts', import.meta.url), 'utf8');
+  const source = stripTypeScriptTypes(ts.replace(/^import .+\n/, '')).replaceAll('export ', '');
+  const fixtureBytes = Uint8Array.of(1, 2, 3, 4);
+  const bytes = await crypto.subtle.digest('SHA-256', fixtureBytes);
+  const file = { size: 4, href: github + '/download/' + tag + '/Melos-test.zip',
+    sha256: Buffer.from(bytes).toString('hex') };
+  const requests = [];
+  async function read(_url, { headers }) {
+    requests.push(headers.Range);
+    const response = { status: 206, headers: { 'content-range': 'bytes 0-3/4' } };
+    if (requests.length === 1) {
+      const stream = new ReadableStream({ start(controller) {
+        controller.enqueue(Uint8Array.of(255, 0));
+        controller.enqueue(fixtureBytes);
+        controller.close();
+      } });
+      return new Response(stream, response);
+    }
+    if (requests.length <= 3) return new Response('', { status: 502 });
+    return new Response(fixtureBytes, response);
+  }
+  const transfer = new Function('MELOS_REPO_URL', 'fetch', source + '\nreturn createTransfer;')(
+    github.replace(/\/releases$/, ''), read)(file, tag, 'Melos-test.zip');
+  const result = await transfer(new AbortController().signal, () => {});
+  assert.deepEqual(requests, Array(4).fill('bytes=0-3'));
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), fixtureBytes);
 });

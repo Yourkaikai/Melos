@@ -59,26 +59,15 @@ internal static class BodianClientControls
                 continue;
             }
 
-            DateTimeOffset startedUtc;
-            try
-            {
-                using var process = Process.GetProcessById(pid);
-                if (process.HasExited || !string.Equals(process.ProcessName, ProcessName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+            if (!PlayerWindowAccess.MatchesProcess(pid, ProcessName)) continue;
+            long created = PlayerWindowAccess.CreationTime(pid);
+            if (created == 0) continue;
+            var startedUtc = DateTimeOffset.FromFileTime(created).ToUniversalTime();
 
-                startedUtc = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
-            }
-            catch (Exception ex) when (ex is ArgumentException or Win32Exception or InvalidOperationException)
-            {
-                continue;
-            }
-
-            // Avoid misrouting if two independent Bodian instances somehow exist concurrently.
             if (found is not null)
             {
-                return null;
+                if (found.ProcessId != pid) return null;
+                if (PlayerWindowAccess.Area(found.Window) >= PlayerWindowAccess.Area(cursor)) continue;
             }
 
             found = new BodianWindowHandle(
@@ -114,7 +103,10 @@ internal static class BodianClientControls
                 return false;
             }
 
-            return PostMessageW(player.Window, WmHotkey, (nint)hotkeyId, 0);
+            if (!PlayerWindowAccess.CanControl(player.ProcessId)) return false;
+            if (PostMessageW(player.Window, WmHotkey, (nint)hotkeyId, 0)) return true;
+            PlayerWindowAccess.Warn("Bodian hotkey message denied", player.ProcessId);
+            return false;
         }
 
         // When user explicitly disabled Bodian's media hotkeys, fall back to visible UIA Play/Pause button only.
@@ -166,11 +158,15 @@ internal static class BodianClientControls
             }
 
             if (!OwnsWindow(window, expectedPid)) return false;
+            token.ThrowIfCancellationRequested();
+            if (!PlayerWindowAccess.CanControl(expectedPid)) return false;
             invokePattern.Invoke();
             return true;
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or Win32Exception)
+        catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or
+                                   Win32Exception or UnauthorizedAccessException or ArgumentException)
         {
+            PlayerWindowAccess.Warn($"Bodian UIA failed ({ex.GetType().Name})", expectedPid);
             return false;
         }
     }

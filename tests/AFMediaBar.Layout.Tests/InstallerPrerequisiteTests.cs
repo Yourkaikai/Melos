@@ -232,4 +232,23 @@ public sealed class InstallerPrerequisiteTests
         Assert.IsFalse(english.Contains("no UAC", StringComparison.OrdinalIgnoreCase));
         StringAssert.Contains(english, "Silent updates skip both components");
     }
+
+    [TestMethod]
+    public void Bug909_UninstallMatchesAnExecutableBoundaryAndRechecksTheLoadedEntry()
+    {
+        var setup = Read("installer/AFMediaBar.iss");
+        var start = setup.IndexOf("function StartupTargetsInstall(", StringComparison.Ordinal);
+        var end = setup.IndexOf("function ShouldRelaunchAfterUpdate", start, StringComparison.Ordinal);
+        var cleanup = setup[start..end];
+        StringAssert.Contains(cleanup, "CompareText(Copy(Command, 1, Length(Target)), Target)");
+        StringAssert.Contains(cleanup, "(Tail = '') or (Tail = ' ') or (Tail = #9)");
+        StringAssert.Contains(cleanup, "if (Pos(' ', Expected) <> 0) or (Pos(#9, Expected) <> 0) then Exit");
+        StringAssert.Contains(cleanup, "if not StartupTargetsInstall(Command, ExpandConstant(");
+        StringAssert.Contains(cleanup, "RegQueryStringValue(Root, Key, 'AFMediaBar', Current)");
+        StringAssert.Contains(cleanup, "if Current <> Command then Exit;");
+        Assert.IsTrue(cleanup.IndexOf("if Current <> Command", StringComparison.Ordinal) <
+                      cleanup.IndexOf("RegDeleteValue(", StringComparison.Ordinal));
+        StringAssert.Contains(cleanup, "RegGetSubkeyNames(HKU, '', Profiles)");
+        Assert.IsFalse(setup.Contains("RegLoadKey", StringComparison.OrdinalIgnoreCase));
+    }
 }

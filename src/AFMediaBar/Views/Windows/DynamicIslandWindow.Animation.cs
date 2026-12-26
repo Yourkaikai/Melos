@@ -49,7 +49,11 @@ public partial class DynamicIslandWindow
         CaptureSizeAnchors(orientation, current);
         if (DisplaySuspended || !motion.UseContinuousMotion || Math.Abs(target - current) < LayoutSizeCalculator.MinimumChangeDip)
         {
+            _sizeAnimationTimer.Stop();
             ApplyAnimatedSize(target, orientation);
+            if (_isExpanded && IsLoaded) SaveCurrentExpandedPosition();
+            if (!_positionAnimationActive && IsLoaded)
+                SetPosition(_isExpanded ? GetExpandedPosition() : GetCollapsedPosition(), animated: false);
             Dispatcher.BeginInvoke(_foregroundSamplingSession.RequestRefresh, DispatcherPriority.ContextIdle);
             return;
         }

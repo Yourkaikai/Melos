@@ -287,10 +287,15 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             return new IntPtr(MaNoActivate);
         }
 
-        if (msg == NativeMethods.WM_DISPLAYCHANGE && !_isClosing && !_isAutoSecondarySession)
+        if (msg == NativeMethods.WM_DISPLAYCHANGE && !_isClosing)
             Dispatcher.InvokeAsync(() =>
             {
-                if (_isClosing || !IsVisible || _isAutoHideInFlight || _isAutoSecondarySession ||
+                if (_isClosing) return;
+                CloseTurntableZoom();
+                if (_isResizing) FinishActiveResize(persist: false);
+                CancelScaleResetAnimation();
+                CloseAllDesktopResizeStagesImmediate();
+                if (!IsVisible || _isAutoHideInFlight || _isAutoSecondarySession ||
                     IsCardPullActive || WindowState != WindowState.Normal) return;
                 var saved = SettingsManager.Current.DesktopCard;
                 if (saved.Left.HasValue && saved.Top.HasValue &&
@@ -311,6 +316,32 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (clickThrough) style |= NativeMethods.WS_EX_TRANSPARENT;
         if (clickThrough || noActivate) style |= NativeMethods.WS_EX_NOACTIVATE;
         return style;
+    }
+
+    private bool _restoringOnStartup;
+
+    // A restored card may be clickable without taking focus from a game or editor on sign-in.
+    internal void ShowCard(bool onStartup)
+    {
+        if (!onStartup)
+        {
+            Show();
+            return;
+        }
+
+        // SourceInitialized applies the input policy again inside Show().
+        bool activate = ShowActivated;
+        _restoringOnStartup = true;
+        try
+        {
+            ShowActivated = false;
+            Show();
+        }
+        finally
+        {
+            _restoringOnStartup = false;
+            ShowActivated = activate;
+        }
     }
 
     private void ApplyDesktopInteraction()
@@ -336,7 +367,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
         ResizeHandlesOverlay.IsHitTestVisible = !pass && !settings.DesktopCardPositionLocked;
         IsHitTestVisible = !pass;
-        ShowActivated = !pass && !_isAutoSecondarySession;
+        ShowActivated = !pass && !_isAutoSecondarySession && !_restoringOnStartup;
 
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == IntPtr.Zero) return;
@@ -386,7 +417,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
     private void DesktopSystemParameters_Changed(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SystemParameters.HighContrast))
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
             RefreshCardPresentation(contrastChanged: true);
     }
 
@@ -402,6 +433,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 SyncStandbyContrast(SystemParameters.HighContrast);
             }
             ApplyColorFieldAppearance(animate: !contrastChanged && IsVisible);
+            _deck?.InvalidateVisual();
+            _zoomDeck?.InvalidateVisual();
             SyncDesktopMelody();
             ApplyWidescreenDrumRestPose();
             SyncDitherGrain();
@@ -414,6 +447,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         _isClosing = true;
         _pointerAvoidance.Restore();
         _deck?.StopPullMotion();
+        _deck?.DetachPress();
+        _zoomDeck?.DetachPress();
         CloseTurntableZoom();
         _deck?.Cancel();
         _isAutoHideInFlight = false;
@@ -607,9 +642,10 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void SyncAmbientMotionSubscription()
     {
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
-        bool orbsVisible = ShowsAmbientOrbs;
+        bool orbsVisible = ShowsAmbientOrbs && budget.AllowAmbientOrbDrift;
+        int contentFps = budget.AmbientOrbTargetFps > 0 ? budget.AmbientOrbTargetFps : 20;
         bool shouldRun = AllowsDesktopFrames(_pruneLevel, _snapshot.IsConnected && _snapshot.IsPlaying,
-            !_isClosing && IsVisible && WindowState != WindowState.Minimized, budget.AllowAmbientOrbDrift, budget.AmbientOrbTargetFps) &&
+            !_isClosing && IsVisible && WindowState != WindowState.Minimized, DesktopMotion.UseContinuousMotion, contentFps) &&
             (orbsVisible || CanAdvanceDesktopFlow || SpinningSleeve is not null || ShowsDesktopMelody || ShowsRecord || _deck != null) &&
             DesktopMotion.UseContinuousMotion;
         if (shouldRun == _ambientSubscribed)
@@ -639,10 +675,11 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void OnAmbientRendering(object? sender, EventArgs e)
     {
         var budget = HardwarePerformanceTierPolicy.CurrentBudget;
-        bool orbsVisible = ShowsAmbientOrbs;
+        bool orbsVisible = ShowsAmbientOrbs && budget.AllowAmbientOrbDrift;
+        int contentFps = budget.AmbientOrbTargetFps > 0 ? budget.AmbientOrbTargetFps : 20;
         var sleeve = SpinningSleeve;
         if (!AllowsDesktopFrames(_pruneLevel, _snapshot.IsConnected && _snapshot.IsPlaying,
-                !_isClosing && IsVisible && WindowState != WindowState.Minimized, budget.AllowAmbientOrbDrift, budget.AmbientOrbTargetFps) ||
+                !_isClosing && IsVisible && WindowState != WindowState.Minimized, DesktopMotion.UseContinuousMotion, contentFps) ||
             (!orbsVisible && !CanAdvanceDesktopFlow && sleeve is null && !ShowsDesktopMelody && !ShowsRecord && _deck == null))
         {
             StopAmbientMotion();
@@ -653,7 +690,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (now < _nextAmbientFrameTicks)
             return;
 
-        long frameInterval = Stopwatch.Frequency / Math.Max(1, budget.AmbientOrbTargetFps);
+        long frameInterval = Stopwatch.Frequency / contentFps;
         _nextAmbientFrameTicks = Math.Max(_nextAmbientFrameTicks + frameInterval, now + frameInterval / 4);
         double dt = Math.Clamp(Stopwatch.GetElapsedTime(_lastAmbientFrameTicks, now).TotalSeconds, 0.0, 0.1);
         _lastAmbientFrameTicks = now;
@@ -1193,7 +1230,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             ShowSeekFeedback();
         return _snapshot.Duration > 0
             ? Math.Clamp(presentation.Position, 0, _snapshot.Duration)
-            : Math.Max(0, presentation.Position);
+            : TaskbarExperiencePolicy.GetLyricPosition(_snapshot, DateTimeOffset.UtcNow);
     }
 
     private void UpdateTimingAndLyrics(bool forceLyricUpdate)
@@ -1257,8 +1294,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         }
 
         var (prev, next) = ResolveNeighborLines(document, currentLine, position);
-        _prevLyricSeekSeconds = _snapshot.CanSeek ? prev?.Start : null;
-        _nextLyricSeekSeconds = _snapshot.CanSeek ? next?.Start : null;
+        bool seekable = _snapshot.CanSeek && document.SyncType != LyricsSyncType.Unsynced;
+        _prevLyricSeekSeconds = seekable ? prev?.Start : null;
+        _nextLyricSeekSeconds = seekable ? next?.Start : null;
         SyncMultiStyleLyrics(prev, currentLine, next, animateRoll, Translations.Get("Panel.FullPanel.LyricsEmpty"));
         if (currentLine != null)
             FollowDesktopLyrics(currentLine, position, playing: sameLine && _snapshot.IsPlaying && !_isSeeking);
@@ -1268,7 +1306,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void FollowDesktopLyrics(LyricLine? line, double position, bool playing)
     {
         if (_activeStyle == DesktopCardStyle.Turntable) return;
-        double? progress = _snapshot.IsConnected && _lyricsVisible && line != null
+        double? progress = _snapshot.IsConnected && _lyricsVisible && line != null && _snapshot.Lyrics?.Document.SyncType != LyricsSyncType.Unsynced
             ? LyricHighlightPolicy.ResolveProgress(line, position) : null;
         var continuous = DesktopMotion.UseContinuousMotion && !SystemParameters.HighContrast;
         // The next-line preview and title fallback stay still. Only a translation
@@ -1318,9 +1356,9 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void ApplyColorFieldAppearance(bool animate)
     {
         var presentation = _desktopAppearance.ResolvePresentation(SettingsManager.Current.FullPanelPresentation);
-        bool isSolidTheme = presentation.VisualTheme == PlayerVisualTheme.SolidColor;
+        bool isSolidTheme = SystemParameters.HighContrast || presentation.VisualTheme == PlayerVisualTheme.SolidColor;
         bool focusPalette = presentation.UseFocusPalette && !SystemParameters.HighContrast;
-        var resolvedSolidColor = isSolidTheme
+        var resolvedSolidColor = SystemParameters.HighContrast ? SystemColors.WindowColor : isSolidTheme
             ? SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, presentation, focusPalette)
             : _appliedSolidSurfaceColor;
 
@@ -1368,7 +1406,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         if (isSolidTheme)
         {
             var solidColor = resolvedSolidColor;
-            field = SolidCardThemePalette.BuildColorFieldPalette(solidColor,
+            field = SystemParameters.HighContrast ? SolidCardThemePalette.SystemPalette() : SolidCardThemePalette.BuildColorFieldPalette(solidColor,
                 fromArtwork: presentation.SolidFollowArtwork && _snapshot.Artwork is not null,
                 highContrast: SystemParameters.HighContrast);
             if (field.IsLightSurface != wasLight) duration = TimeSpan.Zero;
@@ -1651,6 +1689,15 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             minimumOpacity = (limit - background.R) * 255d / ((secondary.R - background.R) * secondary.A);
         }
 
+        else if (_appliedVisualTheme == PlayerVisualTheme.SolidColor || SystemParameters.HighContrast)
+        {
+            primary = field.DockInkStrong;
+            secondary = field.LyricContext;
+            minimumOpacity = SystemParameters.HighContrast ? 1 :
+                SolidCardThemePalette.ContrastInk(Color.FromArgb(0, secondary.R, secondary.G, secondary.B), field.FieldMid).A /
+                (double)Math.Max(1, (int)secondary.A);
+            minimumOpacity = Math.Clamp(minimumOpacity, 0, 1);
+        }
         TintResourceSolid("CardCurrentLyricBrush", primary);
         TintResourceSolid("CardNeighborLyricBrush", useAlbumInk ? field.LyricContext : primary);
         TintResourceSolid("CardSecondaryLyricBrush", secondary);
@@ -1733,16 +1780,16 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
         bool defaultTheme = _appliedVisualTheme == PlayerVisualTheme.Default && !SystemParameters.HighContrast;
         bool enableDither = HardwarePerformanceTierPolicy.CurrentBudget.AllowBlueNoiseDither;
         AlbumLightEffect.Sync(CardSurface, PanelBackgroundLayer,
-            defaultTheme && enableDither && _paletteArtwork is not null && !_activeColorField.UsesSilverLight);
+            defaultTheme && !SleeveCoversBackground && enableDither && _paletteArtwork is not null && !_activeColorField.UsesSilverLight);
         if (SilverLightEffect.Sync(ColorFieldDitherGrain, ColorFieldOrbCanvas, _activeColorField, defaultTheme, enableDither))
             return;
-        if (SystemParameters.HighContrast || _appliedVisualTheme == PlayerVisualTheme.SolidColor || !enableDither)
+        if (!defaultTheme || SleeveCoversBackground || !enableDither)
         {
             ColorFieldDitherGrain.Opacity = 0;
             ColorFieldDitherGrain.Fill = null;
             return;
         }
-        ColorFieldDitherGrain.Fill = _activeColorField.IsLightSurface ? BlueNoiseDitherBrush.LightSurface : BlueNoiseDitherBrush.DarkSurface;
+        BlueNoiseDitherBrush.Apply(ColorFieldDitherGrain, System.Windows.Shapes.Shape.FillProperty, _activeColorField.IsLightSurface);
         ColorFieldDitherGrain.Opacity = _activeColorField.IsLightSurface ? 0.018 : 0.032;
     }
 
@@ -1937,7 +1984,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
         if (!_isClosing && !_isAutoHideInFlight && !_isResizing && !_isSeeking && !IsCardPullActive &&
-            !SettingsManager.Current.Interaction.DesktopCardClickThrough && _pointerAvoidance.TryHide(this)) return;
+            !StyleSwitcherPopup.IsOpen && _zoomHost == null && !SettingsManager.Current.Interaction.DesktopCardClickThrough && _pointerAvoidance.TryHide(this)) return;
         bool anim = DesktopMotion.Mode != MotionMode.Instant;
         var dur = TimeSpan.FromMilliseconds(180);
         GlassControlMotion.Animate(CardContourGlow, OpacityProperty, 0.78, dur, anim);
@@ -2093,6 +2140,19 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     {
         if (_isClosing || e.Handled)
             return;
+        if (_isSeeking && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelDesktopSeek();
+            UpdateTimingAndLyrics(forceLyricUpdate: true);
+            return;
+        }
+        if (_isResizing && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            FinishActiveResize(persist: false);
+            return;
+        }
         if (_deck != null && e.Key == Key.Escape && _deck.Cancel())
         {
             e.Handled = true;
@@ -2125,7 +2185,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             {
                 case PanelKeyboardAction.TogglePlayback when _snapshot.CanPlayPause:
                     e.Handled = true;
-                    await _mediaSessionService.TogglePlayPauseAsync();
+                    await _mediaSessionService.ToggleDisplayedPlaybackAsync(_snapshot.IsPlaying);
                     break;
                 case PanelKeyboardAction.PreviousTrack when _snapshot.CanSkipPrevious:
                     e.Handled = true;
@@ -2165,7 +2225,8 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private void FocusModeButton_Click(object sender, RoutedEventArgs e)
     {
         StyleSwitcherPopup.IsOpen = false;
-        var anchor = sender as FrameworkElement ?? FocusModeButton;
+        var anchor = sender is FrameworkElement button && button.IsVisible &&
+            PresentationSource.FromVisual(button) == PresentationSource.FromVisual(this) ? button : CardDeck;
         FocusFlightTransitionWindow.ShowTargetPickerNear(
             this,
             anchor,
@@ -2210,7 +2271,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
     private async void PlayButton_Click(object sender, RoutedEventArgs e)
     {
         if (IsCurrentControlSource && _snapshot.CanPlayPause)
-            await _mediaSessionService.TogglePlayPauseAsync();
+            await _mediaSessionService.ToggleDisplayedPlaybackAsync(_snapshot.IsPlaying);
     }
 
     private async void PreviousButton_Click(object sender, RoutedEventArgs e)
@@ -2225,10 +2286,14 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             await _mediaSessionService.SkipNextAsync();
     }
 
+    private bool _repeatPending;
+
     private async void RepeatButton_Click(object sender, RoutedEventArgs e)
     {
-        if (IsCurrentControlSource)
-            await _mediaSessionService.CycleRepeatModeAsync(_snapshot.SourceId);
+        if (!IsCurrentControlSource || _repeatPending) return;
+        _repeatPending = true;
+        try { await _mediaSessionService.CycleRepeatModeAsync(_snapshot.SourceId); }
+        finally { _repeatPending = false; }
     }
 
     private async void FavoriteButton_Click(object sender, RoutedEventArgs e)
@@ -2381,6 +2446,12 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             }
         }
 
+        if (_isSeeking && (e.LeftButton != MouseButtonState.Pressed || !slider.IsMouseCaptured))
+        {
+            CancelDesktopSeek();
+            UpdateTimingAndLyrics(forceLyricUpdate: true);
+            return;
+        }
         if (_isSeeking && e.LeftButton == MouseButtonState.Pressed && slider.IsEnabled)
         {
             UpdateDesktopSliderFromPointer(slider, pointerX, updateLyrics: true);
@@ -2487,7 +2558,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
                 }
                 if (resumeAfterVerified && !confirmed.IsPlaying && confirmed.CanPlayPause &&
                     _mediaSessionService.CurrentSnapshot is { IsPlaying: false } latest && PanelSeekConfirmation.SameTrack(track, latest))
-                    await _mediaSessionService.TogglePlayPauseAsync();
+                    await _mediaSessionService.ToggleDisplayedPlaybackAsync(_snapshot.IsPlaying);
             }
             else if (result is SeekDispatchResult.NetEaseWindowRequired or SeekDispatchResult.NetEasePromotionBlocked &&
                      _seekConfirmation.Fail(request))

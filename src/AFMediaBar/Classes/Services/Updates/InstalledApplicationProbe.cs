@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Services.Audio;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -111,12 +112,12 @@ public class InstalledApplicationProbe
 
                     try
                     {
-                        found = string.Equals(currentPath, process.MainModule?.FileName, StringComparison.OrdinalIgnoreCase);
+                        found = string.Equals(currentPath, AudioProcessInfoService.QueryImagePath((uint)process.Id) ?? process.MainModule?.FileName, StringComparison.OrdinalIgnoreCase);
                     }
                     catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
                     {
                         // An exited or inaccessible process does not establish that it uses this executable.
-                        Debug.WriteLine($"[Update] Could not read process image path: {exception.Message}");
+                        ServiceFailureLog.Report("InstalledApplicationProbe", exception);
                     }
                 }
             }
@@ -125,7 +126,7 @@ public class InstalledApplicationProbe
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
-            Debug.WriteLine($"[Update] Could not enumerate running instances: {exception.Message}");
+            ServiceFailureLog.Report("InstalledApplicationProbe", exception);
             return false;
         }
     }
@@ -150,7 +151,7 @@ public class InstalledApplicationProbe
         }
         catch (Exception exception) when (exception is SecurityException or UnauthorizedAccessException or IOException)
         {
-            Debug.WriteLine($"[Update] Could not read the installation record: {exception.Message}");
+            ServiceFailureLog.Report("InstalledApplicationProbe", exception);
             return InstalledApplicationInfo.NotInstalled;
         }
     }

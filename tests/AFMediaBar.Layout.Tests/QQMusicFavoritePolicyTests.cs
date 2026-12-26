@@ -321,6 +321,20 @@ public sealed class QQMusicFavoritePolicyTests
     }
 
     [TestMethod]
+    public void Bug726_CurrentUserDpapiHandlesUnicodeAndRejectsCorruptBlobs()
+    {
+        const string sample = "本机测试-🎵-é";
+        var stored = WindowsDataProtector.Protect(sample)!;
+        var blob = Convert.FromBase64String(stored[WindowsDataProtector.Prefix.Length..]);
+        var plain = System.Security.Cryptography.ProtectedData.Unprotect(blob, null,
+            System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        Assert.AreEqual(sample, System.Text.Encoding.UTF8.GetString(plain));
+        Assert.AreEqual(sample, WindowsDataProtector.Unprotect(stored));
+        Assert.IsNull(WindowsDataProtector.Unprotect(WindowsDataProtector.Prefix + "AQID"));
+        Assert.IsNull(WindowsDataProtector.Unprotect(WindowsDataProtector.Prefix));
+    }
+
+    [TestMethod]
     public void Vault_SaveThenLoad_RoundtripsCredential()
     {
         var plaintext = "uin=o12345678; qm_keyst=AbC123; skey=@abcXYZ123";

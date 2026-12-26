@@ -33,96 +33,133 @@ public sealed partial class MediaSessionService
     private async Task ReadMetadataAsync(MediaSession session, GlobalSystemMediaTransportControlsSession control,
         SessionMetadataRead<MediaProperties> state, int revision, int connection, bool titleOnly)
     {
-        // Let the menu register its title callback even when Windows fails synchronously.
-        await Task.Yield();
-        bool StillCurrent() => !_isDisposed && connection == _catalog.ConnectionVersion && MediaSessionGuard.IsUsable(session) &&
-            _sessionMetadata.TryGetValue(session, out var current) && ReferenceEquals(current, state);
-        MediaProperties? properties = null;
-        Exception? failure = null;
-        for (var attempt = 0; attempt < 2; attempt++)
+        try
         {
-            if (!StillCurrent()) return;
-            if (!state.IsCurrent(revision)) break;
-            try
+            // Let the menu register its title callback even when Windows fails synchronously.
+            await Task.Yield();
+            bool StillCurrent() => !_isDisposed && connection == _catalog.ConnectionVersion && MediaSessionGuard.IsUsable(session) &&
+                _sessionMetadata.TryGetValue(session, out var current) && ReferenceEquals(current, state);
+            MediaProperties? properties = null;
+            Exception? failure = null;
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                // Only the native call (including a possible Apple catalog lookup)
-                // leaves the dispatcher. The title readers and selection stay here.
-                properties = titleOnly
-                    ? await Task.Run(() => MediaSessionGuard.ReadNativePropertiesAsync(
-                        IsAppleMusic(session.Id) ? _catalog.GetUniqueNativeSession(IsAppleMusic) ?? control : control))
-                    : await MediaSessionGuard.ReadNativePropertiesAsync(control);
-                failure = null;
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-            if (properties is not null || !state.ShouldRetryForTitleReaders(revision, attempt)) break;
-            await Task.Delay(SessionMetadataRead<MediaProperties>.RetryDelay);
-        }
-        if (!StillCurrent()) return;
-        GlobalSystemMediaTransportControlsSession? alternate = null;
-        bool loading = NetEaseMediaProvider.NeedsTrackRecovery(
-            session.Id, properties?.Title, properties?.Artist, properties?.AlbumTitle, 0);
-        bool selectedRead = _selection.SelectedKey == session.Id;
-        if (loading && state.IsCurrent(revision))
-        {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(properties?.Title))
-                    loading = await HasNoTrackClockAsync(control);
                 if (!StillCurrent()) return;
-                selectedRead = loading && state.IsCurrent(revision) && _selection.SelectedKey == session.Id;
-                if (selectedRead && await _catalog.ReadPlayingNetEaseTrackAsync(session.Id, control) is { } match)
+                if (!state.IsCurrent(revision)) break;
+                try
                 {
-                    alternate = match.Session;
-                    properties = match.Properties;
+                    // Only the native call (including a possible Apple catalog lookup)
+                    // leaves the dispatcher. The title readers and selection stay here.
+                    properties = titleOnly
+                        ? await Task.Run(() => MediaSessionGuard.ReadNativePropertiesAsync(
+                            IsAppleMusic(session.Id) ? _catalog.GetUniqueNativeSession(IsAppleMusic) ?? control : control))
+                        : await MediaSessionGuard.ReadNativePropertiesAsync(control);
+                    failure = null;
                 }
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+                if (properties is not null || !state.ShouldRetryForTitleReaders(revision, attempt)) break;
+                await Task.Delay(SessionMetadataRead<MediaProperties>.RetryDelay);
             }
             if (!StillCurrent()) return;
-        }
-        var oldTitle = state.Value?.Title;
-        var oldArtist = state.Value?.Artist;
-        var oldAlbum = state.Value?.AlbumTitle;
-        var completedAt = DateTimeOffset.UtcNow;
-        if (!state.TryComplete(revision, properties, completedAt))
-        {
-            if (GetCurrentControlSession(session) is { } live) GetMetadata(session, live);
-            return;
-        }
-        state.NoteNetEaseRead(loading, alternate, selectedRead);
-        if (state.PendingNetEaseTrack && selectedRead && _selection.SelectedKey == session.Id && state.NetEaseRetryDelay is { } delay)
-            _ = RetryLoadingAsync(delay);
-        async Task RetryLoadingAsync(TimeSpan wait)
-        {
-            await Task.Delay(wait);
-            if (StillCurrent() && state.IsCurrent(revision) && _selection.SelectedKey == session.Id &&
-                GetCurrentControlSession(session) is { } live)
-                GetMetadata(session, live, refresh: true);
-        }
+            GlobalSystemMediaTransportControlsSession? alternate = null;
+            bool loading = NetEaseMediaProvider.NeedsTrackRecovery(
+                session.Id, properties?.Title, properties?.Artist, properties?.AlbumTitle, 0);
+            bool selectedRead = _selection.SelectedKey == session.Id;
+            if (loading && state.IsCurrent(revision))
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(properties?.Title))
+                        loading = await HasNoTrackClockAsync(control);
+                    if (!StillCurrent()) return;
+                    selectedRead = loading && state.IsCurrent(revision) && _selection.SelectedKey == session.Id;
+                    if (selectedRead && await _catalog.ReadPlayingNetEaseTrackAsync(session.Id, control) is { } match)
+                    {
+                        alternate = match.Session;
+                        properties = match.Properties;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+                if (!StillCurrent()) return;
+            }
+            // MyPlayerGO also reports videos as Music. Classify before we expose a title
+            // to session selection, cover lookup, lyrics or the manual source menu.
+            bool mixedPlayer = MyPlayerGoAudio.IsSource(session.Id);
+            bool excluded = false;
+            if (mixedPlayer && properties is not null && state.IsCurrent(revision))
+            {
+                try
+                {
+                    var type = control.GetPlaybackInfo()?.PlaybackType;
+                    excluded = type is Windows.Media.MediaPlaybackType.Video or Windows.Media.MediaPlaybackType.Image ||
+                        !await MyPlayerGoAudio.IsMusicAsync(session.Id, properties.PlaybackType ?? type,
+                            properties.Title, properties.Artist, properties.AlbumTitle);
+                }
+                catch (Exception ex)
+                {
+                    excluded = true;
+                    failure = ex;
+                }
+                if (!StillCurrent()) return;
+            }
+            var oldTitle = state.Value?.Title;
+            var oldArtist = state.Value?.Artist;
+            var oldAlbum = state.Value?.AlbumTitle;
+            var completedAt = DateTimeOffset.UtcNow;
+            if (!state.TryComplete(revision, properties, completedAt, excluded))
+            {
+                if (GetCurrentControlSession(session) is { } live) GetMetadata(session, live);
+                return;
+            }
+            state.NoteNetEaseRead(loading, alternate, selectedRead);
+            if (state.PendingNetEaseTrack && selectedRead && _selection.SelectedKey == session.Id && state.NetEaseRetryDelay is { } delay)
+                _ = RetryLoadingAsync(delay);
+            async Task RetryLoadingAsync(TimeSpan wait)
+            {
+                await Task.Delay(wait);
+                if (StillCurrent() && state.IsCurrent(revision) && _selection.SelectedKey == session.Id &&
+                    GetCurrentControlSession(session) is { } live)
+                    GetMetadata(session, live, refresh: true);
+            }
 
-        if (properties is not null && IsAppleMusic(session.Id))
-            _lastAppleNativeEventAt = completedAt;
+            if (properties is not null && IsAppleMusic(session.Id))
+                _lastAppleNativeEventAt = completedAt;
 
-        if (failure is not null) LogRefreshError("metadata", failure);
-        RefreshAfterMetadata(session, titleOnly, (oldTitle, oldArtist, oldAlbum),
-            (properties?.Title, properties?.Artist, properties?.AlbumTitle),
-            NetEaseTransport.IsSource(session.Id) && properties?.Thumbnail is not null);
-        state.NotifyTitleReaders();
+            if (failure is not null) LogRefreshError("metadata", failure);
+            if (mixedPlayer)
+            {
+                if (excluded && _selection.SelectedKey == session.Id && ReferenceEquals(_snapshotSession, session))
+                {
+                    _selection.ClearSelection();
+                    _snapshotBuilder.ResetSelectedLyrics();
+                }
+                ScheduleSessionsRefresh(refreshArtwork: !excluded);
+            }
+            else
+            {
+                RefreshAfterMetadata(session, titleOnly, (oldTitle, oldArtist, oldAlbum),
+                    (properties?.Title, properties?.Artist, properties?.AlbumTitle),
+                    properties?.Thumbnail is not null);
+            }
+            state.NotifyTitleReaders();
+        }
+        catch (Exception ex) { LogRefreshError("metadata", ex); }
+        finally { state.AbandonRead(revision); }
     }
 
     private void RefreshAfterMetadata(MediaSession session, bool titleOnly,
         (string? Title, string? Artist, string? Album) previous,
-        (string? Title, string? Artist, string? Album) current, bool hasNetEaseThumbnail)
+        (string? Title, string? Artist, string? Album) current, bool hasThumbnail)
     {
         // A session the menu asked about can become the active source during the read.
         if (_selection.SelectedKey == session.Id)
         {
-            if (ShouldRefreshArtworkAfterMetadata(session.Id, previous, current, _lastSnapshot.Artwork is not null, hasNetEaseThumbnail))
+            if (ShouldRefreshArtworkAfterMetadata(session.Id, previous, current, _lastSnapshot.Artwork is not null, hasThumbnail))
                 Interlocked.Exchange(ref _artworkRefreshNeeded, 1);
             ScheduleRefresh();
         }
@@ -138,10 +175,12 @@ public sealed partial class MediaSessionService
 
     internal static bool ShouldRefreshArtworkAfterMetadata(string sourceId,
         (string? Title, string? Artist, string? Album) previous,
-        (string? Title, string? Artist, string? Album) current, bool hasArtwork, bool hasNetEaseThumbnail = false) =>
-        // BUG-566 / BUG-677: both players can publish the new title with the old thumbnail, then
-        // correct just the thumbnail. This runs on metadata reads, not timeline ticks.
-        IsAppleMusic(sourceId) || hasNetEaseThumbnail || previous.Title is null || previous != current || !hasArtwork;
+        (string? Title, string? Artist, string? Album) current, bool hasArtwork, bool hasThumbnail = false) =>
+        // BUG-566 / BUG-677 / BUG-725: players, browsers and web PWAs can publish the new title
+        // with a stale cover or browser icon first, then deliver the real cover via a thumbnail-only
+        // MediaPropertiesChanged. This runs on metadata reads (never timeline ticks), and identical
+        // thumbnails hit ArtworkLoader's SHA-256 cache without re-decoding or churning snapshots.
+        IsAppleMusic(sourceId) || hasThumbnail || previous.Title is null || previous != current || !hasArtwork;
 
     private static Task<bool> HasNoTrackClockAsync(GlobalSystemMediaTransportControlsSession control) =>
         Task.Run(() =>
@@ -218,7 +257,7 @@ public sealed partial class MediaSessionService
     private void QueueMediaChange(MediaSession session)
     {
         if (_isDisposed || _dispatcher.HasShutdownStarted) return;
-        NotifyYouTubeWebBrowserActivity(session);
+        NotifyYouTubeWebBrowserActivity(session, metadataChanged: true);
         var connection = _catalog.ConnectionVersion;
         var signal = _sessionMetadata.GetValue(session, static _ => new());
         if (!signal.TryQueueSignal(connection)) return;
@@ -234,6 +273,11 @@ public sealed partial class MediaSessionService
             // callback already delivered for this wrapper. Read the live source after the signal.
             var state = _sessionMetadata.GetValue(session, static _ => new());
             state.Invalidate();
+            if (_qqPlayback.GetFreshControlSession(session) is not null)
+            {
+                _qqPlayback.InvalidateMetadata();
+                OnQQNativeStateChanged();
+            }
             GetMetadata(session, control);
         }));
     }
@@ -286,6 +330,7 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal void DequeueSignal(int connection) => Interlocked.CompareExchange(ref _queuedConnection, -1, connection);
 
     private int _revision;
+    private int _activeRevision;
     private bool _invalidated;
     private HashSet<Action>? _titleReaders;
     internal DateTimeOffset CompletedAt { get; private set; }
@@ -331,23 +376,28 @@ internal sealed class SessionMetadataRead<T> where T : class
         _invalidated = true;
     }
 
+    // A classified video is not a failed read. Reconsider it only on a new signal.
+    private bool _excluded;
+
     internal bool TryBeginRead(bool refresh, DateTimeOffset now, out int revision)
     {
         revision = _revision;
-        if (IsReading || (!_invalidated && HasResult && (Value is null && !PendingNetEaseTrack ? now - CompletedAt < RetryDelay : !refresh)))
+        if (IsReading || (!_invalidated && HasResult &&
+            (_excluded || (Value is null && !PendingNetEaseTrack ? now - CompletedAt < RetryDelay : !refresh))))
             return false;
-        revision = ++_revision;
+        revision = _activeRevision = ++_revision;
         _invalidated = false;
         IsReading = true;
         if (Value is null) HasResult = false;
         return true;
     }
 
-    internal bool TryComplete(int revision, T? value, DateTimeOffset now)
+    internal bool TryComplete(int revision, T? value, DateTimeOffset now, bool excluded = false)
     {
         IsReading = false;
         if (revision != _revision) return false;
-        Value = value;
+        _excluded = excluded;
+        Value = excluded ? null : value;
         HasResult = true;
         CompletedAt = now;
         return true;
@@ -370,6 +420,13 @@ internal sealed class SessionMetadataRead<T> where T : class
     internal void WaitForTitle(Action? ready)
     {
         if (ready is not null) (_titleReaders ??= []).Add(ready);
+    }
+
+    internal void AbandonRead(int revision)
+    {
+        if (_activeRevision != revision) return;
+        IsReading = false;
+        _titleReaders = null;
     }
 
     internal void NotifyTitleReaders()

@@ -36,7 +36,7 @@ public class WindowsThemeDetector
     public static void GetWindowsTheme(out ThemeMode appTheme, out ThemeMode systemTheme)
     {
         appTheme = GetThemeFromRegistry(AppThemeValueName);
-        systemTheme = ReadTaskbarTheme() == ThemeMode.Dark ? ThemeMode.Dark : ThemeMode.Light;
+        systemTheme = ReadTaskbarTheme();
     }
 
     // A failed read must not look like a switch to light mode and evict a valid sample.

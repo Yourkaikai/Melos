@@ -20,9 +20,18 @@ internal sealed partial class GameCapsuleWindow
         if (Automatic || !_landed || !NativeMethods.GetWindowRect(_handle, out var bounds)) return;
         var anchor = new Point((bounds.Left + bounds.Right) * .5, (bounds.Top + bounds.Bottom) * .5);
         var panel = new FloatingCapsuleSettingsWindow(_back.Background == Dark,
-            (width, opacity) => ApplyFloatingAppearance(width, opacity, anchor), ReturnToDock) { Owner = this };
+            (width, opacity) => ApplyFloatingAppearance(width, opacity, anchor), ReturnToDock, SelectCorner) { Owner = this };
         _preferences = panel;
-        panel.Closed += (_, _) => _preferences = null;
+        panel.Closed += (_, _) =>
+        {
+            _preferences = null;
+            // Width previews keep the centre fixed. Persist that new free position,
+            // but never overwrite an unplugged display's anchor with the fallback.
+            var settings = SettingsManager.Current.TaskbarExperience;
+            if (settings.FloatingCapsuleEnabled && settings.FloatingCapsuleWidth != _preferredWidth &&
+                _desktopAnchor is { X: > 0 and < 1 } saved && saved.DeviceId == _current.deviceId)
+                SaveDesktop(_goal, _preferredWidth);
+        };
         panel.ShowNextTo(new(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
     }
 
@@ -33,6 +42,8 @@ internal sealed partial class GameCapsuleWindow
         _bar.ApplyPrimaryLength(_shownWidth);
         if (_snapshot is { } snapshot) Update(snapshot, refreshPresentation: true);
         UpdateLayout();
+        if (_landed && _dragGrip == null && !_landing && !_animating && _resizeEdge == 0)
+            RestoreAnchor(SettingsManager.Current.TaskbarExperience.FloatingCapsulePosition);
     }
 
     internal void RefreshFloatingAppearance()
@@ -42,6 +53,9 @@ internal sealed partial class GameCapsuleWindow
         var settings = SettingsManager.Current.TaskbarExperience;
         ApplyFloatingAppearance(settings.FloatingCapsuleWidth, settings.FloatingCapsuleOpacityPercent,
             new(_position.X + ActualWidth * _dpi / 2, _position.Y + ActualHeight * _dpi / 2));
+        if (_desktopAnchor != settings.FloatingCapsulePosition)
+            RestoreAnchor(settings.FloatingCapsulePosition);
+        ShowResizeCursor(false);
     }
 
     private void ApplyFloatingAppearance(int width, int opacity, Point anchor)
@@ -50,6 +64,11 @@ internal sealed partial class GameCapsuleWindow
         if (_preferredWidth == width) return;
         _preferredWidth = width;
         ApplyWidth(width);
+        if (_desktopAnchor is { X: 0 or 1 } || _desktopAnchor == null || PositionLocked)
+        {
+            RestoreAnchor(_desktopAnchor);
+            return;
+        }
         // Preserve the original centre even after a larger preview hit the edge of the monitor.
         Place(new((int)Math.Round(anchor.X - ActualWidth * _dpi / 2),
                   (int)Math.Round(anchor.Y - ActualHeight * _dpi / 2)), DesktopBounds);
@@ -67,14 +86,14 @@ internal sealed partial class GameCapsuleWindow
 
     private int ResizeEdge(Point point)
     {
-        if (!_landed || !_unlocked || _inFlight || _returning || ButtonAt(point) != null) return 0;
+        if (PositionLocked || !_landed || !_unlocked || _inFlight || _returning || ButtonAt(point) != null) return 0;
         if (point.X <= 12) return -1;
         return point.X >= ActualWidth - 12 ? 1 : 0;
     }
 
     private void ShowResizeCursor(bool resize)
     {
-        var cursor = resize ? Cursors.SizeWE : Cursors.SizeAll;
+        var cursor = PositionLocked ? Cursors.Arrow : resize ? Cursors.SizeWE : Cursors.SizeAll;
         if (Cursor == cursor && (!resize || _back.ToolTip != null)) return;
         Cursor = cursor;
         _back.ToolTip = resize ? Translations.Get("FloatingCapsule.Resize") : null;
@@ -109,6 +128,7 @@ internal sealed partial class GameCapsuleWindow
     {
         ApplyWidth(width);
         var next = GameCapsuleGesture.ResizeOrigin(_origin, _beforeResize, RenderSize, _resizeEdge, DesktopBounds, _dpi);
+        _goal = next;
         if (next != _position) MoveTo(next);
     }
 
@@ -122,14 +142,16 @@ internal sealed partial class GameCapsuleWindow
         if (!commit)
         {
             ApplyWidth(_preferredWidth);
+            _goal = _origin;
             MoveTo(_origin);
+            ConfirmPosition(_origin);
             return;
         }
+        ConfirmPosition(_goal);
         if (!reset && !_moving) return;
         int width = reset ? TaskbarExperienceSettings.DefaultFloatingCapsuleWidth : _shownWidth;
         if (_preferredWidth == width) return;
         _preferredWidth = width;
-        var current = SettingsManager.Current.TaskbarExperience;
-        SettingsManager.SetTaskbarExperienceSettings(current with { FloatingCapsuleWidth = width });
+        SaveDesktop(_goal, width);
     }
 }

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -419,32 +420,32 @@ public static class HardwarePerformanceTierPolicy
         if (hw.DedicatedVramMiB >= 256)
         {
             var vramText = hw.DedicatedVramMiB >= 1024
-                ? string.Format(CultureInfo.InvariantCulture, "{0:0.#} GB VRAM", hw.DedicatedVramMiB / 1024d)
-                : string.Format(CultureInfo.InvariantCulture, "{0:0} MB VRAM", hw.DedicatedVramMiB);
-            parts.Add(vramText);
+                ? string.Format(CultureInfo.InvariantCulture, "{0:0.#} GB", hw.DedicatedVramMiB / 1024d)
+                : string.Format(CultureInfo.InvariantCulture, "{0:0} MB", hw.DedicatedVramMiB);
+            parts.Add(Translations.Format("About.PerformanceMode.Hardware.Vram", vramText));
         }
 
         if (hw.TotalRamGiB > 0)
         {
-            parts.Add(string.Format(CultureInfo.InvariantCulture, "{0:0} GB RAM", Math.Round(hw.TotalRamGiB)));
+            parts.Add(Translations.Format("About.PerformanceMode.Hardware.Memory", Math.Round(hw.TotalRamGiB)));
         }
 
         if (hw.LogicalCoreCount > 0)
         {
-            parts.Add(string.Format(CultureInfo.InvariantCulture, "{0}T", hw.LogicalCoreCount));
+            parts.Add(Translations.Format("About.PerformanceMode.Hardware.Threads", hw.LogicalCoreCount));
         }
 
         if (power.IsRemoteSession)
         {
-            parts.Add("RDP");
+            parts.Add(Translations.Get("About.PerformanceMode.Hardware.Remote"));
         }
         else if (power.IsBatterySaverActive)
         {
-            parts.Add("Battery Saver");
+            parts.Add(Translations.Get("About.PerformanceMode.Hardware.Saver"));
         }
         else if (power.IsOnBattery)
         {
-            parts.Add("Battery");
+            parts.Add(Translations.Get("About.PerformanceMode.Hardware.Battery"));
         }
 
         return string.Join(" · ", parts);

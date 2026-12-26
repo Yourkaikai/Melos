@@ -23,6 +23,46 @@ public sealed partial class SettingsPersistenceServiceTests
 {
     private string _directory = string.Empty;
 
+    [TestMethod]
+    public void Bug728_PartialSectionsRetainIntentAndSchemaIsCheckedFirst()
+    {
+        Directory.CreateDirectory(_directory);
+        string main = Path.Combine(_directory, "settings.json");
+        File.WriteAllText(main, """
+            {"schemaVersion":2,"settings":{"update":{"lastCheckUtc":null},"netEaseFavorite":{},"qqMusicFavorite":{},
+              "lyricsArtistSeparators":{"separators":[null," / "]},
+              "spectrumComponent":{"sensitivityPercent":2147483647,"style":"retired"},
+              "taskbarExperience":{"fullPanel":null},"interaction":{},
+              "fullPanelPresentation":{"interludeStyle":"FlutedGlass","causticsMaterial":{"speed":1,"color1":null}}}}
+            """);
+        using var store = new SettingsPersistenceService(_directory);
+        store.Initialize();
+        var settings = SettingsManager.Current;
+        Assert.IsTrue(settings.Update.AutoCheckEnabled && settings.QQMusicFavorite.Enabled && settings.NetEaseFavorite.Enabled);
+        Assert.AreEqual(400, settings.SpectrumComponent.SensitivityPercent);
+        Assert.AreEqual(30, settings.SpectrumComponent.RefreshRateHz);
+        Assert.AreEqual(SpectrumComponentSettings.Default.Style, settings.SpectrumComponent.Style);
+        Assert.IsTrue(settings.TaskbarExperience.FullLayerEnabled);
+        Assert.AreEqual(GlobalInteractionSettings.Default.ChordWheelAction, settings.Interaction.ChordWheelAction);
+        Assert.AreEqual(PanelMelodyStyle.Dots, settings.FullPanelPresentation.InterludeStyle);
+        Assert.AreEqual(GradFlowMaterialSettings.Caustics.Color1, settings.FullPanelPresentation.CausticsMaterial.Color1);
+        Assert.AreEqual("/", settings.LyricsArtistSeparators.Separators!.Single());
+    }
+
+    [TestMethod]
+    public void Bug732_CrashFlushIsOrderedAndRedacted()
+    {
+        using var log = new AppLogService(_directory);
+        for (var i = 0; i < 20; i++)
+        {
+            log.Error("Case", $"marker-{i:D3} uid=123456, nick=private, https://example.org/login?ticket=secret");
+            log.Flush(TimeSpan.FromSeconds(2));
+            var text = File.ReadAllText(log.FilePath);
+            StringAssert.Contains(text, $"marker-{i:D3}");
+            Assert.IsFalse(text.Contains("123456") || text.Contains("private") || text.Contains("secret"));
+        }
+    }
+
     [TestInitialize]
     public void SetUp() => _directory = Path.Combine(Path.GetTempPath(), "AFMediaBarTests", Guid.NewGuid().ToString("N"));
 

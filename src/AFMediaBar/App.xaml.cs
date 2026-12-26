@@ -175,12 +175,13 @@ namespace AFMediaBar
                 services.AddSingleton<LocalizationService>();
 
                 // 供卸载程序与旧版安装包检查运行状态。/ Running-app marker for uninstall and legacy Setup.
-                services.AddSingleton<InstallCoordinatorMutex>();
+                services.AddSingleton(new InstallCoordinatorMutex());
                 services.AddSingleton<InstalledApplicationProbe>();
                 services.AddSingleton<UpdatePackageStore>();
                 services.AddSingleton<UpdateManifestClient>();
                 services.AddSingleton<UpdatePackageDownloader>();
                 services.AddSingleton<UpdateService>();
+                services.AddSingleton<IMemoryPrunable>(sp => sp.GetRequiredService<UpdateService>());
                 services.AddSingleton<SupporterRollService>();
 
                 // 导航服务（页面导航，不依赖具体窗口）Navigation service (page navigation, window-independent)
@@ -249,6 +250,7 @@ namespace AFMediaBar
         internal SingleInstanceActivation? InstanceActivation { get; init; }
         private (Color Surface, Color Accent, bool Dark, bool HighContrast)? _publishedPopup;
         private ImageSource? _lastExtractedArtwork;
+        private bool? _artworkDark;
 #if DEBUG
         private DebugLyricsDiagnostics? _debugLyricsDiagnostics;
 #endif
@@ -301,11 +303,12 @@ namespace AFMediaBar
             // the settings pages take their text while they are constructed, and building first and refreshing afterwards
             // would leave the first frame in another language. It runs after the settings are loaded, so the option comes
             // from the user's own file.
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             Services.GetRequiredService<LocalizationService>().Start();
 
             _updates = Services.GetRequiredService<UpdateService>();
-            if (!_updates.IsIsolated || !_updates.IsPortable)
-                Services.GetRequiredService<InstallCoordinatorMutex>().Acquire();
+            if (!_updates.IsPortable)
+                Services.GetRequiredService<InstallCoordinatorMutex>().Acquire(_updates.IsMachineWide);
             // Never interpret temporary defaults as consent to install an update the user skipped.
             if (!settingsPersistenceService.IsStartupReadPending && await _updates.TryLaunchPendingInstallOnStartupAsync())
             {
@@ -436,12 +439,18 @@ namespace AFMediaBar
 
             var isDark = ApplicationThemeCoordinator.ResolveApplicationTheme(SettingsManager.Current.Appearance.ApplicationThemeMode) == ApplicationTheme.Dark;
 
+            RefreshArtworkAccent(artwork, isDark);
+        }
+
+        private void RefreshArtworkAccent(ImageSource artwork, bool isDark)
+        {
+            _artworkDark = isDark;
             _ = Task.Run(() =>
             {
                 var color = ArtworkColorExtractor.ExtractAccentColor(artwork, isDark);
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (ReferenceEquals(_lastExtractedArtwork, artwork))
+                    if (ReferenceEquals(_lastExtractedArtwork, artwork) && _artworkDark == isDark)
                         _themeCoordinator?.UpdateArtworkAccent(color);
                 });
             });
@@ -509,8 +518,7 @@ namespace AFMediaBar
                 Debug.WriteLine($"[App] Host shutdown failed: {exception}");
             }
 
-            installCoordinatorMutex.Dispose();
-            InstanceActivation?.Dispose();
+
 
             // A media-session/native component can occasionally block while disposing
             // after Explorer or a tray Popup has already been torn down. Keep a bounded
@@ -536,6 +544,8 @@ namespace AFMediaBar
             }
             finally
             {
+                InstanceActivation?.Dispose();
+                installCoordinatorMutex.Dispose();
                 Volatile.Write(ref disposalCompleted, 1);
             }
 
@@ -561,14 +571,19 @@ namespace AFMediaBar
 
         private void UpdateAppearanceResources(AppearanceSettings appearance, ApplicationTheme theme, AccentPalette accent)
         {
+            bool dark = theme == ApplicationTheme.Dark;
+            if (appearance.AccentColorMode == AccentColorMode.FollowArtwork && _lastExtractedArtwork is { } image && _artworkDark != dark)
+                RefreshArtworkAccent(image, dark);
             var systemFontFamily = SystemFonts.MessageFontFamily.Source;
             var fontFamily = CreateRuntimeFontFamily(appearance.ResolveFontFamilySource(systemFontFamily));
             var fontWeight = FontWeight.FromOpenTypeWeight(appearance.FontWeight);
             Resources["AppTextFontFamily"] = fontFamily;
             Resources["AppPlayerTextFontFamily"] = CreateRuntimeFontFamily(appearance.ResolvePlayerFontFamilySource(systemFontFamily));
             Resources["ContentControlThemeFontFamily"] = fontFamily;
-            Resources["AfSettingsTypeface"] = CreateRuntimeFontFamily(
-                $"{AppearanceSettings.BundledNotoSansScFamilySource}, Microsoft YaHei UI, Segoe UI");
+            Resources["AfSettingsTypeface"] = appearance.LatinFont == AppearanceSettings.Default.LatinFont &&
+                appearance.CjkFont == AppearanceSettings.Default.CjkFont
+                ? CreateRuntimeFontFamily($"{AppearanceSettings.BundledNotoSansScFamilySource}, Microsoft YaHei UI, Segoe UI")
+                : fontFamily;
             Resources["AppTextFontWeight"] = fontWeight;
             Resources["AppTextMediumFontWeight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(appearance.FontWeight + 100, 100, 999));
             Resources["AppTextStrongFontWeight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(appearance.FontWeight + 200, 100, 999));
@@ -595,7 +610,11 @@ namespace AFMediaBar
 
         private void OnPopupSystemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SystemParameters.HighContrast)) RefreshPopupGlass();
+            if (e.PropertyName == nameof(SystemParameters.HighContrast))
+            {
+                _themeCoordinator?.RefreshSystemContrast();
+                RefreshPopupGlass();
+            }
         }
 
         private void RefreshPopupGlass()
@@ -637,6 +656,23 @@ namespace AFMediaBar
             return new FontFamily(diskBaseUri, rewritten);
         }
 
+        internal static bool SameFontContent(System.IO.Stream resource, System.IO.Stream cached)
+        {
+            if (!resource.CanSeek || resource.Length == 0 || resource.Length != cached.Length) return false;
+            Span<byte> expected = stackalloc byte[4096];
+            Span<byte> actual = stackalloc byte[4096];
+            var start = resource.Position;
+            try
+            {
+                int read;
+                while ((read = resource.Read(expected)) > 0)
+                    if (cached.ReadAtLeast(actual[..read], read, throwOnEndOfStream: false) != read ||
+                        !expected[..read].SequenceEqual(actual[..read])) return false;
+                return true;
+            }
+            finally { resource.Position = start; }
+        }
+
         private static Uri? EnsureBundledFontsExtracted()
         {
             if (_diskMappedFontsAttempted)
@@ -659,8 +695,8 @@ namespace AFMediaBar
                     string targetPath = System.IO.Path.Combine(fontsDir, fileName);
                     if (System.IO.File.Exists(targetPath))
                     {
-                        var existingInfo = new System.IO.FileInfo(targetPath);
-                        if (existingInfo.Length == sourceStream.Length && existingInfo.Length > 0)
+                        using var cached = System.IO.File.OpenRead(targetPath);
+                        if (SameFontContent(sourceStream, cached))
                             continue;
                     }
 
@@ -674,14 +710,14 @@ namespace AFMediaBar
                             System.IO.FileShare.None))
                         {
                             sourceStream.CopyTo(outStream);
+                            outStream.Flush(flushToDisk: true);
                         }
                         System.IO.File.Move(tempPath, targetPath, overwrite: true);
                     }
                     catch
                     {
                         try { if (System.IO.File.Exists(tempPath)) System.IO.File.Delete(tempPath); } catch { }
-                        if (!System.IO.File.Exists(targetPath))
-                            return null;
+                        return null;
                     }
                 }
 

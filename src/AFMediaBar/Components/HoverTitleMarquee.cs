@@ -234,7 +234,10 @@ public static class HoverTitleMarquee
             if (!_expanded) return;
             _translation?.BeginAnimation(TranslateTransform.XProperty, null);
             text.SetCurrentValue(UIElement.RenderTransformProperty, _originalTransform ?? Transform.Identity);
-            text.SetCurrentValue(FrameworkElement.WidthProperty, _originalWidth);
+            if (text.GetBindingExpression(FrameworkElement.WidthProperty) is { } binding)
+                binding.UpdateTarget();
+            else
+                text.SetCurrentValue(FrameworkElement.WidthProperty, _originalWidth);
             text.SetCurrentValue(FrameworkElement.HorizontalAlignmentProperty, _originalAlignment);
             text.SetCurrentValue(TextBlock.TextTrimmingProperty, _originalTrimming);
             text.SetCurrentValue(ToolTipService.IsEnabledProperty, _originalToolTipEnabled);

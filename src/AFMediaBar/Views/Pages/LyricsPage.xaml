@@ -172,7 +172,7 @@
                                             </Run.Foreground>
                                         </Run>
                                     </TextBlock>
-                                    <TextBlock Style="{StaticResource LyricPreviewTextStyle}" FontWeight="Normal" FontSize="13"
+                                    <TextBlock Style="{StaticResource LyricPreviewTextStyle}" FontWeight="{DynamicResource AppTextFontWeight}" FontSize="13"
                                                Opacity="0.8" Text="{Binding ViewModel.Example.Translation}" />
                                 </StackPanel>
                                 <TextBlock Grid.Row="1" Text="{DynamicResource Loc.Settings.Lyrics.BarSample}" VerticalAlignment="Center" Margin="0,0,16,0"
@@ -311,7 +311,7 @@
                             AutomationProperties.HelpText="{Binding ViewModel.SecondaryLineOrderText}"
                             Style="{StaticResource AfSettingsExpanderStyle}"
                             Icon="{ui:SymbolIcon TextBulletListSquare24}"
-                            IsExpanded="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
+                            components:SettingsGroup.ExpandWhen="{Binding ViewModel.TwoLineLyricsEnabled, Mode=OneWay}">
                             <ui:CardExpander.Header>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource AfSettingsRowTitleStyle}" Text="{DynamicResource Loc.Lyrics.Row.SecondLine.Title}" />

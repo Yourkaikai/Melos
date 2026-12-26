@@ -38,6 +38,7 @@ namespace AFMediaBar.ViewModels.Windows
         public ICommand TogglePlayPauseCommand { get; }
 
         internal Func<string, bool, Task<bool>> SetPlaybackAsync { get; }
+    internal Func<string, bool, Task<bool>> ToggleDisplayedPlaybackAsync { get; }
 
         /// <summary>播放上一首媒体。/ Skips to the previous item in the selected media session.</summary>
         public ICommand SkipPreviousCommand { get; }
@@ -60,7 +61,9 @@ namespace AFMediaBar.ViewModels.Windows
         {
             SetPlaybackAsync = (source, play) => mediaSessionService.CurrentSnapshot?.SourceId == source
                 ? mediaSessionService.SetPlaybackAsync(play) : Task.FromResult(false);
-            SelectMediaSessionCommand = new RelayCommand<string>(key => mediaSessionService.SelectSession(key ?? string.Empty));
+            ToggleDisplayedPlaybackAsync = (source, playing) => mediaSessionService.CurrentSnapshot?.SourceId == source
+            ? mediaSessionService.ToggleDisplayedPlaybackAsync(playing) : Task.FromResult(false);
+        SelectMediaSessionCommand = new RelayCommand<string>(key => mediaSessionService.SelectSession(key ?? string.Empty));
             ReconnectMediaSessionCommand = new AsyncRelayCommand(() => mediaSessionService.ReconnectAsync());
             OpenSettingsCommand = new RelayCommand(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
             ExitApplicationCommand = new RelayCommand(() => ExitApplicationRequested?.Invoke(this, EventArgs.Empty));

@@ -889,6 +889,159 @@ public sealed class FixedWidthLyricLayoutTests
         }, autoApplyDesiredSize: false);
     }
 
+    [STATestMethod]
+    public void Bug836_UnknownEndKeepsReportedLyricClockWithoutEnablingSeek()
+    {
+        var duration = MediaSessionGuard.Duration(TimeSpan.Zero, TimeSpan.MaxValue);
+        Assert.AreEqual(0d, duration);
+        var reported = MediaSessionGuard.Position(TimeSpan.FromSeconds(12), TimeSpan.Zero, duration);
+        var now = DateTimeOffset.UtcNow;
+        var lyrics = CreateLyrics(new LyricLine(2, 14, new string('测', 80)), new LyricLine(14, 19, "Next"));
+        var snapshot = CreateSnapshot("Track", "Test", lyrics, reported, duration, true, now);
+        var later = now.AddSeconds(1);
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.GetPosition(snapshot, later));
+        Assert.AreEqual(13d, TaskbarExperiencePolicy.GetLyricPosition(snapshot, later));
+        Assert.AreEqual(12d, TaskbarExperiencePolicy.GetLyricPosition(snapshot with { IsPlaying = false }, later));
+        Assert.AreEqual(12d, TaskbarExperiencePolicy.GetLyricPosition(snapshot with { TimelineUpdatedAt = default }, later));
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.GetLyricPosition(snapshot with { Lyrics = null }, later));
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.GetLyricPosition(snapshot with { Position = 0 }, later));
+
+        ConfigureSettings(TaskbarLengthMode.Fixed, 420, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, spectrumVisible: true, mediaControlsVisible: true);
+        WithHostedControl(420, (control, host) =>
+        {
+            var intro = snapshot with { Position = 0, TimelineUpdatedAt = DateTimeOffset.UtcNow };
+            control.UpdateSongInfo(intro);
+            var verse = AdvanceTimeline(control, intro, 6);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var timer = (System.Windows.Threading.DispatcherTimer)control.GetType()
+                .GetField("_marqueeTimer", flags)!.GetValue(control)!;
+            timer.Stop();
+            control.GetType().GetMethod("OnMotionPreferenceChanged", flags)!.Invoke(control,
+                [null, new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.ClientAreaAnimation))]);
+            Assert.AreEqual(MotionPolicy.ResolveCurrent().UseContinuousMotion, timer.IsEnabled);
+            void AdvanceFrame()
+            {
+                if (timer.IsEnabled) control.GetType().GetMethod("AdvanceMarqueeStep", flags)!.Invoke(control, null);
+            }
+            AdvanceFrame();
+            Assert.IsTrue(control.TryGetFollowWindow(out _, out _, out var before, out _));
+            var laterVerse = AdvanceTimeline(control, verse, 11);
+            AdvanceFrame();
+            Assert.IsTrue(control.TryGetFollowWindow(out _, out _, out var after, out _));
+            Assert.IsTrue(after > before, $"Expected sung position to advance from {before}, got {after}");
+            AdvanceTimeline(control, laterVerse, 15);
+            StringAssert.Contains(GetElement<TextBlock>(control, "SongLyrics").Text, "Next");
+            Assert.AreEqual(Visibility.Collapsed, GetElement<FrameworkElement>(control, "TaskbarRestProgress").Visibility);
+        });
+    }
+
+    [STATestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void VoiceprintFollowsPlaybackWithoutChangingTheTextSlot(bool dark, bool showCompactSpectrum)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 348, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, showCompactSpectrum, true);
+        SettingsManager.Current.TaskbarExperience = SettingsManager.Current.TaskbarExperience with
+        {
+            CapsuleBackgroundMode = CapsuleBackgroundMode.SolidColor,
+            CapsuleSolidColor = dark ? "#18191C" : "#F1F2F6",
+            CapsuleSolidOpacityPercent = 100
+        };
+        WithHostedControl(348, (bar, host) =>
+        {
+            var lyrics = CreateLyrics(new LyricLine(0, 40, dark ? "声音渐渐落在窗前" : "The quiet sea"));
+            var track = CreateSnapshot("Track", "Artist", lyrics, 12, 100, true, DateTimeOffset.UtcNow);
+            bar.ApplyAdaptiveForegroundDecision(new PlayerForegroundDecision(dark, false));
+            bar.UpdateSongInfo(track);
+            bar.ApplyAppearanceSettings();
+            host.UpdateLayout();
+            var wave = GetElement<CapsuleVoiceprint>(bar, "SongVoiceprint");
+            var text = GetElement<Grid>(bar, "SongInfoSurface");
+            Assert.IsFalse(wave.IsHitTestVisible);
+            Assert.IsFalse(bar.NeedsVoiceprintSamples);
+            double before = text.ActualWidth;
+            Assert.IsTrue(before > 50, $"text width {before}");
+            SettingsManager.Current.SpectrumComponent = SettingsManager.Current.SpectrumComponent with { VoiceprintEnabled = true };
+            bar.ApplyTaskbarExperienceSettings();
+            host.UpdateLayout();
+            bool continuous = MotionPolicy.ResolveCurrent().UseContinuousMotion;
+            Assert.AreEqual(continuous, bar.NeedsVoiceprintSamples);
+            Assert.AreEqual(showCompactSpectrum, bar.IsSpectrumPresented);
+            Assert.AreEqual(before, text.ActualWidth, .01);
+            Assert.AreEqual(before, wave.ActualWidth, .01);
+            var sample = Enumerable.Range(0, PanelMelodyPolicy.MelodyBandCount)
+                .Select(i => (float)(.05 + .94 * Math.Pow(Math.Cos(i * .42), 6))).ToArray();
+            bar.ApplyVoiceprintSample(sample, System.Diagnostics.Stopwatch.GetTimestamp());
+            host.UpdateLayout();
+            if (Environment.GetEnvironmentVariable("MELOS_AUDIT_VISUALS") is { Length: > 0 } path)
+            {
+                System.IO.Directory.CreateDirectory(path);
+                var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    (int)Math.Ceiling(bar.ActualWidth * 2), (int)Math.Ceiling(bar.ActualHeight * 2),
+                    192, 192, PixelFormats.Pbgra32);
+                bmp.Render(bar);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using var output = System.IO.File.Create(System.IO.Path.Combine(path, $"Voiceprint-{dark}-192.png"));
+                encoder.Save(output);
+            }
+            bar.ApplyHostVisibilitySuspension(true);
+            Assert.IsFalse(bar.NeedsVoiceprintSamples);
+            bar.ApplyHostVisibilitySuspension(false);
+            Assert.AreEqual(continuous, bar.NeedsVoiceprintSamples);
+            bar.UpdateSongInfo(track with { IsPlaying = false });
+            Assert.IsFalse(bar.NeedsVoiceprintSamples);
+            bar.UpdateSongInfo(track);
+            Assert.AreEqual(continuous, bar.NeedsVoiceprintSamples);
+            bar.ApplyLayout(WindowMode.Taskbar, LayoutOrientation.Vertical);
+            Assert.IsFalse(bar.NeedsVoiceprintSamples);
+        });
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Bug927_SpotifyKeepsLyricsWithCoverWithoutFreezingCommandsOrProgress(bool timeout)
+    {
+        ConfigureSettings(TaskbarLengthMode.Fixed, 420, LyricsTextAlignment.Left,
+            TaskbarMediaTextAlignment.Left, spectrumVisible: false, mediaControlsVisible: true);
+        WithHostedControl(420, (bar, _) =>
+        {
+            static ImageSource Cover(Brush brush)
+            {
+                var image = new DrawingImage(new GeometryDrawing(brush, null, new RectangleGeometry(new Rect(0, 0, 24, 24))));
+                image.Freeze();
+                return image;
+            }
+
+            var first = CreateSnapshot("A", "Artist", CreateLyrics(new LyricLine(0, 90, "Moonlight")),
+                70, 100, true, DateTimeOffset.UtcNow) with { SourceId = "Spotify.exe", Artwork = Cover(Brushes.Purple) };
+            bar.UpdateSongInfo(first);
+            var text = GetElement<TextBlock>(bar, "SongLyrics");
+            StringAssert.Contains(text.Text, "Moonlight");
+            var next = first with { Title = "B", Artwork = null, Position = 4, CanSkipNext = false,
+                Lyrics = CreateLyrics(new LyricLine(0, 90, "Sunlight")) };
+            bar.UpdateSongInfo(next);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            bar.GetType().GetMethod("RefreshTaskbarTimeline", flags)!.Invoke(bar, null);
+            StringAssert.Contains(text.Text, "Moonlight");
+            Assert.IsFalse(GetElement<Button>(bar, "TaskbarRestNextButton").IsEnabled);
+            Assert.IsTrue(GetElement<ProgressBar>(bar, "TaskbarRestProgress").Value < 10);
+
+            bar.UpdateSongInfo(next with { Position = 7 });
+            StringAssert.Contains(text.Text, "Moonlight");
+            if (timeout)
+                bar.GetType().GetMethod("OnSpotifyCoverTimeout", flags)!.Invoke(bar, [null, EventArgs.Empty]);
+            else
+                bar.UpdateSongInfo(next with { Artwork = Cover(Brushes.Teal) });
+            StringAssert.Contains(text.Text, "Sunlight");
+            Assert.AreEqual(timeout ? Visibility.Visible : Visibility.Collapsed,
+                GetElement<FrameworkElement>(bar, "SongImagePlaceholder").Visibility);
+        });
+    }
+
     private static void ConfigureSettings(
         TaskbarLengthMode lengthMode,
         double fixedLengthDip,

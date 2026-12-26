@@ -22,7 +22,7 @@
     if (brief) original.dataset.brief = '';
     row.append(original);
     const cues = [];
-    if (line.partStarts) {
+    if (line.partStarts && !line.native) {
       // Only an actual word end can identify a sustained syllable. The gap
       // before the next word may instead be a breath.
       const ends = new Map();
@@ -114,10 +114,44 @@
     let playing = true;
     let lit = 0;
     let hasTranslations = false;
+    let fitTask = 0;
+
+    function cancelFit() {
+      if (fitTask) cancelIdleCallback(fitTask);
+      fitTask = 0;
+    }
+
+    function fitRows(fitting, limit) {
+      // Fit each line once per viewport. scrollHeight includes the out-of-flow
+      // translation in compact mode so a line never rewraps as it takes focus.
+      const oversized = fitting.filter(({ row }) => row.scrollHeight > limit);
+      if (oversized.length) {
+        for (let pass = 0; pass < 5; pass++) {
+          for (const item of oversized) {
+            item.mid = (item.low + item.high) / 2;
+            item.row.style.fontSize = item.mid + 'px';
+          }
+          for (const item of oversized) {
+            if (item.row.scrollHeight > limit) item.high = item.mid;
+            else item.low = item.mid;
+          }
+        }
+        for (const { row, low } of oversized) row.style.fontSize = Math.floor(low * 2) / 2 + 'px';
+        const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
+        for (const { row } of overflow) row.classList.add('has-overflow');
+      }
+      for (const { entry } of fitting) entry.needsFit = false;
+    }
 
     // Keep one compact transparent surface on the singing row. Its native
     // button owns the glide, text wrapping, accessibility, stickers and seek.
     let inkCanvas, inkCtx, inkRow, geometry, skippedRow;
+
+    function geometryAt(index, frame) {
+      const entry = rows.get(index);
+      if (!entry) return null;
+      return entry.geometry ??= window.focusStageType.measureVerse(entry.row, frame);
+    }
 
     function detachInk() {
       skippedRow = null;
@@ -131,13 +165,15 @@
     function paintInk(frame, stage, mode, ink, density) {
       const row = rows.get(previous?.active)?.row;
       if (!row || !frame.text || frame.reduced) {
+        const current = rows.get(previous?.active);
+        if (current) current.geometry = null;
         detachInk();
         return;
       }
       if (row === skippedRow) return;
       if (row !== inkRow || !geometry || geometry.density !== density) {
         detachInk();
-        const verse = window.focusStageType.measureVerse(row, frame);
+        const verse = geometryAt(previous.active, frame);
         // Keep native shaping for overflow, missing layout or split graphemes.
         // Retry when layout changes, not on every animation frame.
         if (!verse?.glyphs.length || verse.glyphs.length !== window.focusEmojiCatalog.splitGraphemes(frame.text).length) {
@@ -163,7 +199,7 @@
         inkCtx.setTransform(density, 0, 0, density,
           (w - frame.w) * .5 * density, (h - frame.h) * .5 * density);
         inkRow = row;
-        geometry = { ...verse, density, w, h };
+        geometry = Object.assign(verse, { density, w, h });
         row.append(inkCanvas);
       }
       const { w, h } = geometry;
@@ -210,7 +246,9 @@
     }
 
     function clear() {
+      cancelFit();
       detachInk();
+      if (inkCanvas) inkCanvas.width = inkCanvas.height = 1;
       inkCanvas = inkCtx = null;
       endSustain();
       stack.hidden = true;
@@ -225,12 +263,13 @@
         clear();
         hasTranslations = lines.some(line => line.translation);
       }
+      cancelFit();
       detachInk();
       const radius = height >= 535 && lines.length > 3 ? 2 : 1;
       const { first, last } = window.focusMediaTimeline.verseRange(lines.length, center, radius);
       const delta = previous ? center - previous.center : 0;
       const stable = previous && previous.width === width && previous.height === height &&
-        previous.bilingual === bilingual && previous.stage === stage && previous.family === type.family;
+        previous.bilingual === bilingual && previous.stage === stage && previous.type === type;
       const rest = restNext >= 0;
       const restChanged = previous && previous.restNext !== restNext;
       const step = stable && !reduced && (Math.abs(delta) === 1 || (restChanged && delta === 0));
@@ -245,7 +284,7 @@
       }
       source = lines;
       const stickerChanged = previous?.active !== active || previous?.semanticMode !== semanticMode || previous?.stage !== stage;
-      previous = { center, active, restNext, context, semanticMode, width, height, bilingual, canSeek, timed, stage, reduced, family: type.family };
+      previous = { center, active, restNext, context, semanticMode, width, height, bilingual, canSeek, timed, stage, reduced, type };
       stack.hidden = false;
       if (delta || restChanged || !stable) stack.style.setProperty('--verse-fade', (step ? Math.round(duration * .65) : 145) + 'ms');
       const paired = bilingual && hasTranslations;
@@ -268,57 +307,52 @@
       // In a short window only the current translation is visible. Its
       // neighbors give some of their vertical space back to the center.
       const limit = slot * (paired && height <= 490 ? 1.25 : 1.16);
-      const fitting = [];
+      const fitting = [], deferred = [];
       for (let i = last; i >= first; i--) {
         const added = !rows.has(i);
         if (added) {
           const entry = makeRow(lines[i], i, seek);
-          if (clockText) entry.row.dataset.cueTime = clockText(lines[i].start);
+          if (clockText && !lines[i].unsynced) entry.row.dataset.cueTime = clockText(lines[i].start);
           stack.insertBefore(entry.row, rows.get(i + 1)?.row || null);
           rows.set(i, entry);
         }
-        const { row, brief } = rows.get(i);
+        const entry = rows.get(i);
+        const { row, brief } = entry;
         // The rest occupies the active slot. Keep the next verse in its real row
         // so glide() can bring that same element forward at the vocal boundary.
         const slotIndex = rest ? i - restNext + (i >= restNext ? 1 : 0) : i - center;
         const distance = Math.abs(slotIndex);
-        row.inert = distance > radius || (!context && i !== restNext);
+        row.inert = distance > radius || (!context && i !== (rest ? restNext : active));
         row.disabled = !canSeek || !context;
         row.setAttribute('aria-current', String(i === active));
         row.dataset.depth = row.inert ? 'off' : String(distance);
         const step = distance <= 1 ? distance : 1 + (distance - 1) * .76;
         row.style.setProperty('--step', Math.sign(slotIndex) * (step - (rest ? .15 : 0)));
         row.style.removeProperty('--scale');
-        const updateSticker = added || (stickerChanged && (i === active || row.querySelector('.verse-sticker')));
-        if (updateSticker) {
-          row.querySelector('.verse-sticker')?.remove();
+        let stickerLayoutChanged = false;
+        if (added || stickerChanged) {
+          const oldSticker = row.querySelector('.verse-sticker');
+          oldSticker?.remove();
           if (i === active && semanticMode === 'cute') addSticker(row, lines[i], stage, reduced);
+          stickerLayoutChanged = Boolean(oldSticker || row.querySelector('.verse-sticker'));
         }
-        if (!stable || updateSticker) {
+        if (!stable || added || entry.needsFit || stickerLayoutChanged) {
+          entry.geometry = null;
           const lineSize = brief ? size * (paired ? 1.06 : 1.12) : size;
           row.style.fontSize = Math.round(lineSize * 2) / 2 + 'px';
           row.classList.remove('has-overflow');
-          fitting.push({ row, low: 14, high: lineSize });
+          entry.needsFit = true;
+          const offscreen = step && distance > radius && typeof requestIdleCallback === 'function';
+          (offscreen ? deferred : fitting).push({ row, entry, low: 14, high: lineSize });
         }
       }
-      // Fit each line once per viewport. scrollHeight includes the out-of-flow
-      // translation in compact mode so a line never rewraps as it takes focus.
-      const oversized = fitting.filter(({ row }) => row.scrollHeight > limit);
-      if (oversized.length) {
-        for (let pass = 0; pass < 5; pass++) {
-          for (const item of oversized) {
-            item.mid = (item.low + item.high) / 2;
-            item.row.style.fontSize = item.mid + 'px';
-          }
-          for (const item of oversized) {
-            if (item.row.scrollHeight > limit) item.high = item.mid;
-            else item.low = item.mid;
-          }
-        }
-        for (const { row, low } of oversized) row.style.fontSize = Math.floor(low * 2) / 2 + 'px';
-        const overflow = oversized.filter(({ row }) => row.scrollHeight > limit);
-        for (const { row } of overflow) row.classList.add('has-overflow');
-      }
+      if (fitting.length) fitRows(fitting, limit);
+      // The extra row is outside the visible radius for this entire cue. If
+      // playback skips ahead before idle, needsFit forces a fit on entry.
+      if (deferred.length) fitTask = requestIdleCallback(() => {
+        fitTask = 0;
+        fitRows(deferred, limit);
+      });
       if (before.size) glide(stack, rows, before, duration);
       else if (stable && Math.abs(delta) > 1 && !reduced) {
         // A scrub goes straight to its destination. Never scroll through skipped lines.
@@ -341,7 +375,7 @@
           previous.restNext !== restNext || previous.context !== context || previous.semanticMode !== semanticMode ||
           previous.width !== width || previous.height !== height || previous.bilingual !== bilingual ||
           previous.canSeek !== canSeek || previous.timed !== timed || previous.stage !== stage ||
-          previous.reduced !== reduced || previous.family !== type.family) {
+          previous.reduced !== reduced || previous.type !== type) {
         layout(lines, center, active, position, width, height, bilingual, canSeek, timed, stage, type, reduced, rate, restNext, context, semanticMode);
       }
       // In single-line mode the kinetic canvas takes over at the cue. Lift the preview
@@ -360,7 +394,7 @@
       if (!reduced) sustain(currentCues[lit - 1], phrase.age, rate);
     }
 
-    return { render, clear, paintInk, detachInk, get hasInk() { return Boolean(inkRow); },
+    return { render, clear, geometryAt, paintInk, detachInk, get hasInk() { return Boolean(inkRow); },
       rowAt: index => rows.get(index)?.row,
       setPlaying(value) { playing = value; }, get visible() { return !stack.hidden; } };
   };

@@ -24,7 +24,10 @@ public static class LayoutSizeCalculator
         string contentFingerprint,
         bool isForcedRefresh = false)
     {
-        spacingScale = Math.Clamp(spacingScale, 0.7, 1.25);
+        if (!double.IsFinite(thicknessScale)) thicknessScale = 1;
+        if (!double.IsFinite(measuredTextWidthDip)) measuredTextWidthDip = 0;
+        if (!double.IsFinite(maximumPrimaryLengthDip)) maximumPrimaryLengthDip = 0;
+        spacingScale = double.IsFinite(spacingScale) ? Math.Clamp(spacingScale, 0.7, 1.25) : 1;
         var isVertical = layout.Orientation == LayoutOrientation.Vertical;
         thicknessScale = Math.Clamp(thicknessScale, isVertical ? TaskbarVerticalLayout.MinimumScaleFactor : 0.7, 1.25);
 
@@ -80,7 +83,7 @@ public static class LayoutSizeCalculator
     /// <summary>将当前布局调整到目标主轴长度。/ Resizes an already scaled layout to a target primary length.</summary>
     public static LayoutSchema ResizePrimary(LayoutSchema layout, double primaryLength)
     {
-        primaryLength = Math.Max(1, primaryLength);
+        primaryLength = double.IsFinite(primaryLength) ? Math.Max(1, primaryLength) : 1;
         var isVertical = layout.Orientation == LayoutOrientation.Vertical;
         var oldPrimary = isVertical ? layout.Canvas.Height : layout.Canvas.Width;
         var delta = primaryLength - oldPrimary;

@@ -136,7 +136,7 @@ public readonly record struct LyricsSourceSettings(IReadOnlyList<string>? Enable
             ? null
             : EnabledSourceIds
                 .Where(static value => !string.IsNullOrWhiteSpace(value))
-                .Select(static value => value.Trim())
+                .Select(static value => value?.Trim() ?? string.Empty)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
     };
@@ -166,7 +166,7 @@ public readonly record struct ArtistSeparatorSettings(IReadOnlyList<string>? Sep
     public ArtistSeparatorSettings Normalize()
     {
         var separators = (Separators ?? [])
-            .Select(static value => value.Trim())
+            .Select(static value => value?.Trim() ?? string.Empty)
             .Where(static value => value.Length > 0)
             .Distinct(StringComparer.Ordinal)
             .ToArray();

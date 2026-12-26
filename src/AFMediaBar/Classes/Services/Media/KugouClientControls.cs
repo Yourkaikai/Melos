@@ -22,7 +22,8 @@ internal sealed record KugouClientState(
     MediaRepeatMode RepeatMode,
     bool CanSeek = false,
     bool UsesPercentFallback = false,
-    string? VerifiedCredits = null);
+    string? VerifiedCredits = null,
+    string? CaptionLyricsArtist = null);
 
 /// <summary>
 /// 酷狗客户端单次非阻塞读取结果，区分"锁正被其他酷狗操作占用"与"窗口确实不可读"。
@@ -111,7 +112,8 @@ internal static partial class KugouClientControls
     internal static async Task<KugouReadOutcome> TryReadAsync(
         MediaSnapshot snapshot,
         CancellationToken token,
-        double knownDurationSeconds = 0)
+        double knownDurationSeconds = 0,
+        bool uniqueNativeSession = false)
     {
         if (!IsPlayable(snapshot))
             return new KugouReadOutcome(null, IsBusy: false);
@@ -123,7 +125,8 @@ internal static partial class KugouClientControls
                 return new KugouReadOutcome(null, IsBusy: true);
             acquired = true;
             var state = await Task.Run(
-                () => ReadPlayer(snapshot, token, keepModeButton: false, knownDurationSeconds)?.State,
+                () => ReadPlayer(snapshot, token, keepModeButton: false, knownDurationSeconds)?.State
+                      ?? ReadCaptionLyricsClock(snapshot, uniqueNativeSession, token),
                 token).ConfigureAwait(false);
             return new KugouReadOutcome(state, IsBusy: false);
         }
@@ -1047,6 +1050,13 @@ internal static partial class KugouClientControls
         // 只要底部控制栏中存在唯一有效的 MM:SS / MM:SS 时钟文本即可安全采用。
         // Fallback: the owning window caption already matched the track, so if a skin separates the title and clock
         // into sibling footer groups, accept the footer's clock when it is unique.
+        return TryReadUniqueClock(footer, token, acquired, out position, out duration);
+    }
+
+    private static bool TryReadUniqueClock(IAccessible footer, CancellationToken token,
+        ICollection<IAccessible> acquired, out double position, out double duration)
+    {
+        position = duration = 0;
         var matchedClockCount = 0;
         double uniquePos = 0;
         double uniqueDur = 0;
@@ -1112,8 +1122,9 @@ internal static partial class KugouClientControls
         }
     }
 
-    private static bool IsAccessibilityFailure(Exception error) => error is COMException or InvalidComObjectException or
-        InvalidOperationException or ArgumentException or Win32Exception or NotImplementedException;
+    internal static bool IsAccessibilityFailure(Exception error) => error is COMException or InvalidComObjectException or
+        InvalidOperationException or ArgumentException or Win32Exception or NotImplementedException or
+        UnauthorizedAccessException or InvalidCastException or FormatException or OverflowException;
 
     private static IAccessible? OpenAccessibility(nint hwnd, ICollection<IAccessible> acquired)
     {
@@ -1307,7 +1318,7 @@ internal static partial class KugouClientControls
         }
     }
 
-    private static (nint Window, int ProcessId) FindWindow(MediaSnapshot? snapshot)
+    private static (nint Window, int ProcessId) FindWindow(MediaSnapshot? snapshot, bool requireSingle = false)
     {
         if (NativeMethods.FindWindow(WindowClass, null) == 0) return default;
         var candidates = new List<WindowCandidate>();
@@ -1341,12 +1352,12 @@ internal static partial class KugouClientControls
             candidates.Add(new WindowCandidate(hwnd, pid, visible, minimized, area));
             return true;
         }, 0);
-        return SelectBestWindow(CollectionsMarshal.AsSpan(candidates));
+        return SelectBestWindow(CollectionsMarshal.AsSpan(candidates), requireSingle);
     }
 
-    internal static (nint Window, int ProcessId) SelectBestWindow(ReadOnlySpan<WindowCandidate> candidates)
+    internal static (nint Window, int ProcessId) SelectBestWindow(ReadOnlySpan<WindowCandidate> candidates, bool requireSingle = false)
     {
-        if (candidates.IsEmpty)
+        if (candidates.IsEmpty || requireSingle && candidates.Length != 1)
             return (0, 0);
 
         var processId = candidates[0].ProcessId;

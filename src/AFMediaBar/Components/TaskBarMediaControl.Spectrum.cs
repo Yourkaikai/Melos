@@ -121,11 +121,31 @@ public partial class TaskBarMediaControl
     internal bool IsSpectrumPresented => IsLoaded && IsSpectrumComponentVisible && TaskbarSpectrum.IsVisible && !IsAdvancePruned;
 
     internal event EventHandler? AudioPresentationChanged;
-    private (bool Spectrum, bool Light) _lastAudioPresentation;
+    private (bool Spectrum, bool Light, bool Kinetic, bool Voiceprint) _lastAudioPresentation;
+    private long _lastVoiceprintSample;
 
-    private void NotifyAudioPresentationChanged()
+    internal bool NeedsVoiceprintSamples =>
+        SettingsManager.Current.SpectrumComponent.VoiceprintEnabled &&
+        _currentMode == WindowMode.Taskbar && !_isVertical && IsLoaded && SongInfoSurface.IsVisible &&
+        _isConnected && BelievedPlaying && !IsAdvancePruned && CapsuleVoiceprint.Fits(SongInfoSurface.RenderSize) &&
+        CurrentMotion.UseContinuousMotion;
+
+    internal void ApplyVoiceprintSample(ReadOnlySpan<float> bands, long now)
     {
-        var current = (IsSpectrumPresented, NeedsMusicLightSamples);
+        double elapsed = _lastVoiceprintSample == 0 ? 1d / 30 : Stopwatch.GetElapsedTime(_lastVoiceprintSample, now).TotalSeconds;
+        _lastVoiceprintSample = now;
+        SongVoiceprint.SetFrame(bands, elapsed);
+    }
+
+    internal void NotifyAudioPresentationChanged()
+    {
+        bool voiceprint = NeedsVoiceprintSamples;
+        if (!voiceprint && _lastAudioPresentation.Voiceprint)
+        {
+            SongVoiceprint.Reset();
+            _lastVoiceprintSample = 0;
+        }
+        var current = (IsSpectrumPresented, NeedsMusicLightSamples, NeedsKineticStageSamples, voiceprint);
         if (current == _lastAudioPresentation) return;
         _lastAudioPresentation = current;
         AudioPresentationChanged?.Invoke(this, EventArgs.Empty);
@@ -161,6 +181,11 @@ public partial class TaskBarMediaControl
     internal void ApplySpectrumForeground(Brush foreground)
     {
         _lastSpectrumInputForeground = foreground;
+        if (foreground is SolidColorBrush text)
+        {
+            var tint = _capsuleField?.LyricPeak ?? text.Color;
+            SongVoiceprint.SetTint(Color.FromArgb(_isDarkAppearance ? (byte)42 : (byte)32, tint.R, tint.G, tint.B));
+        }
         Brush brush;
         Color? color = null;
         Color? accentColor = null;
@@ -538,6 +563,12 @@ public partial class TaskBarMediaControl
             return;
 
         _spectrumLifetimeHooked = true;
+        SongInfoSurface.IsVisibleChanged += (_, _) => NotifyAudioPresentationChanged();
+        SongInfoSurface.SizeChanged += (_, e) =>
+        {
+            if (CapsuleVoiceprint.Fits(e.PreviousSize) != CapsuleVoiceprint.Fits(e.NewSize))
+                NotifyAudioPresentationChanged();
+        };
         Loaded += (_, _) => NotifyAudioPresentationChanged();
         Unloaded += (_, _) =>
         {

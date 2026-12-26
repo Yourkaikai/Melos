@@ -36,7 +36,8 @@ public static class StartupRegistrationPolicy
     }
 
     internal static bool NeedsChange(string? registeredCommand, string executablePath, bool enabled) =>
-        enabled ? registeredCommand != BuildCommandLine(executablePath) : Matches(registeredCommand, executablePath);
+        enabled ? !string.Equals(registeredCommand?.Trim(), BuildCommandLine(executablePath), StringComparison.OrdinalIgnoreCase)
+                : Matches(registeredCommand, executablePath);
 
     internal static StartupRegistrationState Classify(string? command, string executable, bool installed) =>
         Matches(command, executable) ? StartupRegistrationState.Registered :
@@ -63,10 +64,11 @@ public static class StartupRegistrationPolicy
         if (trimmed[0] == '"')
         {
             var closing = trimmed.IndexOf('"', 1);
-            return closing > 1 ? trimmed[1..closing] : null;
+            return closing > 1 && (closing == trimmed.Length - 1 || trimmed[closing + 1] is ' ' or '\t')
+                ? trimmed[1..closing] : null;
         }
 
-        var separator = trimmed.IndexOf(' ');
+        var separator = trimmed.AsSpan().IndexOfAny(' ', '\t');
         return separator < 0 ? trimmed : trimmed[..separator];
     }
 }

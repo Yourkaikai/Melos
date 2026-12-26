@@ -17,6 +17,11 @@ public static class NotificationPlacementCalculator
             Math.Ceiling(height * scaleY));
     }
 
+    internal static bool IsVerticalAnchor(Rect area, Rect anchor) =>
+        anchor.Height != anchor.Width ? anchor.Height > anchor.Width :
+        Math.Min(Math.Abs(anchor.Right - area.Left), Math.Abs(area.Right - anchor.Left)) <
+        Math.Min(Math.Abs(anchor.Bottom - area.Top), Math.Abs(area.Bottom - anchor.Top));
+
     /// <summary>按预设位置或胶囊的物理坐标计算通知左上角。 / Places the notification at a preset or a physical capsule anchor.</summary>
     public static Point Calculate(
         Rect workArea,
@@ -24,21 +29,23 @@ public static class NotificationPlacementCalculator
         TrackChangeNotificationPosition position,
         double margin, Rect? capsule = null)
     {
-        if (workArea.IsEmpty || workArea.Width <= 0 || workArea.Height <= 0)
+        if (workArea.IsEmpty || workArea.Width <= 0 || workArea.Height <= 0 ||
+            !double.IsFinite(workArea.X + workArea.Y + workArea.Width + workArea.Height))
             return new Point(0, 0);
 
         var width = double.IsFinite(windowSize.Width) ? Math.Max(0, windowSize.Width) : 0;
         var height = double.IsFinite(windowSize.Height) ? Math.Max(0, windowSize.Height) : 0;
         var safeMargin = double.IsFinite(margin) ? Math.Max(0, margin) : 0;
-        var minX = workArea.Left + safeMargin;
+        var minX = workArea.Left + Math.Min(safeMargin, width > workArea.Width ? workArea.Width / 2 : (workArea.Width - width) / 2);
         var maxX = Math.Max(minX, workArea.Right - safeMargin - width);
-        var minY = workArea.Top + safeMargin;
+        var minY = workArea.Top + Math.Min(safeMargin, height > workArea.Height ? workArea.Height / 2 : (workArea.Height - height) / 2);
         var maxY = Math.Max(minY, workArea.Bottom - safeMargin - height);
 
-        if (position == TrackChangeNotificationPosition.Capsule && capsule is { Width: > 0, Height: > 0 } anchor)
+        if (position == TrackChangeNotificationPosition.Capsule && capsule is { Width: > 0, Height: > 0 } anchor &&
+            double.IsFinite(anchor.X + anchor.Y + anchor.Width + anchor.Height))
         {
             double cx = anchor.X + anchor.Width / 2, cy = anchor.Y + anchor.Height / 2;
-            bool vertical = anchor.Height > anchor.Width;
+            bool vertical = IsVerticalAnchor(workArea, anchor);
             double left = !vertical ? cx - width / 2 : cx < workArea.Left + workArea.Width / 2
                 ? anchor.Right + safeMargin : anchor.Left - safeMargin - width;
             double top = vertical ? cy - height / 2 : cy < workArea.Top + workArea.Height / 2

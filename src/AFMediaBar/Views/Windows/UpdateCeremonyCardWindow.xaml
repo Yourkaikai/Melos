@@ -5,7 +5,7 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:components="clr-namespace:AFMediaBar.Components"
         Title="{DynamicResource Loc.Update.Card.WindowTitle}"
-        Width="560" MinWidth="0" MinHeight="0" SizeToContent="Height"
+        Width="640" MinWidth="0" MinHeight="0" SizeToContent="Height"
         ShowInTaskbar="False" Topmost="False" ResizeMode="NoResize"
         WindowStyle="None" WindowStartupLocation="Manual"
         WindowBackdropType="None"
@@ -13,22 +13,44 @@
         ExtendsContentIntoTitleBar="True" AllowsTransparency="True"
         Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
         FontFamily="{DynamicResource AppPlayerTextFontFamily}"
-        FontWeight="Normal" Foreground="#22211F"
+        FontWeight="Normal" Foreground="{DynamicResource UpdateInk}"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         Typography.NumeralAlignment="Tabular" Typography.NumeralStyle="Lining"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <windows:LayeredGlassWindow.Resources>
+        <SolidColorBrush x:Key="UpdateInk" Color="#F3F4F6" />
+        <SolidColorBrush x:Key="UpdateVersion" Color="#B8BBC1" />
+        <SolidColorBrush x:Key="UpdateArrow" Color="#BEC1C7" />
+        <SolidColorBrush x:Key="UpdateMeta" Color="#B7B9BF" />
+        <SolidColorBrush x:Key="UpdateHeading" Color="#FAFAFB" />
+        <SolidColorBrush x:Key="UpdateDetail" Color="#D4D6DC" />
+        <SolidColorBrush x:Key="UpdateCaption" Color="#E1E3E7" />
+        <SolidColorBrush x:Key="UpdateMode" Color="#B7BAC0" />
+        <SolidColorBrush x:Key="UpdateDoneArrow" Color="#C7CBD1" />
+        <SolidColorBrush x:Key="UpdateButtonText" Color="#EEEFF2" />
+        <SolidColorBrush x:Key="UpdateSecondary" Color="#1AFFFFFF" />
+        <SolidColorBrush x:Key="UpdatePrimary" Color="#EFF0F3" />
+        <SolidColorBrush x:Key="UpdatePrimaryText" Color="#16171A" />
+        <SolidColorBrush x:Key="UpdatePrimaryHover" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="UpdateGhost" Color="#C1C4CA" />
+        <SolidColorBrush x:Key="UpdateFocus" Color="#E2E4E9" />
+        <SolidColorBrush x:Key="UpdateHoverShade" Color="#12FFFFFF" />
+        <SolidColorBrush x:Key="UpdatePressShade" Color="#24000000" />
+        <LinearGradientBrush x:Key="UpdatePaper" StartPoint="0,0" EndPoint="0.8,1">
+            <GradientStop Color="#292B30" Offset="0" />
+            <GradientStop Color="#16171A" Offset="1" />
+        </LinearGradientBrush>
         <LinearGradientBrush x:Key="NotesFade" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="Black" Offset="0.87" />
+            <GradientStop Color="Black" Offset="0.975" />
             <GradientStop Color="Transparent" Offset="1" />
         </LinearGradientBrush>
         <Style x:Key="UpdateFocusVisual" TargetType="Control">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate>
-                        <Border Margin="-2.5" BorderBrush="#CF441D" BorderThickness="1.2" CornerRadius="10" />
+                        <Border Margin="-2.5" BorderBrush="{DynamicResource UpdateFocus}" BorderThickness="1.2" CornerRadius="20" />
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -37,10 +59,10 @@
         <!-- Sleeve controls -->
         <Style x:Key="UpdateSecondaryButtonStyle" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="35" />
+            <Setter Property="Height" Value="38" />
             <Setter Property="Padding" Value="13,0" />
-            <Setter Property="Foreground" Value="#282620" />
-            <Setter Property="Background" Value="#110F0D09" />
+            <Setter Property="Foreground" Value="{DynamicResource UpdateButtonText}" />
+            <Setter Property="Background" Value="{DynamicResource UpdateSecondary}" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="components:GlassControlMotion.Enabled" Value="True" />
@@ -51,11 +73,11 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                                CornerRadius="9" RenderTransformOrigin="0.5,0.5">
+                                CornerRadius="19" RenderTransformOrigin="0.5,0.5">
                             <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
                             <Grid>
-                                <Border x:Name="HoverSheen" Background="#17000000" CornerRadius="9" Opacity="0" />
-                                <Border x:Name="PressedShade" Background="#29000000" CornerRadius="9" Opacity="0" />
+                                <Border x:Name="HoverSheen" Background="{DynamicResource UpdateHoverShade}" CornerRadius="19" Opacity="0" />
+                                <Border x:Name="PressedShade" Background="{DynamicResource UpdatePressShade}" CornerRadius="19" Opacity="0" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}"
                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
@@ -70,18 +92,18 @@
             </Setter>
         </Style>
         <Style x:Key="UpdatePrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource UpdateSecondaryButtonStyle}">
-            <Setter Property="Background" Value="#22221F" />
-            <Setter Property="Foreground" Value="#FAF8EF" />
+            <Setter Property="Background" Value="{DynamicResource UpdatePrimary}" />
+            <Setter Property="Foreground" Value="{DynamicResource UpdatePrimaryText}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="15,0,16,0" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#424039" />
+                    <Setter Property="Background" Value="{DynamicResource UpdatePrimaryHover}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="UpdateGhostButtonStyle" TargetType="Button" BasedOn="{StaticResource UpdateSecondaryButtonStyle}">
-            <Setter Property="Foreground" Value="#59564F" />
+            <Setter Property="Foreground" Value="{DynamicResource UpdateGhost}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Height" Value="32" />
@@ -145,57 +167,52 @@
                 </Border.Effect>
             </Border>
 
-            <!-- Warm paper sleeve -->
-            <Border x:Name="CardVessel"
+            <!-- Album-tinted matte surface -->
+            <Border x:Name="CardVessel" Background="{DynamicResource UpdatePaper}"
                     CornerRadius="20"
                     ClipToBounds="True"
                     MouseLeftButtonDown="CardVessel_MouseLeftButtonDown">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                        <GradientStop Color="#F7F5ED" Offset="0" />
-                        <GradientStop Color="#ECE9DF" Offset="1" />
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Grid x:Name="CardClipGrid" ClipToBounds="True" SizeChanged="CardClipGrid_SizeChanged">
                     <Grid.Clip>
-                        <RectangleGeometry x:Name="CardClipGeometry" Rect="0,0,500,260" RadiusX="20" RadiusY="20" />
+                        <RectangleGeometry x:Name="CardClipGeometry" Rect="0,0,580,316" RadiusX="20" RadiusY="20" />
                     </Grid.Clip>
 
                     <!-- Procedural blue-noise anti-banding veil (zero 8-bit gradient rings) -->
-                    <Rectangle x:Name="CardDitherVeil" Panel.ZIndex="0" Opacity="0.09" IsHitTestVisible="False" />
+                    <Rectangle x:Name="CardDitherVeil" Panel.ZIndex="0" Opacity="0.055" IsHitTestVisible="False" />
 
                     <!-- =========================================================================
                          STAGE A: RELEASE INVITATION VIEW
                          ========================================================================= -->
-                    <components:UpdateTurntable x:Name="Turntable" Margin="0,0,0,62"
-                                                HorizontalAlignment="Left" VerticalAlignment="Center" />
-                    <Grid x:Name="InvitationLayer" Panel.ZIndex="10" Margin="0,0,0,18">
+                    <components:UpdateTurntable x:Name="Turntable" Margin="4,0,0,60"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <components:UpdateTurntable.LayoutTransform>
+                        <ScaleTransform ScaleX="1.12" ScaleY="1.12" />
+                    </components:UpdateTurntable.LayoutTransform>
+                </components:UpdateTurntable>
+                    <Grid x:Name="InvitationLayer" Panel.ZIndex="10" Margin="0,0,0,20">
                         <Grid.RenderTransform>
                             <TranslateTransform x:Name="InvitationTranslate" />
                         </Grid.RenderTransform>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" MinHeight="231" />
+                            <RowDefinition Height="Auto" MinHeight="248" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid Margin="208,16,20,6" Height="209" VerticalAlignment="Top">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="30" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="CurrentVersionText" FontSize="12" Foreground="#615E56" />
-                                    <TextBlock Margin="6,0" FontSize="12" FontWeight="SemiBold" Foreground="#BE391B" Text="→" />
-                                    <TextBlock x:Name="TargetVersionText" FontSize="12" FontWeight="SemiBold" Foreground="#22211F" />
-                                    <TextBlock x:Name="ReleaseMetaText" Margin="10,0,0,0" FontSize="11.5"
-                                               Foreground="#68645D" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Grid Margin="240,17,24,0" VerticalAlignment="Top">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="HeadlineText" FontSize="21" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource UpdateHeading}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                     <Button x:Name="MinimizeButton"
                                             Style="{StaticResource UpdateHeaderIconButtonStyle}"
                                             AutomationProperties.Name="{DynamicResource Loc.Update.Card.Action.Minimize}"
@@ -214,19 +231,25 @@
                                 </StackPanel>
                             </Grid>
 
-                            <ScrollViewer x:Name="NotesScroll" Grid.Row="1" Margin="0,8,4,0" ScrollChanged="NotesScroll_OnScrollChanged"
-                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel Margin="0,0,10,0">
-                                    <TextBlock x:Name="HeadlineText" FontSize="20" FontWeight="SemiBold"
-                                               Foreground="#1C1B18" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="SubtitleText" FontSize="12.5" Margin="0,6,0,0" LineHeight="19"
-                                               Foreground="#57544D" TextWrapping="Wrap" Visibility="Collapsed" />
-                                    <Border x:Name="ChangelogCard" Margin="0,9,0,0">
+                            <DockPanel Grid.Row="1" Margin="0,4,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="CurrentVersionText" FontSize="12.5" Foreground="{DynamicResource UpdateVersion}" />
+                            <TextBlock Margin="8,0" FontSize="12.5" Foreground="{DynamicResource UpdateArrow}" Text="→" />
+                            <TextBlock x:Name="TargetVersionText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource UpdateInk}" />
+                            <TextBlock x:Name="ReleaseMetaText" Margin="13,0,0,0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource UpdateMeta}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ScrollViewer x:Name="NotesScroll" Grid.Row="2" Margin="0,15,0,0" MaxHeight="130"
+                                      ScrollChanged="NotesScroll_OnScrollChanged"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,8,0">
+                                <TextBlock x:Name="SubtitleText" FontSize="13" Margin="0,0,0,9" LineHeight="20"
+                                               Foreground="{DynamicResource UpdateDetail}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                    <Border x:Name="ChangelogCard">
                                         <StackPanel x:Name="ChangelogItemsHost" />
                                     </Border>
                                 </StackPanel>
                             </ScrollViewer>
-                            <Grid x:Name="ChangelogFooterRow" Grid.Row="2" Margin="0,4,0,0" Visibility="Collapsed">
+                            <Grid x:Name="ChangelogFooterRow" Grid.Row="3" Margin="0,5,0,0" Visibility="Collapsed">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -235,7 +258,7 @@
                                            Grid.Column="0"
                                            VerticalAlignment="Center"
                                            FontSize="11.5"
-                                           Foreground="#68645D" />
+                                           Foreground="{DynamicResource UpdateMeta}" />
                                 <Button x:Name="ViewFullChangelogButton"
                                         Grid.Column="1"
                                         Height="26"
@@ -255,7 +278,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PreviewNotice" Visibility="Collapsed" Margin="0,0,10,0" FontSize="11.5"
-                                       VerticalAlignment="Center" Foreground="#68645D" TextWrapping="Wrap" />
+                                       VerticalAlignment="Center" Foreground="{DynamicResource UpdateMeta}" TextWrapping="Wrap" />
                             <Grid Grid.Column="1" VerticalAlignment="Center">
                                 <Grid.Style>
                                     <Style TargetType="Grid">
@@ -271,7 +294,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="UpdateNowButton" MinWidth="98" Padding="10,0,11,0"
+                                <Button x:Name="UpdateNowButton" MinWidth="119" Padding="10,0,11,0"
                                         IsDefault="True"
                                         Style="{StaticResource UpdatePrimaryButtonStyle}"
                                         Click="UpdateNowButton_Click">
@@ -309,7 +332,7 @@
                          ========================================================================= -->
                     <Grid x:Name="CeremonyLayer"
                           Panel.ZIndex="15"
-                          Margin="0,0,0,18"
+                          Margin="0,0,0,20"
                           Opacity="0"
                           Visibility="Collapsed"
                           IsHitTestVisible="False"
@@ -318,10 +341,10 @@
                             <TranslateTransform x:Name="CeremonyTranslate" />
                         </Grid.RenderTransform>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" MinHeight="228" />
+                            <RowDefinition Height="Auto" MinHeight="248" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <StackPanel Margin="208,16,20,14" VerticalAlignment="Center">
+                        <StackPanel Margin="240,17,24,0" VerticalAlignment="Top">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -329,8 +352,8 @@
                                 </Grid.ColumnDefinitions>
                                 <WrapPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="CeremonyVersionTag" FontSize="13" FontWeight="SemiBold"
-                                               Foreground="#292823" Margin="0,0,10,0" />
-                                    <TextBlock x:Name="CeremonyModeTag" FontSize="11.5" Foreground="#66635D" VerticalAlignment="Center" />
+                                               Foreground="{DynamicResource UpdateCaption}" Margin="0,0,10,0" />
+                                    <TextBlock x:Name="CeremonyModeTag" FontSize="11.5" Foreground="{DynamicResource UpdateMode}" VerticalAlignment="Center" />
                                 </WrapPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                     <Button x:Name="CeremonyMinimizeButton"
@@ -351,12 +374,12 @@
                                 </StackPanel>
                             </Grid>
 
-                            <StackPanel x:Name="PhaseCopy" MinHeight="114" VerticalAlignment="Center" Margin="0,12,4,6">
+                            <StackPanel x:Name="PhaseCopy" MinHeight="114" VerticalAlignment="Center" Margin="0,21,0,8">
                                 <StackPanel.RenderTransform>
                                     <TranslateTransform x:Name="PhaseShift" />
                                 </StackPanel.RenderTransform>
                                 <TextBlock x:Name="CeremonyPhaseText" AutomationProperties.LiveSetting="Polite"
-                                           FontSize="21" FontWeight="SemiBold" Foreground="#1C1B18"
+                                           FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource UpdateHeading}"
                                            TextWrapping="Wrap" />
                                 <Grid Margin="0,7,0,0">
                                     <Grid.ColumnDefinitions>
@@ -365,11 +388,11 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="CeremonyPercentText" AutomationProperties.LiveSetting="Polite"
                                                FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="54"
-                                               FontWeight="SemiBold" Foreground="#1C1B18" Margin="-2,0,12,0"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource UpdateHeading}" Margin="-2,0,12,0"
                                                Typography.NumeralAlignment="Tabular"><Run x:Name="PercentDigits"
                                                Text="0" /><Run Text="%" FontSize="23" FontWeight="Medium" /></TextBlock>
                                     <TextBlock x:Name="CeremonyDetailText" Grid.Column="1" FontSize="12.5" LineHeight="19"
-                                               VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#57544D">
+                                               VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource UpdateDetail}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Style.Triggers>
@@ -383,7 +406,7 @@
                                     </TextBlock>
                                 </Grid>
                             </StackPanel>
-                            <Grid Height="39" Margin="0,0,4,0" IsHitTestVisible="False">
+                            <Grid Height="39" Margin="0,0,0,0" IsHitTestVisible="False">
                                 <components:UpdateWaveform x:Name="Waveform" SnapsToDevicePixels="False"
                                                            RenderTransformOrigin="0.5,0.5">
                                     <components:UpdateWaveform.RenderTransform>
@@ -391,16 +414,16 @@
                                     </components:UpdateWaveform.RenderTransform>
                                 </components:UpdateWaveform>
                                 <StackPanel x:Name="EditionMark" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0">
-                                    <Border Width="23" Height="23" Background="#C33816" CornerRadius="12">
-                                        <Path Stroke="#FFF5E0" StrokeThickness="1.8" StrokeStartLineCap="Round"
+                                    <Border Width="23" Height="23" Background="{DynamicResource UpdatePrimary}" CornerRadius="12">
+                                        <Path Stroke="{DynamicResource UpdatePrimaryText}" StrokeThickness="1.8" StrokeStartLineCap="Round"
                                               StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                               Data="M0,4 L3.6,7.5 L10.8,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <TextBlock Text="{Binding Text, ElementName=CurrentVersionText}" VerticalAlignment="Center"
-                                               Margin="10,0,0,0" FontSize="13" Foreground="#57544D" />
-                                    <TextBlock Text="→" VerticalAlignment="Center" Margin="9,0" Foreground="#AE3116" />
+                                               Margin="10,0,0,0" FontSize="13" Foreground="{DynamicResource UpdateDetail}" />
+                                    <TextBlock Text="→" VerticalAlignment="Center" Margin="9,0" Foreground="{DynamicResource UpdateDoneArrow}" />
                                     <TextBlock Text="{Binding Text, ElementName=TargetVersionText}" VerticalAlignment="Center"
-                                               FontWeight="SemiBold" FontSize="13" Foreground="#22211F" />
+                                               FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource UpdateInk}" />
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -416,7 +439,7 @@
                                        Margin="0,0,12,0"
                                        VerticalAlignment="Center"
                                        FontSize="11.5"
-                                       Foreground="#68645D"
+                                       Foreground="{DynamicResource UpdateMeta}"
                                        TextWrapping="Wrap" />
 
                             <Grid Grid.Column="1" VerticalAlignment="Center">
@@ -472,13 +495,13 @@
                 </Grid>
             </Border>
 
-            <!-- Uniform 1px dry architectural hairline border -->
+            <!-- Faint rim against dark desktops -->
             <Border x:Name="VesselHairlineBorder"
                     CornerRadius="20"
-                    BorderThickness="1.0"
+                    BorderThickness="0.75"
                     Background="Transparent"
                     IsHitTestVisible="False">
-                <Border.BorderBrush><SolidColorBrush Color="#190E0A07" /></Border.BorderBrush>
+                <Border.BorderBrush><SolidColorBrush Color="#20FFFFFF" /></Border.BorderBrush>
             </Border>
         </Grid>
     </Grid>

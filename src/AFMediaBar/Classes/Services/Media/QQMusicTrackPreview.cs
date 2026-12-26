@@ -110,7 +110,7 @@ internal static class QQMusicTrackPreviewWindow
         return track.Title.Length > 0 && track.Artist.Length > 0 ? track : null;
     }
 
-    public static Func<QQMusicTrackPreview.Track?>? Bind()
+    public static Func<QQMusicTrackPreview.Track?>? Bind(QQMusicTrackPreview.Track? expected = null)
     {
         // The daemon and the main window have identical captions. The queue, tooltips
         // and lyric overlays do not. Do not require visibility, including in the tray.
@@ -130,20 +130,27 @@ internal static class QQMusicTrackPreviewWindow
         {
             return null;
         }
-        if (Read(daemon, pid) is not { } initial) return null;
+        if (Read(daemon, pid, expected) is not { } initial) return null;
         nint window = 0;
         nint candidate = 0;
         while ((candidate = NativeMethods.FindWindowEx(0, candidate, "TXGuiFoundation", null)) != 0)
         {
-            if (Read(candidate, pid) != initial) continue;
+            if (Read(candidate, pid, expected) != initial) continue;
             if (window != 0) return null;
             window = candidate;
         }
-        return window == 0 ? null : () => Read(window, pid);
+        return window == 0 ? null : () => Read(window, pid, expected);
     }
 
-    internal static QQMusicTrackPreview.Track? Read(nint hwnd, int pid) =>
-        ReadCaption(hwnd, pid) is { } caption ? Parse(caption) : null;
+    internal static QQMusicTrackPreview.Track? Read(nint hwnd, int pid, QQMusicTrackPreview.Track? expected = null) =>
+        ReadCaption(hwnd, pid) is { } caption ? ResolveCaption(caption, expected) : null;
+
+    internal static QQMusicTrackPreview.Track? ResolveCaption(string caption, QQMusicTrackPreview.Track? expected)
+    {
+        if (expected.HasValue && MatchesCaption(caption, expected.Value)) return expected;
+        // Without a matching recording, more than one separator is ambiguous.
+        return Parse(caption);
+    }
 
     // A seek already has both fields. Verify the entire caption at that exact
     // title boundary, even if a title or artist contains another " - ".
@@ -153,8 +160,10 @@ internal static class QQMusicTrackPreviewWindow
 
     internal static bool MatchesCaption(string caption, QQMusicTrackPreview.Track expected)
     {
-        if (string.IsNullOrWhiteSpace(expected.Title) || string.IsNullOrWhiteSpace(expected.Artist)) return false;
+        if (string.IsNullOrWhiteSpace(expected.Title)) return false;
         var text = caption.Trim();
+        if (string.IsNullOrWhiteSpace(expected.Artist))
+            return text == expected.Title && text is not ("QQ音乐" or "QQ Music");
         if (!text.StartsWith(expected.Title, StringComparison.Ordinal)) return false;
         var split = text.IndexOf(Delimiter, expected.Title.Length, StringComparison.Ordinal);
         return split >= 0 &&

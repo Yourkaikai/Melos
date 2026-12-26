@@ -56,7 +56,7 @@ internal static class NetEasePlaybackMode
 
     private static bool TryGetPlayer(out nint host, out int pid)
     {
-        host = NativeMethods.FindWindow(NetEaseMediaProvider.NetEaseWindowClass, null);
+        host = NetEaseTransport.FindPrimaryHost();
         pid = 0;
         if (host == 0 || NativeMethods.GetWindowThreadProcessId(host, out pid) == 0) return false;
         try

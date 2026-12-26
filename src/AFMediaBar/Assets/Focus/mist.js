@@ -26,6 +26,7 @@
     if (readyWatchId) { cancelAnimationFrame(readyWatchId); readyWatchId = 0; }
   }
 
+  let videoFailed = false;
   function initWebGL() {
     const canvas=document.createElement('canvas');
     renderCanvas=canvas;
@@ -139,7 +140,13 @@
     }
 
     canvas.addEventListener('webglcontextlost',event=>{if(event.target!==renderCanvas)return;event.preventDefault();stopReadyWatch();});
-    canvas.addEventListener('webglcontextrestored',()=>{if(renderCanvas===canvas)renderer=undefined});
+    canvas.addEventListener('webglcontextrestored',()=>{
+      if(renderCanvas!==canvas)return;
+      renderer=renderCanvas=undefined;
+      canvas.width=canvas.height=0;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      document.dispatchEvent(new CustomEvent('focusbackgroundready',{detail:'mist'}));
+    });
     return function draw(ctx,frame,light){
       if(gl.isContextLost())return 'failed';
       if(status==='compiling'){
@@ -192,6 +199,7 @@
   }
   function deactivate() {
     isMistActive = false;
+    videoFailed = false;
     stopReadyWatch();
     pauseVideo();
     if (video) {
@@ -215,7 +223,7 @@
     if (!poster) {
       poster = new Image();
       poster.onload = () => document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
-      poster.src = 'atmosphere/first-frame.jpg';
+      poster.src = 'atmosphere/first-frame.jpg?v=20261226-focus';
     }
     if(!poster.naturalWidth){ctx.fillStyle=settings.colorBase;ctx.fillRect(0,0,frame.w,frame.h);return}
     const sw=poster.naturalWidth,sh=poster.naturalHeight;
@@ -226,7 +234,7 @@
     if (!poster) {
       poster = new Image();
       poster.onload = () => document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
-      poster.src = 'atmosphere/first-frame.jpg';
+      poster.src = 'atmosphere/first-frame.jpg?v=20261226-focus';
     }
     if (frame.reduced || frame.paused || document.hidden) {
       if (playRequested) pauseVideo();
@@ -236,14 +244,26 @@
         video.muted = true;
         video.loop = true;
         video.playsInline = true;
-        video.src = 'atmosphere/mist-loop.mp4';
+        const source = video;
+        video.addEventListener('error', () => {
+          if (source !== video) return;
+          videoFailed = true;
+          pauseVideo();
+          document.dispatchEvent(new CustomEvent('focusbackgroundready', { detail: 'mist' }));
+        });
+        video.src = 'atmosphere/mist-loop.mp4?v=20261226-focus';
       }
-      if (!playRequested) {
+      if (!playRequested && !videoFailed && !video.error) {
         playRequested = true;
-        video.play().catch(() => { playRequested = false; });
+        const source = video;
+        video.play().catch(error => {
+          if (video !== source || error.name === 'AbortError') return;
+          videoFailed = true;
+          playRequested = false;
+        });
       }
     }
-    const src=!frame.reduced && video?.readyState>=2?video:poster.naturalWidth?poster:null;
+    const src=!frame.reduced && !videoFailed && !video?.error && video?.readyState>=2?video:poster.naturalWidth?poster:null;
     if(!src){ctx.fillStyle=settings.colorBase;ctx.fillRect(0,0,frame.w,frame.h);return}
     const sw=src.videoWidth||src.naturalWidth,sh=src.videoHeight||src.naturalHeight;
     const factor=Math.max(frame.w/sw,frame.h/sh),dw=sw*factor,dh=sh*factor;

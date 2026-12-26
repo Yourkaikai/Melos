@@ -149,7 +149,9 @@ public sealed class LayoutRenderEngine
         try
         {
             var bgColor = (Color)ColorConverter.ConvertFromString(config.Background);
-            _mainBorder.Background = new SolidColorBrush(bgColor);
+            var brush = new SolidColorBrush(bgColor);
+            brush.Freeze();
+            _mainBorder.Background = brush;
         }
         catch
         {
@@ -187,7 +189,9 @@ public sealed class LayoutRenderEngine
         try
         {
             var borderColor = (Color)ColorConverter.ConvertFromString(border.Color);
-            _mainBorder.BorderBrush = new SolidColorBrush(borderColor);
+            var brush = new SolidColorBrush(borderColor);
+            brush.Freeze();
+            _mainBorder.BorderBrush = brush;
         }
         catch
         {
@@ -415,11 +419,13 @@ public sealed class LayoutRenderEngine
         {
             if (MotionPolicy.ResolveCurrent().UseDecorativeEffects && effects.Blur > 0)
             {
-                _backgroundImage.Effect = new BlurEffect
+                var blur = new BlurEffect
                 {
                     Radius = effects.Blur,
                     KernelType = KernelType.Gaussian
                 };
+                blur.Freeze();
+                _backgroundImage.Effect = blur;
             }
             else
             {
@@ -456,7 +462,6 @@ public sealed class LayoutRenderEngine
         if (renderComponents)
         {
             ApplyComponentLayout(resized.Components);
-            _mainBorder.UpdateLayout();
         }
     }
 

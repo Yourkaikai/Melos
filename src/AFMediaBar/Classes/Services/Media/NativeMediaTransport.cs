@@ -24,7 +24,7 @@ internal static class NativeMediaTransport
         var manager = cancellationToken.CanBeCanceled
             ? await request.AsTask(cancellationToken).WaitAsync(cancellationToken)
             : await request;
-        return manager.GetSessions().Where(s => string.Equals(sourceId, s.SourceAppUserModelId,
+        return manager.GetSessions().Where(s => string.Equals(sourceId, MediaSessionGuard.SourceId(s),
             StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
     }
 
@@ -55,7 +55,7 @@ internal static class NativeMediaTransport
         if (matches.Length > 1)
         {
             // Its cached flags can be stale, so do not infer a second action or pick another tab for readback.
-            return await send(session);
+            return await MediaSessionGuard.WaitForCommandAsync(send(session));
         }
         var result = await SendAndReadBackAsync(name, session, current =>
         {
@@ -103,13 +103,17 @@ internal static class NativeMediaTransport
             _ => (bool?)null
         };
         if (!stillSelected()) return (false, false, null);
-        bool accepted = await send(session);
+        bool accepted = await MediaSessionGuard.WaitForCommandAsync(send(session));
         using var readback = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var manager = await MediaSessionGuard.WaitForReadAsync(
+            GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), readback.Token);
         var deadline = Stopwatch.StartNew();
         do
         {
             if (accepted) await Task.Delay(50);
-            var fresh = SelectTarget(await FindCurrentAsync(source, readback.Token), null);
+            readback.Token.ThrowIfCancellationRequested();
+            var fresh = SelectTarget(manager.GetSessions().Where(s =>
+                string.Equals(source, MediaSessionGuard.SourceId(s), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray(), null);
             if (fresh is null || !stillSelected()) return (accepted, false, null);
             var status = fresh.GetPlaybackInfo()?.PlaybackStatus;
             var confirmed = target switch
@@ -122,9 +126,9 @@ internal static class NativeMediaTransport
             {
                 var after = await MediaSessionGuard.ReadNativePropertiesAsync(fresh);
                 // Previous can restart the same recording.
-                confirmed = after is not null && (before?.Title != after.Title || before?.Artist != after.Artist ||
-                    before?.AlbumTitle != after.AlbumTitle || before?.AlbumArtist != after.AlbumArtist ||
-                    before?.TrackNumber != after.TrackNumber || position - fresh.GetTimelineProperties()?.Position > TimeSpan.FromSeconds(1));
+                confirmed = before is not null && after is not null && (before.Title != after.Title || before.Artist != after.Artist ||
+                    before.AlbumTitle != after.AlbumTitle || before.AlbumArtist != after.AlbumArtist ||
+                    before.TrackNumber != after.TrackNumber || position - fresh.GetTimelineProperties()?.Position > TimeSpan.FromSeconds(1));
             }
             if (!stillSelected()) return (accepted, false, null);
             if (!accepted || confirmed || deadline.Elapsed >= TimeSpan.FromSeconds(1.5))

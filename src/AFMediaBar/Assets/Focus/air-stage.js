@@ -50,9 +50,25 @@
   }
 
   function plates(layout,theme){
-    if(atlasesByLayout.has(layout))return atlasesByLayout.get(layout);
-    const atlases=layout.glyphs.map(glyph=>glyph.isColorEmoji||!glyph.inkBounds?null:bake(glyph,theme,glyph.char.codePointAt(0)));
-    atlasesByLayout.set(layout,atlases);return atlases;
+    let atlases=atlasesByLayout.get(layout);
+    if (!atlases) {
+      atlases=[];
+      atlasesByLayout.set(layout,atlases);
+    }
+    while(atlases.length<layout.glyphs.length) {
+      const glyph=layout.glyphs[atlases.length];
+      atlases.push(glyph.isColorEmoji||!glyph.inkBounds?null:bake(glyph,theme,glyph.char.codePointAt(0)));
+      if(layout.warming)break;
+    }
+    return atlases;
+  }
+  function release(layout,free) {
+    for(const atlas of atlasesByLayout.get(layout)||[]) {
+      if(!atlas)continue;
+      free(atlas);
+      for(const layer of atlas.layers)free(layer);
+    }
+    atlasesByLayout.delete(layout);
   }
   const stamp=window.focusInkLayers.stamp;
   function mist(ctx,frame,glyph,atlas,size,p,retired,seed) {
@@ -120,6 +136,7 @@
     const slope=window.focusCoverFields.waterline(x+.014,t,frame.music)-field;
     const currentSign=slope>=0?1:-1;
     const held=p>=1&&retired===0;
+    if(held)stamp(ctx,atlas.plate,glyph,0,0,.90);
     for(let k=0;k<levels;k++){
       const s=k/(levels-1);
       const open=held?1:smooth((p-.30*(1-s))/.70);
@@ -130,26 +147,29 @@
       const shift=size*currentSign*((.27+.35*s)*loose*(.65+wave*.35)-leave*(.31+wave*.33));
       const dy=size*((1-s)*.18*loose+s*.13*leave);
       const reflected=Math.exp(-(((s+field*.9-.84)/.18)**2));
-      stamp(ctx,atlas.layers[k].c,glyph,shift,dy,weight*(.90+.10*reflected));
+      if(!held||reflected>.03)stamp(ctx,atlas.layers[k].c,glyph,shift,dy,weight*((held?0:.90)+.10*reflected));
       if(reflected>.03){
         ctx.save();ctx.globalCompositeOperation='screen';
         stamp(ctx,atlas.layers[k].c,glyph,shift+size*.010,dy+size*.009,weight*.21*reflected);ctx.restore();
       }
     }
   }
-  function draw(ctx,frame,theme,layout,timing) {
+  function draw(ctx,frame,theme,layout,timing,mods,withGlyphMod) {
     const atlases=plates(layout,theme);
+    if(layout.warming)return;
     ctx.save();
     for(let i=0;i<layout.glyphs.length;i++){
       const glyph=layout.glyphs[i],p=timing.enters[i],retired=timing.leaves[i];
       if(!p||retired>=1)continue;
-      if(glyph.isColorEmoji)stamp(ctx,glyph.mask,glyph,0,0,smooth(p)*(1-smooth(retired)));
-      else if(!atlases[i])continue;
-      else if(theme==='mist')mist(ctx,frame,glyph,atlases[i],layout.size,p,retired,glyph.char.codePointAt(0)%19);
-      else if(theme==='dusk')film(ctx,frame,glyph,atlases[i],layout.size,p,retired);
-      else water(ctx,frame,glyph,atlases[i],layout.size,p,retired);
+      withGlyphMod(ctx,glyph,mods?.[i],()=>{
+        if(glyph.isColorEmoji)stamp(ctx,glyph.mask,glyph,0,0,smooth(p)*(1-smooth(retired)));
+        else if(!atlases[i])return;
+        else if(theme==='mist')mist(ctx,frame,glyph,atlases[i],layout.size,p,retired,glyph.char.codePointAt(0)%19);
+        else if(theme==='dusk')film(ctx,frame,glyph,atlases[i],layout.size,p,retired);
+        else water(ctx,frame,glyph,atlases[i],layout.size,p,retired);
+      });
     }
     ctx.restore();
   }
-  window.focusAirStage={draw};
+  window.focusAirStage={draw,release};
 })();

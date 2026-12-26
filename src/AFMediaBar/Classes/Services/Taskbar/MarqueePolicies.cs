@@ -59,7 +59,7 @@ public static class MarqueeTextBoundary
         // 跑马灯每帧都要问一次，因此这条路径决定了它是否分配内存。
         // Fast path: a split point on an ordinary character is already a boundary, so the text does not have to be parsed. The marquee
         // asks once per frame, so this path decides whether it allocates at all.
-        if (!MightBeInsideTextElement(text[index]))
+        if (!MightBeInsideTextElement(text, index))
             return index;
 
         var boundaries = StringInfo.ParseCombiningCharacters(text);
@@ -85,7 +85,7 @@ public static class MarqueeTextBoundary
         if (index >= text.Length)
             return text.Length;
 
-        if (!MightBeInsideTextElement(text[index]))
+        if (!MightBeInsideTextElement(text, index))
             return index;
 
         var boundaries = StringInfo.ParseCombiningCharacters(text);
@@ -99,9 +99,12 @@ public static class MarqueeTextBoundary
 
     /// <summary>该字符能在文本元素内部出现（组合记号、格式字符或代理项）——只有这些情况才需要真正解析。/ Whether the character can appear inside a text element, which means a combining mark, a format character, or a surrogate; only these need a real parse.</summary>
     /// <param name="value">切分点上的字符。/ Character at the split point.</param>
-    private static bool MightBeInsideTextElement(char value)
+    private static bool MightBeInsideTextElement(string text, int index)
     {
-        if (char.IsSurrogate(value))
+        char value = text[index];
+        if (char.IsSurrogate(value) || text[index - 1] == '\u200d' ||
+            value is >= '\u1100' and <= '\u11ff' or >= '\ua960' and <= '\ua97f' or >= '\ud7b0' and <= '\ud7ff' ||
+            text[index - 1] is >= '\u1100' and <= '\u115f' or >= '\ua960' and <= '\ua97f')
             return true;
 
         return CharUnicodeInfo.GetUnicodeCategory(value) is

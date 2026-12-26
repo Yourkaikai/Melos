@@ -65,11 +65,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
 
-        var targetBrush = field.IsLightSurface
-            ? BlueNoiseDitherBrush.LightSurface
-            : BlueNoiseDitherBrush.DarkSurface;
-        if (!ReferenceEquals(ColorFieldDitherGrain.Fill, targetBrush))
-            ColorFieldDitherGrain.Fill = targetBrush;
+        BlueNoiseDitherBrush.Apply(ColorFieldDitherGrain, System.Windows.Shapes.Shape.FillProperty, field.IsLightSurface);
 
         double targetOpacity;
         if (field.IsLightSurface)

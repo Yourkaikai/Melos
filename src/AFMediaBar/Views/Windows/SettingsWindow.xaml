@@ -13,7 +13,7 @@
     MinHeight="496"
     ExtendsContentIntoTitleBar="True"
     FontFamily="{DynamicResource AfSettingsTypeface}"
-    FontWeight="Normal"
+    FontWeight="{DynamicResource AppTextFontWeight}"
     Foreground="{DynamicResource AfSettingsPrimaryTextBrush}"
     Background="Transparent"
     UseLayoutRounding="True"
@@ -370,7 +370,7 @@
                 <ControlTemplate TargetType="{x:Type ui:NavigationViewItem}">
                     <Border x:Name="Tab" Height="36" Padding="0"
                             Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="9"
-                            Cursor="Hand" TextElement.FontSize="13" TextElement.FontWeight="Normal"
+                            Cursor="Hand" TextElement.FontSize="13" TextElement.FontWeight="{DynamicResource AppTextFontWeight}"
                             TextElement.Foreground="{DynamicResource AfSettingsMutedTextBrush}">
                         <Grid>
                             <Grid.Resources>

@@ -160,7 +160,10 @@ public sealed class WindowAppearanceService : IDisposable
     {
         if (sender is FluentWindow window && e.NewValue is true)
         {
-            window.Dispatcher.BeginInvoke(() => ApplyWindow(window), DispatcherPriority.Loaded);
+            window.Dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed && _windows.Contains(window) && window.IsVisible) ApplyWindow(window);
+            }, DispatcherPriority.Loaded);
         }
     }
 
@@ -341,7 +344,7 @@ public sealed class WindowAppearanceService : IDisposable
         // and still has to swap artwork on a theme change.
         _appIconService.ApplyTo(window);
 
-        if (PresentationSource.FromVisual(window) is not HwndSource source || source.Handle == nint.Zero)
+        if (PresentationSource.FromVisual(window) is not HwndSource { IsDisposed: false, CompositionTarget: not null } source || source.Handle == nint.Zero)
         {
             return;
         }
@@ -368,7 +371,7 @@ public sealed class WindowAppearanceService : IDisposable
         if (mode != ApplicationBackdropMode.FluentSolid)
         {
             window.Background = Brushes.Transparent;
-            source.CompositionTarget.BackgroundColor = Colors.Transparent;
+            if (source is { IsDisposed: false, CompositionTarget: { } liveTarget }) liveTarget.BackgroundColor = Colors.Transparent;
             var tint = WindowBackdropPolicy.ResolveLegacyTint(dark, appearance.ResolveBackdropTintOpacityPercent());
             var applied = _nonActivatingTransientWindows.Contains(window) || _customRoundedWindows.Contains(window)
                 ? _nativeBackdropAdapter.ApplyClippedBackdrop(source.Handle, mode, tint)
@@ -396,7 +399,7 @@ public sealed class WindowAppearanceService : IDisposable
         _nativeBackdropAdapter.ResetBackdrop(source.Handle);
         _nativeBackdropAdapter.SetFrame(source.Handle, extended: false);
         _nativeBackdropAdapter.SetNonClientColors(source.Handle, transparent: false);
-        source.CompositionTarget.BackgroundColor = Colors.Transparent;
+        if (source is { IsDisposed: false, CompositionTarget: { } target }) target.BackgroundColor = Colors.Transparent;
         window.SetResourceReference(Control.BackgroundProperty, "ApplicationBackgroundBrush");
         _nativeBackdropAdapter.SetThemeAttributes(source.Handle, dark);
         if (_customRoundedWindows.Contains(window))
@@ -446,7 +449,8 @@ public sealed class WindowAppearanceService : IDisposable
         var dark = ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Dark;
         // The WPF glass brush paints the full menu surface so blank rows can
         // still receive clicks on the layered popup HWND.
-        source.CompositionTarget.BackgroundColor = Colors.Transparent;
+        if (source is not { IsDisposed: false, CompositionTarget: { } target }) return;
+        target.BackgroundColor = Colors.Transparent;
         _nativeBackdropAdapter.ApplyPerPixelSurface(source.Handle, dark);
         _nativeBackdropAdapter.PromotePopup(source.Handle);
     }

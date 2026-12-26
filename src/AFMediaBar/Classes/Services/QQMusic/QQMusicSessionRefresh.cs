@@ -33,6 +33,15 @@ public static class QQMusicSessionRefresh
         QQMusicCookieCredentials credentials,
         CancellationToken cancellationToken)
     {
+        try { return await RefreshCoreAsync(http, credentials, cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or
+            System.IO.IOException or JsonException or InvalidOperationException) { return null; }
+    }
+
+    private static async Task<QQMusicCookieCredentials?> RefreshCoreAsync(HttpClient http,
+        QQMusicCookieCredentials credentials, CancellationToken cancellationToken)
+    {
         var fields = ParseFields(credentials.RawCookie);
         var openid = First(fields, "openid", "wxopenid", "psrf_qqopenid");
         var accessToken = First(fields, "access_token", "psrf_qqaccess_token");
@@ -122,14 +131,20 @@ public static class QQMusicSessionRefresh
             && !string.IsNullOrEmpty(at.GetString()))
         {
             patched = PatchField(patched, "access_token", at.GetString()!);
+            foreach (var channel in new[] { "psrf_qqaccess_token", "wxaccess_token" })
+                if (fields.ContainsKey(channel)) patched = PatchField(patched, channel, at.GetString()!);
         }
 
         if (data.TryGetProperty("refresh_token", out var rt) && rt.ValueKind == JsonValueKind.String
             && !string.IsNullOrEmpty(rt.GetString()))
         {
             patched = PatchField(patched, "refresh_token", rt.GetString()!);
+            foreach (var channel in new[] { "psrf_qqrefresh_token", "wxrefresh_token" })
+                if (fields.ContainsKey(channel)) patched = PatchField(patched, channel, rt.GetString()!);
         }
 
+        if (MusicJsonNumber.ReadLong(data, "expired_at") is > 0 and var expiry)
+            patched = PatchField(patched, "psrf_access_token_expiresAt", expiry.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return QQMusicCookiePolicy.Parse(patched);
     }
 

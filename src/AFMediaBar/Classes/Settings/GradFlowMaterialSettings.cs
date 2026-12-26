@@ -19,10 +19,11 @@ public readonly record struct GradFlowMaterialSettings
     public static GradFlowMaterialSettings Aurora { get; } = new();
     public static GradFlowMaterialSettings Caustics { get; } = new()
     { Speed=.5,Scale=1,Noise=.08,Color1="#1496BE",Color2="#042850",Color3="#BEFFF5" };
-    public GradFlowMaterialSettings Normalize() => this with
+    public GradFlowMaterialSettings Normalize() => Normalize(Aurora);
+    internal GradFlowMaterialSettings Normalize(GradFlowMaterialSettings fallback) => this with
     {
-        Speed=Finite(Speed,0,2,.5,2), Scale=Finite(Scale,.5,3,1.2,2), Noise=Finite(Noise,0,.5,.1,2),
-        Color1=NormalizeHex(Color1,Aurora.Color1),Color2=NormalizeHex(Color2,Aurora.Color2),Color3=NormalizeHex(Color3,Aurora.Color3)
+        Speed=Finite(Speed,0,2,.5,2), Scale=Finite(Scale,.5,3,fallback.Scale,2), Noise=Finite(Noise,0,.5,fallback.Noise,2),
+        Color1=NormalizeHex(Color1,fallback.Color1),Color2=NormalizeHex(Color2,fallback.Color2),Color3=NormalizeHex(Color3,fallback.Color3)
     };
     private static double Finite(double x,double low,double high,double fallback,int precision) =>
         double.IsFinite(x)?Math.Round(Math.Clamp(x,low,high),precision):fallback;

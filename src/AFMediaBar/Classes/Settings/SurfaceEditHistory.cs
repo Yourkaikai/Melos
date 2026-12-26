@@ -83,8 +83,7 @@ internal sealed class SurfaceEditHistory
         SettingsManager.CanReset(scope, snapshot) || scope switch
         {
             SettingsResetScope.DisplayModes => snapshot.TaskbarBarEnabled != SettingsManager.Current.TaskbarBarEnabled,
-            SettingsResetScope.FullPanel => snapshot.FullPanelPresentation.VisualTheme != SettingsManager.Current.FullPanelPresentation.VisualTheme,
-            SettingsResetScope.DesktopCard => snapshot.DesktopCard.IsOpen != SettingsManager.Current.DesktopCard.IsOpen,
+                SettingsResetScope.DesktopCard => snapshot.DesktopCard.IsOpen != SettingsManager.Current.DesktopCard.IsOpen,
             _ => false
         };
 
@@ -158,9 +157,6 @@ internal sealed class SurfaceEditHistory
                     break;
                 case SettingsResetScope.DesktopCard:
                     next.DesktopCard = next.DesktopCard with { IsOpen = before.DesktopCard.IsOpen };
-                    break;
-                case SettingsResetScope.FullPanel:
-                    next.FullPanelPresentation = next.FullPanelPresentation with { VisualTheme = before.FullPanelPresentation.VisualTheme };
                     break;
             }
             SettingsManager.Replace(next, scope);

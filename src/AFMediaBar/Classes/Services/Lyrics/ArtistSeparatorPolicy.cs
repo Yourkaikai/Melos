@@ -42,7 +42,7 @@ public static class ArtistSeparatorPolicy
         // 轮番切分而不是一次正则：分隔符是字面量，任何字符（包括正则元字符）都必须按字面生效。
         // Split round-robin instead of one regex: separators are literals, and every character — regex metacharacters included —
         // must work literally.
-        var segments = new List<string> { value };
+        var segments = new List<string> { value.Replace('，', ',').Replace('／', '/').Replace('；', ';').Replace('＆', '&') };
         foreach (var separator in separators)
         {
             if (string.IsNullOrEmpty(separator))
@@ -53,7 +53,7 @@ public static class ArtistSeparatorPolicy
             var next = new List<string>(segments.Count);
             foreach (var segment in segments)
             {
-                next.AddRange(segment.Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                next.AddRange(segment.Split(separator.Replace('，', ',').Replace('／', '/').Replace('；', ';').Replace('＆', '&'), StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             }
 
             segments = next;

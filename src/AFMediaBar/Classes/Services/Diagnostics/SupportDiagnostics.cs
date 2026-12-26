@@ -1,3 +1,4 @@
+using AFMediaBar.Classes.Services.Audio;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -72,10 +73,11 @@ internal static class SupportDiagnostics
                 {
                     try
                     {
-                        if (client.MainModule?.FileVersionInfo is { } v)
+                        var path = AudioProcessInfoService.QueryImagePath((uint)client.Id);
+                        if ((path is not null ? FileVersionInfo.GetVersionInfo(path) : client.MainModule?.FileVersionInfo) is { } v)
                             return $"{v.FileMajorPart}.{v.FileMinorPart}.{v.FileBuildPart}.{v.FilePrivatePart}";
                     }
-                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException or System.IO.IOException or UnauthorizedAccessException) { }
                 }
                 return clients.Length == 0 ? null : "running";
             }

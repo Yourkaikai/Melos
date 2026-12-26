@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace AFMediaBar.Classes.Utils;
@@ -39,45 +39,18 @@ public static class WindowsDataProtector
         }
 
         var plainBytes = Encoding.UTF8.GetBytes(plaintext);
-        // 数组必须在整个系统调用期间被固定：DPAPI 直接读这块内存，而 GC 随时可能移动未固定的数组，
-        // 读到搬移前的旧地址轻则失败、重则把别的内存当密文源。Pinned 句柄在 using 范围内保持固定。
-        // The array must stay pinned for the whole system call: DPAPI reads this memory directly and the GC may move an
-        // unpinned array at any moment — reading the stale address fails at best and hands over foreign memory at worst.
-        // The pinned handle holds it for the using scope.
-        var handle = GCHandle.Alloc(plainBytes, GCHandleType.Pinned);
         try
         {
-            var result = CryptProtectData(
-                new DataBlob(plainBytes.Length, handle.AddrOfPinnedObject()),
-                Description,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                CryptProtectFlags.None,
-                out var cipherBlob);
-            if (!result || cipherBlob.CbData == 0 || cipherBlob.PbData == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            try
-            {
-                var cipherBytes = new byte[cipherBlob.CbData];
-                Marshal.Copy(cipherBlob.PbData, cipherBytes, 0, cipherBytes.Length);
-                return Prefix + Convert.ToBase64String(cipherBytes);
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(cipherBlob.PbData);
-            }
+            var cipherBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
+            return Prefix + Convert.ToBase64String(cipherBytes);
         }
-        catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or OutOfMemoryException)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException or OutOfMemoryException)
         {
             return null;
         }
         finally
         {
-            handle.Free();
+            CryptographicOperations.ZeroMemory(plainBytes);
         }
     }
 
@@ -110,74 +83,15 @@ public static class WindowsDataProtector
             return null;
         }
 
-        var handle = GCHandle.Alloc(cipherBytes, GCHandleType.Pinned);
         try
         {
-            // ppszDataDescr 允许传 NULL：我们不需要描述串，也就免去一次 LocalFree。
-            // ppszDataDescr accepts NULL: we do not need the description string, which also skips one LocalFree.
-            var result = CryptUnprotectData(
-                new DataBlob(cipherBytes.Length, handle.AddrOfPinnedObject()),
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                CryptProtectFlags.None,
-                out var plainBlob);
-            if (!result || plainBlob.CbData == 0 || plainBlob.PbData == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            try
-            {
-                var plainBytes = new byte[plainBlob.CbData];
-                Marshal.Copy(plainBlob.PbData, plainBytes, 0, plainBytes.Length);
-                return Encoding.UTF8.GetString(plainBytes);
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(plainBlob.PbData);
-            }
+            var plainBytes = ProtectedData.Unprotect(cipherBytes, null, DataProtectionScope.CurrentUser);
+            try { return Encoding.UTF8.GetString(plainBytes); }
+            finally { CryptographicOperations.ZeroMemory(plainBytes); }
         }
-        catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or OutOfMemoryException)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException or OutOfMemoryException)
         {
             return null;
         }
-        finally
-        {
-            handle.Free();
-        }
     }
-
-    /// <summary>CryptProtectData 的描述串，仅用于诊断。/ Description string for CryptProtectData, diagnostic only.</summary>
-    private const string Description = "AFMediaBar.QQMusicCookie";
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct DataBlob(int CbData, IntPtr PbData);
-
-    [Flags]
-    private enum CryptProtectFlags
-    {
-        None = 0
-    }
-
-    [DllImport("crypt32.dll", SetLastError = true)]
-    private static extern bool CryptProtectData(
-        in DataBlob pDataIn,
-        string? szDataDescr,
-        IntPtr pOptionalEntropy,
-        IntPtr pvReserved,
-        IntPtr pPromptStruct,
-        CryptProtectFlags dwFlags,
-        out DataBlob pDataOut);
-
-    [DllImport("crypt32.dll", SetLastError = true)]
-    private static extern bool CryptUnprotectData(
-        in DataBlob pDataIn,
-        IntPtr ppszDataDescr,
-        IntPtr pOptionalEntropy,
-        IntPtr pvReserved,
-        IntPtr pPromptStruct,
-        CryptProtectFlags dwFlags,
-        out DataBlob pDataOut);
 }

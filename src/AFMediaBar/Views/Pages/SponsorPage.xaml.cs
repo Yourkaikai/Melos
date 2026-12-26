@@ -568,7 +568,7 @@ namespace AFMediaBar.Views.Pages
 
                 var image = new Image
                 {
-                    Height = 368,
+                    Height = Math.Clamp(host.ActualHeight - 246, 160, 368),
                     Stretch = Stretch.Uniform,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,

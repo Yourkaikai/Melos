@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 
@@ -20,6 +21,8 @@ public sealed partial class GradFlowSurface : Decorator
     private long _lastFrame;
     private int _paletteVersion;
     private bool _referenceFrame;
+    private readonly DispatcherTimer _softwareRefresh = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(100) };
     internal bool IsRunning { get; private set; }
     internal double CurrentTime => _shader?.Time ?? 0;
     internal PlayerVisualTheme Theme { get; private set; }
@@ -27,6 +30,11 @@ public sealed partial class GradFlowSurface : Decorator
 
     public GradFlowSurface()
     {
+        _softwareRefresh.Tick += (_, _) =>
+        {
+            _softwareRefresh.Stop();
+            if (IsVisible && !HardwareSupported && !_referenceFrame) ShowSoftwareFrame(CurrentTime);
+        };
         _moveHandler = Pointer_Move;
         IsHitTestVisible = false;
         Child = _gpu;
@@ -36,9 +44,9 @@ public sealed partial class GradFlowSurface : Decorator
             AttachPointerEvents();
             OnTierChanged(null, EventArgs.Empty);
         };
-        Unloaded += (_, _) => { RenderCapability.TierChanged -= OnTierChanged; DetachPointer(); Stop(); };
-        IsVisibleChanged += (_, _) => { if (!IsVisible) Stop(); else UpdateClock(); };
-        SizeChanged += (_, _) => UpdateGeometry();
+        Unloaded += (_, _) => { RenderCapability.TierChanged -= OnTierChanged; _softwareRefresh.Stop(); DetachPointer(); Stop(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) { _softwareRefresh.Stop(); Stop(); } else OnTierChanged(null, EventArgs.Empty); };
+        SizeChanged += (_, _) => UpdateGeometry(resizing: true);
     }
 
     // Background content never participates in the player's SizeToContent measurement.
@@ -255,6 +263,7 @@ public sealed partial class GradFlowSurface : Decorator
     /// </summary>
     public void ReleaseResources()
     {
+        _softwareRefresh.Stop();
         RenderCapability.TierChanged -= OnTierChanged;
         DetachPointer();
         _pointerHost = null;
@@ -277,17 +286,26 @@ public sealed partial class GradFlowSurface : Decorator
         UpdateClock();
     }
 
-    private void UpdateGeometry()
+    private void UpdateGeometry(bool resizing = false)
     {
+        if (!resizing) _softwareRefresh.Stop();
         if (!GradFlowEffect.SupportsShader(Theme) || _shader is null || ActualWidth < 1 || ActualHeight < 1) return;
+        double half = Math.Min(ActualWidth, ActualHeight) / 2;
+        double radius = _capsule ? half : Math.Min(19, half);
         _shader.Layout = new Point4D(ActualWidth/ActualHeight,
             _material.Scale,_capsule ? 1 : 0,
-            Math.Min(_capsule ? ActualHeight/2 : 19,ActualHeight/2)/ActualHeight);
-        double radius = _capsule ? ActualHeight / 2 : 19;
+            radius / ActualHeight);
         var clip = new RectangleGeometry(new Rect(RenderSize), radius, radius);
         clip.Freeze();
         Clip = clip;
-        if (!HardwareSupported || _referenceFrame)
+        if (resizing && Child is Image { Source: { } frame } && !_referenceFrame && !HardwareSupported &&
+            Math.Abs(frame.Width / frame.Height * ActualHeight / ActualWidth - 1) < .15)
+        {
+            // Stretch the existing bitmap while resizing. Redraw once at the settled size.
+            _softwareRefresh.Stop();
+            if (IsVisible) _softwareRefresh.Start();
+        }
+        else if (!HardwareSupported || _referenceFrame)
             ShowSoftwareFrame(CurrentTime);
         else if (!ReferenceEquals(Child, _gpu))
             Child = _gpu;
@@ -307,9 +325,9 @@ public sealed partial class GradFlowSurface : Decorator
         Stop();
         // Keep interactive software layout cheap. Explicit reference frames retain their capture resolution.
         double scale = _referenceFrame ? 1.75 : Math.Min(1, 256 / Math.Max(ActualWidth, ActualHeight));
-        var image = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false,
-            Source = GradFlowReferenceRenderer.Render(Theme,_shader,(int)Math.Ceiling(ActualWidth*scale),(int)Math.Ceiling(ActualHeight*scale),time) };
-        Child = image;
+        var image = Child as Image ?? new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
+        image.Source = GradFlowReferenceRenderer.Render(Theme,_shader,(int)Math.Ceiling(ActualWidth*scale),(int)Math.Ceiling(ActualHeight*scale),time);
+        if (!ReferenceEquals(image, Child)) Child = image;
     }
     internal void RestoreHardware()
     {

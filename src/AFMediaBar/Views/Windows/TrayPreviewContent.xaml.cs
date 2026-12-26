@@ -13,9 +13,12 @@ namespace AFMediaBar.Views.Windows;
 
 internal partial class TrayPreviewContent : UserControl
 {
+    private readonly Brush _playingInk, _pausedInk, _labelInk;
+
     internal TrayPreviewContent()
     {
         InitializeComponent();
+        (_playingInk, _pausedInk, _labelInk) = (Playing.Stroke, Paused.Stroke, CenterLabel.Fill);
         Disc.RimIntensity = .21;
         if (!SystemParameters.HighContrast)
         {
@@ -211,8 +214,9 @@ internal partial class TrayPreviewContent : UserControl
         double overhang = block.Width - width;
         var duration = TimeSpan.FromSeconds(Math.Max(.5, overhang / MarqueeTiming.ScrollSpeedDipPerSecond));
         var lead = MarqueeTiming.LeadInDuration;
-        shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, -overhang, duration)
-            { BeginTime = lead });
+        var scroll = new DoubleAnimation(0, -overhang, duration) { BeginTime = lead };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(scroll);
+        shift.BeginAnimation(TranslateTransform.XProperty, scroll);
 
         // Fade only the edge that still has text beyond it. The first and last
         // characters are fully opaque at rest, even when the caption barely overflows.
@@ -223,9 +227,12 @@ internal partial class TrayPreviewContent : UserControl
             { left, new(Colors.Black, .075), new(Colors.Black, .925), right }, 0)
             { MappingMode = BrushMappingMode.Absolute, StartPoint = new(0, 0), EndPoint = new(width, 0) };
         var fade = TimeSpan.FromMilliseconds(160);
-        left.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(clear, fade) { BeginTime = lead });
-        right.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(Colors.Black, fade)
-            { BeginTime = lead + duration - fade });
+        var fadeLeft = new ColorAnimation(clear, fade) { BeginTime = lead };
+        var fadeRight = new ColorAnimation(Colors.Black, fade) { BeginTime = lead + duration - fade };
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(fadeLeft);
+        DisplayRefreshRatePolicy.ApplyDesiredFrameRate(fadeRight);
+        left.BeginAnimation(GradientStop.ColorProperty, fadeLeft);
+        right.BeginAnimation(GradientStop.ColorProperty, fadeRight);
     }
 
     internal void UpdateHint(string? hint, PreviewVolume? volume = null, bool pullHint = false)
@@ -299,6 +306,19 @@ internal partial class TrayPreviewContent : UserControl
         Status.HorizontalAlignment = hasArt ? HorizontalAlignment.Right : HorizontalAlignment.Center;
         Status.Margin = new Thickness(0, 0, hasArt ? 8 : 0, 0);
         if (!hasArt) BareRecord.ApplyAppearance(contrast);
+        if (contrast)
+        {
+            Playing.Stroke = Paused.Stroke = SystemColors.WindowTextBrush;
+            CenterLabel.Fill = SystemColors.WindowBrush;
+            Status.Background = SystemColors.WindowBrush;
+            Status.Opacity = 1;
+        }
+        else
+        {
+            (Playing.Stroke, Paused.Stroke, CenterLabel.Fill) = (_playingInk, _pausedInk, _labelInk);
+            Status.Background = null;
+            Status.Opacity = .86;
+        }
 
         if (contrast)
         {

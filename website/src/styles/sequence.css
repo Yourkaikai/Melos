@@ -1,0 +1,525 @@
+/* Section navigation follows the reading position, while the two surfaces
+   change color only when each actually crosses the section edge. */
+[data-film] .melos-shell:not(:has(.horizon[data-framed])) .topbar--intro.topbar--scrolled {
+  --ink: white;
+  --ink-muted: white;
+  background-color: rgb(9 29 42 / 68%);
+  box-shadow: inset 0 -1px #effaff18;
+}
+[data-film] .melos-shell:not(:has(.horizon[data-framed])) .topbar--intro.topbar--scrolled .topbar__dl {
+  color: var(--coast);
+  border-color: transparent;
+}
+.topbar.topbar--night.topbar--scrolled {
+  --ink: #f5fafb;
+  --ink-muted: #d9e9ed;
+  --surface-alt: #112835;
+  background: rgb(8 24 33 / 88%);
+  box-shadow: inset 0 -1px #effaff18;
+}
+.topbar--night .topbar__nav a.is-active { box-shadow: inset 0 -1.5px #bae8ea; }
+.topbar--night .topbar__dl { color: var(--coast); border-color: transparent; }
+.topbar--night :focus-visible { outline-color: white; }
+.win-dock--night:not(.win-dock--light) .win-dock__bar {
+  color: #f3fafb;
+  background: rgb(28 48 61 / 92%);
+}
+@media (max-width: 900px) {
+  .topbar.topbar--night.topbar--scrolled .topbar__nav.is-open {
+    --ink: white;
+    --ink-muted: #d9e9ed;
+  }
+  .topbar.topbar--night.topbar--scrolled .topbar__nav.is-open :focus-visible { outline-color: white; }
+}
+
+/* Cover fractional raster gaps where two light sections meet on a dark base. */
+.play-act { background: linear-gradient(var(--mist) 80%, #081a22); }
+.faq-act { box-shadow: 0 -2px #f9fbfc; }
+
+/* The glass control bridges the light Windows desktop and the listening room. */
+.water-studio__inner {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding: clamp(50px, 6.4vw, 96px) clamp(32px, 5vw, 74px);
+  border-radius: 28px;
+  background: #112936;
+  box-shadow: inset 0 1px 0 #fff4, 0 18px 50px -26px #0006;
+  transition: background-color .38s;
+}
+.water-studio__light {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(112deg, #051929e6, #0f334c30), url('/assets/focus-water.webp') center / cover;
+  opacity: .72;
+  transition: opacity .35s;
+}
+.water-studio--light .water-studio__inner {
+  background: linear-gradient(115deg, #fafdff, #dbe9f3 68%, #c3d9eb);
+}
+.water-studio--light .water-studio__light {
+  opacity: .36;
+  mix-blend-mode: luminosity;
+  mask-image: linear-gradient(105deg, transparent 8%, #000 96%);
+  filter: contrast(.62) brightness(1.55);
+}
+.water-studio__title { text-wrap: balance; }
+.water-studio__desc { color: #c8d6df; max-width: 23em; }
+.water-studio--light .water-studio__title { color: var(--coast); }
+.water-studio--light :is(.water-guide__primary, .water-guide__sub, .water-studio__desc) { color: #263f54; }
+.water-studio .seg-control { border-radius: 28px; }
+.water-studio .seg-control__btn { min-height: 36px; }
+
+.craft-cinema {
+  scroll-margin-top: 36px;
+  background: linear-gradient(#081a22, #091822);
+}
+.craft-cinema[data-polarity="dark"] .craft-cinema__bg,
+.lyrics-cinema__bg {
+  mask-image: linear-gradient(transparent, black 9%, black 90%, transparent);
+}
+.craft-cinema[data-polarity="light"] .craft-cinema__bg {
+  mask-image: linear-gradient(black calc(100% - clamp(70px, 7vw, 116px)), transparent);
+}
+.water-studio { scroll-margin-top: 28px; }
+.craft-cinema__scrim {
+  background: linear-gradient(#081a22, #06161f69 36%, #05131988 68%, #091822);
+}
+.craft-cinema__inner { gap: clamp(28px, 3.4vw, 62px); }
+.craft-cinema__head { align-items: center; }
+.craft-cinema__head .open-title { font-size: clamp(2rem, 3.5vw, 3.35rem); }
+.craft-cinema .open-lede { font-size: 1rem; margin-top: 16px; }
+.craft-cinema[data-polarity="dark"] .open-lede { color: #c4d9dd; }
+.craft-cinema .craft-dock-trigger,
+.lyrics-cinema .lyrics-cinema__fullscreen { border-radius: 28px; padding-inline: 18px; min-height: 44px; }
+.craft-dock-trigger svg { transition: transform .24s var(--ease-expo); }
+.craft-dock-trigger:hover svg { transform: translate(2px,2px); }
+.album-pair .living-card { border-radius: 22px; }
+.album-pair .living-card__jacket img { transition: transform .9s var(--ease-expo); }
+.album-pair .record-shelf { border-top: none; padding-top: 8px; }
+.album-pair .hero-album-chip { border-radius: 10px; }
+.craft-shader-bar :is(.seg-control, .seg-control__pill, .craft-pill-btn) { border-radius: 28px; }
+.craft-shader-bar .craft-pill-btn { min-height: 42px; }
+.craft-shader-bar .seg-control__btn { min-height: 36px; }
+
+.lyrics-cinema { background: linear-gradient(#091822, #071721); }
+.lyrics-score { container-type: inline-size; }
+:lang(zh-CN) .lyrics-line {
+  line-height: 1.24;
+  text-wrap: balance;
+}
+.lyrics-score:lang(zh-CN) .lyrics-line--active {
+  font-size: min(8.9cqi, clamp(2.15rem, 4.9vw, 4.35rem));
+  transform: none;
+}
+.lyrics-score:lang(en) .lyrics-line { text-wrap: balance; }
+.lyrics-score:lang(en) .lyrics-line--active {
+  max-width: 12em;
+  font-size: min(8.24cqi, clamp(1.7rem, 4.9vw, 4.35rem));
+}
+@container (max-width: 500px) {
+  .lyrics-line:lang(en):not(.lyrics-line--active) { max-width: 13em; }
+}
+.lyrics-translation-slot { text-wrap: balance; }
+.lyrics-cinema__vignette {
+  background: linear-gradient(180deg, #091822, #0616271c 24%, #06162724 68%, #071721),
+    radial-gradient(80% 68% at 52% 48%, #020b1822, #05132180);
+}
+.lyrics-cinema__inner {
+  padding-top: clamp(38px, 5.2vw, 80px);
+  padding-bottom: calc(var(--dock-height) + 32px);
+}
+.lyrics-cinema__stage { padding-block: clamp(32px,5vw,70px); }
+.lyrics-cinema__label h2 { font-size: clamp(1.65rem, 3vw, 2.95rem); }
+.lyrics-cinema__console {
+  padding: 18px 24px;
+  border: 1px solid #d7e8ff29;
+  border-radius: 22px;
+  background: #d5e9ff0b;
+  backdrop-filter: blur(22px);
+  box-shadow: 0 16px 48px #02091626;
+}
+.lyrics-cinema__console .craft-pill-btn { border-radius: 32px; }
+
+/* Player directory. Keep headings and search at hand while reading long notes. */
+.player-guide {
+  --ink: #f3f9fc;
+  --ink-muted: #b6c9d4;
+  --ink-faint: #a4c0cc;
+  --rule: #d1edff20;
+  --hairline: var(--rule);
+  --site-accent: #aadfdf;
+  color-scheme: dark;
+  color: var(--ink);
+  background: linear-gradient(#071721, #0d2330);
+  padding-block: clamp(64px, 8vw, 140px) clamp(100px, 11vw, 176px);
+}
+.guide-layout { gap: clamp(36px, 6vw, 100px); }
+.guide-intro .open-lede { color: var(--ink-muted); }
+.guide-search {
+  padding: 0 16px;
+  min-height: 50px;
+  background: #e5f5ff0a;
+  border-radius: 14px;
+  border-color: #cce8f445;
+}
+.guide-intro .guide-specs { margin-top: 8px; }
+.guide-intro .guide-specs summary { padding-left: 4px; }
+.player-guide .guide-specs[open] summary { color: var(--site-accent); }
+.player-guide #player-list {
+  min-width: 0;
+  padding: 0 clamp(18px, 2vw, 30px);
+  border: 1px solid var(--rule);
+  border-radius: 24px;
+  background: linear-gradient(125deg, #deefff10, #d7f0ff07);
+  box-shadow: 0 24px 48px -28px #02090c88;
+}
+#player-list .hairline-details:last-child { border-bottom: none; }
+#player-list > p { color: var(--ink-muted); }
+#player-list summary {
+  position: relative;
+  gap: 16px;
+  font-size: .98rem;
+  min-height: 60px;
+  font-weight: 520;
+  padding: 14px 34px 14px 0;
+}
+#player-list summary img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
+  border-radius: 7px;
+  transition: transform .26s var(--ease-expo);
+}
+#player-list summary span { min-width: 0; overflow-wrap: anywhere; }
+.player-guide :focus-visible { outline-color: #9debdc; }
+.player-guide #player-list :is(summary:hover, details[open] summary) { color: #a0ebdf; }
+.player-guide #player-list .hairline-details__body { padding: 0 12px 24px 44px; color: #cde0e9; }
+@media (min-width: 821px) {
+  .guide-intro, .faq-intro { position: sticky; top: 110px; }
+}
+
+/* The installer carries the app icon. The portable build sits in a folder. */
+.dl-act {
+  position: relative;
+  background: linear-gradient(#e7f0f5, #f9fbfc 72%);
+  border-radius: 40px 40px 0 0;
+  margin-top: -40px;
+}
+.dl-head { align-items: center; }
+.dl-head__meta { border: none; padding: 0; }
+.dl-col, .dl-mobile-bridge { position: relative; }
+.dl-col { transition: box-shadow .28s, transform .28s var(--ease-expo); }
+.dl-col__tag { font-size: .83rem; }
+.dl-col--primary { background: linear-gradient(125deg, #fff 46%, #effcfa); }
+.package-art {
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  margin: 0 0 24px -6px;
+  perspective: 320px;
+}
+.package-app {
+  border-radius: 23%;
+  box-shadow: 0 2px 0 #3f545b, 0 5px 7px -4px #172c3991, 0 15px 20px -9px #112d4066;
+  transform: rotateY(-12deg) rotateX(10deg) rotate(-6deg);
+  transition: transform .46s var(--ease-expo);
+}
+.package-folder {
+  position: relative;
+  width: 72px;
+  height: 54px;
+  border-radius: 6px;
+  background: linear-gradient(#386fa4, #3c7599);
+  box-shadow: 0 13px 16px -8px #0c3a6175;
+  transform: perspective(180px) rotateY(-14deg) rotateX(9deg);
+  transform-style: preserve-3d;
+}
+.package-folder::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 0;
+  width: 31px;
+  height: 11px;
+  border-radius: 5px 5px 0 0;
+  background: #386fa4;
+}
+.package-paper {
+  position: absolute;
+  inset: 4px 5px 2px;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 2px 0 1px #d8e6ef;
+  transition: transform .42s var(--ease-expo);
+}
+.package-cover {
+  position: absolute;
+  inset: 11px 0 0;
+  display: grid;
+  place-content: center;
+  border-radius: 6px;
+  color: #155183;
+  background: linear-gradient(#a0d9ff, #63aee5 68%, #589dd7);
+  box-shadow: inset 0 1px 0 #fff9, 0 1.5px 0 #2871b1;
+  transform-origin: bottom;
+  transform: rotateX(-18deg);
+  transition: transform .45s var(--ease-expo);
+}
+.package-cover .brand-symbol { width: 29px; height: 18px; opacity: .68; }
+.dl-act .dl-reassure, .dl-act .dl-mobile-bridge {
+  border-radius: 20px;
+  border: none;
+  background-color: #e2edf2;
+  padding: 24px clamp(20px, 2.6vw, 40px);
+}
+.dl-act .dl-mobile-bridge { margin-bottom: 24px; }
+.support-act { margin-top: 36px; border: none; }
+.support-strip .btn-support-quiet svg { color: currentColor; }
+.support-strip {
+  padding: clamp(24px, 4vw, 56px);
+  border: 0;
+  border-radius: 24px;
+  color: #fff;
+  background: linear-gradient(108deg, #081d33ef, #07182768), var(--poster, url('/assets/teal.webp')) center 44% / cover;
+}
+.support-strip .support-strip__copy :is(h3,p) { color: #fff; }
+.support-strip .btn-support-quiet { border-color: #ffffff70; color: #fff; background: #fff2; }
+.faq-act {
+  position: relative;
+  z-index: 1;
+  border-radius: 0 0 clamp(24px, 3vw, 40px) clamp(24px, 3vw, 40px);
+  background: #f9fbfc;
+  padding-top: 24px;
+}
+.faq-intro .text-link { margin-top: 24px; color: #245e67; }
+.faq-list { border: none; display: grid; gap: 10px; }
+.faq-list details {
+  border: 1px solid #14384611;
+  background: white;
+  border-radius: 16px;
+  padding-inline: clamp(18px, 2vw, 28px);
+  box-shadow: 0 3px 12px -6px #17334f10;
+  transition: background-color .2s, box-shadow .2s;
+}
+.faq-list details[open] { box-shadow: 0 12px 30px -14px #13354521; }
+.faq-list .hairline-details summary { min-height: 66px; }
+.faq-list .hairline-details__body { padding-bottom: 24px; }
+.site-footer {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  margin-top: -40px;
+  border: none;
+  background: #061523;
+  padding-top: calc(40px + clamp(56px, 6.4vw, 96px));
+}
+.site-footer::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -18% 0;
+  background: linear-gradient(110deg, #061523f2, #061523a6 72%, #0615238c),
+    var(--poster, url('/assets/teal.webp')) center 58% / cover;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .melos-shell[data-motion=on] .living-card:hover .living-card__jacket img { transform: scale(1.035); }
+  .melos-shell[data-motion=on] #player-list summary:hover img { transform: scale(1.09); }
+  .melos-shell[data-motion=on] .dl-col:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 0 0 1px #0b2d3814, 0 18px 40px -16px #0b2d3830;
+  }
+  .melos-shell[data-motion=on] .dl-col:hover .package-app { transform: translateY(-4px) rotateY(8deg) rotateX(4deg); }
+  .melos-shell[data-motion=on] .dl-col:hover .package-cover { transform: rotateX(-33deg); }
+  .melos-shell[data-motion=on] .dl-col:hover .package-paper { transform: translateY(-6px); }
+  .support-strip .btn-support-quiet:hover { background: white; color: var(--coast); }
+}
+
+/* Scroll distances are relative to the viewport, including short mobile screens.
+   All controls remain in normal document flow, even without scroll timelines. */
+@keyframes rise-in {
+  from { translate: 0 34px; opacity: .32; }
+  to { translate: none; opacity: 1; }
+}
+@keyframes develop {
+  from { scale: .94; translate: 0 42px; }
+  to { scale: 1; translate: none; }
+}
+@keyframes slide-record {
+  from { translate: -47% 0; }
+  to { translate: none; }
+}
+@keyframes lower-arm {
+  from { rotate: -12deg; opacity: 0; }
+  to { rotate: 0deg; opacity: 1; }
+}
+@keyframes line-in {
+  from { translate: 0 14px; opacity: .44; }
+  to { translate: none; opacity: 1; }
+}
+@keyframes harbor-return {
+  from { translate: 0 -10%; }
+  to { translate: 0 4%; }
+}
+@keyframes player-arrival {
+  from { translate: 5% 45px; scale: .95; opacity: .3; }
+  to { translate: none; scale: 1; opacity: 1; }
+}
+@keyframes stage-approach {
+  from { scale: .94; opacity: .42; translate: 0 30px; }
+  to { scale: 1; opacity: 1; translate: none; }
+}
+@keyframes stage-parallax {
+  from { translate: 0 -4%; }
+  to { translate: 0 4%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.melos-shell[data-motion=on]) { scroll-behavior: smooth; }
+  .melos-shell[data-motion=on] .topbar {
+    transition: background-color .24s, color .18s, box-shadow .2s;
+  }
+  .melos-shell[data-motion=on] .win-dock {
+    transition: translate .28s var(--ease-expo), opacity .18s, display .28s allow-discrete;
+  }
+  .melos-shell[data-motion=on] .win-dock[hidden] {
+    translate: 0 100%;
+    opacity: 0;
+    pointer-events: none;
+  }
+  @starting-style {
+    .melos-shell[data-motion=on] .win-dock:not([hidden]) {
+      translate: 0 100%;
+      opacity: 0;
+    }
+  }
+  /* All three Chinese lines fit on a single line. Matching the line heights
+     lets one line grow as the previous one recedes without moving the controls. */
+  .melos-shell[data-motion=on]:lang(zh-CN) .lyrics-line {
+    transition: font-size .34s cubic-bezier(.22,.68,.26,1), color .24s, filter .24s, transform .34s;
+  }
+  .melos-shell[data-motion=on] .lyrics-translation { animation: line-in .3s var(--ease-expo); }
+  @supports (animation-timeline: view()) {
+    .melos-shell[data-motion=on] :is(
+      .squeeze-arena .open-header, .squeeze-meta-row, .water-studio__inner,
+      .craft-cinema__head, .craft-cinema__player-wrap, .lyrics-cinema__label, .lyrics-cinema__stage,
+      .lyrics-cinema__console, .guide-intro, #player-list summary, .dl-head, .dl-col,
+      .dl-reassure, .dl-mobile-bridge, .support-strip, .faq-intro, .faq-list details
+    ) {
+      animation: var(--entry, rise-in) linear both;
+      animation-timeline: view(block);
+      animation-range: entry 0% cover var(--distance, 17%);
+    }
+    .water-studio__inner, .dl-col, .support-strip { --entry: develop; --distance: 25%; }
+    .melos-shell[data-motion=on] .lp-sculpture { view-timeline-name: --vinyl; }
+    .melos-shell[data-motion=on] .lp-disc-tray {
+      animation: slide-record linear both;
+      animation-timeline: --vinyl;
+      animation-range: entry 0% cover 32%;
+    }
+    .melos-shell[data-motion=on] .lp-tonearm {
+      animation: lower-arm linear both;
+      animation-timeline: --vinyl;
+      animation-range: cover 16% cover 36%;
+    }
+    .melos-shell[data-motion=on] .site-footer { view-timeline-name: --footer; }
+    .melos-shell[data-motion=on] .site-footer::before {
+      animation: harbor-return linear both;
+      animation-timeline: --footer;
+      animation-range: entry 0% entry 100%;
+    }
+    .lyrics-cinema__console, #player-list summary, .dl-reassure, .dl-mobile-bridge,
+    .faq-list details { --entry: line-in; --distance: 18%; }
+    .craft-cinema__player-wrap { --entry: player-arrival; --distance: 25%; }
+    .lyrics-cinema__stage { --entry: stage-approach; --distance: 28%; }
+    .dl-col + .dl-col { --distance: 29%; }
+    .melos-shell[data-motion=on] .lyrics-cinema__sea {
+      animation: stage-parallax linear both;
+      animation-timeline: view();
+    }
+  }
+  @supports (interpolate-size: allow-keywords) {
+    .melos-shell[data-motion=on] .hairline-details {
+      interpolate-size: allow-keywords;
+    }
+    .melos-shell[data-motion=on] .hairline-details::details-content {
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition: block-size .24s var(--ease-expo), opacity .19s, content-visibility .24s allow-discrete;
+    }
+    .melos-shell[data-motion=on] .hairline-details[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
+@media (max-width: 960px) {
+  .water-studio__inner { gap: 18px; }
+  .album-pair .craft-cinema__player-wrap { --entry: rise-in; }
+  .water-studio__top { gap: 16px; }
+  .water-studio__desc { max-width: 36em; }
+  .album-pair .desk-hero__stage { justify-self: center; }
+  .craft-cinema__head { align-items: flex-start; }
+  .lyrics-cinema__console { gap: 18px; }
+}
+@media (max-width: 820px) {
+  .guide-layout, .faq-layout { gap: 24px; grid-template-columns: minmax(0, 1fr); }
+  .guide-intro .open-lede { margin: 14px 0 22px; }
+  .guide-intro .guide-specs, .guide-search { max-width: none; }
+  .player-guide { padding-block: 62px 92px; }
+  .dl-act { border-radius: 26px 26px 0 0; margin-top: -26px; }
+  .faq-intro .text-link { margin-top: 14px; }
+}
+@media (max-width: 760px) {
+  .water-studio__inner { padding: 32px 18px; border-radius: 20px; }
+  .water-studio__title { font-size: 1.7rem; }
+  .water-studio__light { opacity: .36; }
+  .water-studio--light .water-studio__light { opacity: .22; }
+  .water-studio .water-capsule--macro { height: clamp(58px, 17vw, 80px); }
+  .water-studio__inner { gap: 12px; }
+  .water-studio__desc, .water-guide__primary { font-size: .9rem; }
+  .water-touch-controls { gap: 7px; }
+  .water-touch-btn { padding-inline: clamp(8px, 3.2vw, 14px); gap: 4px; }
+  .craft-cinema__head .open-title { font-size: clamp(1.56rem, 7vw, 2.12rem); }
+  .craft-cinema__inner, .album-pair .craft-cinema__player-wrap { gap: 18px; }
+  .craft-cinema .open-lede { margin-top: 12px; font-size: .94rem; }
+  .album-pair .living-card { border-radius: 18px; }
+  .lp-sculpture__aura { inset-inline: -6%; }
+  .lyrics-cinema__console { gap: 14px; border-radius: 20px; padding: 16px 12px; }
+  .lyrics-console__right, .lyrics-console__left { gap: 10px; }
+  .lyrics-console__right { justify-content: space-between; }
+  .lyrics-cinema__inner { padding-bottom: calc(var(--dock-height) + 24px); }
+  .lyrics-cinema__stage { padding-block: 28px; }
+  .player-guide #player-list { border-radius: 20px; }
+  #player-list summary { font-size: .92rem; gap: 12px; }
+  .player-guide #player-list .hairline-details__body { padding: 0 0 22px; }
+  .dl-col { border-radius: 20px; }
+  .package-art { scale: .86; transform-origin: left; margin-bottom: 10px; }
+  .support-strip { padding: 26px 20px; border-radius: 20px; }
+  .faq-list .hairline-details summary { font-size: .92rem; padding-right: 22px; }
+  .faq-list .hairline-details summary::after { right: 0; }
+}
+@media (max-width: 410px) {
+  .lyrics-cinema__console { padding-inline: 10px; }
+  .lyrics-cinema .stage-selector .seg-control__btn { padding-inline: 4px; }
+  .lyrics-console__right { justify-content: center; gap: 6px; }
+  .lyrics-console__left { flex-wrap: nowrap; }
+  .lyrics-timeline { gap: 6px; min-width: 0; }
+  .lyrics-timeline input { min-width: 0; flex: 1; }
+  .lyrics-cinema .craft-pill-btn { min-height: 38px; padding-inline: 9px; }
+  .lyrics-transport { gap: 2px; }
+  .lyrics-cinema .lyrics-cinema__fullscreen { min-height: 40px; }
+  .lyrics-cinema .lyrics-cinema__inner { padding-top: 30px; gap: 14px; }
+  .lyrics-score { gap: 12px; }
+  .lyrics-cinema__stage { padding-block: 20px; }
+  :lang(en) .lyrics-line--active { font-size: 1.7rem; }
+  :lang(en) .lyrics-line:not(.lyrics-line--active) { font-size: 1.025rem; }
+  .lyrics-translation { text-wrap: balance; font-size: .87rem; }
+  .lyrics-cinema__fullscreen { padding-inline: 12px; }
+}

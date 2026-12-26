@@ -129,8 +129,12 @@
                                     </RadialGradientBrush>
                                 </Ellipse.Fill>
                             </Ellipse>
-                            <Image Source="/AFMediaBar;component/Assets/Turntable/SupportersGold.png"
-                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                            <Image RenderOptions.BitmapScalingMode="HighQuality">
+                                <Image.Source>
+                                    <BitmapImage DecodePixelWidth="720" CacheOption="OnLoad"
+                                        UriSource="pack://application:,,,/AFMediaBar;component/Assets/Turntable/SupportersGold.png" />
+                                </Image.Source>
+                            </Image>
                             <TextBlock Text="Melos" Margin="0,0,0,48" HorizontalAlignment="Center"
                                 VerticalAlignment="Center" FontFamily="{DynamicResource AppPlayerTextFontFamily}"
                                 Foreground="#FFE1A1" FontWeight="Bold" FontSize="18" />

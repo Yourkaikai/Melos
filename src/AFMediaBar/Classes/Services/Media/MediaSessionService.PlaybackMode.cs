@@ -1,4 +1,5 @@
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Abstractions;
 using System.Windows.Threading;
 
 namespace AFMediaBar.Classes.Services;
@@ -6,6 +7,7 @@ namespace AFMediaBar.Classes.Services;
 public sealed partial class MediaSessionService
 {
     private readonly SemaphoreSlim _nativeModeAccess = new(1, 1);
+    private int _modeRefreshPending;
     private string? _nativeModeSource;
     private MediaRepeatMode _nativeMode;
     private SpotifyTrackState? _spotifyTrack;
@@ -17,6 +19,20 @@ public sealed partial class MediaSessionService
     private KugouClientState? _kugouState;
     private DateTimeOffset _kugouReadAt;
     private int _kugouNullReads;
+    private int _kugouMisses, _foobarMisses;
+
+    internal static TimeSpan TimelineProbeDelay(int misses, bool playing, bool idle)
+    {
+        if (misses < 3) return TimeSpan.FromMilliseconds(450);
+        int floor = idle || !playing ? 4 : 1;
+        return TimeSpan.FromSeconds(Math.Min(15, floor << Math.Min(4, misses - 3)));
+    }
+
+    private static void RecordProbe(ref int misses, bool success, string name)
+    {
+        misses = success ? 0 : Math.Min(8, misses + 1);
+        if (misses == 3) AppLogService.Current?.Info("Timeline", name + " timeline unavailable, backing off");
+    }
     private readonly SemaphoreSlim _foobarTimelineAccess = new(1, 1);
     private readonly DispatcherTimer _foobarTimelineTimer;
     private CancellationTokenSource? _foobarTimelineContext;
@@ -99,18 +115,24 @@ public sealed partial class MediaSessionService
     // a click or an earlier read. A click always reads the resulting state from the client.
     internal async Task RefreshPlaybackModeAsync()
     {
-        if (_isDisposed || CurrentSnapshot is not { } snapshot || !ObservesPlaybackMode(snapshot.SourceId) || !_nativeModeAccess.Wait(0)) return;
+        if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || CurrentSnapshot is not { } snapshot ||
+            !ObservesPlaybackMode(snapshot.SourceId) || Interlocked.Exchange(ref _modeRefreshPending, 1) != 0) return;
+        await _nativeModeAccess.WaitAsync();
+        Interlocked.Exchange(ref _modeRefreshPending, 0);
         try
         {
+            if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || CurrentSnapshot is not { } latest ||
+                !ObservesPlaybackMode(latest.SourceId)) return;
+            snapshot = latest;
             if (SpotifyTransport.IsDesktopSource(snapshot.SourceId))
             {
-                if (DateTimeOffset.UtcNow - _spotifyReadAt >= TimeSpan.FromSeconds(4))
+                if (DateTimeOffset.UtcNow < _spotifyReadAt || DateTimeOffset.UtcNow - _spotifyReadAt >= TimeSpan.FromSeconds(4))
                     await RefreshSpotifyTrackAsync(snapshot);
             }
             else if (KugouClientControls.IsSource(snapshot.SourceId))
             {
-                var minInterval = _kugouState is null ? TimeSpan.FromMilliseconds(450) : TimeSpan.FromSeconds(1);
-                if (DateTimeOffset.UtcNow - _kugouReadAt >= minInterval)
+                var minInterval = _kugouState is null ? TimelineProbeDelay(_kugouMisses, snapshot.IsPlaying, _pruneLevel >= MemoryPruneLevel.Idle) : TimeSpan.FromSeconds(1);
+                if (DateTimeOffset.UtcNow < _kugouReadAt || DateTimeOffset.UtcNow - _kugouReadAt >= minInterval)
                     await ReadKugouStateAsync(snapshot);
             }
             else await ReadNativeModeAsync(snapshot.SourceId);
@@ -141,7 +163,7 @@ public sealed partial class MediaSessionService
                 if (!StillSelected()) return;
                 var providerChanged = repeatProvider is ITunesMediaProvider itunes
                     ? await itunes.TryCycleRepeatModeAsync(() => !_isDisposed && sourceVersion == _transportSourceVersion)
-                    : await repeatProvider.TryCycleRepeatModeAsync();
+                    : await repeatProvider.TryCycleRepeatModeAsync(SourceCommandToken());
                 AppLogService.Current?.Info("Transport",
                     $"playback mode source={displayedSource} provider={repeatProvider.ProviderKey} changed={providerChanged}");
             }
@@ -151,7 +173,12 @@ public sealed partial class MediaSessionService
 
         if (!ObservesPlaybackMode(displayedSource))
         {
-            await CycleSystemRepeatModeAsync();
+            await _nativeModeAccess.WaitAsync();
+            try
+            {
+                if (StillSelected()) await CycleSystemRepeatModeAsync();
+            }
+            finally { _nativeModeAccess.Release(); }
             return;
         }
 
@@ -198,8 +225,8 @@ public sealed partial class MediaSessionService
         if (!TryAcquireKugouToken(out var kugouContext, out var token)) return;
         try
         {
-            var canReadKugou = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
-                               !string.IsNullOrWhiteSpace(snapshot.Title);
+            var uniqueKugouSession = _catalog.HasUniqueNativeSession(KugouClientControls.IsSource);
+            var canReadKugou = uniqueKugouSession || !string.IsNullOrWhiteSpace(snapshot.Title);
             double knownDuration = 0;
             lock (_publishGate)
             {
@@ -215,7 +242,7 @@ public sealed partial class MediaSessionService
             }
 
             var outcome = canReadKugou
-                ? await KugouClientControls.TryReadAsync(snapshot, token, knownDuration)
+                ? await KugouClientControls.TryReadAsync(snapshot, token, knownDuration, uniqueKugouSession)
                 : new KugouReadOutcome(null, IsBusy: false);
             // 锁被收藏/跳转/切模式占用属于短暂忙态，不是窗口不可读：不得累加 _kugouNullReads，
             // 不得清空已有 _kugouState，也不写入 _kugouReadAt，以便下一次节拍立即重试。
@@ -230,12 +257,12 @@ public sealed partial class MediaSessionService
                 if (_isDisposed || token.IsCancellationRequested ||
                     !ReferenceEquals(_kugouContext, kugouContext) || !IsDisplayedRecording(snapshot))
                     return;
-                // 首帧仍未读到状态时回退 300ms 写 _kugouReadAt，避免下一次 500ms 速采被 450ms minInterval 跳过。
-                // When initial state is still missing, backdate _kugouReadAt by 300ms so the next 500ms fast poll
-                // is not skipped by the 450ms minInterval guard.
-                _kugouReadAt = outcome.State is null && _kugouState is null
-                    ? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(300)
-                    : DateTimeOffset.UtcNow;
+                if (outcome.State?.CaptionLyricsArtist is not null &&
+                    (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
+                     _lastResolvedSnapshot.KugouSession != snapshot.KugouSession || _lastResolvedSnapshot.IsPlaybackChanging))
+                    outcome = new KugouReadOutcome(null, IsBusy: false);
+                RecordProbe(ref _kugouMisses, outcome.State is not null, "Kugou");
+                _kugouReadAt = DateTimeOffset.UtcNow;
                 // Preserve the last verified Kugou clock across up to 2 transient null reads (e.g. tray hide or UI rebuild);
                 // clear stale state after 3 consecutive null reads so a hidden/unreadable client does not linger indefinitely.
                 if (outcome.State is { } state)
@@ -247,7 +274,7 @@ public sealed partial class MediaSessionService
                 }
                 else if (_kugouState is not null)
                 {
-                    if (++_kugouNullReads < MaxConsecutiveFallbackNullReads)
+                    if (_kugouState.CaptionLyricsArtist is null && ++_kugouNullReads < MaxConsecutiveFallbackNullReads)
                         return;
                     _kugouNullReads = 0;
                     _kugouState = null;
@@ -264,7 +291,7 @@ public sealed partial class MediaSessionService
 
     private async Task RefreshFoobarTimelineAsync(bool force)
     {
-        if (_isDisposed || !_foobarTimelineAccess.Wait(0))
+        if (_isDisposed || (!force && _pruneLevel >= MemoryPruneLevel.DisplayOff) || !_foobarTimelineAccess.Wait(0))
         {
             return;
         }
@@ -280,13 +307,13 @@ public sealed partial class MediaSessionService
                 baseline = _lastResolvedSnapshot;
                 previous = _foobarTimelineState;
                 var minInterval = previous is null
-                    ? TimeSpan.FromMilliseconds(450)
+                    ? TimelineProbeDelay(_foobarMisses, baseline.IsPlaying, _pruneLevel >= MemoryPruneLevel.Idle)
                     : TimeSpan.FromMilliseconds(900);
                 if (_isDisposed ||
                     !baseline.IsConnected ||
                     !FoobarClientTimeline.IsSource(baseline.SourceId) ||
                     baseline.Duration > 0 ||
-                    (!force && DateTimeOffset.UtcNow - _foobarTimelineReadAt < minInterval) ||
+                    (!force && DateTimeOffset.UtcNow >= _foobarTimelineReadAt && DateTimeOffset.UtcNow - _foobarTimelineReadAt < minInterval) ||
                     !TryAcquireTokenLocked(_foobarTimelineContext, out foobarContext, out token))
                 {
                     return;
@@ -306,6 +333,7 @@ public sealed partial class MediaSessionService
                     return;
                 }
 
+                RecordProbe(ref _foobarMisses, state is not null, "foobar");
                 _foobarTimelineReadAt = DateTimeOffset.UtcNow;
                 if (state is not null)
                 {
@@ -361,7 +389,7 @@ public sealed partial class MediaSessionService
 
     internal static bool KeepSpotifySeekClock(MediaSnapshot system, SpotifyTrackState confirmed, DateTimeOffset now)
     {
-        if (confirmed.PositionSeconds is not { } target ||
+        if (now < confirmed.ObservedAt || confirmed.PositionSeconds is not { } target ||
             now - confirmed.ObservedAt >= PanelSeekConfirmation.ConfirmationTimeout) return false;
         if (system.TimelineUpdatedAt < confirmed.ObservedAt) return true;
         var elapsed = (system.TimelineUpdatedAt - confirmed.ObservedAt).TotalSeconds;
@@ -374,7 +402,8 @@ public sealed partial class MediaSessionService
         PublishDisplayResult result;
         lock (_publishGate)
         {
-            if (!IsDisplayedRecording(expected)) return;
+            if (_isDisposed || _pruneLevel >= MemoryPruneLevel.DisplayOff || !IsDisplayedRecording(expected) ||
+                actual is not null && actual.ConnectionGeneration != SpotifyTransport.Current.ConnectionGeneration) return;
             _spotifyTrack = actual;
             _spotifyReadAt = DateTimeOffset.UtcNow;
             result = PreparePublishDisplayLocked(_lastResolvedSnapshot);

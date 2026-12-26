@@ -289,6 +289,8 @@ public sealed class ApplicationThemeCoordinator : IDisposable
         TaskbarThemeChanged?.Invoke();
     }
 
+    internal void RefreshSystemContrast() => QueueSystemThemeRefresh();
+
     private void QueueSystemThemeRefresh()
     {
         if (!_dispatcher.CheckAccess())
@@ -304,8 +306,9 @@ public sealed class ApplicationThemeCoordinator : IDisposable
             (_, _) =>
             {
                 _systemThemeRefreshTimer!.Stop();
+                var changed = _highContrast != SystemParameters.HighContrast;
                 ObserveTaskbarTheme(WindowsThemeDetector.ReadTaskbarTheme(), SystemParameters.HighContrast);
-                if (SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
+                if (changed || SettingsManager.Current.Appearance.ApplicationThemeMode == ApplicationThemeMode.Automatic)
                     Apply(SettingsManager.Current.Appearance);
             },
             _dispatcher);

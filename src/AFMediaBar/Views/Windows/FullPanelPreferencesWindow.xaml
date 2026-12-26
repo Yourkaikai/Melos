@@ -37,7 +37,7 @@
 
         <Style x:Key="SectionEyebrow" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsMutedTextBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -414,12 +414,12 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupButtonHoverBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -496,10 +496,10 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfPanelGhostHoverBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsSelectedTextBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfPanelActivePillInkBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
                                 <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AfPanelHairlineBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -531,7 +531,7 @@
             <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
             <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
             <Setter Property="FontSize" Value="13" />
-            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Padding" Value="2,4" />
             <Setter Property="Cursor" Value="Hand" />

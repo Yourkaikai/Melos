@@ -15,6 +15,36 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class UpdateSettingsSurfaceTests
 {
+    [TestMethod]
+    public void Bug830_RetainedErrorsAndSourceNamesFollowCurrentLanguage()
+    {
+        var original = Translations.ActiveLanguage;
+        try
+        {
+            Translations.SetActiveLanguage(LocalizationLanguage.SimplifiedChinese);
+            var parsed = UpdateManifestParser.Parse("""{"product":"melos","version":"not-a-version"}""", "melos");
+            var failed = UpdateState.Initial("1.0.0") with { Phase = UpdatePhase.Failed, FailureDetail = parsed.FailureDetail };
+            var download = UpdateDownloadOutcome.Failure(new UpdateFailure("Update.Reason.DownloadHttp", 502), null);
+            var http = failed with { FailureDetail = download.FailureDetail };
+            foreach (var (language, browser, drive) in new[]
+            {
+                (LocalizationLanguage.TraditionalChinese, "QQ 瀏覽器", "夸克網盤"),
+                (LocalizationLanguage.English, "QQ Browser", "Quark Cloud Drive")
+            })
+            {
+                Translations.SetActiveLanguage(language);
+                StringAssert.Contains(UpdatePresentationPolicy.ResolveStatusText(failed, null, DateTimeOffset.UtcNow),
+                    Translations.Format("Update.Reason.ManifestVersionUnparsable", "not-a-version"));
+                StringAssert.Contains(UpdatePresentationPolicy.ResolveStatusText(http, null, DateTimeOffset.UtcNow),
+                    Translations.Format("Update.Reason.DownloadHttp", 502));
+                Assert.AreEqual(browser, MediaSourceNameFormatter.GetDisplayName("QQBrowser.exe", "Unknown"));
+                Assert.AreEqual(drive, MediaSourceNameFormatter.GetDisplayName("QuarkCloudDrive", "Unknown"));
+                Assert.IsNull((http with { FailureReason = null }).FailureReason);
+            }
+        }
+        finally { Translations.SetActiveLanguage(original); }
+    }
+
     [STATestMethod]
     public void ProductionAboutCommandCanRetryAndReopenWithTheCurrentResult()
     {

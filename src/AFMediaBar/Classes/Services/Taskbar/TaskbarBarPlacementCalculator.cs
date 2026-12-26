@@ -93,6 +93,7 @@ public static class TaskbarBarPlacementCalculator
         int primaryLength,
         int edgePadding)
     {
+        primarySize = Math.Max(0, primarySize);
         var fallbackStart = Math.Min(Math.Max(0, edgePadding), Math.Max(0, primaryLength));
         var fallbackEnd = Math.Max(fallbackStart, Math.Max(0, primaryLength) - Math.Max(0, edgePadding));
         var fallbackRange = new TaskbarPrimaryRange(fallbackStart, fallbackEnd);
@@ -111,12 +112,12 @@ public static class TaskbarBarPlacementCalculator
 
         var chosen = pool[0];
         var bestClamped = ClampToRange(desiredPrimary, chosen, primarySize);
-        var bestDistance = Math.Abs(desiredPrimary - bestClamped);
+        var bestDistance = Math.Abs((long)desiredPrimary - bestClamped);
         for (var i = 1; i < pool.Length; i++)
         {
             var range = pool[i];
             var clamped = ClampToRange(desiredPrimary, range, primarySize);
-            var distance = Math.Abs(desiredPrimary - clamped);
+            var distance = Math.Abs((long)desiredPrimary - clamped);
             if (distance < bestDistance)
             {
                 bestDistance = distance;
@@ -129,8 +130,8 @@ public static class TaskbarBarPlacementCalculator
         TaskbarBarPosition position;
         if (pool.Length == 1)
         {
-            var distanceToStart = Math.Abs(bestClamped - chosen.Start);
-            var distanceToEnd = Math.Abs(maximumInChosen - bestClamped);
+            var distanceToStart = Math.Abs((long)bestClamped - chosen.Start);
+            var distanceToEnd = Math.Abs((long)maximumInChosen - bestClamped);
             position = distanceToEnd < distanceToStart
                 ? TaskbarBarPosition.End
                 : TaskbarBarPosition.Start;

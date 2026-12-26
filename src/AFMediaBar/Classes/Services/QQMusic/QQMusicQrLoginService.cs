@@ -211,7 +211,7 @@ public sealed class QQMusicQrLoginService
         var handler = new HttpClientHandler
         {
             UseCookies = true,
-            AllowAutoRedirect = true
+            AllowAutoRedirect = false
         };
         var client = new HttpClient(handler)
         {
@@ -252,7 +252,7 @@ public sealed class QQMusicQrLoginService
         var handler = new HttpClientHandler
         {
             UseCookies = true,
-            AllowAutoRedirect = true
+            AllowAutoRedirect = false
         };
         // 微信 lp.open.weixin.qq.com 为 25 秒长轮询，客户端超时需大于长轮询周期。
         // WeChat's lp.open.weixin.qq.com holds each long-poll for ~25s; keep HttpClient timeout comfortably above it.
@@ -308,13 +308,13 @@ public sealed class QQMusicQrLoginService
                 ?? string.Empty;
             return sig;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
-            AppLogService.Current?.Info("QQMusicQr", $"xlogin 握手跳过（继续拉取二维码）: {ex.Message}");
+            AppLogService.Current?.Info("QQMusicQr", $"xlogin 握手跳过（继续拉取二维码）: {ex.GetType().Name}");
             return string.Empty;
         }
     }
@@ -421,7 +421,7 @@ public sealed class QQMusicQrLoginService
                 var nickName = exchange?.Nick ?? string.Empty;
                 AppLogService.Current?.Info(
                     "QQMusicQr",
-                    $"微信扫码登录成功: uin={uin}, hasMusicKey={!string.IsNullOrEmpty(creds.MusicTicket)}, nick={nickName}");
+                    $"微信扫码登录成功: hasMusicKey={!string.IsNullOrEmpty(creds.MusicTicket)}");
                 return new QQMusicQrPollResult(QQMusicQrPhase.Success, "登录成功", rawCookie, uin, nickName);
             default:
                 return new QQMusicQrPollResult(QQMusicQrPhase.Error, $"微信登录状态异常 ({errCode})");
@@ -464,12 +464,17 @@ public sealed class QQMusicQrLoginService
 
                 AppLogService.Current?.Info(
                     "QQMusicQr",
-                    $"扫码登录成功: uin={uin}, hasMusicKey={!string.IsNullOrEmpty(creds.MusicTicket)}, nick={nickName}");
+                    $"扫码登录成功: hasMusicKey={!string.IsNullOrEmpty(creds.MusicTicket)}");
                 return new QQMusicQrPollResult(QQMusicQrPhase.Success, callback.Message, rawCookie, uin, nickName);
             default:
                 return new QQMusicQrPollResult(QQMusicQrPhase.Error, callback.Message);
         }
     }
+
+    internal static bool IsCheckSigAddress(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.AbsolutePath == "/check_sig" &&
+        uri.IdnHost is "ptlogin2.graph.qq.com" or "ptlogin2.y.qq.com" or "ssl.ptlogin2.qq.com" or "ptlogin2.qq.com";
 
     private static async Task<QQMusicLoginExchangeData?> CompletePostScanAuthAsync(
         string checkSigUrl,
@@ -478,6 +483,7 @@ public sealed class QQMusicQrLoginService
     {
         if (!string.IsNullOrEmpty(checkSigUrl))
         {
+            if (!IsCheckSigAddress(checkSigUrl)) return null;
             try
             {
                 using var checkReq = new HttpRequestMessage(HttpMethod.Get, checkSigUrl);
@@ -485,13 +491,13 @@ public sealed class QQMusicQrLoginService
                 checkReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);
                 using var checkResp = await session.Client.SendAsync(checkReq, cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex)
             {
-                AppLogService.Current?.Info("QQMusicQr", $"check_sig 请求异常 (继续尝试换票): {ex.Message}");
+                AppLogService.Current?.Info("QQMusicQr", $"check_sig 请求异常 (继续尝试换票): {ex.GetType().Name}");
             }
         }
 
@@ -531,13 +537,13 @@ public sealed class QQMusicQrLoginService
             var body = await authResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ExtractOAuthCode(authResp, body);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
-            AppLogService.Current?.Info("QQMusicQr", $"OAuth authorize 请求异常: {ex.Message}");
+            AppLogService.Current?.Info("QQMusicQr", $"OAuth authorize 请求异常: {ex.GetType().Name}");
             return string.Empty;
         }
     }
@@ -671,13 +677,13 @@ public sealed class QQMusicQrLoginService
             }
             return data;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
-            AppLogService.Current?.Info("QQMusicQr", $"QQLogin 换票异常: {ex.Message}");
+            AppLogService.Current?.Info("QQMusicQr", $"QQLogin 换票异常: {ex.GetType().Name}");
             return null;
         }
     }
@@ -756,13 +762,13 @@ public sealed class QQMusicQrLoginService
                     return data;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex)
             {
-                AppLogService.Current?.Info("QQMusicQr", $"WeChat Login 换票异常 ({endpoint}): {ex.Message}");
+                AppLogService.Current?.Info("QQMusicQr", $"WeChat Login 换票异常 ({endpoint}): {ex.GetType().Name}");
             }
         }
 

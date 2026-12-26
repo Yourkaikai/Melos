@@ -31,6 +31,55 @@ public sealed class SettingsTextLayoutTests
             new Typeface(SettingsFont(), FontStyles.Normal, weight, FontStretches.Normal), size, Brushes.Black, 2).Width;
 
     [STATestMethod]
+    public void Bug831_IndeterminatePulseFollowsTheProgressBarInAHiddenPresentationSource()
+    {
+        var template = View("Pages/AboutPage.xaml").Descendants()
+            .Single(e => e.Name.LocalName == "ControlTemplate" && (string?)e.Attribute("TargetType") == "{x:Type ProgressBar}");
+        template.SetAttributeValue(XNamespace.Xmlns + "x", X.NamespaceName);
+        var bar = new ProgressBar { Width = 240, Height = 8, Template = (ControlTemplate)XamlReader.Parse(template.ToString()) };
+        using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Melos test", 240, 8)
+        {
+            WindowStyle = unchecked((int)0x80000000), // WS_POPUP, no WS_VISIBLE
+            ExtendedWindowStyle = 0x08000080 // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        });
+        source.RootVisual = bar;
+        bar.ApplyTemplate();
+        bar.Measure(new Size(240, 8));
+        bar.Arrange(new Rect(0, 0, 240, 8));
+        bar.IsIndeterminate = true;
+        bar.UpdateLayout();
+        bar.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var pulse = (Border)bar.Template.FindName("IndeterminateBar", bar);
+        Assert.IsTrue(bar.IsVisible, "The hidden HWND must have a connected WPF visual tree.");
+        Assert.AreEqual(Visibility.Visible, pulse.Visibility);
+        Assert.AreEqual(SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast,
+            DependencyPropertyHelper.GetValueSource(pulse, UIElement.OpacityProperty).IsAnimated);
+        bar.IsIndeterminate = false;
+        bar.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.IsFalse(DependencyPropertyHelper.GetValueSource(pulse, UIElement.OpacityProperty).IsAnimated);
+    }
+
+    [STATestMethod]
+    public void Bug832_ManualExpansionSurvivesUntilTheNextPreferenceChange()
+    {
+        var toggle = new CheckBox { IsChecked = true };
+        var panel = new Wpf.Ui.Controls.CardExpander();
+        panel.SetBinding(AFMediaBar.Components.SettingsGroup.ExpandWhenProperty,
+            new System.Windows.Data.Binding(nameof(toggle.IsChecked)) { Source = toggle });
+        Assert.IsTrue(panel.IsExpanded);
+        panel.IsExpanded = false;
+        Assert.IsTrue(toggle.IsChecked);
+        toggle.IsChecked = false;
+        toggle.IsChecked = true;
+        Assert.IsTrue(panel.IsExpanded);
+        toggle.IsChecked = false;
+        Assert.IsFalse(panel.IsExpanded);
+        var rows = new[] { "Pages/ExtraFeaturesPage.xaml", "Pages/LyricsPage.xaml" }
+            .SelectMany(page => View(page).Descendants().Where(e => e.Name.LocalName == "CardExpander"));
+        Assert.AreEqual(3, rows.Count(e => e.Attributes().Any(a => a.Name.LocalName == "SettingsGroup.ExpandWhen")));
+    }
+
+    [STATestMethod]
     public void Bug159_LicenseIdentifiersUseTheirNaturalWidth()
     {
         var label = View("Pages/AboutPage.xaml").Descendants()

@@ -74,7 +74,7 @@ public sealed class MediaSessionCatalog : IDisposable
         try
         {
             isListedByManager = listedByFreshManager || manager.WindowsSessionManager?.GetSessions()?.Any(session => string.Equals(
-                    session.SourceAppUserModelId,
+                    MediaSessionGuard.SourceId(session),
                     staleSession.Id,
                     StringComparison.Ordinal)) == true;
         }
@@ -189,6 +189,8 @@ public sealed class MediaSessionCatalog : IDisposable
 
     private void AttachMediaManager(MediaManager mediaManager)
     {
+        if (mediaManager.WindowsSessionManager is { } native)
+            native.SessionsChanged += OnNativeSessionsChanged;
         mediaManager.OnAnyMediaPropertyChanged += OnAnyMediaPropertyChanged;
         mediaManager.OnAnyPlaybackStateChanged += OnAnyPlaybackStateChanged;
         mediaManager.OnAnySessionOpened += OnAnySessionOpened;
@@ -248,7 +250,7 @@ public sealed class MediaSessionCatalog : IDisposable
         {
             return _mediaManager?.GetFocusedSession();
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[MediaSessionCatalog] Failed to get focused session: {ex.Message}");
             return null;
@@ -281,8 +283,8 @@ public sealed class MediaSessionCatalog : IDisposable
         }
     }
 
-    // Generic web sessions are never auto-selected. Use their playing state as a discovery hint
-    // and read their properties on demand only to verify matching YouTube Music web tracks.
+    // The dedicated YouTube Music path uses browser playback only as a discovery hint
+    // and reads properties on demand only to verify matching YouTube Music web tracks.
     internal HashSet<string> GetPlayingBrowserFamilies()
     {
         var families = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -346,14 +348,12 @@ public sealed class MediaSessionCatalog : IDisposable
                 var timeline = session.GetTimelineProperties();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                var properties = await session.TryGetMediaPropertiesAsync()
-                    .AsTask(timeout.Token)
-                    .WaitAsync(timeout.Token)
+                var properties = await MediaSessionGuard.WaitForReadAsync(session.TryGetMediaPropertiesAsync(), timeout.Token)
                     .ConfigureAwait(false);
-                var duration = timeline is null ? 0 : Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
+                var duration = timeline is null ? 0 : MediaSessionGuard.Duration(timeline.StartTime, timeline.EndTime);
                 var position = timeline is null
                     ? 0
-                    : Math.Clamp((timeline.Position - timeline.StartTime).TotalSeconds, 0, duration > 0 ? duration : double.MaxValue);
+                    : MediaSessionGuard.Position(timeline.Position, timeline.StartTime, duration);
                 results.Add(new BrowserSmtcSnapshot(
                     id,
                     properties?.Title?.Trim() ?? string.Empty,
@@ -435,6 +435,9 @@ public sealed class MediaSessionCatalog : IDisposable
         return match;
     }
 
+    private void OnNativeSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) =>
+        InvalidateNativeSessionCache();
+
     internal void InvalidateNativeSessionCache()
     {
         lock (_nativeSessionCacheLock)
@@ -463,7 +466,7 @@ public sealed class MediaSessionCatalog : IDisposable
             GlobalSystemMediaTransportControlsSession? match = null;
             foreach (var session in sessions)
             {
-                if (!belongsToPlayer(session.SourceAppUserModelId)) continue;
+                if (MediaSessionGuard.SourceId(session) is not { } id || !belongsToPlayer(id)) continue;
                 if (match is not null)
                 {
                     match = null;
@@ -508,6 +511,12 @@ public sealed class MediaSessionCatalog : IDisposable
     {
         InvalidateNativeSessionCache();
         if (manager is null) return;
+        try
+        {
+            if (manager.WindowsSessionManager is { } native)
+                native.SessionsChanged -= OnNativeSessionsChanged;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { }
         manager.OnAnyMediaPropertyChanged -= OnAnyMediaPropertyChanged;
         manager.OnAnyPlaybackStateChanged -= OnAnyPlaybackStateChanged;
         manager.OnAnySessionOpened -= OnAnySessionOpened;

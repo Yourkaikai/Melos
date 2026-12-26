@@ -37,7 +37,7 @@ internal static class QQMusicTransport
             {
                 using var self = Process.GetCurrentProcess();
                 var client = clients.Where(p => p.SessionId == self.SessionId).Take(2).ToArray();
-                if (client.Length != 1 || client[0].MainModule?.FileName is not { } path)
+                if (client.Length != 1 || !PlayerWindowAccess.CanControl(client[0].Id) || PlayerWindowAccess.Executable(client[0].Id) is not { } path)
                     return null;
                 var info = FileVersionInfo.GetVersionInfo(path);
                 if (!string.Equals(info.OriginalFilename, "QQMusic.exe", StringComparison.OrdinalIgnoreCase) ||

@@ -1,6 +1,5 @@
 using AFMediaBar.Classes.Services.Updates;
 using AFMediaBar.Resources;
-using System.Diagnostics;
 using Microsoft.Win32;
 
 namespace AFMediaBar.Classes.Services;
@@ -59,39 +58,54 @@ public sealed class StartupRegistrationService
 
         try
         {
-            // A matching entry (or no entry to remove) needs no write permission.
-            var existing = ReadCommand();
-            if (!StartupRegistrationPolicy.NeedsChange(existing, executable, enabled))
-                return null;
-
-            // An inherited preference is not consent to move an existing entry or register a new portable copy.
-            if (automatic && !StartupRegistrationPolicy.CanRestore(Classify(existing, executable)))
-                return null;
-
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
-                            ?? (enabled ? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true) : null);
-            if (key is null)
-                return enabled ? Translations.Get("Service.Startup.RegistryKeyUnavailable") : null;
-
-            if (enabled)
-            {
-                // Another process can change the owner between the read and the writable open.
-                if (automatic && !string.Equals(existing, key.GetValue(ValueName) as string, StringComparison.Ordinal))
-                    return null;
-                key.SetValue(ValueName, StartupRegistrationPolicy.BuildCommandLine(executable), RegistryValueKind.String);
-            }
-            else if (StartupRegistrationPolicy.Matches(key.GetValue(ValueName) as string, executable))
-            {
-                key.DeleteValue(ValueName, throwOnMissingValue: false);
-            }
-
-            return null;
+            return ApplyVerified(enabled, automatic, executable, () => _installation.Probe().IsInstalled,
+                ReadCommand, WriteIfUnchanged);
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[StartupRegistrationService] Apply failed: {exception}");
+            ServiceFailureLog.Report("StartupRegistrationService", exception);
             return exception.Message;
         }
+    }
+
+    internal static string? ApplyVerified(bool enabled, bool automatic, string executable,
+        Func<bool> installed, Func<string?> read, Action<string?, string?> writeIfUnchanged)
+    {
+        var existing = read();
+        if (!StartupRegistrationPolicy.NeedsChange(existing, executable, enabled)) return null;
+
+        // A preference shared with another installation cannot transfer ownership.
+        if (automatic && !StartupRegistrationPolicy.CanRestore(StartupRegistrationPolicy.Classify(
+            existing, executable, string.IsNullOrWhiteSpace(existing) && installed()))) return null;
+
+        writeIfUnchanged(existing, enabled ? StartupRegistrationPolicy.BuildCommandLine(executable) : null);
+
+        // Reopen after the writable handle has closed. A successful SetValue
+        // alone does not mean the requested command survived. Never fight
+        // external policy by repeatedly recreating a removed entry.
+        var confirmed = read();
+        if (!StartupRegistrationPolicy.NeedsChange(confirmed, executable, enabled)) return null;
+        return Translations.Get(!enabled ? "About.Startup.StillRegistered" :
+            string.IsNullOrWhiteSpace(confirmed) ? "About.Startup.Missing" :
+            !StartupRegistrationPolicy.Matches(confirmed, executable) ? "About.Startup.OtherCopy" :
+            "About.Startup.Unknown");
+    }
+
+    private static void WriteIfUnchanged(string? expected, string? replacement)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
+                        ?? (replacement is not null ? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true) : null);
+        if (key is null)
+        {
+            if (replacement is not null) throw new InvalidOperationException(Translations.Get("Service.Startup.RegistryKeyUnavailable"));
+            return;
+        }
+
+        // Both manual and automatic requests must recheck ownership after
+        // opening the key for writing, including when another copy appeared.
+        if (!string.Equals(expected, ReadValue(key), StringComparison.Ordinal)) return;
+        if (replacement is not null) key.SetValue(ValueName, replacement, RegistryValueKind.String);
+        else key.DeleteValue(ValueName, throwOnMissingValue: false);
     }
 
     /// <summary>
@@ -135,7 +149,7 @@ public sealed class StartupRegistrationService
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[StartupRegistrationService] Read failed: {exception}");
+            ServiceFailureLog.Report("StartupRegistrationService", exception);
             return StartupRegistrationState.Unknown;
         }
     }
@@ -143,8 +157,15 @@ public sealed class StartupRegistrationService
     private static string? ReadCommand()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-        return key?.GetValue(ValueName) as string;
+        return key is null ? null : ReadValue(key);
     }
+
+    private static string? ReadValue(RegistryKey key) => key.GetValue(ValueName) switch
+    {
+        null => null,
+        string command => command,
+        _ => throw new InvalidOperationException(Translations.Get("About.Startup.Unknown"))
+    };
 
     private static string? ResolveExecutablePath()
     {

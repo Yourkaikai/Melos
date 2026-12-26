@@ -36,6 +36,15 @@ public enum SettingsGroupTint
 /// </summary>
 public class SettingsGroup : HeaderedContentControl
 {
+    // 模板切换按钮会写入 IsExpanded，让主开关单独持有绑定。
+    // A manual toggle writes IsExpanded. Keep the controlling preference on a separate property.
+    public static readonly DependencyProperty ExpandWhenProperty = DependencyProperty.RegisterAttached(
+        "ExpandWhen", typeof(bool), typeof(SettingsGroup), new PropertyMetadata(false, (target, change) =>
+            target.SetCurrentValue(Expander.IsExpandedProperty, change.NewValue)));
+
+    public static bool GetExpandWhen(Expander target) => (bool)target.GetValue(ExpandWhenProperty);
+    public static void SetExpandWhen(Expander target, bool value) => target.SetValue(ExpandWhenProperty, value);
+
     // 展开分组，不改动内部设置或焦点。/ Reveal the group without changing settings or focus.
     internal void Expand()
     {

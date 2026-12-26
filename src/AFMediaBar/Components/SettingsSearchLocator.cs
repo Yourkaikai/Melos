@@ -183,6 +183,15 @@ internal static class SettingsSearchLocator
                 : Translations.Format("Settings.Search.Requires", hit.Title, Translations.Get(prerequisite));
             if (Resolve(group, prerequisite) is { IsEnabled: true } parent)
             {
+                if (prerequisite == "DisplayModes.Host.Title")
+                {
+                    var taskbar = Translations.Get("DisplayModes.Mode.Taskbar");
+                    var choice = VisibleControls(parent).OfType<RadioButton>().FirstOrDefault(button =>
+                        AutomationProperties.GetName(button) == taskbar);
+                    if (choice is { IsChecked: false })
+                        return new(parent, choice, Translations.Format("Settings.Search.SelectFor", taskbar, hit.Title),
+                            FollowAfterActivation: true);
+                }
                 if (parent is RadioButton)
                     return new(parent, parent, Translations.Format("Settings.Search.SelectFor", Translations.Get(prerequisite), hit.Title),
                         FollowAfterActivation: true);
@@ -199,7 +208,8 @@ internal static class SettingsSearchLocator
                 // 目标还在屏外时，用户确认开关后再回到原请求。其他页面的授权等动作不自动跟随。
                 // Continue to a hidden control after an explicit toggle, never through account or device actions.
                 if (gate is ToggleButton { IsChecked: false } &&
-                    hit.GroupKey is "Common.HoverLayer" or "Settings.Capsule.Progress" or "Common.Group.RestLayerComponents")
+                    (hit.GroupKey is "Common.HoverLayer" or "Settings.Capsule.Progress" or "Common.Group.RestLayerComponents" ||
+                     hit.TargetKey is "Lyrics.Row.TwoLine.Title" or "Appearance.Row.CustomPlayerFont.Title" or "DisplayModes.Row.EfficiencyRimLight.Title"))
                     return new(parent, gate, Translations.Format("Settings.Search.EnableFor", Translations.Get(prerequisite), hit.Title),
                         FollowAfterActivation: true);
                 return new(parent, gate, notice);
@@ -234,6 +244,7 @@ internal static class SettingsSearchLocator
 
     private static string? Prerequisite(SettingsSearchHit hit) => hit.GroupKey switch
     {
+        "Common.Group.ScreenAndPlacement" when hit.TargetKey != "DisplayModes.Host.Title" => "DisplayModes.Host.Title",
         "Common.HoverLayer" => "DisplayModes.Hover.Row.Enable.Title",
         "Common.Group.RestLayerComponents" => "Media.Spectrum.Visible.Title",
         "Common.Group.QQMusicFavorite" => "Media.QQMusicFavorite.Enabled.Title",
@@ -245,6 +256,11 @@ internal static class SettingsSearchLocator
             "DisplayModes.CapsuleBackground.AlbumOpacity" => "DisplayModes.CapsuleBackground.AlbumColor",
             "DisplayModes.CapsuleBackground.SolidOpacity" or "DisplayModes.CapsuleBackground.SolidHex" =>
                 "DisplayModes.CapsuleBackground.SolidColor",
+            "Lyrics.Row.TwoLine.Title" => "Lyrics.Row.ShowLyrics.Title",
+            "Appearance.Row.CustomPlayerFont.Title" => "Appearance.Row.ApplyFontsToPlayerAndLyrics.Title",
+            "DisplayModes.Row.EfficiencyRimLight.Title" => "DisplayModes.Row.CapsuleRimLight.Title",
+            "DesktopCard.Material.Motion" => "DesktopCard.Material.Follow",
+            "DesktopCard.Material.DarkText" => "DisplayModes.CapsuleBackground.Transparent",
             "Lyrics.Row.UnsungOpacity.Title" => "Lyrics.Row.SyllableHighlight.Title",
             "DisplayModes.Rest.Row.HideArtwork.Title" => "DisplayModes.Placement.Row.Orientation.Title",
             "DisplayModes.Row.CapsuleProgressSeek.Title" => "DisplayModes.Rest.Row.Progress.Title",
@@ -290,7 +306,12 @@ internal static class SettingsSearchLocator
         }
 
         // Only match explicit choice keys. Same-named radios must not shadow a value row (e.g. fixed width).
-        if (key is "Settings.Appearance.SystemTheme" or "Appearance.Theme.Light" or "Appearance.Theme.Dark" or
+        if (key is "DesktopCard.Material.Motion" or "DesktopCard.Material.DarkText")
+            return VisibleControls(group).OfType<ToggleButton>()
+                .FirstOrDefault(button => AutomationProperties.GetName(button) == title);
+
+        if (key is "DesktopCard.Style.Turntable" or "DesktopCard.Style.LandscapeVinyl" or "DesktopCard.Material.Follow" or
+            "Settings.Appearance.SystemTheme" or "Appearance.Theme.Light" or "Appearance.Theme.Dark" or
             "DisplayModes.CapsuleBackground.Transparent" or "DisplayModes.CapsuleBackground.FrostedGlass" or
             "DisplayModes.CapsuleBackground.AlbumColor" or "DisplayModes.CapsuleBackground.SolidColor")
             return VisibleControls(group).OfType<RadioButton>()

@@ -173,7 +173,7 @@ public partial class ExtraFeaturesPage : INavigableView<ExtraFeaturesViewModel>
         }
         catch (Exception ex)
         {
-            AppLogService.Current?.Info("NetEaseQr", $"网易云扫码登录异常 / netease qr login error: {ex.Message}");
+            AppLogService.Current?.Info("NetEaseQr", $"网易云扫码登录异常 / netease qr login error: {ex.GetType().Name}");
         }
     }
 

@@ -428,28 +428,8 @@ internal static partial class FoobarClientTimeline
                 return true;
             }
 
-            string? exePath = null;
-            try
-            {
-                using var process = Process.GetProcessById(pid);
-                if (!process.ProcessName.Equals("foobar2000", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                try
-                {
-                    if (includePath) exePath = process.MainModule?.FileName;
-                }
-                catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-                {
-                }
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
-            {
-                return true;
-            }
-
+            if (!PlayerWindowAccess.MatchesProcess(pid, "foobar2000")) return true;
+            string? exePath = includePath ? PlayerWindowAccess.Executable(pid) : null;
             windows.Add(new(hwnd, ReadCaption(hwnd), exePath, isDui, NativeMethods.IsWindowVisible(hwnd)));
             return true;
         }, 0);
@@ -466,7 +446,7 @@ internal static partial class FoobarClientTimeline
             {
                 try
                 {
-                    if (!process.HasExited && process.MainModule?.FileName is { Length: > 0 } path)
+                    if (PlayerWindowAccess.Executable(process.Id) is { Length: > 0 } path)
                     {
                         return path;
                     }

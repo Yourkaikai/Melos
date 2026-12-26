@@ -193,8 +193,18 @@ public sealed class DeliveryBoundaryTests
         var declared = project.Descendants("MelosNativeRuntime").Select(item => (string)item.Attribute("Include")!).ToArray();
         CollectionAssert.DoesNotContain(packages, "MicaWPF");
         CollectionAssert.DoesNotContain(declared, "MicaWPFRuntimeComponent.dll");
-        CollectionAssert.IsSubsetOf(AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.Packages
-            .Select(entry => entry.Name).ToArray(), packages);
+        var catalog = AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.Packages;
+        CollectionAssert.AreEquivalent(catalog.Select(entry => entry.Name).ToArray(), packages);
+        foreach (var item in project.Descendants("PackageReference"))
+            Assert.AreEqual(((string)item.Attribute("Version")!).Trim(), catalog.Single(entry => entry.Name == (string)item.Attribute("Include")!).Version);
+        foreach (var name in new[] { "AMLL Core", "Atmosphere", "Twemoji" })
+            Assert.IsTrue(AFMediaBar.Classes.Services.Credits.OpenSourceLicenseCatalog.All.Any(entry => entry.Name == name));
+        StringAssert.Contains(Read("installer/AFMediaBar.iss"), @"Licenses\WebView2-*.txt");
+        foreach (var name in new[] { "WebView2-LICENSE.txt", "WebView2-NOTICE.txt", "OFL-Inter.txt", "OFL-NotoSansSC.txt" })
+        {
+            StringAssert.Contains(Read("installer/build-installer.ps1"), name);
+            StringAssert.Contains(Read("tools/relaunch-app.ps1"), name);
+        }
         StringAssert.Contains(Read("tests/relaunch-app.tests.ps1"), "'stale-runtime'");
         Before(Read("installer/build-installer.ps1"), "verify-native-runtime.ps1", "& $iscc ");
         Before(Read("tools/relaunch-app.ps1"), "Test-MelosPayload $PublishPath", "$instance.CloseMainWindow()");
@@ -266,7 +276,9 @@ public sealed class DeliveryBoundaryTests
         {
             var workflow = Read($".github/workflows/{pipeline}.yml");
             StringAssert.Contains(workflow, "verify-focus-assets.tests.ps1");
-            StringAssert.Contains(workflow, "tests/release-consistency.test.mjs");
+            StringAssert.Contains(workflow, "read-restart-evidence.tests.ps1");
+            StringAssert.Contains(workflow, "-Filter '*.test.mjs'");
+            StringAssert.Contains(workflow, "node --test --test-concurrency=1 $suites.FullName");
         }
     }
 }

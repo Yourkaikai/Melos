@@ -244,7 +244,7 @@ public partial class DesktopMusicCardWindow
                     var angle=Math.Atan2(-q.Y,q.X);
                     _total+=Arm.Delta(angle,_lastAngle);
                     _lastAngle=angle;
-                    if (!_near && Track.Lyrics?.Document.Lines is { Count: > 0 } lines)
+                    if (!_near && Track.Lyrics?.Document is { SyncType: not LyricsSyncType.Unsynced, Lines: { Count: > 0 } lines })
                     {
                         _preview = SleeveCue.SelectLine(lines,_initialTime,_total,Track.Duration);
                         break;

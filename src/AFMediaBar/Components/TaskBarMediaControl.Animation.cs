@@ -25,6 +25,20 @@ public partial class TaskBarMediaControl
     private long _hoverRevealVersion;
     private long _songInfoCoverVersion;
     private MotionProfile CurrentMotion => MotionPolicy.ResolveCurrent();
+
+    private void OnMotionPreferenceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))) return;
+        if (Dispatcher.HasShutdownStarted) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnMotionPreferenceChanged(sender, e));
+            return;
+        }
+        if (IsLoaded && IsVisible && !IsBackgroundPruned)
+            ResumeBackgroundTimers();
+    }
+
     private const double LyricFitTolerance = 2;
 
     private static PowerEase CreateEaseOut() => new() { Power = 3, EasingMode = EasingMode.EaseOut };
@@ -1447,7 +1461,7 @@ public partial class TaskBarMediaControl
         if (!_isConnected || _currentMode != WindowMode.Taskbar || _isVertical ||
             !SettingsManager.Current.TaskbarExperience.HoverLayerEnabled ||
             !CanFitTaskbarHoverLayer(SettingsManager.Current.TaskbarExperience.Normalize()) ||
-            (!SongInfoStackPanel.IsMouseOver && !HoverRevealHost.IsMouseOver))
+            (!_cornerHovered && !SongInfoStackPanel.IsMouseOver && !HoverRevealHost.IsMouseOver))
             return;
 
         // 展开只需要"跑马灯按当前文字区宽度重新判定一次"：媒体栏几何每次快照都会重算（悬停层宽度、文字宽度、各处 Margin 都在那里写入），
@@ -1695,7 +1709,7 @@ public partial class TaskBarMediaControl
 
         var experience = SurfaceExperience.Normalize();
         var bgMode = experience.CapsuleBackgroundMode;
-        bool rimLightEnabled = experience.CapsuleRimLightEnabled;
+        bool rimLightEnabled = useGlassShell && experience.CapsuleRimLightEnabled;
         bool isSolidColor = useGlassShell && bgMode == CapsuleBackgroundMode.SolidColor;
         bool isFrostedGlass = useGlassShell && bgMode == CapsuleBackgroundMode.FrostedGlass;
         bool hasAlbumColorPill = bgMode == CapsuleBackgroundMode.AlbumColor && _snapshot.Artwork is not null;
@@ -1761,7 +1775,8 @@ public partial class TaskBarMediaControl
 
         EnsureCapsuleBorderBrush(useGlassShell);
 
-        double targetStrokeOpacity = isSolidColor || isFrostedGlass
+        if (!useGlassShell) borderStops = (SystemColors.WindowTextColor, SystemColors.WindowTextColor, SystemColors.WindowTextColor);
+        double targetStrokeOpacity = !useGlassShell || isSolidColor || isFrostedGlass
             ? 1.0
             : CapsuleGlowPolicy.ResolveStrokeOpacity(_isDarkAppearance, isPlaying, lightEngaged);
         GlassControlMotion.Animate(CapsuleBorderBrush, Brush.OpacityProperty,
@@ -1810,7 +1825,7 @@ public partial class TaskBarMediaControl
             bool allowGrain = CurrentMotion.UseDecorativeEffects;
             if (allowGrain)
             {
-                CapsuleFrostedGrain.Fill = frostedFill.IsLightSurface ? BlueNoiseDitherBrush.LightSurface : BlueNoiseDitherBrush.DarkSurface;
+                BlueNoiseDitherBrush.Apply(CapsuleFrostedGrain, System.Windows.Shapes.Shape.FillProperty, frostedFill.IsLightSurface);
                 CapsuleFrostedGrain.Visibility = Visibility.Visible;
                 GlassControlMotion.Animate(CapsuleFrostedGrain, OpacityProperty, frostedFill.GrainOpacity, duration, transition);
             }

@@ -25,7 +25,9 @@ internal static class YouTubeMusicWebPollPolicy
     internal const int EndOfTrackPollMilliseconds = 500;
     internal const double EndOfTrackWatchRemainingSeconds = 3.0;
     internal const int DefaultNullGraceMilliseconds = 2_500;
-    internal const int SmtcMismatchNullGraceMilliseconds = 1_000;
+    // Exceeds ActivePollMilliseconds (1000 ms) so a transient DOM blank on track switch never drops on the first poll,
+    // while still releasing promptly when a browser switches away from a closed YouTube Music tab to a video.
+    internal const int SmtcMismatchNullGraceMilliseconds = 2_200;
     internal static readonly TimeSpan EndOfTrackStallThreshold = TimeSpan.FromMilliseconds(2_500);
     internal static readonly TimeSpan MidTrackStallThreshold = TimeSpan.FromSeconds(4);
     internal static readonly TimeSpan UnverifiedEndOfTrackFreezeThreshold = TimeSpan.FromMilliseconds(3_500);
@@ -62,9 +64,10 @@ internal static class YouTubeMusicWebPollPolicy
         YouTubeMusicPage? page,
         bool idlePruned,
         double hardwareMultiplier,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool holdingNullTransition = false)
     {
-        if (IsNearOrPastTrackEnd(page?.Track, now))
+        if (holdingNullTransition || IsNearOrPastTrackEnd(page?.Track, now))
             return TimeSpan.FromMilliseconds(EndOfTrackPollMilliseconds);
 
         var multiplier = Math.Max(1.0, hardwareMultiplier);

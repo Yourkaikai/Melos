@@ -58,7 +58,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var candidate = await FindCandidateAsync(kugou, cancellationToken);
+        var candidate = await FindCandidateAsync(kugou, request.ArtistSeparators, cancellationToken);
         if (candidate is null)
         {
             return null;
@@ -168,7 +168,7 @@ public sealed class KugouLyricsProvider : ILyricsProvider
     }
 
     private static async Task<SearchLyricsResponse.Candidate?> FindCandidateAsync(
-        KugouSearchResult recording,
+        KugouSearchResult recording, IReadOnlyList<string>? artistSeparators,
         CancellationToken cancellationToken)
     {
         SearchLyricsResponse? response;
@@ -186,11 +186,11 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return SelectCandidate(recording, response?.Candidates ?? []);
+        return SelectCandidate(recording, response?.Candidates ?? [], artistSeparators);
     }
 
     internal static SearchLyricsResponse.Candidate? SelectCandidate(
-        KugouSearchResult recording, IEnumerable<SearchLyricsResponse.Candidate> candidates)
+        KugouSearchResult recording, IEnumerable<SearchLyricsResponse.Candidate> candidates, IReadOnlyList<string>? artistSeparators = null)
     {
         // Both the catalog result and the lyric candidates report milliseconds. A hash can
         // have several user-contributed timings, each with its own song and singer fields.
@@ -208,8 +208,8 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             .Where(c =>
             {
                 var candidate = new KugouSearchResult(KrcTitle(c.Song), [c.Singer], recording.Album, null, c.Duration, recording.Hash);
-                return LyricsMatchPolicy.Evaluate(track, candidate) >= CompareHelper.MatchType.High ||
-                       LyricsMatchPolicy.MatchesSameHashOmittedGenericLiveSuffix(track, candidate);
+                return LyricsMatchPolicy.Evaluate(track, candidate, artistSeparators) >= CompareHelper.MatchType.High ||
+                       LyricsMatchPolicy.MatchesSameHashOmittedGenericLiveSuffix(track, candidate, artistSeparators);
             })
             .OrderBy(c => recording.DurationMs is > 0 ? Math.Abs((long)c.Duration - recording.DurationMs.Value) : 0)
             .ThenByDescending(c => c.Score)

@@ -69,6 +69,7 @@ public sealed class KineticLyricPresenter : Grid
 
     private double? _progress;
     private bool _showHighlight;
+    private bool _lineIsRtl;
     private double _motionStrength;
     private bool _continuousMotion;
     private Color _previewColor;
@@ -394,13 +395,15 @@ public sealed class KineticLyricPresenter : Grid
         _measuredFamily = LyricFontFamily;
         var typeface = new Typeface(LyricFontFamily, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
         var culture = Translations.ActiveCulture;
+        bool rtl = _lineIsRtl = UseRtlShaping(text);
+        var direction = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
         // Adaptive editorial sizing: 19.5 DIP for concise lines, smoothly scaling for longer English/CJK lines
         double[] candidateSizes = _isPlaceholder ? [16.5, 15.0] : [19.5, 18.3, 17.0, 15.8, 14.7];
         chosenFontSize = candidateSizes[^1];
         foreach (double size in candidateSizes)
         {
-            var probe = new FormattedText(text, culture, FlowDirection.LeftToRight, typeface, size, Brushes.White, dpi);
+            var probe = new FormattedText(text, culture, direction, typeface, size, Brushes.White, dpi);
             totalWidth = probe.WidthIncludingTrailingWhitespace;
             chosenFontSize = size;
             if (totalWidth <= stageWidth - 6)
@@ -408,6 +411,12 @@ public sealed class KineticLyricPresenter : Grid
         }
 
         var tokens = Tokenize(text, out visualCharCount);
+        if (rtl)
+        {
+            // Let WPF shape contextual forms and mixed-direction runs in a single line.
+            tokens.Clear();
+            tokens.Add((text, true, false));
+        }
         if (tokens.Count == 0) return;
 
         // Measure exact horizontal spans for continuous intra-word gradient sweep
@@ -419,7 +428,7 @@ public sealed class KineticLyricPresenter : Grid
         for (int i = 0; i < tokens.Count; i++)
         {
             string measureText = tokens[i].IsWhitespace ? " " : tokens[i].Text;
-            var ft = new FormattedText(measureText, culture, FlowDirection.LeftToRight, typeface, chosenFontSize, Brushes.White, dpi);
+            var ft = new FormattedText(measureText, culture, direction, typeface, chosenFontSize, Brushes.White, dpi);
             double w = ft.WidthIncludingTrailingWhitespace;
             startXs[i] = cursorX;
             if (_cues is not null)
@@ -428,7 +437,7 @@ public sealed class KineticLyricPresenter : Grid
                 {
                     if (boundary == 0) continue;
                     var prefix = ft.BuildHighlightGeometry(new Point(), 0, boundary);
-                    sourceEdges[sourceOffset + boundary] = cursorX + (prefix?.Bounds.Right ?? 0);
+                    sourceEdges[sourceOffset + boundary] = cursorX + (rtl ? w - (prefix?.Bounds.Left ?? w) : prefix?.Bounds.Right ?? 0);
                 }
             }
             cursorX += w;
@@ -458,7 +467,7 @@ public sealed class KineticLyricPresenter : Grid
                 stopCollection.Add(stop);
             }
 
-            var brush = new LinearGradientBrush(stopCollection, new Point(0, 0.5), new Point(1, 0.5));
+            var brush = new LinearGradientBrush(stopCollection, new Point(rtl ? 1 : 0, 0.5), new Point(rtl ? 0 : 1, 0.5));
             var translate = new TranslateTransform();
             var scale = new ScaleTransform(1, 1);
             var group = new TransformGroup();
@@ -467,6 +476,7 @@ public sealed class KineticLyricPresenter : Grid
 
             var tb = new TextBlock
             {
+                FlowDirection = direction,
                 Text = tokens[i].IsWhitespace ? "\u00A0" : tokens[i].Text,
                 FontFamily = LyricFontFamily,
                 FontSize = chosenFontSize,
@@ -495,8 +505,31 @@ public sealed class KineticLyricPresenter : Grid
         }
     }
 
+    private int _waveBatch;
+    private bool _waveDirty;
+
+    internal readonly struct WaveScope(KineticLyricPresenter owner) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (--owner._waveBatch == 0 && owner._waveDirty)
+                owner.ApplyCurrentWaveVisuals();
+        }
+    }
+
+    internal WaveScope BatchWaveUpdates()
+    {
+        _waveBatch++;
+        return new WaveScope(this);
+    }
+
+    internal static bool UseRtlShaping(string text) =>
+        text.Any(ch => ch is >= '\u0590' and <= '\u08FF' or >= '\uFB1D' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFC');
+
     private void ApplyCurrentWaveVisuals()
     {
+        if (_waveBatch > 0) { _waveDirty = true; return; }
+        _waveDirty = false;
         if (_currentSlots.Count == 0)
         {
             return;
@@ -597,13 +630,13 @@ public sealed class KineticLyricPresenter : Grid
 
         if (progress is not { } p)
         {
-            _currentPan.X = 0;
-            UpdateHorizontalEdgeMask(false, true, stageW);
+            _currentPan.X = _lineIsRtl ? stageW - effectiveWidth : 0;
+            UpdateHorizontalEdgeMask(_lineIsRtl, !_lineIsRtl, stageW);
             return;
         }
 
         double overflow = Math.Max(0, effectiveWidth - (stageW - 10));
-        double focusX = p * effectiveWidth;
+        double focusX = (_lineIsRtl ? 1 - p : p) * effectiveWidth;
         double targetPan = -Math.Clamp(focusX - stageW * 0.48, 0, overflow);
         _currentPan.X = targetPan * _focus;
 

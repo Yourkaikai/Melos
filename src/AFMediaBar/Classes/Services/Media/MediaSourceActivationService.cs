@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AFMediaBar.Classes.Settings;
 using System.IO;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
@@ -80,13 +81,13 @@ public sealed class MediaSourceActivationService
 
         try
         {
-            if (sourceId.Contains('!'))
+            if (sourceId.Contains('!') && QuickLaunchSettings.IsAppId(sourceId))
             {
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
-                    Arguments = $"shell:AppsFolder\\{sourceId}",
-                    UseShellExecute = true
+                    ArgumentList = { $"shell:AppsFolder\\{sourceId}" },
+                    UseShellExecute = false
                 });
                 return;
             }
@@ -109,7 +110,7 @@ public sealed class MediaSourceActivationService
         var displayName = MediaSourceNameFormatter.GetDisplayName(sourceId, Translations.Get("Service.MediaSource.Unknown"));
         if (string.IsNullOrWhiteSpace(sourceId))
             return new MediaSourceDescriptor(string.Empty, displayName, null, null);
-        if (sourceId.Contains('!'))
+        if (sourceId.Contains('!') && QuickLaunchSettings.IsAppId(sourceId))
             return new MediaSourceDescriptor(sourceId, displayName, QuickLaunchTargetKind.AppUserModelId, sourceId);
 
         foreach (var processName in _processResolver.ResolveProcessNames(sourceId))
@@ -154,12 +155,12 @@ public sealed class MediaSourceActivationService
             var target = entry.Target.Trim();
             switch (entry.Kind)
             {
-                case QuickLaunchTargetKind.AppUserModelId when target.Contains('!'):
+                case QuickLaunchTargetKind.AppUserModelId when QuickLaunchSettings.IsAppId(target):
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = "explorer.exe",
-                        Arguments = $"shell:AppsFolder\\{target}",
-                        UseShellExecute = true
+                        ArgumentList = { $"shell:AppsFolder\\{target}" },
+                    UseShellExecute = false
                     });
                     return Task.FromResult(QuickLaunchResult.Success);
                 case QuickLaunchTargetKind.Executable

@@ -161,7 +161,7 @@ public sealed partial class SettingsPersistenceServiceTests
             const string secret = "not-a-real-credential";
             SettingsManager.SetQQMusicFavoriteSettings(new(true, secret));
             states.Add(account.Text);
-            SettingsManager.SetNetEaseFavoriteSettings(new(true, secret));
+            SettingsManager.SetNetEaseFavoriteSettings(new(true, "MUSIC_U=" + secret));
             states.Add(account.Text);
             SettingsManager.SetQQMusicFavoriteSettings(new(true, null));
             states.Add(account.Text);

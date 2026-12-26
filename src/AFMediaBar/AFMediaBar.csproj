@@ -23,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
-    <Version>2.0.21</Version>
-    <ReleaseDisplayVersion>V2.0.21</ReleaseDisplayVersion>
+    <Version>2.0.22</Version>
+    <ReleaseDisplayVersion>V2.0.22</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Yourkaikai</Authors>
@@ -65,7 +65,7 @@
   <ItemGroup>
     <PackageReference Include="Dubya.WindowsMediaController" Version="2.5.6" />
     <PackageReference Include="Lyricify.Lyrics.Helper" Version="0.2.1" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" GeneratePathProperty="true" />
     <PackageReference Include="TagLibSharp" Version="2.3.0" />
     <PackageReference Include="WPF-UI" Version="4.2.0" />
     <PackageReference Include="WPF-UI.DependencyInjection" Version="4.2.0" />
@@ -119,6 +119,8 @@
     -->
     <Resource Include="Resources\Shaders\*.ps" />
     <Resource Include="Resources\Shaders\GradFlow-LICENSE.txt" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt;$(PkgMicrosoft_Web_WebView2)\NOTICE.txt"
+          Link="Licenses\WebView2-%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\COPYING" Link="COPYING" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Resources\Shaders\GradFlow-LICENSE.txt" Link="THIRD-PARTY-NOTICES-GradFlow.txt"

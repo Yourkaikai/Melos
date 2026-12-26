@@ -407,28 +407,21 @@ public sealed class MemoryPrunePolicyTests
     [TestMethod]
     public void AnyLevelChangeAppliesImmediately()
     {
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Idle, MemoryPruneLevel.None, TimeSpan.Zero));
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.Idle, TimeSpan.Zero));
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.None, MemoryPruneLevel.Suspended, TimeSpan.Zero));
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Suspended, MemoryPruneLevel.DisplayOff, TimeSpan.Zero));
+        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Idle, MemoryPruneLevel.None));
+        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.Idle));
+        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.None, MemoryPruneLevel.Suspended));
+        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Suspended, MemoryPruneLevel.DisplayOff));
     }
 
-    /// <summary>
-    /// 档位没变时的重复执行：只有会真正回收工作集的两档值得按冷却重做，空闲档不重做（再清一次缓存没有任何效果）。
-    /// Repeating while the level is unchanged: only the two levels that really reclaim the working set are worth redoing on the cooldown, while the
-    /// idle level is not, because dropping the caches again achieves nothing.
-    /// </summary>
     [TestMethod]
-    public void RepeatingIsLimitedToTheDeepLevelsAndTheCooldown()
+    public void Bug900_LockedResumeAndLongScreenOffDoNotRetrim()
     {
-        var withinCooldown = MemoryPrunePolicy.MinimumReapply - TimeSpan.FromSeconds(1);
-        var pastCooldown = MemoryPrunePolicy.MinimumReapply + TimeSpan.FromSeconds(1);
-
-        Assert.IsFalse(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.None, MemoryPruneLevel.None, pastCooldown));
-        Assert.IsFalse(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Idle, MemoryPruneLevel.Idle, pastCooldown));
-        Assert.IsFalse(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.DisplayOff, withinCooldown));
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.DisplayOff, pastCooldown));
-        Assert.IsTrue(MemoryPrunePolicy.ShouldApply(MemoryPruneLevel.Suspended, MemoryPruneLevel.Suspended, pastCooldown));
+        foreach (var level in Enum.GetValues<MemoryPruneLevel>())
+            Assert.IsFalse(MemoryPrunePolicy.ShouldApply(level, level));
+        Assert.IsFalse(MemoryPrunePolicy.NeedsProcessChange(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.Suspended));
+        Assert.IsFalse(MemoryPrunePolicy.NeedsProcessChange(MemoryPruneLevel.Suspended, MemoryPruneLevel.DisplayOff));
+        Assert.IsTrue(MemoryPrunePolicy.NeedsProcessChange(MemoryPruneLevel.DisplayOff, MemoryPruneLevel.None));
+        Assert.IsTrue(MemoryPrunePolicy.NeedsProcessChange(MemoryPruneLevel.None, MemoryPruneLevel.DisplayOff));
     }
 
     /// <summary>

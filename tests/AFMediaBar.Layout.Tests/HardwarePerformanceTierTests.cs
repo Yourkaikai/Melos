@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using AFMediaBar.Resources;
+using AFMediaBar.Classes.Services.Localization;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -431,13 +433,24 @@ public sealed class HardwarePerformanceTierTests
             $"VRAM={hw.DedicatedVramMiB} MiB, battery={power.IsOnBattery}, " +
             $"battery saver={power.IsBatterySaverActive}, remote session={power.IsRemoteSession}.");
 
-        var summary = HardwarePerformanceTierPolicy.FormatHardwareSummary(
-            HighSpecDgpu,
-            new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: true, IsRemoteSession: false));
-        StringAssert.Contains(summary, "RTX 4070");
-        StringAssert.Contains(summary, "12 GB VRAM");
-        StringAssert.Contains(summary, "32 GB RAM");
-        StringAssert.Contains(summary, "16T");
-        StringAssert.Contains(summary, "Battery Saver");
+        var original = Translations.ActiveLanguage;
+        try
+        {
+            foreach (var (language, vram, ram, cores, powerLabel) in new[]
+            {
+                (LocalizationLanguage.SimplifiedChinese, "显存 12 GB", "内存 32 GB", "16 线程", "节电模式"),
+                (LocalizationLanguage.TraditionalChinese, "顯示記憶體 12 GB", "記憶體 32 GB", "16 執行緒", "省電模式"),
+                (LocalizationLanguage.English, "12 GB VRAM", "32 GB RAM", "16 threads", "Battery Saver")
+            })
+            {
+                Translations.SetActiveLanguage(language);
+                var summary = HardwarePerformanceTierPolicy.FormatHardwareSummary(
+                    HighSpecDgpu,
+                    new PowerProfileSnapshot(IsOnBattery: true, IsBatterySaverActive: true, IsRemoteSession: false));
+                foreach (var label in new[] { "RTX 4070", vram, ram, cores, powerLabel })
+                    StringAssert.Contains(summary, label);
+            }
+        }
+        finally { Translations.SetActiveLanguage(original); }
     }
 }

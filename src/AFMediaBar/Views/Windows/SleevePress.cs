@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -116,29 +117,38 @@ internal sealed record SleevePress(BitmapSource Vinyl, Color Collar, Color Deep,
             profile[i] = (mix,(1-.47f*Smooth(.95f,1,r))*(1-.08f*(1-Smooth(.705f,.751f,r))),
                 grain,5.5f*Bell((r-.979f)*245)-6.4f*Bell((r-.989f)*276));
         }
-        var bgra = new byte[Diameter*Diameter*4];
-        for (int y = 0; y < Diameter; y++)
+        var bgra = ArrayPool<byte>.Shared.Rent(Diameter*Diameter*4);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            for (int x = 0; x < Diameter; x++)
+            // The label and the exterior are transparent and do not get overwritten in the loop.
+            bgra.AsSpan(0, Diameter*Diameter*4).Clear();
+            for (int y = 0; y < Diameter; y++)
             {
-                float dx = (2*x+1f)/Diameter-1, dy = (2*y+1f)/Diameter-1, rr = dx*dx+dy*dy;
-                if (rr < .44f || rr > 1) continue;
-                float angle = (MathF.Atan2(dx,-dy)/MathF.Tau+1)%1*Rays;
-                int a = (int)angle;
-                float f = angle-a;
-                var (mix,edge,grain,bevel) = profile[(int)(MathF.Sqrt(rr)*steps+.5f)];
-                var ink = Vector3.Lerp(Vector3.Lerp(inner[a],inner[a+1],f),Vector3.Lerp(outer[a],outer[a+1],f),mix);
-                var color = (ink + new Vector3(grain*(sheen[a]+f*(sheen[a+1]-sheen[a]))+bevel))*edge;
-                int p = 4*(y*Diameter+x);
-                bgra[p] = Channel(color.Z);
-                bgra[p+1] = Channel(color.Y);
-                bgra[p+2] = Channel(color.X);
-                bgra[p+3] = 255;
+                token.ThrowIfCancellationRequested();
+                for (int x = 0; x < Diameter; x++)
+                {
+                    float dx = (2*x+1f)/Diameter-1, dy = (2*y+1f)/Diameter-1, rr = dx*dx+dy*dy;
+                    if (rr < .44f || rr > 1) continue;
+                    float angle = (MathF.Atan2(dx,-dy)/MathF.Tau+1)%1*Rays;
+                    int a = (int)angle;
+                    float f = angle-a;
+                    var (mix,edge,grain,bevel) = profile[(int)(MathF.Sqrt(rr)*steps+.5f)];
+                    var ink = Vector3.Lerp(Vector3.Lerp(inner[a],inner[a+1],f),Vector3.Lerp(outer[a],outer[a+1],f),mix);
+                    var color = (ink + new Vector3(grain*(sheen[a]+f*(sheen[a+1]-sheen[a]))+bevel))*edge;
+                    int p = 4*(y*Diameter+x);
+                    bgra[p] = Channel(color.Z);
+                    bgra[p+1] = Channel(color.Y);
+                    bgra[p+2] = Channel(color.X);
+                    bgra[p+3] = 255;
+                }
             }
+            var texture = BitmapSource.Create(Diameter,Diameter,96,96,PixelFormats.Pbgra32,null,bgra,Diameter*4);
+            texture.Freeze();
+            return new(texture,Rgb(collar),Rgb(dark),Rgb(bloom));
         }
-        var texture = BitmapSource.Create(Diameter,Diameter,96,96,PixelFormats.Pbgra32,null,bgra,Diameter*4);
-        texture.Freeze();
-        return new(texture,Rgb(collar),Rgb(dark),Rgb(bloom));
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bgra);
+        }
     }
 }

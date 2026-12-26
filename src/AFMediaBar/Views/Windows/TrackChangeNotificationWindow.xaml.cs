@@ -201,6 +201,8 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         StopAnimations();
         AnimatedRoot.Effect = null;
         ArtworkPaint.ImageSource = null;
+        ArtworkPlaceholder.Visibility = Visibility.Visible;
+        UpdateArtworkLightVisibility();
         if (IsVisible)
             Hide();
     }
@@ -261,7 +263,7 @@ public partial class TrackChangeNotificationWindow : LayeredGlassWindow
         EntryTransform.Y = motion.UseDecorativeEffects ? (startsAtTop ? -12 : 12) : 0;
         if (motion.UseDecorativeEffects && _capsuleAnchor is { } anchor && _currentMonitor is { } monitor)
         {
-            bool vertical = anchor.Height > anchor.Width;
+            bool vertical = NotificationPlacementCalculator.IsVerticalAnchor(monitor.WorkArea, anchor);
             EntryTransform.X = vertical ? (anchor.Left < monitor.WorkArea.Left + monitor.WorkArea.Width / 2 ? -16 : 16) : 0;
             EntryTransform.Y = vertical ? 0 : (anchor.Top < monitor.WorkArea.Top + monitor.WorkArea.Height / 2 ? -16 : 16);
         }

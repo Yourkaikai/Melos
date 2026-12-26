@@ -25,7 +25,12 @@ internal sealed class SpotifyConnectionStore(string path)
                 && connection.ProtectedRefreshToken?.StartsWith(WindowsDataProtector.Prefix, StringComparison.Ordinal) == true
                 ? connection : null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (e is not (FileNotFoundException or DirectoryNotFoundException or OperationCanceledException))
+                ServiceFailureLog.Report("Spotify", e);
+            return null;
+        }
     }
 
     internal void Save(SpotifyConnection? connection)
@@ -36,11 +41,22 @@ internal sealed class SpotifyConnectionStore(string path)
             return;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(connection));
-            File.Move(temporary, path, overwrite: true);
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                JsonSerializer.Serialize(file, connection);
+                file.Flush(flushToDisk: true);
+            }
+            for (int attempt = 0; ; ++attempt)
+            {
+                try { File.Move(temporary, path, overwrite: true); break; }
+                catch (Exception error) when (attempt < 2 && error is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(25 * (attempt + 1));
+                }
+            }
         }
         finally { File.Delete(temporary); }
     }

@@ -7,6 +7,8 @@
   ui.setLanguage(new URLSearchParams(location.search).get('lang'));
   const timeline = window.focusMediaTimeline;
   const host = window.chrome?.webview;
+  for (const type of ['dragover', 'drop', 'dragstart'])
+    document.addEventListener(type, event => event.preventDefault(), true);
   const stageViewport = document.querySelector('#stage-viewport');
   const lyricPage = document.querySelector('.lyric-page');
   const bgWrap = document.querySelector('.stage-bg-wrap');
@@ -122,6 +124,7 @@
   let media = { isConnected: false, isPlaying: false, canPlayPause: false, canSeek: false, canSkipPrevious: false, canSkipNext: false,
     title: '', artist: '', position: 0, duration: 0, playbackRate: 1, receivedAt: 0,
     isFullScreen: Boolean(host), isMaximized: false, hasMultipleMonitors: false,
+    isWindowActive: host ? false : Boolean(document.hasFocus?.()),
     bilingualGlyph: '', bilingualLabel: '', bilingualTooltip: '' };
   let lyrics = [];
   let hasReceivedHostState = false;
@@ -448,7 +451,7 @@
     cancelGradFlowWarm();
     gradflowWarmTimer = setTimeout(() => {
       gradflowWarmTimer = 0;
-      if (!document.hidden) window.focusGradFlow?.prewarm?.(stage);
+      if (!document.hidden && activeStage.engine === 'gradflow' && isPopoverOpen(studioPopover)) window.focusGradFlow?.prewarm?.(stage);
     }, delayMs);
   }
 
@@ -761,7 +764,7 @@
     previewStartedAt = performance.now();
     previewPausedAge = null;
     customLineText = joined;
-    lyricDissolve = null;
+    lyricDissolve = releaseDissolve(lyricDissolve);
     hideBilingualOverlay(true);
     labInput.value = joined;
     closePopovers();
@@ -1042,7 +1045,7 @@
     syncLyricType();
     verses.clear();
     window.focusStageType.clear();
-    lyricDissolve = null;
+    lyricDissolve = releaseDissolve(lyricDissolve);
     lastBilingualLayoutKey = '';
     tick();
   }
@@ -1063,7 +1066,7 @@
   let multiEnabled = true;
   try { multiEnabled = localStorage.getItem(versePreference) !== 'off'; } catch {}
   const verses = window.createFocusVerses(document.querySelector('#verse-stack'), (line, index) => {
-    if (!multiEnabled || previewLine || !media.canSeek || lyrics[index] !== line || isAnyPopoverOpen()) return;
+    if (!multiEnabled || line.unsynced || previewLine || !media.canSeek || lyrics[index] !== line || isAnyPopoverOpen()) return;
     seekLine(line);
     stageViewport.focus({ preventScroll: true });
     if (!dockEl.inert) wake();
@@ -1428,8 +1431,13 @@
   }
 
   // Start from the visible frame, including an interrupted dissolve.
+  function releaseDissolve(dissolve) {
+    if (dissolve?.image) dissolve.image.width = dissolve.image.height = 1;
+    return null;
+  }
+
   function captureDissolve(source, previous, duration) {
-    if (motionQuery.matches || document.hidden || !lastStamp) return null;
+    if (motionQuery.matches || document.hidden || !lastStamp) return releaseDissolve(previous);
     const image = previous?.image || document.createElement('canvas');
     const w = Math.min(source.width, bgCanvas.width);
     const h = Math.min(source.height, bgCanvas.height);
@@ -1449,9 +1457,9 @@
   }
 
   function blendDissolve(ctx, dissolve, dt) {
-    if (motionQuery.matches) return null;
+    if (motionQuery.matches) return releaseDissolve(dissolve);
     dissolve.elapsed = dissolve.elapsed === null ? 0 : dissolve.elapsed + dt;
-    if (dissolve.elapsed >= dissolve.duration) return null;
+    if (dissolve.elapsed >= dissolve.duration) return releaseDissolve(dissolve);
     const p = dissolve.elapsed / dissolve.duration;
     ctx.save();
     if (ctx === lyricCtx) {
@@ -1531,10 +1539,10 @@
       paintRest(restStyle === 'dots' ? rest : null, position, staticMode || forcedColors.matches);
     // A sleeve yields to one preview, then the surrounding verses return at the cue.
     const context = multiEnabled && lyrics.length > 1 && !(rest && restStyle === 'cover');
-    const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest));
+    const multi = !previewLine && media.isConnected && !showEmpty && (context || Boolean(phrase?.rest) || Boolean(line?.native));
     const brush = inkPreview || inkOverride;
     const particleInk = brush === 'stardust' || (brush === 'auto' && activeStage.engine === 'gold');
-    if (particleInk && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
+    if (particleInk && !line?.native && media.isConnected && !previewLine && !staticMode && !forcedColors.matches &&
         !trackFade.active && !rest) {
       frame.relay = window.focusGoldMorph.at(lyrics, position, phrase?.index, isPaused);
     }
@@ -1572,11 +1580,11 @@
     if (activeStage.engine === 'sea') {
       if (backgroundDissolve) {
         if (motionQuery.matches) {
-          backgroundDissolve = null;
+          backgroundDissolve = releaseDissolve(backgroundDissolve);
         } else {
           backgroundDissolve.elapsed = backgroundDissolve.elapsed === null ? 0 : backgroundDissolve.elapsed + dt;
           if (backgroundDissolve.elapsed >= backgroundDissolve.duration) {
-            backgroundDissolve = null;
+            backgroundDissolve = releaseDissolve(backgroundDissolve);
           } else {
             const alpha = 1 - smoothOpacity(backgroundDissolve.elapsed / backgroundDissolve.duration);
             bgCanvas.style.opacity = alpha.toFixed(4);
@@ -1618,20 +1626,20 @@
     }
     // Keep the outgoing text and translation together while the scene moves on.
     if (trackFade.active) return;
-    if (!line) lyricDissolve = null;
+    if (!line) lyricDissolve = releaseDissolve(lyricDissolve);
     if (lyricCanvasHasInk) {
       lyricCtx.clearRect(0, 0, width, height);
       if (!line) window.focusStageType.clear();
     }
     if (multi) {
-      lyricDissolve = null;
+      lyricDissolve = releaseDissolve(lyricDissolve);
       if (!verses.visible) hideBilingualOverlay(true);
       // A delayed player update can cap the projected position in the
       // middle of a long note, even while the player reports "playing".
       verses.setPlaying(!isPaused && media.playbackRate > 0 && position < (media.positionLimit ?? Infinity));
-      verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek,
+      verses.render(lyrics, phrase, position, width, height, bilingualEnabled, media.canSeek && !lyrics[0]?.unsynced,
         mode === 'letters' && !staticMode, activeStage, lyricType, staticMode, media.playbackRate, context, semanticMode);
-      if (line && !rest && !staticMode && !forcedColors.matches) {
+      if (line && !line.native && !rest && !staticMode && !forcedColors.matches) {
         verses.paintInk(frame, readingStage, mode, brush, lyricCanvas.width / width);
       } else verses.detachInk();
     } else if (verses.visible) {
@@ -1645,13 +1653,15 @@
         const nextTelemetry = window.focusKineticStage.draw(lyricCtx, frame, readingStage, mode, brush, semanticMode);
         if (nextTelemetry) couplingTelemetry = nextTelemetry;
         if (bilingualEnabled && !previewLine && line.translation) {
-          const inkStyle = brush === 'auto' ? activeStage.inkStyle : brush;
+          const inkStyle = brush === 'auto' ? readingStage.inkStyle : brush;
           activePlan = window.focusStageType.layout(lyricCtx, frame, readingStage, inkStyle, semanticMode === 'cute');
         }
       } finally {
         lyricCtx.restore();
       }
     }
+    window.focusKineticStage.prepareNext(lyricCtx, frame, frame.isLive ? lyrics[frame.index + 1] : null,
+      readingStage, brush, multi ? verses : null, semanticMode, bilingualEnabled, particleInk, line);
     if (frame.relay && window.focusGoldMorph.draw(lyricCtx, frame, readingStage, multi ? verses : null,
       semanticMode === 'cute', bilingualEnabled)) lyricCanvasHasInk = true;
     if (lyricDissolve) lyricDissolve = blendDissolve(lyricCtx, lyricDissolve, dt);
@@ -1694,8 +1704,8 @@
   function releaseBackground() {
     readingChange = false;
     syncReadingInk();
-    backgroundDissolve = null;
-    lyricDissolve = null;
+    backgroundDissolve = releaseDissolve(backgroundDissolve);
+    lyricDissolve = releaseDissolve(lyricDissolve);
     gradflowReveal = null;
     gradflowUsedFallback = false;
     bgNeedsRepaint = true;
@@ -1741,8 +1751,8 @@
     } catch (err) {
       // Self-heal transient background/shader/dissolve errors so the lyric animation loop
       // never stalls permanently while music continues playing (e.g. during auto-match stage swaps).
-      backgroundDissolve = null;
-      lyricDissolve = null;
+      backgroundDissolve = releaseDissolve(backgroundDissolve);
+      lyricDissolve = releaseDissolve(lyricDissolve);
       if (stamp - lastFrameErrorAt > 4000) {
         lastFrameErrorAt = stamp;
         console.error('[Focus] Frame render recovered from error:', err);
@@ -1832,17 +1842,66 @@
   async function preparePicture(file) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024)
       throw new Error('Invalid picture');
+    // A small compressed file can still have a very large decoded surface.
+    const [width, height] = await pictureDimensions(file);
+    if (!width || !height || width * height > 64 * 1024 * 1024)
+      throw new Error('Picture resolution exceeds the decoded pixel budget');
     const bitmap = await createImageBitmap(file);
+    let canvas;
     try {
       const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
+      canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const result = await new Promise(done => canvas.toBlob(done, 'image/jpeg', .9));
       if (!result) throw new Error('Cannot encode picture');
       return result;
-    } finally { bitmap.close(); }
+    } finally {
+      if (canvas) canvas.width = canvas.height = 1;
+      bitmap.close();
+    }
+  }
+
+  async function pictureDimensions(file) {
+    // Probe headers only. A JPEG may have large EXIF / ICC segments before its
+    // frame descriptor. In that case read the rest of the bounded file once.
+    let data = new DataView(await file.slice(0, 65536).arrayBuffer());
+    if (data.byteLength >= 24 && data.getUint32(0) === 0x89504e47 &&
+        data.getUint32(4) === 0x0d0a1a0a && data.getUint32(12) === 0x49484452)
+      return [data.getUint32(16), data.getUint32(20)]; // PNG IHDR
+
+    if (data.byteLength >= 25 && data.getUint32(0) === 0x52494646 && data.getUint32(8) === 0x57454250) {
+      const format = data.getUint32(12);
+      if (format === 0x56503858 && data.byteLength >= 30) { // VP8X, 24-bit canvas dimensions minus one
+        const edge = at => 1 + data.getUint16(at, true) + (data.getUint8(at + 2) << 16);
+        return [edge(24), edge(27)];
+      }
+      if (format === 0x5650384c && data.getUint8(20) === 0x2f) { // VP8L
+        const bits = data.getUint32(21, true);
+        return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+      }
+      if (format === 0x56503820 && data.byteLength >= 30 && data.getUint16(23) === 0x9d01 && data.getUint8(25) === 0x2a)
+        return [data.getUint16(26, true) & 0x3fff, data.getUint16(28, true) & 0x3fff]; // VP8
+    }
+
+    if (data.byteLength >= 2 && data.getUint16(0) === 0xffd8) {
+      let pos = 2;
+      while (pos + 9 <= file.size) {
+        if (pos + 9 > data.byteLength) data = new DataView(await file.arrayBuffer());
+        if (data.getUint8(pos++) !== 0xff) break;
+        const marker = data.getUint8(pos++);
+        if (marker === 0xff) { pos--; continue; } // Marker fill byte
+        if (marker === 0xda || marker === 0xd9) break; // Start of scan or end of image
+        if (marker === 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+        const size = data.getUint16(pos);
+        if (size < 2 || pos + size > file.size) break;
+        if (size >= 8 && marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+          return [data.getUint16(pos + 5), data.getUint16(pos + 3)];
+        pos += size;
+      }
+    }
+    throw new Error('No supported picture header');
   }
 
   async function changePicture(file, restore = false) {
@@ -1853,6 +1912,7 @@
       const blob = restore ? await pictureStore() : file ? await preparePicture(file) : null;
       if (restore && !blob) return;
       const next = blob ? new Image(42, 28) : null;
+      if (next) next.draggable = false;
       if (next) {
         next.alt = '';
         next.src = url = URL.createObjectURL(blob);
@@ -1917,7 +1977,7 @@
       }
       backgroundDissolve = captureDissolve(bgCanvas, backgroundDissolve, 0.6);
     } else if (motionQuery.matches) {
-      backgroundDissolve = null;
+      backgroundDissolve = releaseDissolve(backgroundDissolve);
     }
 
     if (prevEngine !== next.engine) {
@@ -2024,7 +2084,7 @@
         if (previewPausedAge !== null) previewPausedAge = 0;
       }
       tick();
-    } else if (media.canSeek && !previewLine) {
+    } else if (media.canSeek && !lyrics[0]?.unsynced && !previewLine) {
       const position = timeline.positionAt(media, performance.now());
       const { previous, next } = timeline.adjacentLines(lyrics, position);
       const target = delta < 0 ? previous : next;
@@ -2178,7 +2238,7 @@
     }
     if (state?.type === 'seekResult') {
       if (!pendingSeek || state.sequence !== pendingSeek.sequence || state.trackId !== media.trackId) return;
-      if (state.error) finishSeek(state.error);
+      if (state.error || state.verified) finishSeek(state.error);
       return;
     }
     if (state?.type !== 'state') return;
@@ -2194,6 +2254,8 @@
     const fullscreenChanged = Boolean(state.isFullScreen) !== Boolean(media.isFullScreen);
     const maximizedChanged = Boolean(state.isMaximized) !== Boolean(media.isMaximized);
     const monitorsChanged = Boolean(state.hasMultipleMonitors) !== Boolean(media.hasMultipleMonitors);
+    const activeChanged = typeof state.isWindowActive === 'boolean' &&
+      state.isWindowActive !== Boolean(media.isWindowActive);
     const lastMedia = media;
     const receivedAt = performance.now();
     media = {
@@ -2209,6 +2271,7 @@
       isFullScreen: Boolean(state.isFullScreen),
       isMaximized: Boolean(state.isMaximized),
       hasMultipleMonitors: Boolean(state.hasMultipleMonitors),
+      isWindowActive: typeof state.isWindowActive === 'boolean' ? state.isWindowActive : Boolean(media.isWindowActive),
       bilingualGlyph: typeof state.bilingualGlyph === 'string' && state.bilingualGlyph.trim() ? state.bilingualGlyph.trim() : media.bilingualGlyph,
       bilingualLabel: typeof state.bilingualLabel === 'string' && state.bilingualLabel.trim() ? state.bilingualLabel.trim() : media.bilingualLabel,
       bilingualTooltip: typeof state.bilingualTooltip === 'string' && state.bilingualTooltip.trim() ? state.bilingualTooltip.trim() : media.bilingualTooltip,
@@ -2216,7 +2279,7 @@
     if (changedSong || !media.canSeek || media.duration <= 0) {
       finishSeek();
       cancelScrub();
-    } else if (pendingSeek && Math.abs(media.position - pendingSeek.position) <= 1.25) {
+    } else if (pendingSeek && confirmsSeek(pendingSeek, media)) {
       finishSeek();
     }
     if (changedSong || typeof state.sleeve === 'string') {
@@ -2235,7 +2298,10 @@
       syncAlbum(isFirstHostState);
     }
     if (!isConnected || changedTrack) lyrics = [];
-    if (isConnected && Array.isArray(state.lyrics)) lyrics = prepareFocusLyrics(state.lyrics);
+    if (isConnected && Array.isArray(state.lyrics)) {
+      lyrics = prepareFocusLyrics(state.lyrics);
+      if (state.unsynced) for (const line of lyrics) line.unsynced = line.native = true;
+    }
     if (changedSong || media.isPlaying !== lastMedia.isPlaying) {
       const canFade = (lyricCanvasHasInk || verses.visible) && !photo.active && !previewLine &&
         !document.hidden && !motionQuery.matches && !forcedColors.matches && !isAnyPopoverOpen();
@@ -2246,7 +2312,7 @@
       hideBilingualOverlay(true);
     }
     if (changedTrack) {
-      lyricDissolve = null;
+      lyricDissolve = releaseDissolve(lyricDissolve);
     }
     if (changedSong) {
       clearSongWait();
@@ -2257,6 +2323,7 @@
 
     if (languageChanged) {
       localizeMenus();
+      setDockExpanded(dockPlayback.inert);
       syncChrome();
       syncFullscreenButton();
       syncWindowChrome();
@@ -2272,6 +2339,7 @@
     if (typeof state.performanceTier === 'string') applyPerformanceTier(state.performanceTier);
     if (fullscreenChanged) handleFullscreenChange();
     else if (maximizedChanged || monitorsChanged) syncWindowChrome();
+    if (activeChanged || isFirstHostState) syncWindowActive();
     if (!scrub && !trackStrip.hidden && !dockEl.inert) syncTrackClock();
     if (!animationFrame || isFirstHostState || changedSong || Array.isArray(state.lyrics) ||
         media.isPlaying !== lastMedia.isPlaying) {
@@ -2333,9 +2401,18 @@
     finishSeek();
     dismissStatus();
     const sequence = ++seekSequence;
-    pendingSeek = { sequence, position, timer: setTimeout(() => finishSeek('seekFailed'), 4000) };
+    pendingSeek = { sequence, position, origin: timeline.positionAt(media, performance.now()),
+      rate: media.isPlaying ? media.playbackRate : 0, started: performance.now(), timer: setTimeout(() => finishSeek('seekFailed'), 4000) };
     syncTrackClock();
     host.postMessage({ type: 'seek', trackId: media.trackId, sequence, position });
+  }
+
+  function confirmsSeek(pending, state) {
+    const distance = pending.position - pending.origin;
+    const drift = pending.rate * (performance.now() - pending.started) / 1000;
+    const delta = state.position - pending.origin;
+    return Math.abs(state.position - pending.position) <= 1.25 &&
+      (distance < 0 ? delta < distance * .5 : delta > Math.max(distance * .5, drift + .1));
   }
 
   function commitScrub(trackId) {
@@ -2380,6 +2457,7 @@
   trackSeek.addEventListener('lostpointercapture', cancelScrub);
   trackSeek.addEventListener('pointercancel', cancelScrub);
   trackSeek.addEventListener('keydown', e => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === ' ') {
       e.preventDefault();
       if (!e.repeat && !scrub) togglePause();
@@ -2387,7 +2465,7 @@
     }
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) return;
     e.preventDefault();
-    if (scrub) return;
+    if (scrub || e.repeat) return;
     const step = e.key.startsWith('Page') ? 30 : 5;
     const direction = ['ArrowLeft', 'ArrowDown', 'PageDown'].includes(e.key) ? -1 : 1;
     trackSeek.value = e.key === 'Home' ? '0' : e.key === 'End' ? trackSeek.max :
@@ -2436,12 +2514,17 @@
   let statusTimer = 0;
   function dismissStatus() {
     clearTimeout(statusTimer);
+    if (stageStatus.popover && stageStatus.matches(':popover-open')) stageStatus.hidePopover();
     stageStatus.replaceChildren();
   }
 
   function scheduleStatusDismiss() {
     clearTimeout(statusTimer);
     if (!stageStatus.childNodes.length) return;
+    if (stageStatus.showPopover && !stageStatus.matches(':popover-open')) {
+      stageStatus.popover = 'manual';
+      stageStatus.showPopover();
+    }
     statusTimer = setTimeout(() => {
       if (!stageStatus.matches(':hover, :focus-within')) dismissStatus();
     }, 9000);
@@ -2473,6 +2556,11 @@
     fullBtn.setAttribute('aria-label', label);
     fullBtn.setAttribute('aria-pressed', String(active));
     fullBtn.title = label + ' (F)';
+  }
+
+  function syncWindowActive() {
+    const active = host ? Boolean(media.isWindowActive) : Boolean(document.hasFocus?.());
+    document.body.classList.toggle('is-window-active', active);
   }
 
   async function toggleFullscreen() {
@@ -2559,7 +2647,8 @@
   });
 
   function enterCinemaQuiet() {
-    if (scrub || dockHovered || isAnyPopoverOpen() || dockEl.querySelector(':focus-visible')) return;
+    if (scrub || dockHovered || dockEl.matches(':hover') || isAnyPopoverOpen() ||
+        dockEl.querySelector(':focus-visible') || document.querySelector('#verse-stack :focus-visible')) return;
     clearTimeout(hiddenTimer);
     quietEnteredAt = performance.now();
     dockEl.inert = true;
@@ -2611,6 +2700,7 @@
   });
   dockEl.addEventListener('focusin', () => wake());
   dockEl.addEventListener('focusout', () => scheduleAutoHide());
+  document.querySelector('#verse-stack').addEventListener('focusout', () => scheduleAutoHide());
   // The title bar has its own reveal zone. Moving or resizing the window never opens playback.
   function showWindowActions(show) {
     if (!windowChromeActions || !isWindowedChromeVisible()) return;
@@ -2769,7 +2859,7 @@
         if (!pictureGeneration) changePicture(null, true);
       }
       if (document.getElementById('gallery-tab-assistant').checked) {
-        scheduleIdleWork(() => window.focusGradFlow?.prewarm?.(activeStage.engine === 'gradflow' ? activeStage : 'silk'), 220);
+        scheduleGradFlowPrewarm(activeStage, 220);
       }
     } else if (page === 'type') {
       const text = resolvePhrase(performance.now())?.line?.text || t('moonlight');
@@ -2783,6 +2873,7 @@
   for (const [index, tab] of studioTabs.entries()) {
     tab.addEventListener('click', () => showStudioPage(tab.dataset.page));
     tab.addEventListener('keydown', event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const n = studioTabs.length;
       const next = { ArrowLeft: (index + n - 1) % n, ArrowRight: (index + 1) % n, Home: 0, End: n - 1 }[event.key];
       if (next == null) return;
@@ -2810,11 +2901,14 @@
   });
   studioPeek.addEventListener('lostpointercapture', finishPeek);
   studioPeek.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key !== ' ' && event.key !== 'Enter') return;
     event.preventDefault();
     studioPopover.classList.add('is-peeking');
   });
-  studioPeek.addEventListener('keyup', finishPeek);
+  studioPeek.addEventListener('keyup', event => {
+    if (event.key === ' ' || event.key === 'Enter') finishPeek();
+  });
   studioPeek.addEventListener('blur', finishPeek);
   window.addEventListener('blur', finishPeek);
 
@@ -2885,7 +2979,7 @@
       galleryScrolled = false;
     }
     if (event.target.id === 'gallery-tab-assistant') {
-      scheduleIdleWork(() => window.focusGradFlow?.prewarm?.('silk'), 220);
+      scheduleGradFlowPrewarm('silk', 220);
     }
   });
   function resetStudio() {
@@ -2962,6 +3056,8 @@
   document.addEventListener('pointerleave', () => {
     cancelReveal();
     dockHovered = false;
+    lastPtrX = -999;
+    lastPtrY = -999;
     window.focusGradFlow?.setPointer?.(0.5, 0.5, false);
     showWindowActions(false);
     scheduleAutoHide(850);
@@ -2984,6 +3080,15 @@
       clearSongWait();
       cancelGradFlowWarm();
       releaseBackground();
+      verses.clear();
+      window.focusEmojiStickers?.clear?.();
+      if (host) {
+        for (const image of [sleeve, trackArt]) {
+          image.removeAttribute('src');
+          image.hidden = true;
+        }
+        window.focusAlbum?.releaseSleeve?.();
+      }
     } else {
       lastStamp = 0;
       nextPaintAt = 0;
@@ -3046,13 +3151,14 @@
   }
 
   document.addEventListener('keydown', (e) => {
+    if (photo.active) return photo.handleKey(e);
     if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.key === 'Shift') return;
     const wasQuiet = dockEl.inert;
     const key = e.key;
     if (key === 'Tab') {
       wake();
+      if (!isAnyPopoverOpen()) showWindowActions(true);
       if (wasQuiet && !stageStatus.contains(e.target)) {
-        showWindowActions(true);
         e.preventDefault();
         const first = dockEl.querySelector('.dock__face:not([inert]) :is(button, input):enabled:not([hidden])');
         const last = dockMore.hidden ? (photoTrigger.hidden ? stageTrigger : photoTrigger) : dockMore;
@@ -3080,7 +3186,7 @@
     }
     if (e.target.isContentEditable || e.target.matches?.('input, textarea, select')) return;
     if (key === ' ' && e.target.closest?.('button, a[href]')) return;
-    if (key.startsWith('Arrow') && isAnyPopoverOpen()) return;
+    if (isAnyPopoverOpen() && !['a', 'g', 'l'].includes(key.toLowerCase())) return;
     // Very long lines in contrast themes may need several pages. Leave popovers in charge of their own scrolling.
     if ((key === 'PageDown' || key === 'PageUp') && forcedColors.matches && !isAnyPopoverOpen() &&
         lyricLive.scrollHeight > lyricLive.clientHeight) {
@@ -3090,6 +3196,10 @@
       return;
     }
     const low = key.toLowerCase();
+    if (e.repeat) {
+      if (['[', ']', 'ArrowUp', 'ArrowDown', ' '].includes(key)) e.preventDefault();
+      return;
+    }
     if (key === 'ArrowRight') { e.preventDefault(); if (!e.repeat) jumpLine(1); }
     else if (key === 'ArrowLeft') { e.preventDefault(); if (!e.repeat) jumpLine(-1); }
     else if (key === '[' || key === 'ArrowUp') { e.preventDefault(); stepStage(-1); }
@@ -3125,10 +3235,12 @@
   function watchDensity() {
     const density = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
     density.addEventListener('change', () => {
-      if (activeStage.engine === 'sea') scheduleMeasure();
+      scheduleMeasure();
       watchDensity();
     }, { once: true });
   }
+  window.addEventListener('focus', syncWindowActive);
+  window.addEventListener('blur', syncWindowActive);
   window.addEventListener('resize', scheduleMeasure);
   watchDensity();
 
@@ -3136,6 +3248,7 @@
   syncMediaChrome();
   syncBilingualChrome();
   syncFullscreenButton();
+  syncWindowActive();
   syncWindowChrome();
   host?.addEventListener('message', receiveMediaState);
   const initialStage = catalog.STAGES.some(stage => stage.id === savedScene.stage) ? savedScene.stage : defaultStage;

@@ -14,7 +14,11 @@ internal static class SodaFavorite
     internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
     {
         if (!Supports(track)) return null;
-        var before = (await Task.Run(() => SodaClientControls.Favorite(track, target, token), token).ConfigureAwait(false))?.Liked;
+        Task<SodaClientReading?> Read(bool? desired, bool? confirmation = null) =>
+            PlayerWindowAccess.ReadBoundedAsync<SodaClientReading>(SodaClientControls.SharedAccess,
+                current => Task.FromResult(SodaClientControls.Favorite(track, desired, current, confirmation)),
+                token, TimeSpan.FromSeconds(2));
+        var before = (await Read(target).ConfigureAwait(false))?.Liked;
         if (!before.HasValue || !target.HasValue || before == target) return before;
         // Soda starts the heart animation optimistically. Its own success message appears
         // only after the request finishes; a sign-in prompt or network error cannot confirm it.
@@ -22,8 +26,7 @@ internal static class SodaFavorite
         for (var i = 0; i < 20; i++)
         {
             await Task.Delay(250, token).ConfigureAwait(false);
-            var current = await Task.Run(() => SodaClientControls.Favorite(track, null, token,
-                confirmed ? null : target), token).ConfigureAwait(false);
+            var current = await Read(null, confirmed ? null : target).ConfigureAwait(false);
             if (current is null) return null;
             confirmed |= current.Confirmed;
             if (confirmed && current.Liked == target) return target;

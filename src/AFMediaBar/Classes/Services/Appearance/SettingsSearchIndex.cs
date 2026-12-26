@@ -155,6 +155,7 @@ public static class SettingsSearchIndex
         Page(SettingsPageKey.DisplayModes);
         Group(0, "Settings.Capsule.Taskbar", "Search.DisplayModes.MediaBarWidth.Description",
             "任务栏胶囊", "任务栏", "显示模式", "其他显示模式", "模式", "承载模式", "taskbar", "display mode", "宽度与材质", "寬度與材質", "width and material", "width and finish");
+        Row("FloatingCapsule.OnDesktop", "桌面胶囊", "悬浮胶囊", "边缘吸附", "固定角落", "锁定位置", "桌面膠囊", "懸浮膠囊", "鎖定位置", "desktop capsule", "floating", "snap", "lock position");
         Row("DisplayModes.GameCapsule.Title", "游戏常驻", "全屏胶囊", "游戏歌词", "遊戲常駐", "全螢幕膠囊", "game overlay", "fullscreen capsule");
         Row("DisplayModes.GameCapsule.Click.Title", "全屏允许点击", "游戏切歌", "鼠标穿透", "允許點擊", "fullscreen controls", "click through");
         Row("DisplayModes.Corner.Title", "左下角", "盲点", "贴边", "无边框", "左下角貼齊", "bottom left", "borderless");
@@ -241,6 +242,10 @@ public static class SettingsSearchIndex
             "显示出来", "顯示出來", "show again");
         Row("DesktopCard.Settings.Style.Title", "形态", "尺寸", "size", "style", "宽幅旗舰", "寬幅旗艦", "widescreen", "竖版唱片", "直版唱片",
             "portrait", "极简歌词条", "極簡歌詞條", "lyric bar", "strip", "方形黑胶", "方形黑膠", "square", "sleeve");
+        Row("DesktopCard.Style.Turntable", "斜口唱片", "turntable");
+        Row("DesktopCard.Style.LandscapeVinyl", "横版唱片", "橫版唱片", "landscape vinyl");
+        Row("DesktopCard.Material.Motion", "水纹", "水紋", "极光动效", "極光動效", "water", "aurora");
+        Row("DesktopCard.Material.DarkText", "深色文字", "dark text");
         Row("DesktopCard.Material.Title", "桌面卡片材质", "桌面卡片背景", "桌面卡片透明", "磨砂", "封面取色", "桌面卡片纯色",
             "桌面卡片材質", "桌面卡片純色", "desktop card material", "desktop card background", "clear", "matte", "solid");
         Row("DesktopCard.Settings.Topmost.Title", "置顶", "topmost");
@@ -275,6 +280,7 @@ public static class SettingsSearchIndex
         Row("Media.SourceFilter.Title", "允许列表", "白名单", "过滤", "filter");
         Row("Media.AllowOtherSources.Title", "浏览器", "瀏覽器", "网页", "網頁", "网页来源", "网页播放", "浏览器播放", "忽略网页",
             "網頁來源", "網頁播放", "瀏覽器播放", "忽略網頁", "browser", "web", "browser source", "web playback", "其他播放器", "PotPlayer", "VLC");
+        Row("Media.IdleBrowser.Title", "自动跟随网页", "自動跟隨網頁", "浏览器自动切换", "音樂優先", "音乐优先", "auto follow browser", "idle browser");
         Row("Media.SourceList.Title", "已检测来源", "已偵測來源", "检测到的来源", "偵測到的來源", "detected players", "detected sources", "source list");
         Row("Media.SourceList.AddToQuickLaunch", "加入打开列表", "加入開啟清單", "add to launch list");
         Row("Media.Diagnostic.Title", "未连接播放器", "未連線播放器", "disconnected players",
@@ -324,6 +330,7 @@ public static class SettingsSearchIndex
 
         Group(4, "Common.Group.RestLayerComponents", "Search.MediaAndNotifications.RestLayerComponents.Description", "均衡");
         Row("Media.Spectrum.Visible.Title", "频谱", "頻譜", "显示频谱", "关闭频谱", "關閉頻譜", "隐藏频谱", "spectrum", "turn off spectrum");
+        Row("Media.Spectrum.Voiceprint.Title", "声纹", "聲紋", "歌词声纹", "歌詞聲紋", "声纹波形", "voiceprint", "lyric waveform");
         Row("Media.Spectrum.Style.Title", "波形", "波形图", "像素", "像素柱状图", "点阵", "对称", "上下对称");
         Row("Media.Spectrum.BandCount.Title", "柱子数量");
         Row("Media.Spectrum.ContentHeight.Title");
@@ -402,6 +409,7 @@ public static class SettingsSearchIndex
         LyricSource(LyricsSourceCatalog.SodaMusic, "汽水", "汽水歌词", "汽水歌詞", "soda", "soda lyrics");
         LyricSource(LyricsSourceCatalog.Lrclib);
         Row("Lyrics.Row.MatchStrictness.Title", "匹配", "严格", "match", "strict");
+        Row("Lyrics.Separators.Title", "艺术家分隔符", "藝術家分隔符", "歌手分隔符", "artist separators");
         Row("Lyrics.Sources.Reset.Title");
         Row("Lyrics.Sources.MoveUp", "上移歌词源");
         Row("Lyrics.Sources.MoveDown", "下移歌词源");

@@ -116,12 +116,13 @@ internal static class TaskbarPopupPlacement
         if (handle == IntPtr.Zero || work.Width <= 0 || work.Height <= 0)
             return;
 
-        var sx = monitor.dpiX / 96d;
-        var sy = monitor.dpiY / 96d;
+        var sx = Math.Max(1, monitor.dpiX / 96d);
+        var sy = Math.Max(1, monitor.dpiY / 96d);
         window.MinWidth = Math.Min(window.MinWidth, work.Width / sx);
         window.MaxWidth = Math.Min(maximumWidth, work.Width / sx);
         window.MaxHeight = Math.Min(maximumHeight, work.Height / sy);
         window.UpdateLayout();
+        var before = System.Windows.Media.VisualTreeHelper.GetDpi(window);
         var size = new Size(Math.Ceiling(window.ActualWidth * sx), Math.Ceiling(window.ActualHeight * sy));
         Point origin;
         if (bounds is { } target)
@@ -139,5 +140,20 @@ internal static class TaskbarPopupPlacement
         }
         NativeMethods.SetWindowPos(handle, -1, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
             NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        if (window.IsVisible && System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX != before.DpiScaleX)
+        {
+            window.UpdateLayout();
+            var actual = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+            if (bounds is { } current && actual.DpiScaleX == sx && actual.DpiScaleY == sy)
+            {
+                var anchor = current.ToRect();
+                var resolved = ResolveAnchorEdge(work, anchor, edge);
+                var gap = Math.Round(8 * (resolved is TaskbarEdge.Left or TaskbarEdge.Right ? sx : sy));
+                origin = CalculateOrigin(work, anchor, new Size(Math.Ceiling(window.ActualWidth * sx),
+                    Math.Ceiling(window.ActualHeight * sy)), gap, alignRight, resolved);
+                NativeMethods.SetWindowPos(handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+            }
+        }
     }
 }

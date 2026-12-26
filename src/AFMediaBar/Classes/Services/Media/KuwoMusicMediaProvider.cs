@@ -18,7 +18,7 @@ namespace AFMediaBar.Classes.Services;
 /// Combines window-caption metadata with read-only shared memory (<c>Local\kwplayobject.section</c>) for low-overhead timeline polling,
 /// minimized/modal-safe transport and seeking, plus Melos online lyrics and artwork enrichment with bounded LRU caches and memory pruning.
 /// </summary>
-internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable
+internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, IPanelIdleMemoryPrunable, INativeSessionFallback
 {
     private const int ActivePollMilliseconds = 500;
     private const int PausedPollMilliseconds = 1_500;
@@ -92,22 +92,18 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.KuwoIdFragments);
 
     /// <inheritdoc />
+    private bool CanPoll() => !_isDisposed && !_nativeActive && _pruneLevel < MemoryPruneLevel.DisplayOff &&
+        MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+
     public void Start()
     {
-        if (_isDisposed || _nativeActive || _pruneLevel >= MemoryPruneLevel.DisplayOff || _cancellation is not null)
-        {
-            return;
-        }
-
-        var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
-        _ = Task.Run(() => PollAsync(cancellation, cancellation.Token), CancellationToken.None);
+        MediaProviderPolling.Start(ref _cancellation, CanPoll, PollAsync);
     }
 
     /// <inheritdoc />
     public void ForceRefreshNow()
     {
-        if (_isDisposed || _nativeActive || _pruneLevel >= MemoryPruneLevel.DisplayOff)
+        if (!CanPoll())
         {
             return;
         }
@@ -117,9 +113,13 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
     }
 
     /// <inheritdoc />
-    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot) =>
+        SetNativeSessionActive(snapshot.IsConnected && CanHandle(snapshot.SourceId));
+
+    void INativeSessionFallback.SetNativeSessionActive(bool active) => SetNativeSessionActive(active);
+
+    private void SetNativeSessionActive(bool native)
     {
-        bool native = snapshot.IsConnected && CanHandle(snapshot.SourceId);
         if (native == _nativeActive)
         {
             return;
@@ -388,19 +388,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
 
     private void StopPolling()
     {
-        var cancellation = Interlocked.Exchange(ref _cancellation, null);
-        if (cancellation is null)
-        {
-            return;
-        }
-
-        try
-        {
-            cancellation.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        MediaProviderPolling.Stop(ref _cancellation);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -415,7 +403,13 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
         if (e.PropertyName == nameof(AppSettings.SmtcSourceFilter) ||
             e.ResetScope is SettingsResetScope.ExtraFeatures or SettingsResetScope.All)
         {
-            SignalWake();
+            if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
+            {
+                StopPolling();
+                ClearActiveTrack();
+                return;
+            }
+            ForceRefreshNow();
         }
     }
 
@@ -458,7 +452,7 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
                     KuwoClientControls.Access.Release();
                 }
 
-                if (_isDisposed || _nativeActive || _pruneLevel >= MemoryPruneLevel.DisplayOff)
+                if (token.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _cancellation), cancellation) || !CanPoll())
                 {
                     break;
                 }
@@ -677,15 +671,17 @@ internal sealed class KuwoMusicMediaProvider : IControllableMediaSourceProvider,
                 MatchStrictness: settings.LyricsMatchStrictness,
                 FilterInfoLines: settings.LyricsInfoLineFilterEnabled,
                 SourceAppId: PrimarySourceId,
-                ArtistSeparators: settings.LyricsArtistSeparators.Separators);
+                ArtistSeparators: settings.LyricsArtistSeparators.Separators)
+                { ChoiceDurationSeconds = reading.DurationSeconds };
 
+            var binding = new LyricsCache.Binding(request);
             var result = await _lyricsService!.GetLyricsAsync(request, lookup.Token, ShowLyrics).ConfigureAwait(false);
             if (!IsCurrentLookup())
             {
                 return;
             }
 
-            _lyricsCache.Set(trackKey, result);
+            _lyricsCache.Set(trackKey, result, binding);
             if (result is not null)
             {
                 ShowLyrics(result);

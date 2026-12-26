@@ -28,6 +28,59 @@ internal static partial class KugouClientControls
         return title.Length > 0;
     }
 
+    // For native title-only metadata, read a clock without making this window a control target.
+    private static KugouClientState? ReadCaptionLyricsClock(MediaSnapshot track, bool uniqueNativeSession,
+        CancellationToken token)
+    {
+        if (!CanRecoverCaptionArtist(track, uniqueNativeSession)) return null;
+        var (window, pid) = FindWindow(null, requireSingle: true);
+        if (window == 0) return null;
+        var acquired = new List<IAccessible>();
+        try
+        {
+            var first = CaptionArtist(track.Title, ReadCaption(window));
+            if (first is null || OpenAccessibility(window, acquired) is not { } root ||
+                FindFooter(root, FooterSearchDepth, token, acquired) is not { } footer ||
+                !TryReadUniqueClock(footer, token, acquired, out var position, out var duration) ||
+                !BackgroundPlayerWindow.Owns(window, pid)) return null;
+            return ConfirmCaptionClock(track, first, ReadCaption(window), position, duration, DateTimeOffset.UtcNow);
+        }
+        catch (Exception error) when (IsAccessibilityFailure(error)) { return null; }
+        finally { ReleaseAll(acquired); }
+    }
+
+    internal static bool CanRecoverCaptionArtist(MediaSnapshot track, bool uniqueNativeSession) =>
+        uniqueNativeSession && track.KugouSession is not null && !track.IsPlaybackChanging &&
+        string.IsNullOrWhiteSpace(track.Artist) && IsPlayable(track);
+
+    private static string? CaptionArtist(string title, string caption)
+    {
+        if (!TryReadCaptionTrack(caption, out var displayed, out var artist) ||
+            string.IsNullOrWhiteSpace(artist) || artist.Contains('…') || artist.Contains("...", StringComparison.Ordinal) ||
+            displayed.Contains('…') || displayed.Contains("...", StringComparison.Ordinal)) return null;
+        // The normal title matcher also accepts e.g. Studio vs Live. That is too weak here.
+        return NormalizeTrackText(displayed) == NormalizeTrackText(title) ? artist : null;
+    }
+
+    internal static KugouClientState? ConfirmCaptionClock(MediaSnapshot track, string firstArtist, string caption,
+        double position, double duration, DateTimeOffset now)
+    {
+        if (firstArtist != CaptionArtist(track.Title, caption) ||
+            !double.IsFinite(duration) || duration <= 0 || !double.IsFinite(position) || position < 0 || position > duration ||
+            track.Duration > 0 && Math.Abs(track.Duration - duration) >= 1.5) return null;
+
+        // A title update can precede Windows' new timeline. Reject the old clock while the two disagree.
+        if (track.Position > 0)
+        {
+            var elapsed = track.IsPlaying && track.TimelineUpdatedAt != default
+                ? Math.Max(0, (now - track.TimelineUpdatedAt).TotalSeconds) : 0;
+            var predicted = track.Position + elapsed * track.PlaybackRate;
+            if (Math.Abs(position - predicted) > 2) return null;
+        }
+        return new KugouClientState(position, duration, now, MediaRepeatMode.Unavailable,
+            CaptionLyricsArtist: firstArtist);
+    }
+
     internal static async Task<(Track? Track, bool Busy)> DiscoverAsync(CancellationToken token)
     {
         if (!Access.Wait(0, token)) return (null, true);
@@ -124,7 +177,7 @@ internal static partial class KugouClientControls
             button.accDoDefaultAction(0);
             return track;
         }
-        catch (Exception e) when (IsAccessibilityFailure(e) || e is UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (IsAccessibilityFailure(e)) { return null; }
         finally { ReleaseAll(acquired); }
     }
 }

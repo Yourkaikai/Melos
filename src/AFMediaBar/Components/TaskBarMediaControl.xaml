@@ -609,6 +609,7 @@
                               MouseLeftButtonUp="SongTitleContainer_MouseLeftButtonUp"
                               Width="{Binding ElementName=SongInfoStackPanel, Path=Width}"
                               Height="{Binding ElementName=SongInfoStackPanel, Path=Height}">
+                            <local:CapsuleVoiceprint x:Name="SongVoiceprint" IsHitTestVisible="False" Focusable="False" />
                             <StackPanel x:Name="SongMetadataPanel" VerticalAlignment="Center" Margin="0">
                                 <Border x:Name="SongTitleContainer" Height="20" ClipToBounds="True" Cursor="Hand" Tag="MediaAction"
                                         VerticalAlignment="Center"

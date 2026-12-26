@@ -290,7 +290,7 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
         var handoff = CapsuleFlight.TypeHandoff(flight.AmbientFieldOpacity);
         double r = Math.Max(flight.CornerRadius, 10);
         dc.DrawEllipse(_light, null, pos, bounds.Width * .8, bounds.Height);
-        dc.PushClip(new RectangleGeometry(bounds, r, r));
+        dc.PushClip(Frozen(new RectangleGeometry(bounds, r, r)));
         Box(dc, _shell, bounds, r);
         if (handoff.Image > 0)
         {
@@ -330,8 +330,8 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
             dc.DrawEllipse(Glass, _rim, cursor, 7.5, 7.5);
             dc.Pop();
         }
-        dc.PushTransform(new TranslateTransform(cursor.X, cursor.Y));
-        dc.PushTransform(new ScaleTransform(.9 - .15 * f.Pressure, .9 - .15 * f.Pressure));
+        dc.PushTransform(Frozen(new TranslateTransform(cursor.X, cursor.Y)));
+        dc.PushTransform(Frozen(new ScaleTransform(.9 - .15 * f.Pressure, .9 - .15 * f.Pressure)));
         dc.DrawGeometry(Ink, CursorEdge, Pointer);
         dc.Pop();
         dc.Pop();
@@ -340,8 +340,8 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
 
     private void DrawCapsule(DrawingContext dc, Point center, double scale, double folded)
     {
-        dc.PushTransform(new TranslateTransform(center.X, center.Y));
-        dc.PushTransform(new ScaleTransform(scale, scale));
+        dc.PushTransform(Frozen(new TranslateTransform(center.X, center.Y)));
+        dc.PushTransform(Frozen(new ScaleTransform(scale, scale)));
         double width = 188 - 150 * folded;
         // Slow the real pickup down just enough to see the little album card.
         double fold = !_reduced && _frame.Lesson == CapsuleLesson.Lift ?
@@ -356,7 +356,7 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
         Box(dc, Brushes.Transparent, shell, pose.Corner, _rim);
         dc.Pop();
         Point pivot = pose.Album;
-        dc.PushTransform(new RotateTransform(_frame.Angle, pivot.X, 0));
+        dc.PushTransform(Frozen(new RotateTransform(_frame.Angle, pivot.X, 0)));
         dc.DrawEllipse(_cover, Edge, pivot, pose.Radius, pose.Radius);
         if (_cover == Brushes.Transparent)
         {
@@ -367,8 +367,8 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
         dc.Pop();
         if (folded < .8 && pose.Content > 0)
         {
-            dc.PushClip(new RectangleGeometry(new Rect(pivot.X + 17, -13, width - 40, 26)));
-            dc.PushTransform(new TranslateTransform(75 * folded, 0));
+            dc.PushClip(Frozen(new RectangleGeometry(new Rect(pivot.X + 17, -13, width - 40, 26))));
+            dc.PushTransform(Frozen(new TranslateTransform(75 * folded, 0)));
             dc.PushOpacity((1 - folded / .8) * pose.Content);
             Text(dc, _title, 12, Ink, -54, -3, 80, true);
             Box(dc, Glass, new(-54, 8, 76, 1.5), .75);
@@ -377,14 +377,14 @@ internal sealed class CapsuleGestureGuide : FrameworkElement
                 Text(dc, Translations.Get("CapsuleGuide.Badge"), 11, _accent, 34, 0, 45, true, true);
             else
             {
-                dc.PushTransform(new TranslateTransform(42, 0));
-                dc.PushTransform(new ScaleTransform(-1, 1));
+                dc.PushTransform(Frozen(new TranslateTransform(42, 0)));
+                dc.PushTransform(Frozen(new ScaleTransform(-1, 1)));
                 dc.DrawGeometry(Subtle, null, Skip);
                 dc.Pop();
                 dc.Pop();
                 Box(dc, Ink, new(53, -5, 2.5, 10), .6);
                 Box(dc, Ink, new(58, -5, 2.5, 10), .6);
-                dc.PushTransform(new TranslateTransform(72, 0));
+                dc.PushTransform(Frozen(new TranslateTransform(72, 0)));
                 dc.DrawGeometry(Subtle, null, Skip);
                 dc.Pop();
             }

@@ -35,13 +35,13 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private const int DwmNcRenderingPolicy = 2;
     private const int DwmNcRenderingDisabled = 1;
     private const uint SwpFrameChanged = 0x0020;
-    private const int MaximumInlineHighlights = 4;
+    private const int MaximumAnimatedHighlights = 4;
     private const int ContentSizeAttemptCount = 3;
     private const double ContentSizeTolerance = 0.5;
     private const double PreviewDownloadDurationSeconds = 5.8;
 
-    private static readonly SolidColorBrush HighlightTextBrush = CreateFrozenBrush(0x32, 0x30, 0x2B);
-    private static readonly SolidColorBrush TrackNumberBrush = CreateFrozenBrush(0xBA, 0x37, 0x19);
+    private static readonly SolidColorBrush HighlightTextBrush = CreateFrozenBrush(0xDF, 0xE1, 0xE5);
+    private Brush TrackNumberBrush => (Brush)Resources["UpdateArrow"];
 
     private static UpdateCeremonyCardWindow? _activeInstance;
     private static CapsuleUpdateBannerState _currentCapsuleBanner = CapsuleUpdateBannerState.Inactive;
@@ -58,7 +58,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private bool _renderLoopSubscribed;
     private bool _isClosing;
     private bool _hasUserMovedWindow;
-    private bool _liveInstallRequested;
     private bool _liveInstallTriggered;
     private long _lastFrameTimestamp;
     private double _targetProgress;
@@ -195,7 +194,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         ShowActivated = UpdateCardWindowPolicy.ShouldActivateOnPresent(userInitiated);
 
         InitializeComponent();
-        CardDitherVeil.Fill = BlueNoiseDitherBrush.LightSurface;
+        BlueNoiseDitherBrush.Apply(CardDitherVeil, System.Windows.Shapes.Shape.FillProperty, false);
+        ApplyAlbumTone(MediaSessionService.Current?.CurrentSnapshot?.Artwork);
 
         // Attach to shared layered per-pixel pipeline so WPF-UI FluentWindow never paints
         // an opaque rectangular backdrop or leaks ApplicationThemeManager.Changed on close (BUG-099).
@@ -213,7 +213,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         // If opened while a download/verification is already in flight, land directly on progress view.
         if (!_isPreviewMode && _currentState.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying)
         {
-            _liveInstallRequested = true;
             EnterProgressStage(animateTransition: false);
             ApplyLiveProgressState(_currentState);
         }
@@ -249,6 +248,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         base.OnSourceInitialized(e);
         ApplyBorderlessPerPixelFrame(new WindowInteropHelper(this).Handle);
+        _displaySource = PresentationSource.FromVisual(this) as HwndSource;
+        _displaySource?.AddHook(ObserveDisplayChange);
     }
 
     private void ApplyBorderlessPerPixelFrame(IntPtr handle)
@@ -372,6 +373,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         // Initial unmoved placement anchors to the primary monitor work area so off-screen (-10000,-10000)
         // staging never pulls the window onto a leftmost secondary monitor; dragged windows clamp to their current monitor.
         var workArea = SystemParameters.WorkArea;
+        FitCard(workArea);
         var width = ActualWidth > 1 ? ActualWidth : Width;
         var height = ActualHeight > 1 ? ActualHeight : Math.Max(260, CardRoot.DesiredSize.Height);
 
@@ -385,6 +387,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private void ClampToCurrentWorkArea()
     {
         var workArea = GetCurrentWorkArea();
+        FitCard(workArea);
         var width = ActualWidth > 1 ? ActualWidth : Width;
         var height = ActualHeight > 1 ? ActualHeight : Math.Max(260, CardRoot.DesiredSize.Height);
 
@@ -441,7 +444,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
         var rowDuration = TimeSpan.FromMilliseconds(220);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        for (var index = 0; index < _changelogRows.Count; index++)
+        for (var index = 0; index < Math.Min(MaximumAnimatedHighlights, _changelogRows.Count); index++)
         {
             var (row, shift) = _changelogRows[index];
             var delay = TimeSpan.FromMilliseconds(60 + index * 38);
@@ -483,9 +486,10 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         HeadlineText.Text = _currentState.IsReady
             ? ResolveText("Update.Card.Phase.Convergence", "新版本已准备就绪")
             : string.IsNullOrWhiteSpace(title) || string.Equals(title, $"Melos {targetDisplay}", StringComparison.OrdinalIgnoreCase)
-                ? ResolveFormat("Update.Card.HeadlineDefault", "Melos {0} 已可更新", targetDisplay)
+                ? ResolveText("Update.Card.HeadlineDefault", "发现新版本")
                 : title;
 
+        HeadlineText.ToolTip = HeadlineText.Text == title ? title : null;
         if (_stage == CardStage.Invitation)
             Turntable.SetSleeve(false, _currentState.IsReady, animateReturn, waitForArm: animateReturn);
         PreviewNotice.Visibility = _isPreviewMode ? Visibility.Visible : Visibility.Collapsed;
@@ -549,7 +553,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private void NotesScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         var notes = (ScrollViewer)sender;
-        notes.OpacityMask = notes.ScrollableHeight - notes.VerticalOffset > 1
+        notes.OpacityMask = !SystemParameters.HighContrast && notes.ScrollableHeight - notes.VerticalOffset > 1
             ? (Brush)FindResource("NotesFade") : null;
     }
 
@@ -576,15 +580,17 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         }
 
         bool hasNotesUrl = !string.IsNullOrWhiteSpace(releaseNotesUrl);
-        int inlineCount = UpdateCardWindowPolicy.ResolveInlineChangelogCount(cleaned.Count, MaximumInlineHighlights, hasNotesUrl);
+        // The manifest parser already bounds the list. All entries are readable offline.
+        ChangelogCard.Visibility = Visibility.Visible;
 
-        for (var i = 0; i < inlineCount; i++)
+        for (var i = 0; i < cleaned.Count; i++)
         {
-            var shift = new TranslateTransform(0, IsReducedMotion ? 0 : 8);
+            var cascade = i < MaximumAnimatedHighlights && !IsReducedMotion;
+            var shift = new TranslateTransform(0, cascade ? 8 : 0);
             var row = new Grid
             {
                 Margin = i == 0 ? new Thickness(0) : new Thickness(0, 7, 0, 0),
-                Opacity = IsReducedMotion ? 1 : 0,
+                Opacity = cascade ? 0 : 1,
                 RenderTransform = shift
             };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -595,18 +601,18 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 Text = (i + 1).ToString("00", CultureInfo.InvariantCulture),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 12,
-                Margin = new Thickness(0, 2, 13, 0),
+                Margin = new Thickness(0, 3, 11, 0),
                 VerticalAlignment = VerticalAlignment.Top,
-                Foreground = TrackNumberBrush
+                Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : TrackNumberBrush
             });
 
             var text = new TextBlock
             {
                 Text = cleaned[i],
-                FontSize = 12.5,
-                LineHeight = 19,
+                FontSize = 13,
+                LineHeight = 20,
                 LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                Foreground = HighlightTextBrush,
+                Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : HighlightTextBrush,
                 TextWrapping = TextWrapping.Wrap
             };
             Grid.SetColumn(text, 1);
@@ -616,14 +622,13 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             _changelogRows.Add((row, shift));
         }
 
-        int moreCount = UpdateCardWindowPolicy.ResolveChangelogMoreCount(cleaned.Count, inlineCount);
-        if (moreCount > 0 || hasNotesUrl)
+        if (hasNotesUrl)
         {
-            ChangelogMoreText.Text = moreCount > 0
-                ? ResolveFormat("Update.Card.MoreHighlights", "另有 {0} 项更新", moreCount)
+            ChangelogMoreText.Text = cleaned.Count > 1
+                ? ResolveFormat("Update.Card.HighlightsCount", "共 {0} 项更新", cleaned.Count)
                 : string.Empty;
             ViewFullChangelogLabel.Text = ResolveText("Update.Card.Action.ViewFullChangelog", "查看完整更新日志");
-            ViewFullChangelogButton.Visibility = hasNotesUrl ? Visibility.Visible : Visibility.Collapsed;
+            ViewFullChangelogButton.Visibility = Visibility.Visible;
             ChangelogFooterRow.Visibility = Visibility.Visible;
         }
         else
@@ -898,7 +903,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         StopPreviewTimer();
 
         _stage = CardStage.Invitation;
-        _liveInstallRequested = false;
         _liveInstallTriggered = false;
 
         CeremonyPrimaryActionButton.IsDefault = false;
@@ -917,11 +921,11 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => HandleLiveStateChanged(state));
+            Dispatcher.BeginInvoke(() => HandleLiveStateChanged(_updateService?.CurrentState ?? state));
             return;
         }
 
-        HandleLiveStateChanged(state);
+        HandleLiveStateChanged(_updateService?.CurrentState ?? state);
     }
 
     private void HandleLiveStateChanged(UpdateState state)
@@ -951,7 +955,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
 
             if (state.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying)
             {
-                _liveInstallRequested = true;
                 EnterProgressStage(animateTransition: IsVisible);
                 ApplyLiveProgressState(state);
             }
@@ -1061,8 +1064,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 break;
 
             case UpdatePhase.Available:
-                if (!_liveInstallRequested)
-                    ReturnToInvitationStage();
+                ReturnToInvitationStage();
                 break;
 
             case UpdatePhase.Skipped or UpdatePhase.UpToDate:
@@ -1204,9 +1206,17 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         CapsuleBannerStateChanged?.Invoke(state);
     }
 
+    internal static void SetScreenOff(bool off)
+    {
+        if (_activeInstance is not { } card) return;
+        if (off) card.StopRenderLoop();
+        else if (card.IsVisible) card.StartRenderLoop();
+    }
+
     private void StartRenderLoop()
     {
-        if (_renderLoopSubscribed || _isClosing || _liveInstallTriggered || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
+        if (MemoryPruneCoordinator.Current?.CurrentLevel >= AFMediaBar.Classes.Abstractions.MemoryPruneLevel.DisplayOff ||
+            _renderLoopSubscribed || _isClosing || _liveInstallTriggered || IsReducedMotion || _isMinimizedToCapsule || _stage != CardStage.ActiveProgress)
             return;
 
         _renderLoopSubscribed = true;
@@ -1288,6 +1298,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     private void ApplyMotionCapability()
     {
         var decorative = !IsReducedMotion;
+        ApplyContrast(SystemParameters.HighContrast);
+        AmbientShadow.Visibility = ContactShadow.Visibility = decorative ? Visibility.Visible : Visibility.Collapsed;
         if (!decorative)
         {
             bool finished = _stage is CardStage.Ready or CardStage.PreviewFinale || _liveInstallTriggered;
@@ -1448,7 +1460,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             return;
         }
 
-        _liveInstallRequested = !_isPreviewMode;
         EnterProgressStage(animateTransition: true);
 
         if (!_isPreviewMode && _updateService is not null &&
@@ -1521,7 +1532,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
                 return;
             }
 
-            _liveInstallRequested = false;
             _updateService?.CancelDownload();
             ReturnToInvitationStage();
             return;
@@ -1552,7 +1562,6 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             var action = UpdatePresentationPolicy.ResolvePrimaryAction(_currentState);
             if (action == UpdatePrimaryAction.Download)
             {
-                _liveInstallRequested = true;
                 EnterProgressStage(animateTransition: true);
                 _updateService.StartDownload();
             }
@@ -1612,6 +1621,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
     {
         if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
             Dispatcher.BeginInvoke(ApplyMotionCapability);
+        if (e.PropertyName == nameof(SystemParameters.WorkArea))
+            Dispatcher.BeginInvoke(RepositionAfterSizeChange);
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -1649,6 +1660,8 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
         StopPreviewTimer();
 
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+        _displaySource?.RemoveHook(ObserveDisplayChange);
+        _displaySource = null;
         Translations.LanguageChanged -= OnLanguageChanged;
         if (_updateService is not null)
             _updateService.UpdateStateChanged -= OnUpdateStateChanged;
@@ -1699,7 +1712,7 @@ public partial class UpdateCeremonyCardWindow : LayeredGlassWindow
             Changelog:
             [
                 ResolveText("Update.Card.Demo.Highlight1", "唱针跟着下载进度向内移动"),
-                ResolveText("Update.Card.Demo.Highlight2", "红线标出波形已走过的位置"),
+                ResolveText("Update.Card.Demo.Highlight2", "波形上的细线标记下载进度"),
                 ResolveText("Update.Card.Demo.Highlight3", "最小化后，下载会在后台继续"),
                 ResolveText("Update.Card.Demo.Highlight4", "点一下任务栏胶囊就能回来")
             ],

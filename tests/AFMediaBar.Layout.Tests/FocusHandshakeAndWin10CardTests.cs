@@ -351,7 +351,7 @@ public sealed class FocusHandshakeAndWin10CardTests
         var folder = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
         string viewer = File.ReadAllText(Path.Combine(folder, "viewer.js"));
         StringAssert.Contains(viewer, "timeline.presentationAt(lyrics, position, media.duration, multiEnabled && lyrics.length > 1)");
-        StringAssert.Contains(viewer, "if (!line) lyricDissolve = null;");
+        StringAssert.Contains(viewer, "if (!line) lyricDissolve = releaseDissolve(lyricDissolve);");
         StringAssert.Contains(viewer, "timeline.translationOpacity(offset)");
         StringAssert.Contains(viewer, "updateBilingualOverlay(line ? phrase : null, frame, activePlan)");
     }
@@ -414,12 +414,37 @@ public sealed class FocusHandshakeAndWin10CardTests
         StringAssert.Contains(viewerJs, "type: 'requestState'");
         StringAssert.Contains(viewerJs, "stopReadyRetry()");
         // Keep the viewer and stylesheet on the same revision when the host caches assets.
-        const string revision = "?v=20261224-studio";
+        const string revision = "?v=20261226-focus";
         StringAssert.Contains(focusHtml, "script.src = name + '" + revision + "'");
         StringAssert.Contains(focusHtml, "stage.css" + revision);
         StringAssert.Contains(focusHtml, "studio.css" + revision);
         StringAssert.Contains(focusHtml, "verse-art.css" + revision);
         StringAssert.Contains(focusHtml, "'brush-swatches.js'");
+    }
+
+    [TestMethod]
+    public void Bug724_FocusHostPublishesWindowActiveStateOnActivationAndDeactivation()
+    {
+        string repo = ResolveRepoRoot();
+        string host = File.ReadAllText(Path.Combine(repo, "src", "AFMediaBar", "Views", "Windows", "FocusLyricsWindow.cs"));
+        string css = File.ReadAllText(Path.Combine(repo, "src", "AFMediaBar", "Assets", "Focus", "stage.css"));
+        string viewer = File.ReadAllText(Path.Combine(repo, "src", "AFMediaBar", "Assets", "Focus", "viewer.js"));
+
+        StringAssert.Contains(host, "public bool IsWindowActive { get; init; }");
+        StringAssert.Contains(host, "IsWindowActive = IsActive");
+
+        int deactivatedStart = host.IndexOf("private void OnWindowDeactivated(", StringComparison.Ordinal);
+        Assert.IsTrue(deactivatedStart >= 0);
+        string deactivatedBody = host[deactivatedStart..host.IndexOf("private void OnStateAckRetryTick(", deactivatedStart, StringComparison.Ordinal)];
+        StringAssert.Contains(deactivatedBody, "PublishState();");
+
+        StringAssert.Contains(css, "body.is-fullscreen.is-window-active.is-quiet {");
+        StringAssert.Contains(css, "body.is-fullscreen.is-window-active.is-quiet .verse:not(:disabled) { cursor: none; }");
+        StringAssert.Contains(css, "body.is-fullscreen.is-window-active #photo { cursor: none; }");
+        string verseArtCss = File.ReadAllText(Path.Combine(repo, "src", "AFMediaBar", "Assets", "Focus", "verse-art.css"));
+        Assert.IsFalse(verseArtCss.Contains("body:not(.is-quiet) .verse", StringComparison.Ordinal));
+        StringAssert.Contains(viewer, "function syncWindowActive()");
+        StringAssert.Contains(viewer, "document.body.classList.toggle('is-window-active', active);");
     }
 
     [TestMethod]
@@ -528,6 +553,100 @@ public sealed class FocusHandshakeAndWin10CardTests
 
         if (failure is not null)
             throw new AssertFailedException($"STA test failed: {failure.Message}", failure);
+    }
+
+    [TestMethod]
+    public void Bug813_VisibleResizeDoesNotRestartDocumentDeliveryOrLoseOutstandingAck()
+    {
+        var delivery = new FocusLyricsWindow.FocusStateDeliveryCoordinator();
+        Assert.IsTrue(delivery.MarkPageReady());
+        var first = delivery.RecordStateSent(true, newDocument: true);
+        Assert.IsFalse(delivery.OnSuspensionChanged(false).PublishFullStateNow);
+        Assert.IsFalse(delivery.ShouldForceFullState);
+        Assert.IsTrue(delivery.RecordStateAck(first.StateSeq));
+        delivery.OnSuspensionChanged(true);
+        Assert.IsTrue(delivery.OnSuspensionChanged(false).PublishFullStateNow);
+        delivery.RecordStateSent(true);
+        Assert.IsFalse(delivery.OnSuspensionChanged(false).PublishFullStateNow);
+    }
+
+    [TestMethod]
+    public void Bug814_LandingRejectsRemovedMonitorAndAdoptsItsLiveBounds()
+    {
+        var old = new AFMediaBar.Classes.Utils.MonitorUtil.MonitorInfo
+            { deviceId = "secondary", monitorArea = new Rect(-1920, 0, 1920, 1080) };
+        var moved = old;
+        moved.monitorArea = new Rect(1920, 0, 2560, 1440);
+        Assert.IsNull(FocusLyricsWindow.ResolveLiveTarget(old, []));
+        Assert.AreEqual(moved.monitorArea, FocusLyricsWindow.ResolveLiveTarget(old, [moved])?.monitorArea);
+        moved.deviceId = "other";
+        Assert.IsNull(FocusLyricsWindow.ResolveLiveTarget(old, [moved]));
+    }
+
+    [TestMethod]
+    public void Bug812_Bug813_Bug814_FocusOwnsHostRecoveryAndFlightCleanup()
+    {
+        var dir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Views", "Windows");
+        var host = File.ReadAllText(Path.Combine(dir, "FocusLyricsWindow.cs"));
+        StringAssert.Contains(host, "CoreWebView2ProcessFailedKind.RenderProcessUnresponsive");
+        StringAssert.Contains(host, "CoreWebView2ProcessFailedKind.GpuProcessExited");
+        StringAssert.Contains(host, "ReleaseBrowserResource(_browser.Dispose)");
+        StringAssert.Contains(host, "finally { window.ReleaseWindow(); }");
+        StringAssert.Contains(host, "Directory.CreateTempSubdirectory");
+        StringAssert.Contains(host, "_browserDisposed || _backgroundPruned || IsActive");
+        StringAssert.Contains(host, "CoversStage(candidate, focusRect, workRect)");
+        StringAssert.Contains(host, "!ShouldSuspendBrowser || version != _suspendVersion");
+        var main = File.ReadAllText(Path.Combine(dir, "MainWindow.xaml.cs"));
+        Assert.IsTrue(main.IndexOf("CancelActiveFlight();", StringComparison.Ordinal) >= 0);
+        StringAssert.Contains(main, "FocusLyricsWindow.CloseCurrent();");
+        StringAssert.Contains(main, "!_isClosing && !FocusFlightTransitionWindow.IsFlightActive");
+    }
+
+    [TestMethod]
+    public void Bug818_DynamicFocusAssetsUseThePageRevision()
+    {
+        var root = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar");
+        var focus = Path.Combine(root, "Assets", "Focus");
+        const string revision = "?v=20261226-focus";
+        StringAssert.Contains(File.ReadAllText(Path.Combine(root, "Views", "Windows", "FocusLyricsWindow.cs")), "{PageUrl}" + revision);
+        foreach (var (file, asset) in new[] {
+            ("stage-catalog.js", "gold.webp"), ("mist.js", "mist-loop.mp4"),
+            ("mist.js", "first-frame.jpg"), ("gray-lyrics.js", "lyric-flags.woff2"),
+            ("album-background.js", "'amll/' + name + '") })
+            StringAssert.Contains(File.ReadAllText(Path.Combine(focus, file)), asset + revision);
+    }
+
+    [TestMethod]
+    public void Bug810_Bug811_Bug815_Bug816_Bug817_Bug819_Bug820_RenderAndInputBoundaries()
+    {
+        var dir = Path.Combine(ResolveRepoRoot(), "src", "AFMediaBar", "Assets", "Focus");
+        string Source(string file) => File.ReadAllText(Path.Combine(dir, file));
+        StringAssert.Contains(Source("kinetic-stage.js"), "prepareNext(ctx, frame, line");
+        StringAssert.Contains(Source("kinetic-stage.js"), "airTheme, plan, timing, mods, withGlyphMod");
+        StringAssert.Contains(Source("semantic-fx.js"), "softPlate(ctx, m,");
+        StringAssert.Contains(Source("viewer.js"), "photo.active) return photo.handleKey(e)");
+        StringAssert.Contains(Source("viewer.js"), "if (scrub || e.repeat) return;");
+        StringAssert.Contains(Source("viewer.js"), "media.canSeek && !lyrics[0]?.unsynced");
+        StringAssert.Contains(Source("viewer.js"), "stageStatus.showPopover()");
+        StringAssert.Contains(Source("studio.css"), "body.is-fullscreen.is-window-active #studio-popover.is-peeking");
+        StringAssert.Contains(Source("gradflow-engine.js"), "programs.get(state.type)?.status !== 'compiling'");
+        StringAssert.Contains(Source("mist.js"), "!videoFailed && !video?.error");
+        StringAssert.Contains(Source("sea-background.js"), "!awaitingSource && pendingTime === null");
+    }
+
+    [TestMethod]
+    public void Bug821_Bug822_Bug823_Bug824_Bug825_Bug826_WebsiteLifecycleAndRecovery()
+    {
+        string Read(string path) => File.ReadAllText(Path.Combine(ResolveRepoRoot(), "website", "src", path));
+        StringAssert.Contains(Read("components/usePreviewPlayer.ts"), "audio.current.muted = value === 0");
+        StringAssert.Contains(Read("components/LyricsSection.tsx"), "context.suspend()");
+        StringAssert.Contains(Read("motion/GradFlowCanvas.tsx"), "webglcontextrestored");
+        StringAssert.Contains(Read("motion/GradFlowCanvas.tsx"), "WEBGL_lose_context");
+        StringAssert.Contains(Read("components/WaterOpticsVolume.tsx"), "onLostPointerCapture={endGesture}");
+        StringAssert.Contains(Read("components/WaterOpticsVolume.tsx"), "kernelRef.current?.settled");
+        StringAssert.Contains(Read("components/PackageActions.tsx"), "await session.finishing");
+        StringAssert.Contains(Read("components/DownloadSection.tsx"), "input.setSelectionRange(0, input.value.length)");
+        Assert.IsFalse(Read("components/ArchitectureSection.tsx").Contains("通过 GSMTC", StringComparison.Ordinal));
     }
 
     private static string ResolveRepoRoot()

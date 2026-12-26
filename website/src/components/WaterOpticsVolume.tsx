@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
+import { scrollChoreographer } from '../motion/scrollChoreographer';
 import type { Locale } from '../data/content';
+
+function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, radius);
+    return;
+  }
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 
 interface WaterOpticsVolumeProps {
   volume: number; // 0..100
@@ -290,6 +305,16 @@ class MelosWaterKernel {
     this.surfaceScale = 0;
   }
 
+  get settled() {
+    return this.digitRollProgress >= 1 && this.sloshEnergy === 0 && this.sloshExcitation === 0 &&
+      !this.fullBoundaryPulse && !this.emptyBoundaryPulse && this.flowImpulse === 0 &&
+      this.muteMorph === (this.volumePercent <= 0 ? 1 : 0) && Math.abs(this.fillVelocity) < .001 &&
+      Math.abs(this.displayFill - this.targetFill) < .0001 && Math.abs(this.trailingFill - this.targetFill) < .0001 &&
+      [this.longWave, this.returnWave, this.crossWave, this.capillaryWave].every(w =>
+        Math.abs(w.height) < .0005 && Math.abs(w.velocity) < .003) &&
+      !this.ripples.some(w => w.active);
+  }
+
   advance(elapsedSeconds: number, reducedMotion: boolean) {
     if (reducedMotion) {
       this.displayFill = this.targetFill;
@@ -490,34 +515,45 @@ export function WaterOpticsVolume({
     redraw.current?.();
   }, [volume, theme, ambientPaused]);
 
+  const pointer = useRef<number | null>(null);
+  const change = useRef(onChange);
+  useEffect(() => { change.current = onChange; }, [onChange]);
   // Direct mouse-wheel volume scroll
   useEffect(() => {
     if (embedded) return;
     const el = wrapRef.current;
     if (!el) return;
-    let edgeTimer = 0;
+    let edgeTimer = 0, accumulated = 0, lastWheel = -Infinity;
     function onWheel(e: WheelEvent) {
-      if (!e.deltaY || e.ctrlKey || document.activeElement !== sliderRef.current) return;
+      if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.ctrlKey || document.activeElement !== sliderRef.current) return;
+      if (scrollChoreographer.scrolling) return;
       e.preventDefault();
-      const step = e.deltaY < 0 ? 4 : -4;
+      if (e.timeStamp - lastWheel > 220 || accumulated * e.deltaY < 0) accumulated = 0;
+      lastWheel = e.timeStamp;
+      accumulated += e.deltaY * (e.deltaMode === 1 ? 34 : e.deltaMode === 2 ? 100 : 1);
+      const steps = Math.trunc(accumulated / 100);
+      if (!steps) return;
+      accumulated %= 100;
+      const step = -4 * clamp(steps, -3, 3);
       const curr = kernelRef.current!.volumePercent;
       const next = clamp(curr + step, 0, 100);
       if (next === curr) {
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         kernelRef.current!.triggerVolume(curr, step > 0 ? 1 : -1, reduced || stateRef.current.paused);
+        redraw.current?.();
         setRubberEdge(curr === 0 ? 'min' : 'max');
         window.clearTimeout(edgeTimer);
         edgeTimer = window.setTimeout(() => setRubberEdge('none'), 220);
         return;
       }
-      onChange(next);
+      change.current(next);
     }
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       window.clearTimeout(edgeTimer);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [embedded, onChange]);
+  }, [embedded]);
 
   // 1:1 Melos CapsuleVolumeWaterOverlay renderer (scaled cleanly from canonical 46-DIP capsule geometry!)
   useEffect(() => {
@@ -792,7 +828,7 @@ export function WaterOpticsVolume({
 
       // Clip interior to blown-glass capsule shell
       ctx.beginPath();
-      ctx.roundRect(x0, y0, w, h, radius);
+      roundedPath(ctx, x0, y0, w, h, radius);
       ctx.clip();
 
       // 1. Deep ultra-clean blown-glass interior cavity (ChamberTop -> ChamberBottom -> ChamberTop + concave shade)
@@ -1114,7 +1150,7 @@ export function WaterOpticsVolume({
       topSoftbox.addColorStop(1, rgba(pal.glassTopSheen, 0));
       ctx.fillStyle = topSoftbox;
       ctx.beginPath();
-      ctx.roundRect(x0 + topInset, y0 + 0.8, Math.max(8, w - topInset * 2), topSheenH, topSheenH * 0.5);
+      roundedPath(ctx, x0 + topInset, y0 + 0.8, Math.max(8, w - topInset * 2), topSheenH, topSheenH * 0.5);
       ctx.fill();
 
       // Razor-sharp top crown specular hairline (`0.85`)
@@ -1142,7 +1178,7 @@ export function WaterOpticsVolume({
       botRim.addColorStop(1, rgba(pal.meniscusHighlight, botStr * 0.55));
       ctx.fillStyle = botRim;
       ctx.beginPath();
-      ctx.roundRect(x0 + botInset, yBot - botRimH - 0.3, Math.max(8, w - botInset * 2), botRimH, botRimH * 0.5);
+      roundedPath(ctx, x0 + botInset, yBot - botRimH - 0.3, Math.max(8, w - botInset * 2), botRimH, botRimH * 0.5);
       ctx.fill();
 
       // Curved thick-glass end-cap refraction arcs (`DrawCurvedEndCapGlassArcs`)
@@ -1184,7 +1220,7 @@ export function WaterOpticsVolume({
       ctx.strokeStyle = outerGrad;
       ctx.lineWidth = 1.02;
       ctx.beginPath();
-      ctx.roundRect(x0, y0, w, h, radius);
+      roundedPath(ctx, x0, y0, w, h, radius);
       ctx.stroke();
 
       const innerGrad = ctx.createLinearGradient(0, y0 + 1.5, 0, yBot - 1.5);
@@ -1195,7 +1231,7 @@ export function WaterOpticsVolume({
       ctx.strokeStyle = innerGrad;
       ctx.lineWidth = 0.85;
       ctx.beginPath();
-      ctx.roundRect(x0 + 1.5, y0 + 1.5, w - 3, h - 3, Math.max(0.5, radius - 1.5));
+      roundedPath(ctx, x0 + 1.5, y0 + 1.5, w - 3, h - 3, Math.max(0.5, radius - 1.5));
       ctx.stroke();
 
       // 4. Glass-Etched Integrated Readout (`DrawIntegratedGlassReadout` exact 1:1 port!)
@@ -1397,7 +1433,7 @@ export function WaterOpticsVolume({
         draw(now);
         lastRender = now;
       }
-      if (!reduced && !stateRef.current.paused) {
+      if (!reduced && !stateRef.current.paused && !kernelRef.current?.settled) {
         rafId = requestAnimationFrame(loop);
       } else {
         rafId = 0;
@@ -1423,6 +1459,8 @@ export function WaterOpticsVolume({
     kick();
 
     const ro = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
       resize();
       kick();
     });
@@ -1469,7 +1507,8 @@ export function WaterOpticsVolume({
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (embedded) return;
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    if (!e.isPrimary || pointer.current !== null || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    pointer.current = e.pointerId;
 
     if (e.pointerType === 'touch') {
       // Touch directional-intent lock: vertical drag scrolls the page, horizontal drag pours & sloshes smoothly!
@@ -1491,7 +1530,7 @@ export function WaterOpticsVolume({
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (embedded) return;
+    if (embedded || !e.isPrimary || (pointer.current !== null && pointer.current !== e.pointerId)) return;
 
     if (e.pointerType === 'touch') {
       const g = touchGestureRef.current;
@@ -1524,7 +1563,7 @@ export function WaterOpticsVolume({
       return;
     }
 
-    if (dragging) {
+    if (pointer.current === e.pointerId) {
       const now = performance.now();
       const prev = lastHoverXRef.current;
       if (prev) {
@@ -1545,22 +1584,29 @@ export function WaterOpticsVolume({
       const imp = clamp(vx / 2600, -0.5, 0.5);
       if (Math.abs(imp) > 0.04) {
         kernelRef.current?.excitePointerSlosh(imp);
+        redraw.current?.();
       }
     }
     lastHoverXRef.current = { x: e.clientX, t: now };
   }
 
+  function endGesture(e: React.PointerEvent<HTMLDivElement>) {
+    if (pointer.current !== e.pointerId) return;
+    pointer.current = null;
+    touchGestureRef.current = lastHoverXRef.current = null;
+    setDragging(false);
+  }
+
   function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    if (embedded) return;
+    if (embedded || pointer.current !== e.pointerId) return;
     if (e.pointerType === 'touch') {
       const g = touchGestureRef.current;
       if (g && g.id === e.pointerId && g.mode === 'pending') {
         // Quick tap on the glass vessel jumps straight to that fill level with a rich pour wave
         updateFromClientX(e.clientX);
       }
-      touchGestureRef.current = null;
     }
-    setDragging(false);
+    endGesture(e);
   }
 
   const zh = locale === 'zh';
@@ -1593,10 +1639,8 @@ export function WaterOpticsVolume({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => {
-        touchGestureRef.current = null;
-        setDragging(false);
-      }}
+      onPointerCancel={endGesture}
+      onLostPointerCapture={endGesture}
       onPointerLeave={() => {
         lastHoverXRef.current = null;
       }}

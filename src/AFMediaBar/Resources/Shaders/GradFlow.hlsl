@@ -44,7 +44,8 @@ float3 caustics(float2 uv) {
     [loop] for(int n=0;n<5;n++) {
         float tt=t*(1-3.5/(n+1));
         i=p+float2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));
-        c+=1/length(p*.005/float2(sin(i.x+tt),cos(i.y+tt)));
+        float2 divisor=max(abs(float2(sin(i.x+tt),cos(i.y+tt))),.00001);
+        c+=1/max(length(p*.005/divisor),.00001);
     }
     c=1.17-pow(c/5,1.4);
     float light=pow(abs(c),8);
@@ -79,7 +80,7 @@ float4 main(float2 input:TEXCOORD):COLOR {
     }
     // Exact rounded clipping in the shader also prevents full rectangular intermediate surfaces.
     float2 halfSize=float2(Layout.x,1)*.5;
-    float r=min(Layout.w,.5);
+    float r=min(Layout.w,min(halfSize.x,halfSize.y));
     float2 q=abs((input-.5)*float2(Layout.x,1))-(halfSize-r);
     float distance=length(max(q,0))+min(max(q.x,q.y),0)-r;
     float alpha=1-S(-.002,.002,distance);

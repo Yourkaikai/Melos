@@ -31,14 +31,24 @@ namespace AFMediaBar.Views.Pages
 
         private void OnBackdropLoaded(object sender, RoutedEventArgs e)
         {
+            SystemParameters.StaticPropertyChanged += OnMotionChanged;
+            ViewModel.RefreshMotion();
             if (_owner != null || Window.GetWindow(this) is not SettingsWindow owner) return;
             _owner = owner;
             owner.BackdropChanged += ApplyBackdrop;
             ApplyBackdrop(owner.AppliedBackdrop);
         }
 
+        private void OnMotionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is not (nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast) or null or "")) return;
+            if (Dispatcher.CheckAccess()) ViewModel.RefreshMotion();
+            else Dispatcher.InvokeAsync(() => { if (IsLoaded) ViewModel.RefreshMotion(); });
+        }
+
         private void OnBackdropUnloaded(object sender, RoutedEventArgs e)
         {
+            SystemParameters.StaticPropertyChanged -= OnMotionChanged;
             if (_owner != null) _owner.BackdropChanged -= ApplyBackdrop;
             _owner = null;
         }

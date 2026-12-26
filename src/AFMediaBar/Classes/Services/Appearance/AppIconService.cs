@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -79,7 +78,7 @@ public sealed class AppIconService : IDisposable
         {
             // 图标缺失不该让窗口打不开：调用方保留原来的图标并继续。
             // A missing icon must not stop a window from opening: the caller keeps the icon it already had and carries on.
-            Debug.WriteLine($"[AppIconService] Could not load {uri}: {exception.Message}");
+            ServiceFailureLog.Report("AppIconService", exception);
             return null;
         }
     }
@@ -108,7 +107,7 @@ public sealed class AppIconService : IDisposable
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[AppIconService] Could not load {uri} for the tray: {exception.Message}");
+            ServiceFailureLog.Report("AppIconService", exception);
             return null;
         }
     }

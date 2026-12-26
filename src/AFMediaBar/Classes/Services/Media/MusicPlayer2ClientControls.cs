@@ -113,7 +113,9 @@ public static class MusicPlayer2ClientControls
     internal static async Task WatchFavoritePlaylistAsync(string path, Action read, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+        var directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+        using var watcher = new FileSystemWatcher(directory, Path.GetFileName(path))
         {
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
         };
@@ -182,8 +184,10 @@ public static class MusicPlayer2ClientControls
                     return null;
                 }
 
+                if (!PlayerWindowAccess.CanControl(player.ProcessId)) return null;
                 if (!PostMessageW(player.Window, WmCommand, (nint)CommandIdAddRemoveFromFavourite, 0))
                 {
+                    PlayerWindowAccess.Warn($"MusicPlayer2 WM_COMMAND failed ({Marshal.GetLastWin32Error()})", player.ProcessId);
                     return null;
                 }
 
@@ -1005,7 +1009,7 @@ public static class MusicPlayer2ClientControls
             }
 
             executableDirectory = TryGetProcessDirectory(process);
-            return true;
+            return !string.IsNullOrWhiteSpace(executableDirectory);
         }
         catch (Exception ex) when (ex is ArgumentException or Win32Exception or InvalidOperationException)
         {
@@ -1017,7 +1021,7 @@ public static class MusicPlayer2ClientControls
     {
         try
         {
-            var filePath = process.MainModule?.FileName;
+            var filePath = PlayerWindowAccess.Executable(process.Id);
             return string.IsNullOrWhiteSpace(filePath) ? null : Path.GetDirectoryName(filePath);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
@@ -1047,7 +1051,7 @@ public static class MusicPlayer2ClientControls
         return GetWindowTextW(hwnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : string.Empty;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
 

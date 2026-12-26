@@ -414,9 +414,9 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         dc.PushClip(clipGeo);
 
         // 1. Matte dark capsule backing aligned with the redesigned dark update card.
-        dc.DrawRoundedRectangle(BaseMatteFill, null, rect, radius, radius);
+        dc.DrawRoundedRectangle(SystemParameters.HighContrast ? SystemColors.WindowBrush : BaseMatteFill, null, rect, radius, radius);
 
-        if (_hoverFactor > 0.01)
+        if (!SystemParameters.HighContrast && _hoverFactor > 0.01)
         {
             dc.PushOpacity(_hoverFactor);
             dc.DrawRoundedRectangle(HoverLiftFill, null, rect, radius, radius);
@@ -427,7 +427,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         bool isActiveTransfer = _state.Phase is UpdatePhase.Downloading or UpdatePhase.Verifying;
         bool isReadyClean = _state.Phase == UpdatePhase.Ready && !_state.IsInstallBlocked && string.IsNullOrWhiteSpace(_state.FailureReason);
 
-        if (isReadyClean)
+        if (isReadyClean && !SystemParameters.HighContrast)
         {
             dc.DrawRoundedRectangle(ReadyCavityFill, null, rect, radius, radius);
             if (_readyPulseActive)
@@ -469,7 +469,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         dc.Pop(); // clip
 
         // 5. Uniform 1px matte hairline rim.
-        dc.DrawRoundedRectangle(null, _hoverFactor > 0.35 ? BorderPenHover : BorderPenNormal, rect, radius, radius);
+        dc.DrawRoundedRectangle(null, SystemParameters.HighContrast ? CreateFrozenPen(SystemColors.WindowTextBrush, 1.5) : _hoverFactor > 0.35 ? BorderPenHover : BorderPenNormal, rect, radius, radius);
         dc.Pop(); // alpha
     }
 
@@ -492,10 +492,10 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         dc.DrawRoundedRectangle(RailTrackBrush, null, new Rect(left, y - 1, width, 2), 1, 1);
         if (fill > .5)
         {
-            var ink = ready ? ReadyAccentBrush : TransferInk;
+            Brush ink = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ready ? ReadyAccentBrush : TransferInk;
             dc.DrawRoundedRectangle(ink, null, new Rect(left, y - 1, fill, 2), 1, 1);
             if (!ready)
-                dc.DrawEllipse(PrimaryInkBrush, null, new Point(left + fill, y), 1.7, 1.7);
+                dc.DrawEllipse((SystemParameters.HighContrast ? SystemColors.WindowTextBrush : PrimaryInkBrush), null, new Point(left + fill, y), 1.7, 1.7);
         }
         if (vertical)
             dc.Pop();
@@ -517,7 +517,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
         double trailingReserved;
         if (!string.IsNullOrEmpty(trailing))
         {
-            var pctText = CreateFormattedText(trailing, 11.8, semiBold: true, PrimaryInkBrush, dpi);
+            var pctText = CreateFormattedText(trailing, 11.8, semiBold: true, (SystemParameters.HighContrast ? SystemColors.WindowTextBrush : PrimaryInkBrush), dpi);
             double pctX = rect.Right - padRight - pctText.Width;
             dc.DrawText(pctText, new Point(pctX, centerY - pctText.Height * 0.5));
             trailingReserved = pctText.Width + 10.0;
@@ -545,7 +545,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
                 label,
                 rect.Height <= 34 ? 11.5 : 12.2,
                 semiBold: isReadyClean,
-                isReadyClean ? ReadyInkBrush : PrimaryInkBrush,
+                isReadyClean && !SystemParameters.HighContrast ? ReadyInkBrush : (SystemParameters.HighContrast ? SystemColors.WindowTextBrush : PrimaryInkBrush),
                 dpi);
             labelText.MaxTextWidth = availableTextWidth;
             labelText.MaxLineCount = 1;
@@ -569,7 +569,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
 
         if (!string.IsNullOrEmpty(text))
         {
-            var ft = CreateFormattedText(text, 10.5, semiBold: true, PrimaryInkBrush, dpi);
+            var ft = CreateFormattedText(text, 10.5, semiBold: true, (SystemParameters.HighContrast ? SystemColors.WindowTextBrush : PrimaryInkBrush), dpi);
             ft.MaxTextWidth = Math.Max(14.0, rect.Width - 6.0);
             ft.MaxLineCount = 1;
             ft.Trimming = TextTrimming.CharacterEllipsis;
@@ -589,11 +589,11 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
                 : Math.Clamp(Math.Max(28.0, progress * 360.0), 28.0, 355.0);
             double startDeg = _state.IsChoosingSource || _state.Phase == UpdatePhase.Verifying ? _spinnerAngle - 90.0 : -90.0;
             var arcGeo = BuildArcGeometry(center, r, startDeg, sweep);
-            dc.DrawGeometry(null, RingArcPen, arcGeo);
+            dc.DrawGeometry(null, SystemParameters.HighContrast ? CreateFrozenPen(SystemColors.WindowTextBrush, 1.5) : RingArcPen, arcGeo);
             return;
         }
 
-        if (isReadyClean)
+        if (isReadyClean && !SystemParameters.HighContrast)
         {
             var check = new StreamGeometry();
             using (var ctx = check.Open())
@@ -603,12 +603,12 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
                 ctx.LineTo(new Point(center.X + 4.8, center.Y - 3.2), isStroked: true, isSmoothJoin: true);
             }
             check.Freeze();
-            dc.DrawGeometry(null, CheckGlyphPen, check);
+            dc.DrawGeometry(null, SystemParameters.HighContrast ? CreateFrozenPen(SystemColors.WindowTextBrush, 1.5) : CheckGlyphPen, check);
             return;
         }
 
         bool isError = _state.Phase == UpdatePhase.Failed || _state.IsInstallBlocked || !string.IsNullOrWhiteSpace(_state.FailureReason);
-        Brush dotBrush = isError ? FailedAmberBrush : AvailableDotBrush;
+        Brush dotBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : isError ? FailedAmberBrush : AvailableDotBrush;
         dc.DrawEllipse(dotBrush, null, center, 3.3, 3.3);
     }
 
@@ -622,7 +622,7 @@ public sealed class CapsuleUpdateOverlay : FrameworkElement
             ctx.LineTo(new Point(center.X + 3.6, center.Y + 1.6), isStroked: true, isSmoothJoin: true);
         }
         chevron.Freeze();
-        dc.DrawGeometry(null, _hoverFactor > 0.35 ? ChevronHoverPen : ChevronPen, chevron);
+        dc.DrawGeometry(null, SystemParameters.HighContrast ? CreateFrozenPen(SystemColors.WindowTextBrush, 1.5) : _hoverFactor > 0.35 ? ChevronHoverPen : ChevronPen, chevron);
     }
 
     private static StreamGeometry BuildArcGeometry(Point center, double radius, double startDegrees, double sweepDegrees)

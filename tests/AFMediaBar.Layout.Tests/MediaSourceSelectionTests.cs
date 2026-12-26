@@ -18,6 +18,22 @@ namespace AFMediaBar.Layout.Tests;
 [DoNotParallelize]
 public sealed class MediaSourceSelectionTests
 {
+    [TestMethod]
+    [DataRow("MyPlayerGO.exe")]
+    [DataRow("WhiteBr1ck.MyPlayerGO")]
+    public void MyPlayerGoHasOneFilterIdentityAndRejectsExplicitVideo(string id)
+    {
+        Assert.AreEqual("myplayergo", MediaSourceKindPolicy.TryResolveCanonicalFamily(id));
+        Assert.AreEqual("MyPlayerGO", MediaSourceNameFormatter.GetDisplayName(id, "unknown"));
+        Assert.IsTrue(MediaSourceFilterPolicy.IsAllowed(id, new(true, ["WhiteBr1ck.MyPlayerGO"])));
+        Assert.IsFalse(MediaSourceFilterPolicy.IsAllowed(id, new(true, ["Spotify.exe"])));
+        Assert.IsTrue(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(id, Windows.Media.MediaPlaybackType.Video));
+        Assert.IsTrue(MediaSourceKindPolicy.IsExcludedFromAutomaticSelection(id, Windows.Media.MediaPlaybackType.Image));
+        Assert.IsFalse(MediaSourceKindPolicy.IsSupportedMusicSource("not." + id));
+        CollectionAssert.Contains(new AFMediaBar.Classes.Services.Audio.MediaSourceProcessResolver()
+            .ResolveProcessNames(id).ToArray(), "MyPlayerGO");
+    }
+
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic;
     private static T Shell<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
     private static void Set(object owner, string name, object value) => owner.GetType().GetField(name, Members)!.SetValue(owner, value);
@@ -767,6 +783,41 @@ public sealed class MediaSourceSelectionTests
             Assert.AreEqual(second.SourceId, media.CurrentSnapshot.SourceId);
             Assert.IsFalse(media.HasManualSelection);
             Assert.AreEqual(0, catalog.ConnectionVersion);
+        }
+        finally { SettingsManager.Replace(original); }
+    }
+
+    [STATestMethod]
+    public void IdleBrowserFollowsOnlyWhenAllowedStandalonePlaybackIsIdle()
+    {
+        var original = SettingsManager.Current;
+        using var catalog = new MediaSessionCatalog();
+        catalog.Dispose();
+        using var selection = Shell<MediaSessionSelectionService>();
+        using var monitor = new QQMusicPlaybackMonitor(() => throw new AssertFailedException("Unexpected native read"));
+        var (media, _, b, _, track) = CreatePair(catalog, selection, monitor);
+        try
+        {
+            var enabled = new SmtcSourceFilterSettings(false, [], true, true);
+            SettingsManager.Replace(new AppSettings { SmtcSourceFilter = enabled });
+            Assert.IsTrue(media.MayFollowBrowser(enabled));
+            Assert.IsFalse(media.MayFollowBrowser(enabled with { AutoFollowBrowserWhenIdle = false }));
+            void Push(MediaSnapshot sample) => Invoke(media, "OnSourceSnapshotChanged", b, sample);
+            Push(track);
+            Assert.IsFalse(media.MayFollowBrowser(enabled));
+            Assert.IsTrue(media.MayFollowBrowser(new(true, ["Chrome.exe"], true, true)));
+            Push(track with { IsPlaying = false });
+            Assert.IsTrue(media.MayFollowBrowser(enabled));
+            var tab = track with { Title = "Tab", SourceId = "Chrome.exe" };
+            MediaSnapshot Resolve() => (MediaSnapshot)typeof(MediaSessionService)
+                .GetMethod("ResolveSnapshot", Members)!.Invoke(media, [tab])!;
+            Assert.AreEqual(tab.SourceId, Resolve().SourceId);
+            Push(track);
+            Assert.AreEqual(track.SourceId, Resolve().SourceId);
+            Push(track with { IsPlaying = false });
+            Set(media, "_selectedProviderKey", b.ProviderKey);
+            Assert.IsFalse(media.MayFollowBrowser(enabled));
+            Assert.AreEqual(track.SourceId, Resolve().SourceId);
         }
         finally { SettingsManager.Replace(original); }
     }

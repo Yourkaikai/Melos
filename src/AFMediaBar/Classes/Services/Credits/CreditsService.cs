@@ -35,10 +35,12 @@ public sealed class CreditsService : IDisposable
     private readonly AppLogService? _log;
     private readonly UpdateService? _updateService;
     private readonly CreditsCacheStore _cache;
-    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
     private readonly SemaphoreSlim _fetchGate = new(1, 1);
     private CancellationTokenSource? _cancellation;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private readonly object _lifetime = new();
+    private int _activeRefreshes;
 
     /// <summary>当前快照；界面只读它，不自己拼数据。/ The current snapshot; the interface only reads it and never assembles data itself.</summary>
     public CreditsSnapshot Current { get; private set; } = CreditsSnapshot.Empty;
@@ -109,9 +111,14 @@ public sealed class CreditsService : IDisposable
                 $"赞助名单 sponsors={CreditsSourcePolicy.ResolveOverride(CreditsSourcePolicy.SponsorsUrlOverrideVariable)}）");
         }
 
-        _cancellation?.Cancel();
-        var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
+        CancellationTokenSource cancellation;
+        lock (_lifetime)
+        {
+            if (_disposed) return;
+            _cancellation?.Cancel();
+            _cancellation = cancellation = new CancellationTokenSource();
+            _activeRefreshes++;
+        }
 
         Publish(Current with { IsLoading = true });
 
@@ -128,20 +135,26 @@ public sealed class CreditsService : IDisposable
             return;
         }
 
-        _disposed = true;
-        _cancellation?.Cancel();
-        _cancellation?.Dispose();
-        _cancellation = null;
-        _fetchGate.Dispose();
+        lock (_lifetime)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _cancellation?.Cancel();
+            _cancellation = null;
+            if (_activeRefreshes == 0) _fetchGate.Dispose();
+        }
         _httpClient.Dispose();
     }
 
     private async Task FetchAsync(bool isManual, CancellationTokenSource cancellation)
     {
         var token = cancellation.Token;
-        await _fetchGate.WaitAsync(token).ConfigureAwait(false);
+        bool entered = false;
         try
         {
+            await _fetchGate.WaitAsync(token).ConfigureAwait(false);
+            entered = true;
+            token.ThrowIfCancellationRequested();
             var contributors = Current.Contributors;
             var sponsors = Current.Sponsors;
             var failures = new List<string>();
@@ -173,6 +186,7 @@ public sealed class CreditsService : IDisposable
                 failures.Add(sponsorFailure);
             }
 
+            token.ThrowIfCancellationRequested();
             if (!fetchedSomething)
             {
                 var reason = failures.Count > 0
@@ -208,21 +222,23 @@ public sealed class CreditsService : IDisposable
         }
         catch (OperationCanceledException)
         {
-            Publish(Current with { IsLoading = false });
+            if (!token.IsCancellationRequested) Publish(Current with { IsLoading = false });
         }
         catch (Exception exception)
         {
             // 关于页的名单只是署名，任何失败都不该让页面出错，记一行即可。
             // These lists are attribution only, so no failure here should break the page; one log line is enough.
+            if (token.IsCancellationRequested) return;
             _log?.Warn("Credits", $"名单获取异常 / credits fetch threw: {exception.Message}");
             Publish(Current with { IsLoading = false, FailureReason = exception.Message });
         }
         finally
         {
-            _fetchGate.Release();
-            if (ReferenceEquals(_cancellation, cancellation))
+            if (entered) _fetchGate.Release();
+            lock (_lifetime)
             {
-                _cancellation = null;
+                if (ReferenceEquals(_cancellation, cancellation)) _cancellation = null;
+                if (--_activeRefreshes == 0 && _disposed) _fetchGate.Dispose();
             }
 
             cancellation.Dispose();
@@ -330,7 +346,7 @@ public sealed class CreditsService : IDisposable
         {
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is InvalidOperationException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"[Credits] {endpoint} failed: {exception.Message}");
             return null;
@@ -339,6 +355,7 @@ public sealed class CreditsService : IDisposable
 
     private void Publish(CreditsSnapshot snapshot)
     {
+        if (_disposed) return;
         Current = snapshot;
         SnapshotChanged?.Invoke(snapshot);
     }

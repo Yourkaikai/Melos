@@ -127,7 +127,8 @@ public sealed partial class AudioMonitorService
             _processSource = probe.Source;
             _captureFailureCount = 0;
             _nextCaptureAttemptTick = 0;
-            _lastPacketTick = Environment.TickCount64;
+            _lastArrivalTick = _lastPacketTick = Environment.TickCount64;
+            _nextProcessProbe = 0;
             return 0;
         }
         catch (Exception error) { return error.HResult; }

@@ -22,11 +22,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
     private static readonly TimeSpan SearchQueryBudget = TimeSpan.FromMilliseconds(1600);
     // A search response includes plain and synced lyrics for every candidate. Compression
     // reduces a typical 300 KB response to about 15 KB on a slow connection.
-    private static readonly HttpClient Shared = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-        UseCookies = false
-    });
+    private static readonly HttpClient Shared = LyricsHttpClients.Catalog;
     private readonly HttpClient _client;
 
     public LrclibLyricsProvider() : this(Shared) { }
@@ -73,7 +69,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         {
             return default;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return default;
@@ -158,7 +154,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             {
                 continue;
             }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException)
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (query.Album is not null)

@@ -11,7 +11,8 @@ namespace AFMediaBar.Classes.Services;
 internal sealed class SingleInstanceActivation : IDisposable
 {
     private readonly EventWaitHandle _activation;
-    private readonly MemoryMappedFile _owner;
+    private readonly MemoryMappedFile? _owner;
+    private int _disposed;
     private RegisteredWaitHandle? _listener;
     private EventWaitHandle? _updateExit;
     private RegisteredWaitHandle? _updateListener;
@@ -19,9 +20,17 @@ internal sealed class SingleInstanceActivation : IDisposable
     private SingleInstanceActivation(EventWaitHandle activation, string ownerName)
     {
         _activation = activation;
-        _owner = MemoryMappedFile.CreateOrOpen(ownerName, sizeof(int));
-        using var view = _owner.CreateViewAccessor();
-        view.Write(0, Environment.ProcessId);
+        try
+        {
+            _owner = MemoryMappedFile.CreateOrOpen(ownerName, sizeof(int));
+            using var view = _owner.CreateViewAccessor(0, sizeof(int));
+            view.Write(0, Environment.ProcessId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _owner?.Dispose();
+            _owner = null; // Foreground permission is optional, activation is not.
+        }
     }
 
     public static SingleInstanceActivation? StartOrNotify(bool interactive)
@@ -39,7 +48,7 @@ internal sealed class SingleInstanceActivation : IDisposable
         EventWaitHandle activation;
         bool first;
         try { activation = new EventWaitHandle(false, EventResetMode.AutoReset, name, out first); }
-        catch (UnauthorizedAccessException) { return null; } // Windows can deny access to an elevated host.
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { return null; } // Windows can deny access to an elevated host.
         var ownerName = name + ".Owner";
         if (first)
         {
@@ -59,7 +68,7 @@ internal sealed class SingleInstanceActivation : IDisposable
                     if (pid > 0)
                         AllowSetForegroundWindow(pid);
                 }
-                catch (FileNotFoundException) { } // The first process is still publishing its PID.
+                catch (Exception ex) when (ex is IOException or ArgumentException) { } // The first process is still publishing its PID.
                 catch (UnauthorizedAccessException) { } // Foreground permission is best effort across elevation levels.
                 activation.Set();
             }
@@ -75,7 +84,7 @@ internal sealed class SingleInstanceActivation : IDisposable
 
     public void Listen(Action showSettings, Action? onLocalUpdate = null)
     {
-        _listener = ThreadPool.RegisterWaitForSingleObject(_activation, (_, _) => showSettings(), null, Timeout.Infinite, false);
+        _listener = ThreadPool.RegisterWaitForSingleObject(_activation, (_, _) => { if (Volatile.Read(ref _disposed) == 0) showSettings(); }, null, Timeout.Infinite, false);
         if (onLocalUpdate is null) return;
 
         // The hidden taskbar host has no Process.MainWindowHandle. The updater can also run
@@ -90,7 +99,7 @@ internal sealed class SingleInstanceActivation : IDisposable
                 _updateExit = null;
                 return;
             }
-            _updateListener = ThreadPool.RegisterWaitForSingleObject(_updateExit, (_, _) => onLocalUpdate(),
+            _updateListener = ThreadPool.RegisterWaitForSingleObject(_updateExit, (_, _) => { if (Volatile.Read(ref _disposed) == 0) onLocalUpdate(); },
                 null, Timeout.Infinite, false);
         }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
@@ -101,10 +110,11 @@ internal sealed class SingleInstanceActivation : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _updateListener?.Unregister(null);
         _updateExit?.Dispose();
         _listener?.Unregister(null);
-        _owner.Dispose();
+        _owner?.Dispose();
         _activation.Dispose();
     }
 

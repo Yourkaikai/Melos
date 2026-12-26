@@ -534,7 +534,10 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         Assert.IsFalse(TaskbarHostMessagePolicy.IsDesktopReorder(EVENT_OBJECT_FOCUS, desktop, -4, 0));
 
         CollectionAssert.AreEqual(new[] { menu.Handle, tray.Handle, popup.Handle }, Order());
-        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, move: false));
+        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, move: false, out bool changed));
+        Assert.IsTrue(changed);
+        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, default, move: false, out changed));
+        Assert.IsFalse(changed, "A healthy sample should neither move the window nor report another repair.");
         CollectionAssert.AreEqual(new[] { menu.Handle, popup.Handle, tray.Handle }, Order());
         Assert.IsTrue(GetWindowRect(popup.Handle, out var after));
         Assert.AreEqual(before, after);
@@ -609,6 +612,52 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         var recheck = host.Split("private void RecheckAfterTaskbarPress(")[1].Split("private void QueueDockOrderRepair(")[0];
         StringAssert.Contains(recheck, "--_remainingDockPressChecks > 0");
         StringAssert.Contains(recheck, "_dockPressRecheck.Stop()");
+    }
+
+    [TestMethod]
+    public void Bug719_SeekWatchCoversSlowRepliesAndStopsOnTimeoutOrReplacement()
+    {
+        var watch = new TaskbarRecoveryPolicy.SeekWatch();
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        watch.Finish(0);
+        Assert.IsFalse(watch.Matches(dock, 1));
+        watch.Begin(dock, 10);
+        Assert.IsTrue(watch.Matches(dock, 2341));
+        Assert.IsFalse(watch.Matches(dock with { ThreadId = 9 }, 2341));
+        watch.Finish(2341);
+        Assert.IsTrue(watch.Matches(dock, 2641));
+        Assert.IsFalse(watch.Matches(dock, 2691));
+
+        watch.Begin(dock, 3000);
+        watch.Finish(3120);
+        watch.Begin(dock, 3200);
+        Assert.IsTrue(watch.Matches(dock, 4000), "A fresh seek replaces the previous tail.");
+        long deadline = 3200 + (long)PanelSeekConfirmation.ConfirmationTimeout.TotalMilliseconds;
+        Assert.IsFalse(watch.Matches(dock, deadline));
+        watch.Finish(deadline + 1);
+        Assert.IsFalse(watch.Matches(dock, deadline + 2));
+    }
+
+    [TestMethod]
+    public void Bug719_SeekRecoveryUsesTheNormalVisibilityAndShellSafetyChecks()
+    {
+        string windows = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
+        string host = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.xaml.cs"));
+        string recovery = File.ReadAllText(Path.Combine(windows, "TaskbarWindow.SeekRecovery.cs"));
+        StringAssert.Contains(host, "SeekDispatchChanged += OnSeekDispatchChanged");
+        StringAssert.Contains(host, "SeekDispatchChanged -= OnSeekDispatchChanged");
+        StringAssert.Contains(host, "BeginSeekRecovery(Environment.TickCount64, preview: true)");
+        StringAssert.Contains(recovery, "!IsTaskbarPresentationSuspended");
+        StringAssert.Contains(recovery, "CanPresentCapsule");
+        StringAssert.Contains(recovery, "!IsBackgroundPruned");
+        StringAssert.Contains(recovery, "!_isDragging");
+        var tick = recovery.Split("private void RecheckDockDuringSeek(")[1].Split("private void LogSeekAnomaly(")[0];
+        StringAssert.Contains(tick, "!CanCheckSeekDock");
+        StringAssert.Contains(tick, "!MatchesNativePaintRegion(region)");
+        StringAssert.Contains(tick, "ApplyMediaBarVisibility(verifyNative: true)");
+        StringAssert.Contains(tick, "TaskbarDockService.AlignIndependent(");
+        foreach (var bypass in new[] { "ShowWindow(", "SetWindowPos(", "RevealDockedPopup(", "Visibility.Visible", "SeekAsync(" })
+            Assert.IsFalse(recovery.Contains(bypass), bypass);
     }
 
     [TestMethod]

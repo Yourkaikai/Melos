@@ -52,8 +52,8 @@ internal static class NetEaseTransport
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             var manager = await MediaSessionGuard.WaitForReadAsync(
                 GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token);
-            matches = manager.GetSessions().Where(session => IsSource(session.SourceAppUserModelId) &&
-                (selectedSourceId is null || string.Equals(session.SourceAppUserModelId, selectedSourceId,
+            matches = manager.GetSessions().Where(session => MediaSessionGuard.SourceId(session) is { } id && IsSource(id) &&
+                (selectedSourceId is null || string.Equals(id, selectedSourceId,
                     StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
@@ -65,17 +65,26 @@ internal static class NetEaseTransport
         if (matches is not [var match])
             return null;
 
-        var result = await NativeMediaTransport.SendAndReadBackWithStatusAsync(name, match, current =>
-            SendSystemCommandAsync(expectedPlaying, () => send(current), target =>
+        bool dispatched = false;
+        try
         {
-            var playback = current.GetPlaybackInfo();
-            var controls = playback?.Controls;
-            return CanToggleSystemPlayback(target, playback?.PlaybackStatus,
-                (target ? controls?.IsPlayEnabled : controls?.IsPauseEnabled) == true,
-                controls?.IsPlayPauseToggleEnabled == true);
-        }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
-        if (result.Confirmed && result.Observed is { } observed && canDispatch()) await publish(observed);
-        return ResolveSystemCommandResult(name, result.Accepted, result.Confirmed);
+            var result = await NativeMediaTransport.SendAndReadBackWithStatusAsync(name, match, current =>
+                SendSystemCommandAsync(expectedPlaying, () => { dispatched = true; return send(current); }, target =>
+            {
+                var playback = current.GetPlaybackInfo();
+                var controls = playback?.Controls;
+                return CanToggleSystemPlayback(target, playback?.PlaybackStatus,
+                    (target ? controls?.IsPlayEnabled : controls?.IsPauseEnabled) == true,
+                    controls?.IsPlayPauseToggleEnabled == true);
+            }, () => current.TryTogglePlayPauseAsync().AsTask(), canDispatch), canDispatch);
+            if (result.Confirmed && result.Observed is { } observed && canDispatch()) await publish(observed);
+            return ResolveSystemCommandResult(name, result.Accepted, result.Confirmed);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or TimeoutException)
+        {
+            // A timed-out skip may already have reached the player. Never issue it twice.
+            return ResolveSystemCommandResult(name, dispatched, false);
+        }
     }
 
     internal static bool? ResolveSystemCommandResult(string commandName, bool accepted, bool confirmed)
@@ -296,6 +305,7 @@ internal static class NetEaseTransport
 
                         if (wakeAttempt == 0 && document.accChildCount <= 0)
                         {
+                            NetEaseProgress.WakeEmptyDocument(hwnd, document, acquired);
                             needsColdStartRetry = true;
                             continue;
                         }
@@ -580,24 +590,37 @@ internal static class NetEaseTransport
         }
     }
 
-    internal static nint FindHostWindow(int expectedPlayerId)
-    {
-        if (expectedPlayerId <= 0)
-            return 0;
+    internal static nint FindHostWindow(int expectedPlayerId) =>
+        expectedPlayerId <= 0 ? 0 : SelectHost(expectedPlayerId);
 
-        nint matched = 0;
-        nint window = 0;
+    internal static nint FindPrimaryHost() => SelectHost(null);
+
+    internal static long HostPriority(int width, int height, bool hasBrowser)
+    {
+        // A minimized main host can be smaller than its mini-player. Prefer
+        // the CEF tree that owns the transport controls, then usable area.
+        long area = Math.Max(0, (long)width) * Math.Max(0, height);
+        return (hasBrowser ? 1L << 48 : 0) + Math.Min(area, (1L << 48) - 1);
+    }
+
+    private static nint SelectHost(int? expectedPlayerId)
+    {
+        nint matched = 0, window = 0;
+        long best = -1;
+        int candidatePid = 0;
         while ((window = NativeMethods.FindWindowEx(0, window, NetEaseMediaProvider.NetEaseWindowClass, null)) != 0)
         {
-            if (NativeMethods.GetWindowThreadProcessId(window, out var processId) == 0)
-                continue;
-            if (processId == expectedPlayerId)
-            {
-                if (matched == 0)
-                    matched = window;
-            }
+            if (NativeMethods.GetWindowThreadProcessId(window, out int pid) == 0 ||
+                expectedPlayerId.HasValue && pid != expectedPlayerId.Value) continue;
+            if (candidatePid != 0 && candidatePid != pid) return 0;
+            candidatePid = pid;
+            NativeMethods.GetWindowRect(window, out var bounds);
+            var browser = NativeMethods.FindWindowEx(window, 0, "CefBrowserWindow", null);
+            var priority = HostPriority(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, browser != 0);
+            if (priority <= best) continue;
+            best = priority;
+            matched = window;
         }
-
         return matched;
     }
 
@@ -668,7 +691,7 @@ internal static class NetEaseTransport
 
             using var player = Process.GetProcessById(playerId);
             using var current = Process.GetCurrentProcess();
-            if (player.SessionId != current.SessionId || player.MainModule?.FileName is not { } path ||
+            if (player.SessionId != current.SessionId || PlayerWindowAccess.Executable(player.Id) is not { } path ||
                 !string.Equals(Path.GetFileName(path), ExecutableName, StringComparison.OrdinalIgnoreCase) ||
                 HasLocalGraphicsLoader(path))
                 return null;

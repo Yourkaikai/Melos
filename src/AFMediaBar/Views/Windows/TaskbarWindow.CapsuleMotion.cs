@@ -288,6 +288,13 @@ public partial class TaskbarWindow
         return rect;
     }
 
+    // Expansion reserves its final rectangle from the very first frame. Explorer can
+    // replace the native clip while the managed key remains unchanged. Check once on settle.
+    internal static bool CanReuseCapsuleRegion(
+        (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom)? cached,
+        (IntPtr WindowHandle, bool HasRect, int Left, int Top, int Right, int Bottom) expected,
+        bool settling) => cached == expected && (!settling || MatchesNativePaintRegion(expected));
+
     private void ApplyCapsulePaintRegion(IntPtr handle, NativeMethods.RECT rect, double dpiScale)
     {
         if (handle != _windowHandle || handle == IntPtr.Zero)
@@ -306,7 +313,8 @@ public partial class TaskbarWindow
             return;
         }
         var regionKey = (handle, true, rect.Left, rect.Top, rect.Right, rect.Bottom);
-        if (_lastAppliedPaintRegion == regionKey)
+        if (CanReuseCapsuleRegion(_lastAppliedPaintRegion, regionKey,
+            _sizeAnimationFrameCallbackActive && !_capsuleResize.IsAnimating))
             return;
         // Cache only a confirmed region. A failure may have installed the empty fallback.
         _lastAppliedPaintRegion = _taskBarService.ApplyInputRegion(handle, [rect])

@@ -14,6 +14,12 @@ public partial class TaskbarFullPanelWindow
     private ImageSource? _paletteArtwork;
     private PanelColorFieldPolicy.CardAlbum _paletteAlbum;
     private bool _hasArtworkPalette;
+
+    internal void RefreshAccent()
+    {
+        _hasArtworkPalette = false;
+        if (IsVisible && !_isClosing) ApplyCapsuleGlassAppearance();
+    }
     private Color _coverAccent = Color.FromRgb(0xB3, 0xC0, 0xCD);
     private Color _coverSecondary = Color.FromRgb(0x96, 0xA8, 0xC2);
     private Color _coverInk = Color.FromRgb(0xC4, 0xCE, 0xD8);
@@ -71,12 +77,12 @@ public partial class TaskbarFullPanelWindow
     {
         var playing = _snapshot.IsConnected && (_toggleLatched ? _latchedPlaying : _snapshot.IsPlaying);
         bool focus = UsesFocusPalette;
-        if (PanelPreferences.VisualTheme == PlayerVisualTheme.SolidColor)
+        if (SystemParameters.HighContrast || PanelPreferences.VisualTheme == PlayerVisualTheme.SolidColor)
         {
             EnsureSolidColorThemeHooks();
             PanelGradFlow?.Configure(PlayerVisualTheme.Default, null, false);
 
-            var targetSolidColor = SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, focus);
+            var targetSolidColor = SystemParameters.HighContrast ? SystemColors.WindowColor : SolidCardThemePalette.ResolveEffectiveSolidColor(_snapshot.Artwork, PanelPreferences, focus);
             bool solidNeedsApply = !_hasArtworkPalette ||
                 !ReferenceEquals(_paletteArtwork, _snapshot.Artwork) ||
                 _lastSolidSurfaceColor != targetSolidColor ||
@@ -145,6 +151,8 @@ public partial class TaskbarFullPanelWindow
                 ? CapsuleGlowPolicy.ExtractArtworkProgressColors(_snapshot.Artwork)
                 : null;
             Color primaryForRail = extractedRail?.Primary ?? _coverAccent;
+            if (followArtwork && !useArtworkProgress && TryFindResource("AfAccentBrush") is SolidColorBrush configured)
+                primaryForRail = configured.Color;
             Color? secondary = extractedRail?.Secondary;
             bool isChromatic = extractedRail?.IsChromatic
                 ?? !OpticalColorCurve.IsNeutralChroma(OklchColor.FromColor(primaryForRail).C);
@@ -196,10 +204,10 @@ public partial class TaskbarFullPanelWindow
 
             // With shared album ink the rail already has the chosen hue. Only reconcile
             // fallback colors when no chromatic artwork sample reached the lyrics.
-            Color alignedRailPrimary = field.PaperRailInk ?? primaryForRail;
-            Color? alignedRailSecondary = field.PaperRailInk ?? secondary;
+            Color alignedRailPrimary = useArtworkProgress ? field.PaperRailInk ?? primaryForRail : primaryForRail;
+            Color? alignedRailSecondary = useArtworkProgress ? field.PaperRailInk ?? secondary : secondary;
             bool alignedChromatic = isChromatic;
-            if (artworkInk is null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && followArtwork && _snapshot.Artwork is not null)
+            if (artworkInk is null && PanelPreferences.VisualTheme == PlayerVisualTheme.Default && useArtworkProgress && _snapshot.Artwork is not null)
             {
                 if (!field.IsLightSurface)
                 {
@@ -670,7 +678,7 @@ public partial class TaskbarFullPanelWindow
         versions[property] = version;
         _paletteDestinations.Remove((target, property));
         target.BeginAnimation(property, null);
-        target.SetValue(property, animate ? previous : color);
+        target.SetValue(property, color);
         if (animate && previous != color)
         {
             _paletteDestinations[(target, property)] = color;

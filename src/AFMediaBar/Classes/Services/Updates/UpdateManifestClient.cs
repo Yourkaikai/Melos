@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using AFMediaBar.Classes.Models.Updates;
-using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services.Updates;
 
@@ -17,6 +15,11 @@ public sealed record UpdateManifestFetchResult(UpdateManifest? Manifest, string?
 {
     /// <summary>是否读取成功。/ Whether the fetch succeeded.</summary>
     public bool Succeeded => Manifest is not null;
+
+    internal UpdateFailure? FailureDetail { get; init; }
+
+    internal static UpdateManifestFetchResult Failed(UpdateFailure? reason) =>
+        new(null, reason?.Text, null) { FailureDetail = reason };
 }
 
 /// <summary>
@@ -105,7 +108,9 @@ public sealed class UpdateManifestClient
             manifest.Mandatory || manifest.MinimumSupportedVersion is not null ||
             manifest.Accelerators is not null || manifest.PortableDownloadUrl is not null ||
             manifest.ReleaseNotesUrl is not null || manifest.Packages is not [var domestic, var original]) return false;
-        var tag = "V" + version;
+        var tag = UpdateVersionPolicy.FormatDisplay(manifest.Version);
+        if (manifest.ReleasePageUrl == "https://github.com/Yourkaikai/Melos/releases/tag/V" + version)
+            tag = "V" + version;
         var path = $"/download/{tag}/Melos-Setup-{tag}.exe";
         const string github = "https://github.com/Yourkaikai/Melos/releases";
         return manifest.ReleasePageUrl == $"{github}/tag/{tag}" &&
@@ -122,19 +127,20 @@ public sealed class UpdateManifestClient
             var (content, failure) = await ReadEndpointAsync(endpoint, userAgent, cancellationToken).ConfigureAwait(false);
             if (content is null)
             {
-                return new(null, failure, null);
+                return UpdateManifestFetchResult.Failed(failure);
             }
 
             var parsed = UpdateManifestParser.Parse(content, ProductId);
             if (endpoint == DomesticManifest && parsed.Manifest is { } manifest && !IsDomesticRelease(manifest))
-                return new(null, Translations.Get("Update.Reason.ManifestInvalidJson"), null);
-            return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint);
+                return UpdateManifestFetchResult.Failed(new UpdateFailure("Update.Reason.ManifestInvalidJson"));
+            return new(parsed.Manifest, parsed.FailureReason, parsed.Manifest is null ? null : endpoint)
+                { FailureDetail = parsed.FailureDetail };
         }
         catch (InvalidOperationException)
         {
             // HTTP 200 can still carry an unknown charset or incomplete Unicode escapes.
             // Both fail while reading strings. One bad copy must not abort the other endpoints.
-            return new(null, Translations.Get("Update.Reason.ManifestInvalidJson"), null);
+            return UpdateManifestFetchResult.Failed(new UpdateFailure("Update.Reason.ManifestInvalidJson"));
         }
     }
 
@@ -156,7 +162,7 @@ public sealed class UpdateManifestClient
         ];
     }
 
-    private async Task<(string? Content, string? FailureReason)> ReadEndpointAsync(
+    private async Task<(string? Content, UpdateFailure? FailureReason)> ReadEndpointAsync(
         string endpoint,
         string userAgent,
         CancellationToken cancellationToken)
@@ -166,14 +172,14 @@ public sealed class UpdateManifestClient
             if (File.Exists(endpoint))
             {
                 if (new FileInfo(endpoint).Length > MaxManifestBytes)
-                    return (null, Translations.Get("Update.Reason.ManifestInvalidJson"));
+                    return (null, new UpdateFailure("Update.Reason.ManifestInvalidJson"));
                 return (await File.ReadAllTextAsync(endpoint, cancellationToken).ConfigureAwait(false), null);
             }
 
             if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
             {
-                return (null, Translations.Get("Update.Reason.ManifestEndpointInvalid"));
+                return (null, new UpdateFailure("Update.Reason.ManifestEndpointInvalid"));
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -187,7 +193,8 @@ public sealed class UpdateManifestClient
             using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return (null, Translations.Format("Update.Reason.ManifestHttp", (int)response.StatusCode));
+                ServiceFailureLog.Report(nameof(UpdateManifestClient), status: (int)response.StatusCode);
+                return (null, new UpdateFailure("Update.Reason.ManifestHttp", (int)response.StatusCode));
             }
 
             return (await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false), null);
@@ -198,8 +205,8 @@ public sealed class UpdateManifestClient
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Manifest endpoint failed ({endpoint}): {exception.Message}");
-            return (null, Translations.Get("Update.Reason.ManifestNetwork"));
+            ServiceFailureLog.Report("UpdateManifestClient", exception);
+            return (null, new UpdateFailure("Update.Reason.ManifestNetwork"));
         }
     }
 }

@@ -7,7 +7,7 @@ using AFMediaBar.Resources;
 namespace AFMediaBar.Classes.Services;
 
 /// <summary>Reads the Soda desktop player's accessible transport when it has no active system session.</summary>
-internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, INativeSessionFallback
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
     private readonly Func<CancellationToken, SodaClientReading?> _read;
@@ -32,7 +32,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public string PruneParticipantName => "soda-source";
     public event Action<IMediaSourceProvider, MediaSnapshot?>? SnapshotChanged;
 
-    public SodaMusicMediaProvider() : this(SodaClientControls.Read, SodaClientControls.Invoke) { }
+    public SodaMusicMediaProvider() : this(SodaClientControls.Read, SodaClientControls.Invoke) => _access = SodaClientControls.SharedAccess;
 
     internal SodaMusicMediaProvider(Func<CancellationToken, SodaClientReading?> read,
         Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> invoke)
@@ -45,9 +45,13 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     public bool CanHandle(string sourceId) =>
         MediaSourceKindPolicy.MatchesSourceId(sourceId, MediaSourceKindPolicy.SodaMusicIdFragments);
 
-    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot) =>
+        SetNativeSessionActive(snapshot.IsConnected && CanHandle(snapshot.SourceId));
+
+    void INativeSessionFallback.SetNativeSessionActive(bool active) => SetNativeSessionActive(active);
+
+    private void SetNativeSessionActive(bool native)
     {
-        bool native = snapshot.IsConnected && CanHandle(snapshot.SourceId);
         if (native == _native) return;
         _native = native;
         _generation++;
@@ -85,8 +89,14 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         int generation = _generation;
         try
         {
-            if (!await RunExclusiveAsync(PollAsync, _lifetime.Token) && !_disposed && generation == _generation)
+            if (!await RunExclusiveAsync(PollAsync, _lifetime.Token, () =>
+            {
+                if (generation == _generation) ForceRefreshNow();
+            }) && !_disposed && generation == _generation)
+            {
                 Clear();
+                _timer.Interval = TimeSpan.FromMilliseconds(3500);
+            }
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (ObjectDisposedException) when (_disposed) { }
@@ -120,7 +130,8 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     // BUG-675: bound the caller's wait, not the lifetime of a native MSAA call.
     // A stuck client must never occupy the shared command queue or admit a second
     // native operation. Only release the slot once the original call has unwound.
-    private async Task<bool> RunExclusiveAsync(Func<CancellationToken, Task<bool>> operation, CancellationToken parent)
+    private async Task<bool> RunExclusiveAsync(Func<CancellationToken, Task<bool>> operation, CancellationToken parent,
+        Action? onLateRelease = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         var work = RunAndReleaseAsync(timeout.Token);
@@ -141,11 +152,12 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
             finally { _access.Release(); }
         }
 
-        static async Task ObserveLateCallAsync(Task<bool> pending)
+        async Task ObserveLateCallAsync(Task<bool> pending)
         {
-            try { await pending.ConfigureAwait(false); }
+            try { await pending; }
             catch (OperationCanceledException) { }
             catch (Exception ex) { AppLogService.Current?.Info("SodaSource", $"Late call failed: {ex.GetType().Name}"); }
+            finally { onLateRelease?.Invoke(); }
         }
     }
 

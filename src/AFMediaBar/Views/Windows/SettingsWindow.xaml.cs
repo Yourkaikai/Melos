@@ -94,8 +94,14 @@ namespace AFMediaBar.Views.Windows
                 [SettingsPageKey.Thanks] = typeof(ThanksPage),
             };
 
-        internal static ContentDialogHost? FindDialogHost(FrameworkElement owner) =>
-            owner as ContentDialogHost ?? (Window.GetWindow(owner) as SettingsWindow)?.RootContentDialog;
+        internal static ContentDialogHost? FindDialogHost(FrameworkElement owner)
+        {
+            var host = owner as ContentDialogHost ?? (Window.GetWindow(owner) as SettingsWindow)?.RootContentDialog;
+            return owner.IsLoaded && host is { Content: null, IsVisible: true } ? host : null;
+        }
+
+        internal static double ContentScale(Size size, Size minimum) =>
+            Math.Min(1, Math.Min(size.Width / minimum.Width, size.Height / minimum.Height));
 
         public SettingsWindowViewModel ViewModel { get; }
 
@@ -161,7 +167,9 @@ namespace AFMediaBar.Views.Windows
             SearchPopup.Closed += (_, _) => SearchPopup.PlacementRectangle = Rect.Empty;
             SizeChanged += (_, e) =>
             {
-                double scale = Math.Min(1, e.NewSize.Width / _normalMinimum.Width);
+                double scale = ContentScale(e.NewSize, _normalMinimum);
+                if (SearchPopup.Child is FrameworkElement popup)
+                    popup.MaxHeight = Math.Clamp(e.NewSize.Height - 110, 72, 324);
                 if (scale > 0)
                     NarrowWorkAreaScale.ScaleX = NarrowWorkAreaScale.ScaleY = scale;
                 QueueSearchPlacement();
@@ -238,7 +246,7 @@ namespace AFMediaBar.Views.Windows
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
-                    if (RootNavigation.SelectedItem?.TargetPageType != pageType)
+                    if (!_closed && RootContentDialog.Content is null && RootNavigation.SelectedItem?.TargetPageType != pageType)
                         Navigate(pageType);
                 }));
             }
@@ -306,6 +314,7 @@ namespace AFMediaBar.Views.Windows
 
         private void FocusSearch(object sender, ExecutedRoutedEventArgs e)
         {
+            if (RootContentDialog.Content != null) { e.Handled = true; return; }
             if (!SearchInput.IsKeyboardFocusWithin) SearchInput.Focus();
             else if (!SearchPopup.IsOpen) RefreshSearchResults();
             SearchInput.SelectAll();
@@ -518,7 +527,7 @@ namespace AFMediaBar.Views.Windows
 
         private void OpenSearchHit(SettingsSearchHit hit)
         {
-            if (_closed || !SearchPageTypes.TryGetValue(hit.Page, out var pageType))
+            if (_closed || RootContentDialog.Content != null || !SearchPageTypes.TryGetValue(hit.Page, out var pageType))
                 return;
 
             int request = ++_searchRequest;
@@ -532,7 +541,7 @@ namespace AFMediaBar.Views.Windows
                 DispatcherPriority.Loaded,
                 new Action(() =>
                 {
-                    if (!IsCurrent()) return;
+                    if (!IsCurrent() || RootContentDialog.Content != null) return;
                     if (pageType == typeof(DisplayModesPage) && FindDescendant<DisplayModesPage>(RootNavigation) is { } editor)
                     {
                         editor.SelectMode(hit.Mode);
@@ -564,6 +573,79 @@ namespace AFMediaBar.Views.Windows
             bool IsCurrent() => !_closed && IsVisible && IsActive && request == _searchRequest &&
                                 RootNavigation.SelectedItem?.TargetPageType == pageType;
         }
+
+        protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+        {
+            base.OnPreviewMouseDown(e);
+            if (!SearchPopup.IsOpen) return;
+
+            var origin = e.OriginalSource as DependencyObject;
+            if (IsSearchPopupOrigin(origin, SearchSurface, SearchPopup.Child)) return;
+
+            SearchPopup.IsOpen = false;
+            // Let WPF finish routing natural focus for this press first: if a focusable control
+            // (button, switch, nav item) received focus on the first click we leave it alone;
+            // if a blank surface, text, container control (SettingsRow/NavigationView/ScrollViewer),
+            // or disabled control did not take focus, CancelSearch safely hands focus back to the
+            // page so Ctrl+F and Tab stay active without leaving the search caret stuck.
+            if (SearchInput.IsKeyboardFocusWithin)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                {
+                    if (!_closed && !SearchPopup.IsOpen && SearchInput.IsKeyboardFocusWithin)
+                        DismissSearchFromPointer();
+                }));
+            }
+        }
+
+        // Clicking away must not scroll an off-screen previous editor back into view.
+        private void DismissSearchFromPointer()
+        {
+            _focusBeforeSearch = null;
+            if (RootContentDialog.Content is null) CancelSearch();
+            else SearchPopup.IsOpen = false;
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            SearchPopup.IsOpen = false;
+            if (RootContentDialog.Content is ContentDialog dialog) dialog.Hide();
+            base.OnClosing(e);
+        }
+
+        protected override void OnDeactivated(EventArgs e)
+        {
+            base.OnDeactivated(e);
+            if (SearchPopup.IsOpen)
+                SearchPopup.IsOpen = false;
+
+            // Move logical focus off SearchInput even if WM_KILLFOCUS already closed SearchPopup
+            // before WM_ACTIVATE(WA_INACTIVE) (or if SearchInput kept focus with popup closed),
+            // so Alt+Tabbing back never re-triggers OnSearchGotFocus and pops SearchPopup back open.
+            if (SearchInput.IsKeyboardFocusWithin || ReferenceEquals(FocusManager.GetFocusedElement(this), SearchInput))
+            {
+                IInputElement target = RootNavigation.SelectedItem is UIElement { IsVisible: true, IsEnabled: true } tab
+                    ? tab
+                    : RootNavigation;
+                FocusManager.SetFocusedElement(this, target);
+            }
+        }
+
+        internal static bool IsSearchPopupOrigin(DependencyObject? origin, DependencyObject searchSurface, DependencyObject? popupChild)
+        {
+            for (var current = origin; current is not null; current = GetParentObject(current))
+            {
+                if (ReferenceEquals(current, searchSurface) || (popupChild is not null && ReferenceEquals(current, popupChild)))
+                    return true;
+            }
+            return false;
+        }
+
+        private static DependencyObject? GetParentObject(DependencyObject current) => current switch
+        {
+            Visual or System.Windows.Media.Media3D.Visual3D => VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current),
+            _ => LogicalTreeHelper.GetParent(current)
+        };
 
         protected override void OnPreviewGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
         {
@@ -712,8 +794,10 @@ namespace AFMediaBar.Views.Windows
         {
             if (message == NativeMethods.WM_DISPLAYCHANGE)
                 Dispatcher.InvokeAsync(() => FitToMonitor(keepVisible: true));
-            const int nonClientDown = 0xA1, nonClientUp = 0xA2, nonClientLeave = 0x2A2;
+            const int nonClientDown = 0xA1, nonClientRightDown = 0xA4, nonClientUp = 0xA2, nonClientLeave = 0x2A2;
             const int cancelMode = 0x1F, captureChanged = 0x215, activateApp = 0x1C;
+            if (message is nonClientDown or nonClientRightDown && SearchPopup.IsOpen)
+                DismissSearchFromPointer();
             if (message == nonClientDown)
             {
                 string? part = (int)hit switch
@@ -744,6 +828,7 @@ namespace AFMediaBar.Views.Windows
 
         internal async Task<SettingsPersistenceService.UserExitChoice> ConfirmUnsavedExitAsync(bool pendingRead)
         {
+            if (RootContentDialog.Content != null || _closed) return SettingsPersistenceService.UserExitChoice.KeepOpen;
             var dialog = new ContentDialog(RootContentDialog)
             {
                 Title = Translations.Get("Settings.Exit.Unsaved"),

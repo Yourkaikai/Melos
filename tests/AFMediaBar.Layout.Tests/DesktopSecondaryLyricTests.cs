@@ -167,7 +167,24 @@ public sealed class DesktopSecondaryLyricTests
                         Assert.AreEqual(field.DockInkStrong, ((SolidColorBrush)primary.Foreground).Color);
                         var expected = field.UsesNeutralSolidInk && field.IsLightSurface ? field.DockInkStrong : field.LyricContext;
                         Assert.AreEqual(expected, ((SolidColorBrush)secondary.Foreground).Color);
-                        Assert.AreEqual(opacity, secondary.Opacity);
+                        if (field.UsesNeutralSolidInk)
+                            Assert.AreEqual(opacity, secondary.Opacity);
+                        else
+                        {
+                            // Preserve the style opacity whenever readable. Mid tones can require opaque ink.
+                            double Ratio(double value)
+                            {
+                                var ink = Color.FromArgb((byte)Math.Round(expected.A * value), expected.R, expected.G, expected.B);
+                                return PanelArtworkPalettePolicy.ContrastRatio(CapsuleContrastPolicy.Composite(ink, bg), bg);
+                            }
+                            if (Ratio(opacity) >= 4.5)
+                                Assert.AreEqual(opacity, secondary.Opacity);
+                            else
+                            {
+                                Assert.IsTrue(secondary.Opacity > opacity && Ratio(secondary.Opacity) >= 4.5, hex);
+                                Assert.IsTrue(Ratio(secondary.Opacity - 1d / expected.A) < 4.5, hex);
+                            }
+                        }
                     }
                     if (!field.UsesNeutralSolidInk) continue;
                     double main = Contrast(primary, bg), sub = Contrast(secondary, bg);

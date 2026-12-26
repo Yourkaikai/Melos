@@ -36,6 +36,7 @@ public partial class DynamicIslandWindow
         var source = _lastSnapshot ?? MediaSnapshot.Disconnected;
         _menuDevices = [];
         _menuVolume = null;
+        _menuOutputVersion = _trayAudio.CurrentOutput.Version;
         if (mode == TaskbarCompactFlyoutMode.OutputDevice)
             flyout.ShowOutputDevices([], null, anchor, loading: true);
         else
@@ -105,8 +106,21 @@ public partial class DynamicIslandWindow
         return flyout;
     }
 
+    private void OnTrayVolumeWriteFailed(ApplicationVolumeItemViewModel row)
+    {
+        if (!_isClosing && _menuVolume == row && _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true)
+            _trayAudioMenu.ShowVolumeWriteFailure(row.Snapshot.VolumePercent);
+    }
+
     private void SyncTrayOutput()
     {
+        if (!_isClosing && _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.Volume) == true &&
+            _menuOutputVersion != _trayAudio.CurrentOutput.Version)
+        {
+            _menuVolume = null;
+            _trayAudioMenu.Dismiss();
+            return;
+        }
         if (_isClosing || _trayAudioMenu?.IsShowing(TaskbarCompactFlyoutMode.OutputDevice) != true ||
             _menuDevices.Count == 0) return;
         var output = _trayAudio.CurrentOutput;

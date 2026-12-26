@@ -112,12 +112,25 @@ test('parallel requests cover the file once and never request a preview before c
   await assert.rejects(run(transfer));
 });
 
+// A sibling range can start before a retry. Check the exact remaining bytes
+// independently of the order in which the workers issue their requests.
+function assertSuffix(calls, offset) {
+  for (const { start, end } of [...calls].sort((a, b) => a.start - b.start)) {
+    assert.equal(start, offset);
+    assert.ok(end > start);
+    offset = end;
+  }
+  assert.equal(offset, bytes.length);
+}
+
 test('incomplete response retries from the missing byte on a different route', async t => {
   const calls = serve(t, ({ start, end }, i) =>
     new Response(bytes.subarray(start, i === 1 ? 301 : end), range(start, end)));
-  assert.equal((await run(job())).size, bytes.length);
-  assert.notEqual(calls[0].host, calls[1].host);
-  assert.equal(calls[1].start, 301);
+  const result = await run(job());
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+  assert.equal(calls[0].start, 0);
+  assertSuffix(calls.slice(1), 301);
+  assert.notEqual(calls[0].host, calls.find(r => r.start === 301).host);
 });
 
 test('network loss retains a resumable checkpoint in the tab', async t => {
@@ -127,12 +140,15 @@ test('network loss retains a resumable checkpoint in the tab', async t => {
     return new Response(bytes.subarray(start, offline ? 7214 : end), range(start, end));
   });
   const transfer = job();
-  await assert.rejects(run(transfer));
+  await assert.rejects(run(transfer), /Incomplete transfer/);
   const count = calls.length;
-  assert.equal(count, urls.size);
+  const retries = calls.filter(c => c.start === 7214);
+  assert.deepEqual(new Set(retries.map(c => c.host)), urls);
+  assert.ok(retries.length > urls.size);
   offline = false;
-  assert.equal((await run(transfer)).size, bytes.length);
-  assert.equal(calls[count].start, 7214);
+  const result = await run(transfer);
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes);
+  assertSuffix(calls.slice(count), 7214);
 });
 
 test('slow mirrors keep short ranges without holes or redundant downloads', async t => {
@@ -213,11 +229,11 @@ test('a stalled last 185 kB moves to a proven peer before the normal slow-link d
 
 test('200 HTML, wrong total, oversized and wrong start never produce a save', async t => {
   const wrong = [() => new Response('<html/>'),
-    () => new Response(bytes, range(0, bytes.length, Buffer.alloc(2))),
-    () => new Response(Buffer.alloc(bytes.length + 1), range(0, bytes.length)),
-    () => new Response(bytes, range(1, bytes.length))];
+    ({ start, end }) => new Response(bytes.subarray(start, end), range(start, end, Buffer.alloc(2))),
+    ({ start, end }) => new Response(Buffer.alloc(end - start + 1), range(start, end)),
+    ({ start, end }) => new Response(bytes.subarray(start, end), range(start + 1, end))];
   let response;
-  serve(t, () => response());
+  serve(t, request => response(request));
   for (response of wrong) await assert.rejects(run(job()));
 });
 

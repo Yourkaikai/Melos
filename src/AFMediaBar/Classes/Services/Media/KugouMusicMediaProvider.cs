@@ -11,7 +11,7 @@ namespace AFMediaBar.Classes.Services;
 /// 酷狗未向系统提供歌名时从桌面客户端发现曲目。进度与循环模式仍由现有读数器提供。
 /// Discovers KuGou tracks missing from Windows. The existing clock and repeat readers own the timeline.
 /// </summary>
-internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable
+internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, INativeSessionFallback
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
     private readonly CancellationTokenSource _lifetime = new();
@@ -40,9 +40,13 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
     public bool CanHandle(string sourceId) => KugouClientControls.IsSource(sourceId);
     public void Start() => ForceRefreshNow();
 
-    public void UpdateSessionSnapshot(MediaSnapshot snapshot)
+    public void UpdateSessionSnapshot(MediaSnapshot snapshot) =>
+        SetNativeSessionActive(snapshot.IsConnected && CanHandle(snapshot.SourceId) && !string.IsNullOrWhiteSpace(snapshot.Title));
+
+    void INativeSessionFallback.SetNativeSessionActive(bool active) => SetNativeSessionActive(active);
+
+    private void SetNativeSessionActive(bool native)
     {
-        bool native = snapshot.IsConnected && CanHandle(snapshot.SourceId) && !string.IsNullOrWhiteSpace(snapshot.Title);
         if (_native == native) return;
         _native = native;
         _generation++;
@@ -56,6 +60,7 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
 
     public void Prune(MemoryPruneLevel level)
     {
+        var resumed = _level >= MemoryPruneLevel.DisplayOff && level < MemoryPruneLevel.DisplayOff;
         _level = level;
         if (level >= MemoryPruneLevel.DisplayOff)
         {
@@ -63,7 +68,11 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
             _timer.Stop();
             StopEnrichment();
         }
-        else ForceRefreshNow();
+        else
+        {
+            if (resumed && CanPoll && _current is not null) SnapshotChanged?.Invoke(this, _current);
+            ForceRefreshNow();
+        }
     }
 
     private bool CanPoll => !_disposed && !_native && _level < MemoryPruneLevel.DisplayOff;

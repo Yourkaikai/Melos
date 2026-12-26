@@ -70,6 +70,9 @@ internal sealed class SurfaceResetPlan
             FullscreenCapsuleClickable = b.FullscreenCapsuleClickable,
             FullscreenPosition = b.FullscreenPosition,
             TaskbarCornerEnabled = b.TaskbarCornerEnabled,
+            FloatingCapsuleEnabled = b.FloatingCapsuleEnabled,
+            FloatingCapsuleLocked = b.FloatingCapsuleLocked,
+            FloatingCapsulePosition = b.FloatingCapsulePosition,
             FloatingCapsuleWidth = b.FloatingCapsuleWidth,
             FloatingCapsuleOpacityPercent = b.FloatingCapsuleOpacityPercent,
             LengthMode = b.LengthMode, FixedLengthDip = b.FixedLengthDip, CapsuleBackgroundMode = b.CapsuleBackgroundMode,
@@ -109,6 +112,7 @@ internal sealed class SurfaceResetPlan
             a.CapsulePlacement = b.CapsulePlacement;
             a.LayoutOrientationMode = b.LayoutOrientationMode;
             a.TaskbarDock = b.TaskbarDock;
+            a.MonitorDocks = b.MonitorDocks;
             a.TaskbarBarCrossAxisOffsetDip = b.TaskbarBarCrossAxisOffsetDip;
             a.TaskbarBarAvoidIcons = b.TaskbarBarAvoidIcons;
             a.TaskbarBarPositionLocked = b.TaskbarBarPositionLocked;
@@ -132,13 +136,24 @@ internal sealed class SurfaceResetPlan
             a.FullPanelPresentation = a.FullPanelPresentation with { LyricsVisible = b.FullPanelPresentation.LyricsVisible };
             a.TaskbarExperience = a.TaskbarExperience with { FullPanel = b.TaskbarExperience.FullPanel };
         });
+        Add("Settings.Reset.PanelColor", (a, b) =>
+        {
+            var source = b.FullPanelPresentation;
+            a.FullPanelPresentation = a.FullPanelPresentation with
+            {
+                VisualTheme = source.VisualTheme, UseFocusPalette = source.UseFocusPalette,
+                SolidBackgroundColor = source.SolidBackgroundColor, SolidFollowArtwork = source.SolidFollowArtwork
+            };
+        });
+        Add("Settings.Reset.FocusLanguage", (a, b) =>
+            a.FullPanelPresentation = a.FullPanelPresentation with { FocusBilingualEnabled = b.FullPanelPresentation.FocusBilingualEnabled });
         Add("Settings.Reset.PanelMotion", (a, b) =>
         {
             var source = b.FullPanelPresentation;
             a.FullPanelPresentation = a.FullPanelPresentation with
             {
                 CoverRevolutionSeconds = source.CoverRevolutionSeconds, MotionIntensityPercent = source.MotionIntensityPercent,
-                MelodyStyle = source.MelodyStyle, InterludeStyle = source.InterludeStyle,
+                MelodyStyle = source.MelodyStyle, InterludeStyle = source.InterludeStyle, DotsInLyricLine = source.DotsInLyricLine,
                 CausticsMaterial = source.CausticsMaterial, AuroraMaterial = source.AuroraMaterial
             };
         });
@@ -148,7 +163,7 @@ internal sealed class SurfaceResetPlan
     {
         Add("DesktopCard.Material.Title", (a, b) => a.DesktopCard = a.DesktopCard with
         {
-            Material = b.DesktopCard.Material, SolidColor = b.DesktopCard.SolidColor, DarkTextOnClear = b.DesktopCard.DarkTextOnClear
+            FollowPanelMotion = b.DesktopCard.FollowPanelMotion, Material = b.DesktopCard.Material, SolidColor = b.DesktopCard.SolidColor, DarkTextOnClear = b.DesktopCard.DarkTextOnClear
         });
         Add("Settings.Reset.DesktopContent", (a, b) => a.DesktopCard = a.DesktopCard with
         {

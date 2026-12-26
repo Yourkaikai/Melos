@@ -61,6 +61,15 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
     /// </summary>
     private static readonly object OverlaySignatureGate = new();
     private static readonly Dictionary<IntPtr, string> LastOverlaySignatures = [];
+    private static long _nextFailureLog;
+
+    internal static void LogFailure(string reason)
+    {
+        long now = Environment.TickCount64;
+        long next = Volatile.Read(ref _nextFailureLog);
+        if (now >= next && Interlocked.CompareExchange(ref _nextFailureLog, now + 30000, next) == next)
+            AppLogService.Current?.Warn("Taskbar", $"Occupancy: {reason}");
+    }
 
     /// <summary>
     /// 原子申请一个后台 UIA 探测线程名额；若已有足够多并发探测挂起在慢响应的 Explorer 上，立即拒绝以避免线程与句柄无限堆积。
@@ -165,8 +174,9 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            LogFailure($"enqueue {ex.GetType().Name}");
             started = false;
         }
 
@@ -465,8 +475,9 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 return;
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            LogFailure($"read {ex.GetType().Name}");
             // Explorer 可能正在重启或替换 UI Automation 树；外层服务不会发布本次结果。
             // Explorer may be restarting or replacing its UI Automation tree; the outer service will not publish this result.
             failed();
@@ -648,6 +659,12 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 return;
             }
 
+            if (LastOverlaySignatures.Count >= 16 && !LastOverlaySignatures.ContainsKey(taskbarHandle))
+            {
+                foreach (var handle in LastOverlaySignatures.Keys.Where(h => GetWindowThreadProcessId(h, out _) == 0).ToArray())
+                    LastOverlaySignatures.Remove(handle);
+                if (LastOverlaySignatures.Count >= 16) LastOverlaySignatures.Remove(LastOverlaySignatures.Keys.First());
+            }
             LastOverlaySignatures[taskbarHandle] = description;
         }
         AppLogService.Current?.Info("Taskbar", $"任务栏上的外部窗口 / foreign windows over the taskbar: {description}");
@@ -982,6 +999,15 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         return true;
     }
 
+    internal static bool HasClassicTaskList(IntPtr taskbar)
+    {
+        if (taskbar == IntPtr.Zero) return false;
+        var rebar = FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
+        if (rebar == IntPtr.Zero || !IsWindowVisible(rebar)) return false;
+        var list = FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
+        return list != IntPtr.Zero && IsWindowVisible(list);
+    }
+
     private static bool HasXamlTaskbarHost(IntPtr taskbarHandle) =>
         taskbarHandle != IntPtr.Zero &&
         HasDescendantWithClass(taskbarHandle, "Windows.UI.Composition.DesktopWindowContentBridge", maxDepth: 6);
@@ -1031,6 +1057,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         // pass, without allocating a class name string for every descendant.
         if (taskbarHandle == IntPtr.Zero) return;
         bool? includeStart = null;
+        var rebar = FindWindowEx(taskbarHandle, IntPtr.Zero, "ReBarWindow32", null);
         EnumChildWindows(taskbarHandle, (child, _) =>
         {
             Span<char> buffer = stackalloc char[64];
@@ -1039,7 +1066,8 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
             var name = buffer[..length];
             if (name is "Start")
             {
-                includeStart ??= ShouldIncludeLegacyStartFallback(HasXamlTaskbarHost(taskbarHandle), automationHitCount);
+                includeStart ??= HasClassicTaskList(taskbarHandle) ||
+                    ShouldIncludeLegacyStartFallback(HasXamlTaskbarHost(taskbarHandle), automationHitCount);
                 if (!includeStart.Value) return true;
             }
             else if (TaskbarHostMessagePolicy.IsClassicSearchOrWeather(name))
@@ -1049,7 +1077,11 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
                 if (GetParent(child) != taskbarHandle) return true;
             }
             else if (name is not ("TrayButton" or "TrayNotifyWnd"))
-                return true;
+            {
+                // Reserve individual visible desk bands, never the full task-list container.
+                if (rebar == IntPtr.Zero || name is "MSTaskSwWClass" or "MSTaskListWClass" ||
+                    GetParent(child) != rebar || !IsWindowVisible(rebar) || IsWindowCloaked(child)) return true;
+            }
 
             if (IsWindowVisible(child) && GetWindowRect(child, out var rect) &&
                 TryCreateShellFallbackRange(rect, taskbarRect, orientation, true, out var range))

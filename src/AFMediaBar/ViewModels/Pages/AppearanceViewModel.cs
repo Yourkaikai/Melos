@@ -290,14 +290,28 @@ public partial class AppearanceViewModel : ObservableObject
     };
 
     /// <summary>界面语言变化后让 WPF 重读全部绑定，本页由代码产出的读数因此一起换语言。/ Makes WPF re-read every binding after a language change, so the readings this page builds in code change language with it.</summary>
+    internal void RefreshInstalledFonts()
+    {
+        if (_playerFontChoices is null) return;
+        _playerFontChoices = null;
+        OnPropertyChanged(nameof(PlayerFontChoices));
+        OnPropertyChanged(nameof(CustomPlayerFont));
+    }
+
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         if (_playerFontChoices != null)
         {
             // Replacing ItemsSource clears the visual selection even if SelectedValue survives.
             var labels = LocalizedFonts().ToDictionary();
-            foreach (var choice in _playerFontChoices) choice.Value = labels[choice.Key];
+            foreach (var choice in _playerFontChoices)
+                if (labels.TryGetValue(choice.Key, out var label)) choice.Value = label;
         }
+        RefreshMotion();
+    }
+
+    internal void RefreshMotion()
+    {
         OnPropertyChanged(nameof(MotionModeText));
         OnPropertyChanged(nameof(MotionDetailText));
     }

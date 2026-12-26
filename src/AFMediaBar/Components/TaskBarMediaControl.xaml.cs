@@ -116,6 +116,14 @@ namespace AFMediaBar.Components
                 Interval = ResolveProgressTimerInterval(HardwarePerformanceTierPolicy.CurrentTier, isScrubbing: false, transportConfirmPending: false)
             };
             _progressTimer.Tick += (_, _) => RefreshTaskbarTimeline();
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape || !_isProgressScrubbing) return;
+                CancelProgressScrub(immediate: true);
+                SuppressNextSurfaceClick();
+                UpdateTaskbarProgress();
+                e.Handled = true;
+            };
             _hoverOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _hoverOpenTimer.Tick += (_, _) =>
             {
@@ -199,6 +207,7 @@ namespace AFMediaBar.Components
             MainBorder.SizeChanged += (_, e) => CapsuleRimGlow.UpdateShellGeometry(e.NewSize);
             Loaded += (_, _) =>
             {
+                SystemParameters.StaticPropertyChanged += OnMotionPreferenceChanged;
                 SettingsManager.InteractionSettingsChanged += OnWheelHintSettingsChanged;
                 OnWheelHintSettingsChanged(this, EventArgs.Empty);
                 ResumeBackgroundTimers();
@@ -228,6 +237,9 @@ namespace AFMediaBar.Components
             };
             Unloaded += (_, _) =>
             {
+                EndLift(false);
+                EndSpotifyCoverWait();
+                SystemParameters.StaticPropertyChanged -= OnMotionPreferenceChanged;
                 SettingsManager.InteractionSettingsChanged -= OnWheelHintSettingsChanged;
                 ApplyResizeExpression(0);
                 _progressTimer.Stop();
@@ -326,6 +338,7 @@ namespace AFMediaBar.Components
         private bool _isProgressRailHovered;
         private UIElement? _progressCapture;
         private bool _isProgressScrubbing;
+        internal bool IsProgressScrubbing => _isProgressScrubbing;
         private double _progressScrubPreviewSeconds;
         private readonly PanelSeekConfirmation _capsuleSeek = new();
 
@@ -511,13 +524,10 @@ namespace AFMediaBar.Components
             bounds = Int32Rect.Empty;
             if (!element.IsVisible || element.ActualWidth <= 1 || element.ActualHeight <= 1 || PresentationSource.FromVisual(element) is null)
                 return false;
-            var origin = element.PointToScreen(new Point(0, 0));
-            var dpi = VisualTreeHelper.GetDpi(element);
-            if (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y)) return false;
-            bounds = new Int32Rect((int)Math.Round(origin.X), (int)Math.Round(origin.Y),
-                (int)Math.Round(element.ActualWidth * dpi.DpiScaleX),
-                (int)Math.Round(element.ActualHeight * dpi.DpiScaleY));
-            return bounds.Width > 1 && bounds.Height > 1;
+            var box = GetScreenBounds(element);
+            if (box.Right - box.Left <= 1 || box.Bottom - box.Top <= 1) return false;
+            bounds = new Int32Rect(box.Left, box.Top, box.Right - box.Left, box.Bottom - box.Top);
+            return true;
         }
 
         public void ApplyQuickLaunchEntries(IReadOnlyList<QuickLaunchEntry> entries)
@@ -1102,15 +1112,20 @@ namespace AFMediaBar.Components
         /// <summary>返回音量菜单的物理屏幕锚点，取自最近交互的那个音量入口。 / Returns the physical screen anchor for the volume menu, taken from the volume entry last interacted with.</summary>
         public TrayIconBounds GetVolumeAnchor() => GetScreenBounds(_volumeSurface);
 
-        private static TrayIconBounds GetScreenBounds(FrameworkElement element)
+        internal static TrayIconBounds GetScreenBounds(FrameworkElement element)
         {
-            var point = element.PointToScreen(new Point(0, 0));
-            var dpi = VisualTreeHelper.GetDpi(element);
-            return new TrayIconBounds(
-                (int)Math.Round(point.X),
-                (int)Math.Round(point.Y),
-                (int)Math.Round(point.X + element.ActualWidth * dpi.DpiScaleX),
-                (int)Math.Round(point.Y + element.ActualHeight * dpi.DpiScaleY));
+            if (element.ActualWidth <= 0 || element.ActualHeight <= 0 || PresentationSource.FromVisual(element) is null)
+                return default;
+            try
+            {
+                var a = element.PointToScreen(default);
+                var b = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+                if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) || !double.IsFinite(b.X) || !double.IsFinite(b.Y))
+                    return default;
+                return new((int)Math.Round(Math.Min(a.X, b.X)), (int)Math.Round(Math.Min(a.Y, b.Y)),
+                    (int)Math.Round(Math.Max(a.X, b.X)), (int)Math.Round(Math.Max(a.Y, b.Y)));
+            }
+            catch (InvalidOperationException) { return default; }
         }
 
         public void ApplyPerformanceText(string text, bool canOpenTaskManager)
@@ -1295,6 +1310,11 @@ namespace AFMediaBar.Components
                 ApplyRestComponentVisibility(new TaskbarRestLayout([], 0));
                 TaskbarRestProgress.Visibility = Visibility.Collapsed;
             }
+            if (surfaceChanged && mode != WindowMode.Taskbar && _pendingSpotifySnapshot is { } pending)
+            {
+                EndSpotifyCoverWait();
+                UpdateSongInfoCore(pending, allowWait: false);
+            }
             _currentMode = mode;
 
             // 从预设中获取布局
@@ -1334,7 +1354,7 @@ namespace AFMediaBar.Components
             if (surfaceChanged && _snapshot.Lyrics is not null)
             {
                 // Paused tracks may not send another snapshot after switching between capsule and island.
-                UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow));
+                UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, DateTimeOffset.UtcNow));
                 ApplyLyricPresentation(animate: false);
             }
             else if (enteringVertical) ApplyLyricPresentation();
@@ -2811,6 +2831,7 @@ namespace AFMediaBar.Components
             SyncUpdateOverlaySuspension();
             if (IsAdvancePruned)
             {
+                EndLift(false);
                 if (_isTaskbarHoverVisible || HoverRevealHost.Visibility == Visibility.Visible || _isProgressScrubbing)
                     SettleTaskbarPointerVisuals();
                 ApplyResizeExpression(0);
@@ -2955,6 +2976,7 @@ namespace AFMediaBar.Components
 
         private void ApplyAppearance(CapsuleContrastPolicy.ClearInk? resampled)
         {
+            SyncUpdateOverlaySuspension();
             var motion = CurrentMotion;
             if (!motion.UseTransitions)
                 StopArtworkSwap();
@@ -3154,7 +3176,7 @@ namespace AFMediaBar.Components
             if (_currentMode != WindowMode.DynamicIsland)
                 return;
 
-            MainBorder.Background = SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent
+            MainBorder.Background = !SystemParameters.HighContrast && SettingsManager.Current.DynamicIslandBackgroundMode == DynamicIslandBackgroundMode.Transparent
                 ? CreateFrozenSolidBrush(Color.FromArgb(1, 0, 0, 0))
                 : SystemParameters.HighContrast
                     ? SystemColors.WindowBrush
@@ -3330,8 +3352,51 @@ namespace AFMediaBar.Components
         /// 4. 歌词可用时用当前行替换标题显示
         ///    Replace title with current lyric line when lyrics are available
         /// </summary>
-        public void UpdateSongInfo(MediaSnapshot snapshot)
+        private DispatcherTimer? _spotifyCoverWait;
+        private MediaSnapshot? _pendingSpotifySnapshot;
+        private double _heldSpotifyLyricPosition;
+
+        internal static bool ShouldWaitForSpotifyCover(MediaSnapshot previous, MediaSnapshot next, bool waiting) =>
+            next is { IsConnected: true, Artwork: null } && previous is { IsConnected: true, Artwork: not null } &&
+            SpotifyTransport.IsDesktopSource(next.SourceId) &&
+            string.Equals(previous.SourceId, next.SourceId, StringComparison.OrdinalIgnoreCase) &&
+            (waiting || PlaybackIdentity.From(previous) != PlaybackIdentity.From(next));
+
+        private void EndSpotifyCoverWait()
         {
+            _spotifyCoverWait?.Stop();
+            _pendingSpotifySnapshot = null;
+        }
+
+        private void OnSpotifyCoverTimeout(object? sender, EventArgs e)
+        {
+            var pending = _pendingSpotifySnapshot;
+            EndSpotifyCoverWait();
+            if (pending is not null) UpdateSongInfoCore(pending, allowWait: false);
+        }
+
+        public void UpdateSongInfo(MediaSnapshot snapshot) => UpdateSongInfoCore(snapshot, allowWait: true);
+
+        private void UpdateSongInfoCore(MediaSnapshot snapshot, bool allowWait)
+        {
+            // Only hold the visual pair. Commands, seek retirement and playback state track the new item immediately.
+            bool wasWaiting = _pendingSpotifySnapshot is not null;
+            bool holdCover = allowWait && _currentMode == WindowMode.Taskbar &&
+                ShouldWaitForSpotifyCover(_snapshot, snapshot, wasWaiting);
+            if (holdCover)
+            {
+                if (!wasWaiting)
+                    _heldSpotifyLyricPosition = TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+                _pendingSpotifySnapshot = snapshot;
+                if (_spotifyCoverWait is null)
+                {
+                    _spotifyCoverWait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+                    _spotifyCoverWait.Tick += OnSpotifyCoverTimeout;
+                }
+                if (!wasWaiting) _spotifyCoverWait.Start();
+                snapshot = snapshot with { Artwork = _snapshot.Artwork };
+            }
+            else if (wasWaiting) EndSpotifyCoverWait();
             var artworkChanged = !ReferenceEquals(_snapshot.Artwork, snapshot.Artwork);
             // Restoring a hidden capsule can change its surface without changing the artwork or the desktop sample.
             bool surfaceChanged = _currentMode == WindowMode.Taskbar && _isConnected != snapshot.IsConnected;
@@ -3458,7 +3523,7 @@ namespace AFMediaBar.Components
 
                 // 标题或艺术家变化时触发入场动画
                 // Trigger entrance animation when title or artist changes
-                if (_actualTitle != newTitle || _actualArtist != newArtist)
+                if (!holdCover && (_actualTitle != newTitle || _actualArtist != newArtist))
                 {
                     AnimateEntrance();
 
@@ -3476,8 +3541,8 @@ namespace AFMediaBar.Components
 
                 // 歌词可用时标题位置显示当前歌词行（随快照实时外推位置推进）
                 // Show current lyric line in title slot when lyrics are available (advances with extrapolated real-time position)
-                var currentPosition = TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
-                _skipCapsuleLineEntrance = seekOrResume;
+                var currentPosition = TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, DateTimeOffset.UtcNow);
+                _skipCapsuleLineEntrance = !wasWaiting && seekOrResume;
                 UpdateLyricLine(snapshot, currentPosition);
 
                 // 有媒体时封面与文字区一起构成"程序内的全局滚轮面"：曲名与歌手不再需要跟着提示走（它们已经在文字区里，
@@ -3574,13 +3639,13 @@ namespace AFMediaBar.Components
 
         private static bool IsTimelineJump(MediaSnapshot previous, MediaSnapshot current, DateTimeOffset now) =>
             current.Position + 0.18 < previous.Position ||
-            Math.Abs(TaskbarExperiencePolicy.GetPosition(previous, now) - TaskbarExperiencePolicy.GetPosition(current, now)) > 1.15;
+            Math.Abs(TaskbarExperiencePolicy.GetLyricPosition(previous, now) - TaskbarExperiencePolicy.GetLyricPosition(current, now)) > 1.15;
 
         // Only the live provider path uses this shortcut. Settings replays reapply the full presentation.
         internal bool TryApplyTimelineSnapshot(MediaSnapshot snapshot)
         {
             var previous = _snapshot;
-            if (_currentMode != WindowMode.Taskbar || !previous.IsConnected || _transportPlayback.IsActive ||
+            if (_pendingSpotifySnapshot is not null || _currentMode != WindowMode.Taskbar || !previous.IsConnected || _transportPlayback.IsActive ||
                 (previous.Position == snapshot.Position && previous.TimelineUpdatedAt == snapshot.TimelineUpdatedAt) ||
                 snapshot with { Position = previous.Position, TimelineUpdatedAt = previous.TimelineUpdatedAt,
                     AppleMusicClock = previous.AppleMusicClock } != previous)
@@ -3599,7 +3664,7 @@ namespace AFMediaBar.Components
                 UpdateTaskbarProgress();
                 // A small clock correction can move back from a settled word into its highlight.
                 if (!_lyricHighlightTimer.IsEnabled && _currentLyricLine is not null &&
-                    TaskbarExperiencePolicy.GetPosition(snapshot, now) < TaskbarExperiencePolicy.GetPosition(previous, now))
+                    TaskbarExperiencePolicy.GetLyricPosition(snapshot, now) < TaskbarExperiencePolicy.GetLyricPosition(previous, now))
                     RefreshLyricHighlightPresentation();
             }
             return true;
@@ -3620,6 +3685,8 @@ namespace AFMediaBar.Components
         /// <returns>当前歌词行是否发生切换。/ Whether the active lyric line changed.</returns>
         private bool UpdateLyricLine(MediaSnapshot snapshot, double position)
         {
+            // BUG-927: layout, playback and progress callbacks can all enter here during the cover wait.
+            if (_pendingSpotifySnapshot is not null) return false;
             var settings = SettingsManager.Current;
             var update = _lyricPresenter.Update(snapshot.Lyrics, position);
             var languageMode = _currentMode == WindowMode.Taskbar
@@ -3686,8 +3753,7 @@ namespace AFMediaBar.Components
             var rowHeight = SongLyricsSecondaryContainer.Visibility == Visibility.Visible ? height / 2 : height;
             SongLyricsContainer.Height = rowHeight;
             SongLyricsSecondaryContainer.SetCurrentValue(FrameworkElement.HeightProperty, rowHeight);
-            SongLyrics.FontSize = _isVertical ? _requestedTitleSize :
-                FitMediaLine(_requestedTitleSize, rowHeight, SongLyrics.FontFamily.LineSpacing, false);
+            SongLyrics.FontSize = FitMediaLine(_requestedTitleSize, rowHeight, SongLyrics.FontFamily.LineSpacing, false);
             if (SongLyricsPanel.Visibility == Visibility.Visible)
                 SongTitle.FontSize = SongLyrics.FontSize;
         }
@@ -3766,7 +3832,7 @@ namespace AFMediaBar.Components
                 if (horizontalTaskbar && showLyrics && (lyricChanged || !BelievedPlaying))
                     SetCapsuleLyricArrival(lyricChanged && BelievedPlaying && IsVisible && !IsAdvancePruned &&
                         !_skipCapsuleLineEntrance && _currentLyricLine is { } line &&
-                        TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, DateTimeOffset.UtcNow) - line.Start <= 0.22, CurrentMotion);
+                        TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, DateTimeOffset.UtcNow) - line.Start <= 0.22, CurrentMotion);
             }
 
             if (IsCompactVerticalPureCover)
@@ -4240,7 +4306,7 @@ namespace AFMediaBar.Components
                     if (_snapshot.Lyrics is not null)
                     {
                         _skipCapsuleLineEntrance = true;
-                        UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetPosition(EffectiveSnapshot, now));
+                        UpdateLyricLine(_snapshot, TaskbarExperiencePolicy.GetLyricPosition(EffectiveSnapshot, now));
                         ApplyLyricPresentation();
                         _skipCapsuleLineEntrance = false;
                     }
@@ -4296,8 +4362,50 @@ namespace AFMediaBar.Components
         internal void RequestFullscreenLyrics() => OpenFullscreenLyricsRequested?.Invoke(this, EventArgs.Empty);
 
         private bool IsPointerOverDedicatedAudioWheelControl() =>
-            !IsVolumeWaterActive && (TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
-                TaskbarOutputDeviceSurface.IsMouseOver || TaskbarVolumeSurface.IsMouseOver);
+            TaskbarDeviceButton.IsMouseOver || TaskbarVolumeButton.IsMouseOver ||
+            TaskbarOutputDeviceSurface.IsMouseOver || TaskbarVolumeSurface.IsMouseOver;
+
+        private Rect _volumeWheelArea = Rect.Empty;
+
+        private static PlayerSurfaceWheelEventArgs CaptureWheel(int delta) =>
+            new(delta, IsShiftKeyDown(), Mouse.LeftButton == MouseButtonState.Pressed, Mouse.RightButton == MouseButtonState.Pressed);
+
+        private void DispatchDedicatedVolume(FrameworkElement surface, MouseWheelEventArgs e)
+        {
+            _volumeSurface = surface;
+            _volumeWheelArea = surface.TransformToAncestor(this).TransformBounds(new Rect(surface.RenderSize));
+            VolumeWheelRequested?.Invoke(this, CaptureWheel(e.Delta));
+            e.Handled = true;
+        }
+
+        private bool _cornerHovered;
+
+        internal void CornerPointer(MouseEventArgs e, bool over)
+        {
+            _cornerHovered = over;
+            if (over)
+            {
+                InteractionSurface_MouseEnter(this, e);
+                if (!IsUpdateOverlayActive) SongInfoStackPanel_MouseEnter(this, e);
+            }
+            else if (!IsMouseOver)
+            {
+                InteractionSurface_MouseLeave(this, e);
+            }
+            else if (!SongInfoStackPanel.IsMouseOver && !HoverRevealHost.IsMouseOver)
+            {
+                SongInfoStackPanel_MouseLeave(this, e);
+            }
+        }
+
+        internal bool DispatchCornerWheel(int delta)
+        {
+            if (IsUpdateOverlayActive) return false;
+            if (_isConnected) return TryDispatchTaskbarSurfaceWheel(delta, IsShiftKeyDown(), corner: true);
+            if (_quickLaunchEntries.Count == 0) return false;
+            QuickLaunchWheelRequested?.Invoke(this, CaptureWheel(delta));
+            return true;
+        }
 
         /// <summary>
         /// 处理被鼠标驱动或触控板折算成横向滚动消息（WM_MOUSEHWHEEL）的 Shift+滚轮手势。
@@ -4312,7 +4420,7 @@ namespace AFMediaBar.Components
             return TryDispatchTaskbarSurfaceWheel(normalizedDelta, shiftDown: true);
         }
 
-        private bool TryDispatchTaskbarSurfaceWheel(int delta, bool shiftDown)
+        private bool TryDispatchTaskbarSurfaceWheel(int delta, bool shiftDown, bool corner = false)
         {
             if (delta == 0)
                 return false;
@@ -4327,7 +4435,7 @@ namespace AFMediaBar.Components
             // （设备与音量按钮已在上方放行，避免误伤专属音频滚轮）。
             // When the resolved action is current application volume, or the user explicitly holds the chord modifier
             // (e.g. Shift+Wheel), the entire connected capsule surface accepts the gesture (device and volume controls already exited above).
-            bool allowWholeCapsule = resolvedAction == WheelAction.CurrentApplicationVolume || isChordHeld;
+            bool allowWholeCapsule = corner || resolvedAction == WheelAction.CurrentApplicationVolume || isChordHeld;
             if (!allowWholeCapsule && ResolveGlobalWheelSurface() is null)
                 return false;
 
@@ -4347,12 +4455,20 @@ namespace AFMediaBar.Components
             // the hover-layer buttons, so the wheel semantics have to match.
             if (IsPointerOverDedicatedAudioWheelControl())
                 return;
+            // The water layer temporarily disables hit testing on the content.
+            // Continue a dedicated wheel gesture only inside its original button.
+            if (IsVolumeWaterActive && !IsUpdateOverlayActive && _volumeWheelArea.Contains(e.GetPosition(this)))
+            {
+                VolumeWheelRequested?.Invoke(this, CaptureWheel(e.Delta));
+                e.Handled = true;
+                return;
+            }
 
             if (!_isConnected)
             {
                 if (_currentMode == WindowMode.Taskbar && SongImageBorder.IsMouseOver && _quickLaunchEntries.Count > 0)
                 {
-                    QuickLaunchWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+                    QuickLaunchWheelRequested?.Invoke(this, CaptureWheel(e.Delta));
                     e.Handled = true;
                 }
                 return;
@@ -4425,16 +4541,20 @@ namespace AFMediaBar.Components
         private void TaskbarNextButton_Click(object sender, RoutedEventArgs e) =>
             SkipNextRequested?.Invoke(this, EventArgs.Empty);
 
-        private void TaskbarDeviceButton_Click(object sender, RoutedEventArgs e) =>
-            OutputDeviceMenuRequested?.Invoke(this, EventArgs.Empty);
+        private void TaskbarDeviceButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ShouldSuppressSurfaceClick()) OutputDeviceMenuRequested?.Invoke(this, EventArgs.Empty);
+        }
 
-        private void TaskbarVolumeButton_Click(object sender, RoutedEventArgs e) =>
-            VolumeMenuRequested?.Invoke(this, EventArgs.Empty);
+        private void TaskbarVolumeButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ShouldSuppressSurfaceClick()) VolumeMenuRequested?.Invoke(this, EventArgs.Empty);
+        }
 
         private void TaskbarDeviceButton_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             _outputDeviceSurface = TaskbarDeviceButton;
-            OutputDeviceWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            OutputDeviceWheelRequested?.Invoke(this, CaptureWheel(e.Delta));
             e.Handled = true;
         }
 
@@ -4452,9 +4572,7 @@ namespace AFMediaBar.Components
 
         private void TaskbarVolumeButton_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
-            _volumeSurface = TaskbarVolumeButton;
-            VolumeWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
-            e.Handled = true;
+            DispatchDedicatedVolume(TaskbarVolumeButton, e);
         }
 
         /// <summary>
@@ -4502,15 +4620,13 @@ namespace AFMediaBar.Components
         private void TaskbarOutputDeviceSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             _outputDeviceSurface = TaskbarOutputDeviceSurface;
-            OutputDeviceWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
+            OutputDeviceWheelRequested?.Invoke(this, CaptureWheel(e.Delta));
             e.Handled = true;
         }
 
         private void TaskbarVolumeSurface_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
-            _volumeSurface = TaskbarVolumeSurface;
-            VolumeWheelRequested?.Invoke(this, new PlayerSurfaceWheelEventArgs(e.Delta, false, false, false));
-            e.Handled = true;
+            DispatchDedicatedVolume(TaskbarVolumeSurface, e);
         }
 
         private void TaskbarFullPanelHandle_Click(object sender, RoutedEventArgs e) =>
@@ -4592,10 +4708,16 @@ namespace AFMediaBar.Components
 
         private void RefreshTaskbarTimeline()
         {
+            if (_isProgressScrubbing && ((_progressCapture?.IsMouseCaptured != true) ||
+                (NativeMethods.GetAsyncKeyState(0x1B) & 0x8000) != 0))
+            {
+                CancelProgressScrub(immediate: true);
+                SuppressNextSurfaceClick();
+            }
             if (_transportPlayback.HasExpired(DateTimeOffset.UtcNow))
                 UpdateSongInfo(_snapshot);
             else
-                UpdateTaskbarProgress();
+                UpdateTaskbarProgress(projectSeek: true);
         }
 
         private void UpdateProgressTimerState()
@@ -4613,7 +4735,7 @@ namespace AFMediaBar.Components
             // fullscreen game covering the taskbar, or disconnect is repainted directly on exit/snapshot.
             _progressTimer.IsEnabled = IsLoaded && IsVisible && !_isHostVisibilitySuspended &&
                 _backgroundPruneLevel == MemoryPruneLevel.None && _isConnected &&
-                (_transportPlayback.IsActive || (!_isFullscreenGameFocused && _capsuleSeek.IsPending) ||
+                (_isProgressScrubbing || _transportPlayback.IsActive || (!_isFullscreenGameFocused && _capsuleSeek.IsPending) ||
                  (_gameOnOtherMonitor && BelievedPlaying && _snapshot.Lyrics != null && SettingsManager.Current.LyricsEnabled) ||
                  (!_isFullscreenGameFocused && BelievedPlaying && (_snapshot.Duration > 0 || _snapshot.Lyrics is not null)));
         }
@@ -4623,17 +4745,22 @@ namespace AFMediaBar.Components
         /// 折叠或隐藏态的进度条跳过属性写入，可见进度条按物理像素阈值节流，消除亚像素重排与整窗重绘风暴。
         /// Refreshes the rest and hover progress bars from the current snapshot, skipping collapsed bars and sub-pixel writes.
         /// </summary>
-        private void UpdateTaskbarProgress(bool advanceLyrics = true, bool forceVisualSync = false)
+        private void UpdateTaskbarProgress(bool advanceLyrics = true, bool forceVisualSync = false, bool projectSeek = false)
         {
             var now = DateTimeOffset.UtcNow;
             var effective = EffectiveSnapshot;
-            var position = TaskbarExperiencePolicy.GetPosition(effective, now);
+            var position = TaskbarExperiencePolicy.GetLyricPosition(effective, now);
             var hasDuration = _snapshot.Duration > 0;
             // 歌词仍按实时时钟推进；进度条保留落点直到真实回读或请求终止。
             // Keep the thumb at the chosen time while the player catches up, even on pause.
             bool waiting = _capsuleSeek.IsPending;
-            if (waiting && !_capsuleSeek.Read(effective, now).IsHolding)
+            var confirmation = waiting ? _capsuleSeek.Read(effective, now) : default;
+            if (waiting && confirmation.IsHolding && projectSeek)
+                _progressScrubPreviewSeconds = confirmation.Position;
+            if (waiting && !confirmation.IsHolding)
             {
+                if (confirmation.Outcome == PanelSeekOutcome.TimedOut)
+                    ShowSeekFeedback(PanelSeekConfirmation.UnconfirmedFeedback(_snapshot));
                 waiting = false;
                 forceVisualSync = true;
                 UpdateProgressTimerState();
@@ -4700,7 +4827,7 @@ namespace AFMediaBar.Components
                 }
             }
 
-            if (advanceLyrics && _isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
+            if (advanceLyrics && _pendingSpotifySnapshot is null && _isConnected && _snapshot.Lyrics is not null && BelievedPlaying)
             {
                 UpdateLyricProgress(position);
                 FollowVisibleLyricsFromProgress();
@@ -4708,6 +4835,7 @@ namespace AFMediaBar.Components
         }
 
         private bool CanSeekRestProgress =>
+            !IsVolumeWaterActive && !IsUpdateOverlayActive && !IsAdvancePruned &&
             _currentMode == WindowMode.Taskbar &&
             !_isVertical &&
             _isConnected &&
@@ -4850,6 +4978,14 @@ namespace AFMediaBar.Components
             surface.PreviewMouseMove += TaskbarRestProgressHitRail_PreviewMouseMove;
             surface.PreviewMouseLeftButtonUp += TaskbarRestProgressHitRail_PreviewMouseLeftButtonUp;
             surface.LostMouseCapture += TaskbarRestProgressHitRail_LostMouseCapture;
+            surface.PreviewMouseRightButtonDown += (_, e) =>
+            {
+                if (!_isProgressScrubbing) return;
+                e.Handled = true;
+                CancelProgressScrub(immediate: true);
+                SuppressNextSurfaceClick();
+                UpdateTaskbarProgress();
+            };
         }
 
         private void ReleaseProgressCapture()
@@ -4914,7 +5050,13 @@ namespace AFMediaBar.Components
                 return;
 
             if (sender is not UIElement surface) return;
-            _progressCapture = surface.CaptureMouse() ? surface : null;
+            if (!surface.CaptureMouse() || !surface.IsMouseCaptured)
+            {
+                CancelProgressScrub(immediate: true);
+                e.Handled = true;
+                return;
+            }
+            _progressCapture = surface;
             _capsuleSeek.Cancel();
             _isProgressScrubbing = true;
             _isProgressRailHovered = true;
@@ -4934,6 +5076,12 @@ namespace AFMediaBar.Components
 
         private void TaskbarRestProgressHitRail_PreviewMouseMove(object sender, MouseEventArgs e)
         {
+            if (_isProgressScrubbing && (e.LeftButton != MouseButtonState.Pressed || _progressCapture?.IsMouseCaptured != true))
+            {
+                CancelProgressScrub(immediate: true);
+                UpdateTaskbarProgress();
+                return;
+            }
             if (!CanSeekRestProgress)
             {
                 CancelProgressScrub(immediate: true);
@@ -5006,6 +5154,23 @@ namespace AFMediaBar.Components
             return request;
         }
 
+        private void ShowSeekFeedback(string key)
+        {
+            if (IsAdvancePruned || !IsVisible || IsUpdateOverlayActive || IsVolumeWaterActive || _isFullscreenGameFocused) return;
+            var message = Translations.Get(key);
+            _progressSeekTooltip.Content = message;
+            if (_isProgressRailHovered && _progressSeekTooltip.IsOpen) return;
+            _progressSeekTooltip.PlacementTarget = TaskbarRestProgressHitRail;
+            _progressSeekTooltip.IsOpen = true;
+            var dismiss = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            dismiss.Tick += (_, _) =>
+            {
+                dismiss.Stop();
+                if (ReferenceEquals(_progressSeekTooltip.Content, message)) _progressSeekTooltip.IsOpen = false;
+            };
+            dismiss.Start();
+        }
+
         internal void CompleteProgressSeek(long request, SeekDispatchResult result)
         {
             // A verified snapshot can still be waiting for its dispatcher callback.
@@ -5014,7 +5179,7 @@ namespace AFMediaBar.Components
             {
                 bool current = _capsuleSeek.Fail(request);
                 // Reuse the pointer's existing time label. Never open a window or a new tooltip.
-                if (current && _progressSeekTooltip.IsOpen && _isProgressRailHovered)
+                if (current)
                 {
                     var key = result switch
                     {
@@ -5023,7 +5188,7 @@ namespace AFMediaBar.Components
                         _ when NetEaseTransport.IsSource(_snapshot.SourceId) => "Taskbar.Progress.NetEaseBackground",
                         _ => PanelSeekConfirmation.UnconfirmedFeedback(_snapshot)
                     };
-                    _progressSeekTooltip.Content = Translations.Get(key);
+                    ShowSeekFeedback(key);
                 }
             }
             UpdateTaskbarProgress(advanceLyrics: false, forceVisualSync: true);

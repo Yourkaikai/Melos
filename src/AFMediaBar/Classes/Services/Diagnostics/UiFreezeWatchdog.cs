@@ -10,7 +10,7 @@ namespace AFMediaBar.Classes.Services;
 public static class UiFreezeWatchdogPolicy
 {
     /// <summary>心跳探测周期（毫秒）。/ Heartbeat probe interval in milliseconds.</summary>
-    public const int ProbeIntervalMilliseconds = 2000;
+    public const int ProbeIntervalMilliseconds = 500;
 
     /// <summary>首次告警阈值（毫秒）：超过 2.5 秒未响应即立刻落盘。/ Stage-1 freeze threshold in milliseconds.</summary>
     public const long Stage1ThresholdMilliseconds = 2500;
@@ -100,7 +100,7 @@ public sealed class UiFreezeWatchdog : IDisposable
     private readonly AppLogService _log;
     private readonly ProcessMemoryTrimmer _trimmer;
     private readonly object _gate = new();
-    private readonly Action _ackCallback;
+    private bool _suspended;
 
     private Dispatcher? _dispatcher;
     private Timer? _timer;
@@ -113,7 +113,7 @@ public sealed class UiFreezeWatchdog : IDisposable
     {
         _log = log;
         _trimmer = trimmer;
-        _ackCallback = OnUiThreadHeartbeat;
+
     }
 
     /// <summary>在 UI 线程就绪后启动后台看门狗。/ Starts the background watchdog targeting the given UI dispatcher.</summary>
@@ -128,6 +128,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             _dispatcher = dispatcher;
             _uiThread = dispatcher.Thread.ManagedThreadId;
             _lastTimerTicks = Stopwatch.GetTimestamp();
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerChanged;
             _timer = new Timer(OnProbeTick, null,
                 UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds,
                 UiFreezeWatchdogPolicy.ProbeIntervalMilliseconds);
@@ -146,7 +147,7 @@ public sealed class UiFreezeWatchdog : IDisposable
 
         lock (_gate)
         {
-            if (_disposed || _dispatcher is null)
+            if (_disposed || _suspended || _dispatcher is null)
                 return;
 
             dispatcher = _dispatcher;
@@ -185,7 +186,7 @@ public sealed class UiFreezeWatchdog : IDisposable
             {
                 // A Normal callback can keep running while frames starve clicks.
                 // Measure the same queue priority as the input we are diagnosing.
-                _ = dispatcher.BeginInvoke(DispatcherPriority.Input, _ackCallback);
+                _ = dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => OnUiThreadHeartbeat(now)));
             }
             catch (Exception)
             {
@@ -204,12 +205,25 @@ public sealed class UiFreezeWatchdog : IDisposable
         }
     }
 
-    private void OnUiThreadHeartbeat()
+    private void OnPowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) return;
+        lock (_gate)
+        {
+            _suspended = e.Mode == Microsoft.Win32.PowerModes.Suspend;
+            _pendingSinceTicks = 0;
+            _emittedStage = 0;
+            _lastTimerTicks = Stopwatch.GetTimestamp();
+        }
+    }
+
+    private void OnUiThreadHeartbeat(long sent)
     {
         long recoveredAfterMs = 0;
         lock (_gate)
         {
-            if (_pendingSinceTicks != 0 && _emittedStage > 0)
+            if (_disposed || _pendingSinceTicks != sent) return;
+            if (_emittedStage > 0)
             {
                 recoveredAfterMs = (long)Stopwatch.GetElapsedTime(_pendingSinceTicks, Stopwatch.GetTimestamp()).TotalMilliseconds;
             }
@@ -237,6 +251,7 @@ public sealed class UiFreezeWatchdog : IDisposable
                 _uiThread = 0;
             _dispatcher = null;
         }
+        if (timer != null) Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerChanged;
         timer?.Dispose();
     }
 }

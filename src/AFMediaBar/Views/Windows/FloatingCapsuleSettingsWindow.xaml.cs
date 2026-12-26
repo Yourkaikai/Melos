@@ -12,8 +12,11 @@ internal partial class FloatingCapsuleSettingsWindow : Window
     private readonly Action _dock;
     private readonly (int Width, int Opacity) _initial;
     private bool _closing;
+    private readonly Action<double, double>? _snap;
+    private readonly bool _initialLock;
 
-    internal FloatingCapsuleSettingsWindow(bool dark, Action<int, int> preview, Action dock)
+    internal FloatingCapsuleSettingsWindow(bool dark, Action<int, int> preview, Action dock,
+        Action<double, double>? snap = null)
     {
         InitializeComponent();
         _preview = preview;
@@ -23,6 +26,14 @@ internal partial class FloatingCapsuleSettingsWindow : Window
 
         var settings = SettingsManager.Current.TaskbarExperience;
         _initial = (settings.FloatingCapsuleWidth, settings.FloatingCapsuleOpacityPercent);
+        _snap = snap;
+        _initialLock = settings.FloatingCapsuleLocked;
+        LockSwitch.IsChecked = _initialLock;
+        var saved = settings.FloatingCapsulePosition;
+        TopLeft.IsChecked = saved is { X: 0, Y: 0 };
+        TopRight.IsChecked = saved is { X: 1, Y: 0 };
+        BottomLeft.IsChecked = saved is { X: 0, Y: 1 };
+        BottomRight.IsChecked = saved is null or { X: 1, Y: 1 };
         WidthSlider.Maximum = TaskbarExperienceSettings.MaximumFloatingCapsuleWidth;
         WidthSlider.Minimum = TaskbarExperienceSettings.MinimumFloatingCapsuleWidth;
         OpacitySlider.Minimum = TaskbarExperienceSettings.MinimumFloatingCapsuleOpacityPercent;
@@ -44,10 +55,15 @@ internal partial class FloatingCapsuleSettingsWindow : Window
     private void Preview(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         _preview((int)WidthSlider.Value, (int)OpacitySlider.Value);
 
+    private void Snap_Click(object sender, RoutedEventArgs e) =>
+        _snap?.Invoke(sender == TopLeft || sender == BottomLeft ? 0 : 1,
+            sender == TopLeft || sender == TopRight ? 0 : 1);
+
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         WidthSlider.Value = TaskbarExperienceSettings.DefaultFloatingCapsuleWidth;
         OpacitySlider.Value = 100;
+        LockSwitch.IsChecked = false;
     }
 
     private void Dock_Click(object sender, RoutedEventArgs e)
@@ -86,10 +102,12 @@ internal partial class FloatingCapsuleSettingsWindow : Window
 
         // Commit once. Moving the thumb should not relayout every taskbar on each tick.
         int width = (int)WidthSlider.Value, opacity = (int)OpacitySlider.Value;
-        if ((width, opacity) == _initial) return;
+        bool locked = LockSwitch.IsChecked == true;
+        if ((width, opacity) == _initial && locked == _initialLock) return;
         var current = SettingsManager.Current.TaskbarExperience;
         SettingsManager.SetTaskbarExperienceSettings(current with
         {
+            FloatingCapsuleLocked = locked,
             FloatingCapsuleWidth = width,
             FloatingCapsuleOpacityPercent = opacity
         });

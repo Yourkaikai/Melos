@@ -11,6 +11,10 @@ namespace AFMediaBar.Classes.Settings;
 
 /// <summary>任务栏位置（枚举值 0..2 保持持久化兼容，Auto = 3 自动按任务栏对齐选择左右端）。 / Taskbar placement (0..2 keep persistence compatibility; Auto = 3 adapts to taskbar alignment).</summary>
 public enum TaskbarBarPosition { Start = 0, Center = 1, End = 2, Auto = 3 }
+
+/// <summary>单屏胶囊停靠与逻辑边距。/ Per-monitor dock anchor with a scale-independent inset.</summary>
+public sealed record MonitorDockPlacement(string DeviceId, TaskbarBarPosition Position, double PaddingDip, double? SlotCenter);
+
 /// <summary>布局方向模式。 / Layout orientation mode.</summary>
 public enum LayoutOrientationMode { Auto = 0, Horizontal = 1, Vertical = 2 }
 /// <summary>用户明确选择的胶囊形态。 / Explicit capsule placement, independent of legacy window hints.</summary>
@@ -147,7 +151,37 @@ public sealed class AppSettings : INotifyPropertyChanged
     internal (TaskbarBarPosition Position, int ManualPadding, double? SlotCenter) TaskbarDock
     {
         get => (Position, TaskbarBarManualPadding, TaskbarBarSlotCenter);
-        set => (Position, TaskbarBarManualPadding, TaskbarBarSlotCenter) = value;
+        set
+        {
+            MonitorDocks = [];
+            (Position, TaskbarBarManualPadding, TaskbarBarSlotCenter) = value;
+        }
+    }
+
+    private IReadOnlyList<MonitorDockPlacement> _monitorDocks = [];
+    public IReadOnlyList<MonitorDockPlacement> MonitorDocks
+    {
+        get => _monitorDocks;
+        set
+        {
+            var valid = (value ?? []).Where(p => p != null && !string.IsNullOrWhiteSpace(p.DeviceId) &&
+                    Enum.IsDefined(p.Position) && p.PaddingDip is >= -65536 and <= 65536 &&
+                    (p.SlotCenter is null or > 0 and < 1))
+                .DistinctBy(p => p.DeviceId, StringComparer.OrdinalIgnoreCase).Take(16).ToArray();
+            if (!_monitorDocks.SequenceEqual(valid)) Set(ref _monitorDocks, valid);
+        }
+    }
+
+    internal (TaskbarBarPosition Position, int ManualPadding, double? SlotCenter) DockFor(string deviceId, double dpi)
+    {
+        var dock = MonitorDocks.FirstOrDefault(p => StringComparer.OrdinalIgnoreCase.Equals(p.DeviceId, deviceId));
+        return dock is null ? TaskbarDock : (dock.Position, (int)Math.Round(dock.PaddingDip * dpi), dock.SlotCenter);
+    }
+
+    internal void RememberDock(string deviceId, double dpi, TaskbarBarPosition position, int pixels, double? center)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || !double.IsFinite(dpi) || dpi <= 0) return;
+        MonitorDocks = [new(deviceId, position, pixels / dpi, center), .. MonitorDocks];
     }
 
     public TaskbarBarPosition Position { get => _position; set => Set(ref _position, value); }
@@ -419,6 +453,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         TaskbarBarBackgroundBlur = TaskbarBarBackgroundBlur,
         TaskbarBarSlotCenter = TaskbarBarSlotCenter,
         TaskbarBarManualPadding = TaskbarBarManualPadding,
+        MonitorDocks = MonitorDocks,
         WindowMode = WindowMode,
         CapsulePlacement = CapsulePlacement,
         LayoutOrientationMode = LayoutOrientationMode,
@@ -674,6 +709,7 @@ public static class SettingsManager
         next.SpectrumComponent = defaults.SpectrumComponent;
         next.TaskbarExperience = next.TaskbarExperience with { SpectrumVisible = defaults.TaskbarExperience.SpectrumVisible };
         next.QQMusicFavorite = next.QQMusicFavorite with { Enabled = defaults.QQMusicFavorite.Enabled };
+        next.NetEaseFavorite = next.NetEaseFavorite with { Enabled = defaults.NetEaseFavorite.Enabled };
         Replace(next, SettingsResetScope.ExtraFeatures);
     }
     public static void ResetInteraction()
@@ -761,6 +797,7 @@ public static class SettingsManager
             case nameof(AppSettings.TaskbarBarEnabled):
             case nameof(AppSettings.Position):
             case nameof(AppSettings.TaskbarBarSlotCenter):
+            case nameof(AppSettings.MonitorDocks):
             case nameof(AppSettings.TaskbarBarManualPadding): RaiseLayoutSettingsChanged(Current.WindowMode, Current.LayoutOrientationMode); break;
             case nameof(AppSettings.TaskbarTargetMonitorDeviceIds):
             case nameof(AppSettings.TaskbarTargetMonitorDeviceId): TaskbarTargetMonitorChanged?.Invoke(null, EventArgs.Empty); break;

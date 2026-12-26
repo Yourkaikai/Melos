@@ -25,7 +25,7 @@ internal static class TaskbarMonitorPolicy
 
         bool horizontal = PhysicalOrientation(tray) == LayoutOrientation.Horizontal;
         DisplayMonitorInfo? owner = null;
-        (bool Shell, bool Span, bool Trigger, double Area) best = default;
+        (bool Span, bool Shell, bool Trigger, double Area) best = default;
         foreach (var monitor in monitors)
         {
             var bounds = monitor.MonitorArea;
@@ -38,7 +38,7 @@ internal static class TaskbarMonitorPolicy
                 ? tray.Left == bounds.Left && tray.Right == bounds.Right
                 : tray.Top == bounds.Top && tray.Bottom == bounds.Bottom;
             bool trigger = spansEdge && (horizontal ? height : width) <= TaskbarMotionPolicy.HiddenEdgePixels;
-            var rank = (mainTaskbar == monitor.IsPrimary, spansEdge, trigger, width * height);
+            var rank = (spansEdge, mainTaskbar == monitor.IsPrimary, trigger, width * height);
             if (owner is not null && rank.CompareTo(best) <= 0)
                 continue;
             best = rank;
@@ -47,18 +47,21 @@ internal static class TaskbarMonitorPolicy
         return owner;
     }
 
-    // WPF seeds the initial origin in primary-screen DIPs. Reserve enough physical space
-    // for both that initial rectangle and a resize to the destination screen's DPI.
+    // Per-monitor WPF resolves the seed against the destination transform. Keep both
+    // edges inside that monitor even for a hidden tray whose body lies on a neighbour.
     internal static Point InitialOrigin(RECT tray, Rect monitor, Size size, double primaryScale, double targetScale)
     {
-        var x = (double)tray.Left;
-        var y = (double)tray.Top;
-        if (!monitor.IsEmpty && monitor.Width > 0 && monitor.Height > 0)
+        double scale = double.IsFinite(targetScale) && targetScale > 0 ? targetScale :
+            double.IsFinite(primaryScale) && primaryScale > 0 ? primaryScale : 1;
+        if (monitor.IsEmpty || monitor.Width <= 0 || monitor.Height <= 0)
+            return new Point(tray.Left / scale, tray.Top / scale);
+
+        static double Seed(double position, double start, double end, double length)
         {
-            var scale = double.IsFinite(targetScale) ? Math.Max(primaryScale, targetScale) : primaryScale;
-            x = Math.Clamp(x, monitor.Left, Math.Max(monitor.Left, monitor.Right - size.Width * scale));
-            y = Math.Clamp(y, monitor.Top, Math.Max(monitor.Top, monitor.Bottom - size.Height * scale));
+            double padding = Math.Clamp((end - start - length) / 2, 0, 8);
+            return Math.Clamp(position, start + padding, Math.Max(start + padding, end - length - padding));
         }
-        return new Point(x / primaryScale, y / primaryScale);
+        return new Point(Seed(tray.Left, monitor.Left, monitor.Right, size.Width * scale) / scale,
+            Seed(tray.Top, monitor.Top, monitor.Bottom, size.Height * scale) / scale);
     }
 }

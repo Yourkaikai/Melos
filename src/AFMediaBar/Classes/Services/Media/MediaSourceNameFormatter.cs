@@ -46,6 +46,7 @@ public static class MediaSourceNameFormatter
         (null, "Deezer", MediaSourceKindPolicy.DeezerIdFragments),
         (null, "SoundCloud", MediaSourceKindPolicy.SoundCloudIdFragments),
         (null, "Spotify", MediaSourceKindPolicy.SpotifyIdFragments),
+        ("Service.MediaSource.Browser360", string.Empty, ["360chrome", "360se"]),
         (null, "Google Chrome", ["chrome"]),
         (null, "Microsoft Edge", ["msedge", "microsoftedge"]),
         (null, "Chromium", ["chromium"]),
@@ -59,10 +60,9 @@ public static class MediaSourceNameFormatter
         (null, "Floorp", ["floorp"]),
         (null, "LibreWolf", ["librewolf"]),
         (null, "Waterfox", ["waterfox"]),
-        (null, "QQ 浏览器", ["qqbrowser"]),
-        (null, "360 浏览器", ["360chrome", "360se"]),
-        (null, "搜狗浏览器", ["sogouexplorer"]),
-        (null, "夸克浏览器", ["quarkbrowser", "quark"]),
+        ("Service.MediaSource.QQBrowser", string.Empty, ["qqbrowser"]),
+        ("Service.MediaSource.SogouBrowser", string.Empty, ["sogouexplorer"]),
+        ("Service.MediaSource.QuarkBrowser", string.Empty, ["quarkbrowser", "quark"]),
         (null, "Ego Browser", ["ego"]),
         (null, "VLC", ["vlc"]),
         (null, "PotPlayer", ["potplayer", "daum"]),
@@ -80,20 +80,20 @@ public static class MediaSourceNameFormatter
     public static string GetDisplayName(string? sourceId, string unknownSourceName)
     {
         var value = sourceId?.Trim() ?? string.Empty;
+        if (MyPlayerGoAudio.IsSource(value)) return "MyPlayerGO";
         if (MusicPlayer2ClientControls.IsMusicPlayer2Source(value))
         {
             return MusicPlayer2ClientControls.DisplayName;
         }
 
+        if (MediaSourceKindPolicy.IsFirefoxInstallId(value)) return "Firefox";
         foreach (var mapping in SourceNames)
         {
             if (MediaSourceKindPolicy.MatchesSourceId(value, mapping.Tokens))
             {
-                if (mapping.Key is null &&
-                    string.Equals(mapping.Name, "夸克浏览器", StringComparison.Ordinal) &&
-                    MediaSourceKindPolicy.IsQuarkCloudDrive(value))
+                if (mapping.Key == "Service.MediaSource.QuarkBrowser" && MediaSourceKindPolicy.IsQuarkCloudDrive(value))
                 {
-                    return "夸克网盘";
+                    return Translations.Get("Service.MediaSource.QuarkDrive");
                 }
 
                 return mapping.Key is null ? mapping.Name : Translations.Get(mapping.Key);

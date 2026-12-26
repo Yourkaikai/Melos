@@ -110,7 +110,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
                 if (HasSuspendedSourceEntries)
                     return Translations.Format("Media.SourceList.PausedName", name);
                 if (AllowOtherMediaSources && MediaSourceKindPolicy.IsBrowser(Sources[0].Descriptor.SourceId))
-                    return Translations.Format("Media.SourceList.ManualName", name);
+                    return Translations.Format(AutoFollowBrowserWhenIdle && MediaSourceKindPolicy.CanFollowBrowser(Sources[0].Descriptor.SourceId)
+                        ? "Media.SourceList.AutoName" : "Media.SourceList.ManualName", name);
             }
             if (AllSelectedSourcesSuspended)
                 return Translations.Format("Media.SourceList.PausedCount", Sources.Count(item => item.IsAllowed), detected);
@@ -142,7 +143,13 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     public string SpectrumSummary => SpectrumVisible
         ? Translations.Format("Media.Spectrum.Summary", Translations.Get($"Media.Spectrum.Style.{SpectrumStyle}"), SpectrumRefreshRateHz)
-        : Translations.Get("Media.RestComponents.Description");
+        : Translations.Get(VoiceprintEnabled ? "Media.Spectrum.Voiceprint.Title" : "Media.RestComponents.Description");
+
+    public bool VoiceprintEnabled
+    {
+        get => SettingsManager.Current.SpectrumComponent.VoiceprintEnabled;
+        set => SettingsManager.SetSpectrumComponentSettings(SettingsManager.Current.SpectrumComponent with { VoiceprintEnabled = value });
+    }
 
     public string QuickLaunchEntryCountText => Translations.Format(
         QuickLaunchEntries.Count == 1 ? "Media.QuickLaunch.EntryCount.One" : "Media.QuickLaunch.EntryCount", QuickLaunchEntries.Count);
@@ -191,7 +198,9 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     }
 
     /// <summary>当前是否已保存 QQ 音乐凭据（控制退出按钮显隐）。/ Whether a QQ Music credential is stored (controls sign-out button visibility).</summary>
-    public bool HasQQMusicCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.QQMusicFavorite.CookieCipher);
+    public bool HasQQMusicCredential => ReadableQQMusicCredential(SettingsManager.Current.QQMusicFavorite.CookieCipher);
+
+    internal static bool ReadableQQMusicCredential(string? value) => QQMusicCookieVault.Load(value) is not null;
 
     /// <summary>网易云音乐云端凭据状态行。/ Status line for the NetEase Cloud Music account credential.</summary>
     public string NetEaseFavoriteStatusText => _netEaseFavoriteStatusKey is null
@@ -201,7 +210,9 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             : Translations.Get(_netEaseFavoriteStatusKey);
 
     /// <summary>当前是否已保存网易云云端凭据（控制退出按钮显隐）。/ Whether a NetEase cloud credential is stored (controls sign-out button visibility).</summary>
-    public bool HasNetEaseCredential => !string.IsNullOrWhiteSpace(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+    public bool HasNetEaseCredential => ReadableNetEaseCredential(SettingsManager.Current.NetEaseFavorite.CookieCipher);
+
+    internal static bool ReadableNetEaseCredential(string? value) => NetEaseCookieVault.Load(value) is not null;
 
     public ExtraFeaturesViewModel(
         MediaSessionService mediaSessions,
@@ -275,6 +286,19 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         {
             if (_isRefreshing || value == AllowOtherMediaSources) return;
             SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AllowOtherMediaSources = value });
+        }
+    }
+
+    public string IdleBrowserDescription => Translations.Get(AllowOtherMediaSources
+        ? "Media.IdleBrowser.Description" : "Media.IdleBrowser.Off");
+
+    public bool AutoFollowBrowserWhenIdle
+    {
+        get => SettingsManager.Current.SmtcSourceFilter.CanAutoFollowBrowser;
+        set
+        {
+            if (_isRefreshing || !AllowOtherMediaSources || value == AutoFollowBrowserWhenIdle) return;
+            SettingsManager.SetSmtcSourceFilterSettings(SettingsManager.Current.SmtcSourceFilter with { AutoFollowBrowserWhenIdle = value });
         }
     }
 
@@ -511,7 +535,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasQQMusicCredential));
         SetQQMusicFavoriteStatus(HasQQMusicCredential ? "Media.QQMusicFavorite.Status.Saved" :
-            "Media.QQMusicFavorite.Status.NotConfigured");
+            SettingsManager.Current.QQMusicFavorite.CookieCipher is null ? "Media.QQMusicFavorite.Status.NotConfigured" :
+            "Media.Login.Unreadable");
     }
 
     private void ShowSavedNetEaseCredential()
@@ -519,7 +544,9 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         var saved = NetEaseCookieVault.Load(SettingsManager.Current.NetEaseFavorite.CookieCipher);
         OnPropertyChanged(nameof(HasNetEaseCredential));
         SetNetEaseFavoriteStatus(
-            saved is null ? "Media.NetEaseFavorite.Status.NotConfigured" : "Media.NetEaseFavorite.Status.Valid",
+            saved is not null ? "Media.NetEaseFavorite.Status.Valid" :
+                SettingsManager.Current.NetEaseFavorite.CookieCipher is null ? "Media.NetEaseFavorite.Status.NotConfigured" :
+                "Media.Login.Unreadable",
             saved?.DisplayIdentity ?? string.Empty);
     }
 
@@ -532,7 +559,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
         var cipher = QQMusicCookieVault.Save(result.RawCookie);
         if (cipher is null)
         {
-            SetQQMusicFavoriteStatus("Media.QQMusicFavorite.Status.NetworkError", kept: HasQQMusicCredential);
+            SetQQMusicFavoriteStatus("Media.Login.SaveFailed", kept: HasQQMusicCredential);
             return;
         }
 
@@ -566,7 +593,10 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
         var cipher = NetEaseCookieVault.Save(result.RawCookie);
         if (cipher is null)
+        {
+            SetNetEaseFavoriteStatus("Media.Login.SaveFailed", string.Empty);
             return;
+        }
 
         SettingsManager.SetNetEaseFavoriteSettings(
             SettingsManager.Current.NetEaseFavorite with { CookieCipher = cipher });
@@ -944,6 +974,8 @@ public partial class ExtraFeaturesViewModel : ObservableObject
             RefreshDiagnostics();
             OnPropertyChanged(nameof(SmtcFilterEnabled));
             OnPropertyChanged(nameof(AllowOtherMediaSources));
+            OnPropertyChanged(nameof(AutoFollowBrowserWhenIdle));
+            OnPropertyChanged(nameof(IdleBrowserDescription));
             OnPropertyChanged(nameof(IsAllowListEmptyWarningVisible));
             OnPropertyChanged(nameof(SourceFilterDescription));
             OnPropertyChanged(nameof(HasSuspendedSourceEntries));
@@ -965,6 +997,7 @@ public partial class ExtraFeaturesViewModel : ObservableObject
 
     private void RefreshSpectrum()
     {
+        OnPropertyChanged(nameof(VoiceprintEnabled));
         OnPropertyChanged(nameof(SpectrumBandCount));
         OnPropertyChanged(nameof(SpectrumBandCountText));
         OnPropertyChanged(nameof(SpectrumContentHeightDip));

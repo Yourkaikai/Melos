@@ -19,7 +19,7 @@
         WindowCornerPreference="DoNotRound"
         ExtendsContentIntoTitleBar="True"
         FontFamily="{DynamicResource AfSettingsTypeface}"
-        FontWeight="Normal"
+        FontWeight="{DynamicResource AppTextFontWeight}"
         UseLayoutRounding="True" SnapsToDevicePixels="False"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated" Typography.NumeralAlignment="Tabular"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"
@@ -66,7 +66,8 @@
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -91,7 +92,7 @@
             <Setter Property="Background" Value="Transparent" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource AfSettingsPopupHoverBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource AfSettingsHoverBrush}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -277,7 +278,7 @@
                                                        FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
-                                                        <Setter Property="FontWeight" Value="Normal" />
+                                                        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsCurrentMedia}" Value="True">
                                                                 <Setter Property="FontWeight" Value="Medium" />

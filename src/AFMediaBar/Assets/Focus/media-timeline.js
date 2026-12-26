@@ -41,13 +41,21 @@
     return { parts, wordCues, partStarts: spans.map(span => span.start) };
   }
 
+  function requiresNativeText(text) {
+    // Preserve bidi runs and Arabic joining. Bound both segmentation and
+    // the single-line O(n²) row chooser before allocating any glyph masks.
+    return text.length > 720 || /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(text) ||
+      (text.length > 180 && splitGraphemes(text).length > 180);
+  }
+
   function prepareLyrics(lines) {
     return lines
       .filter(({ text, start, end }) => typeof text === 'string' && text.trim() &&
         Number.isFinite(start) && Number.isFinite(end) && end > start)
       .map(({ text, start, end, words }) => ({
         text, start, end, duration: end - start,
-        ...alignWords(text, Array.isArray(words) ? words : [], start, end),
+        ...(requiresNativeText(text) ? { native: true, parts: [text] }
+          : alignWords(text, Array.isArray(words) ? words : [], start, end)),
       }))
       .sort((a, b) => a.start - b.start);
   }
@@ -67,8 +75,10 @@
   function adjacentLines(lines, position) {
     const index = precedingLine(lines, position);
     const current = lines[index];
+    let previous = index - 1;
+    while (previous >= 0 && lines[previous].start === current.start) previous--;
     return {
-      previous: current && position >= current.end ? current : lines[index - 1],
+      previous: current && position >= current.end ? current : lines[previous],
       next: lines[index + 1],
     };
   }

@@ -11,6 +11,24 @@ public sealed class PassiveWindowDpiTests
         AppContext.BaseDirectory, "../../../../../src/AFMediaBar", path));
 
     [TestMethod]
+    public void Bug929_StartupNeverActivatesTheTrayHostOrRestoredDesktopCard()
+    {
+        var host = System.Xml.Linq.XElement.Parse(Source("Views/Windows/MainWindow.xaml"));
+        Assert.AreEqual("False", host.Attribute("ShowActivated")?.Value);
+        var startup = Source("Views/Windows/MainWindow.xaml.cs");
+        StringAssert.Contains(startup, "SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard, onStartup: true)");
+        StringAssert.Contains(startup, "card.ShowCard(onStartup)");
+        var card = Source("Views/Windows/DesktopMusicCardWindow.xaml.cs");
+        int restoring = card.IndexOf("_restoringOnStartup = true", StringComparison.Ordinal);
+        Assert.IsTrue(restoring > 0);
+        int passive = card.IndexOf("ShowActivated = false", restoring, StringComparison.Ordinal);
+        int show = card.IndexOf("Show();", restoring, StringComparison.Ordinal);
+        int clear = card.IndexOf("_restoringOnStartup = false", restoring, StringComparison.Ordinal);
+        Assert.IsTrue(passive > restoring && passive < show && show < clear);
+        StringAssert.Contains(card, "ShowActivated = !pass && !_isAutoSecondarySession && !_restoringOnStartup");
+    }
+
+    [TestMethod]
     public void Bug183_OnlyThePassiveWindowsActivationMayBeVetoed()
     {
         const int activate = 5;

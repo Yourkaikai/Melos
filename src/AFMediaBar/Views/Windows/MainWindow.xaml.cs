@@ -84,6 +84,7 @@ namespace AFMediaBar.Views.Windows
         private bool _checkingUserExit;
         private bool _firstRunOnboardingShown;
         private bool _updateCardPresentedThisSession;
+        private bool _updateReceivedWhileDark;
         private DispatcherTimer? _firstRunOnboardingTimer;
         private DispatcherTimer? _fullscreenSecondaryCardTimer;
         private FullscreenSecondaryCardState _fullscreenSecondaryCardState = FullscreenSecondaryCardState.Default;
@@ -250,6 +251,8 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             _isClosing = true;
+            FocusFlightTransitionWindow.CancelActiveFlight();
+            FocusLyricsWindow.CloseCurrent();
             _auxiliarySurfaceIdleTimer.Stop();
             _taskbarTopologyTimer.Stop();
             _fullscreenSecondaryCardTimer?.Stop();
@@ -257,7 +260,6 @@ namespace AFMediaBar.Views.Windows
             _firstRunOnboardingTimer?.Stop();
             _firstRunOnboardingTimer = null;
             _taskbarRecoveryCancellation?.Cancel();
-            _taskbarRecoveryCancellation?.Dispose();
             _taskbarRecoveryCancellation = null;
             TaskbarEnvironmentRecovering = false;
 
@@ -347,6 +349,15 @@ namespace AFMediaBar.Views.Windows
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == 0x001D && !_isClosing) // WM_FONTCHANGE
+            {
+                InstalledPlayerFonts.Invalidate();
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!_isClosing)
+                        App.Services.GetService<AFMediaBar.ViewModels.Pages.AppearanceViewModel>()?.RefreshInstalledFonts();
+                }, DispatcherPriority.Background);
+            }
             if (_taskbarCreatedMessage != 0 && msg == _taskbarCreatedMessage && !_isClosing)
             {
                 // Explorer also owns the system media-session notifications. Recover
@@ -365,7 +376,12 @@ namespace AFMediaBar.Views.Windows
             }
             else if (msg == WM_DISPLAYCHANGE)
             {
-                _displayMonitorService.Refresh();
+                RefreshTaskbarGeometry();
+            }
+            else if (TaskbarHostMessagePolicy.IsEnvironmentChange(msg) ||
+                     msg == TaskbarHostMessagePolicy.WmSettingChange && wParam == TaskbarHostMessagePolicy.SpiSetWorkArea)
+            {
+                RefreshTaskbarGeometry();
             }
             return IntPtr.Zero;
         }
@@ -374,6 +390,13 @@ namespace AFMediaBar.Views.Windows
         /// 任务栏环境稳定后重新绑定失效的宿主，手动重载时重建全部窗口。
         /// Rebinds stale hosts after the shell stabilizes. An explicit reload replaces all hosts.
         /// </summary>
+        private void RefreshTaskbarGeometry()
+        {
+            if (_isClosing) return;
+            _occupiedAreaService.InvalidateCache();
+            _displayMonitorService.Refresh();
+        }
+
         internal void RequestTaskbarEnvironmentRecovery(bool preserveMatchingHosts)
         {
             if (_isClosing || SettingsManager.Current.WindowMode != WindowMode.Taskbar)
@@ -394,7 +417,6 @@ namespace AFMediaBar.Views.Windows
             var previous = _taskbarRecoveryCancellation;
             _taskbarRecoveryCancellation = new CancellationTokenSource();
             previous?.Cancel();
-            previous?.Dispose();
 
             _ = RecoverTaskbarEnvironmentAsync(_taskbarRecoveryCancellation, preserveMatchingHosts);
         }
@@ -409,6 +431,7 @@ namespace AFMediaBar.Views.Windows
                 return;
 
             TrayMenu.IsOpen = false;
+            RefreshTaskbarGeometry();
             RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: false);
         }
 
@@ -422,7 +445,8 @@ namespace AFMediaBar.Views.Windows
                 for (var attempt = 0; attempt < TaskbarRecoveryPolicy.MaximumAttempts; attempt++)
                 {
                     await Task.Delay(TaskbarRecoveryPolicy.GetDelay(attempt), recovery.Token);
-                    if (_isClosing || SettingsManager.Current.WindowMode != WindowMode.Taskbar)
+                    if (recovery.IsCancellationRequested || !ReferenceEquals(recovery, _taskbarRecoveryCancellation) ||
+                        _isClosing || SettingsManager.Current.WindowMode != WindowMode.Taskbar)
                         return;
 
                     if (!TryGetStableTaskbarEnvironmentSignature(out var signature))
@@ -438,8 +462,12 @@ namespace AFMediaBar.Views.Windows
                     if (stableSamples < TaskbarRecoveryPolicy.RequiredStableSamples)
                         continue;
 
+                    if (recovery.IsCancellationRequested || !ReferenceEquals(recovery, _taskbarRecoveryCancellation))
+                        return;
                     if (!preserveMatchingHosts)
                         CloseTaskbarWindows();
+                    if (recovery.IsCancellationRequested || !ReferenceEquals(recovery, _taskbarRecoveryCancellation))
+                        return;
                     ReconcileTaskbarWindows();
                     recreated = true;
                     return;
@@ -464,8 +492,8 @@ namespace AFMediaBar.Views.Windows
                                 taskbarWindow.ResumeAfterEnvironmentRecovery();
                         }
                     }
-                    recovery.Dispose();
                 }
+                recovery.Dispose();
             }
         }
 
@@ -623,6 +651,7 @@ namespace AFMediaBar.Views.Windows
                     return;
 
                 UpdateSystemThemeWatcher(e.Appearance);
+                foreach (var panel in _fullPanelWindows.Values) panel.RefreshAccent();
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.ApplyAppearanceSettings();
                 _dynamicIslandWindow?.ApplyAppearanceSettings();
@@ -665,7 +694,7 @@ namespace AFMediaBar.Views.Windows
                 SystemThemeWatcher.Watch(
                     this,
                     WindowBackdropType.None,
-                    updateAccents: true);
+                    updateAccents: false);
             }
 
             _isSystemThemeWatcherActive = shouldWatch;
@@ -680,8 +709,9 @@ namespace AFMediaBar.Views.Windows
             if (mode == WindowMode.DynamicIsland)
             {
                 _taskbarRecoveryCancellation?.Cancel();
+                _taskbarRecoveryCancellation = null;
                 TaskbarEnvironmentRecovering = false;
-                CloseTaskbarWindows();
+                if (_taskbarWindows.Count > 0) CloseTaskbarWindows();
                 if (_dynamicIslandWindow is null)
                 {
                     _dynamicIslandWindow = App.Services.GetRequiredService<DynamicIslandWindow>();
@@ -713,6 +743,7 @@ namespace AFMediaBar.Views.Windows
             if (_dynamicIslandWindow is { } closingIsland)
             {
                 _dynamicIslandWindow = null;
+                CloseFullPanelWindows();
                 closingIsland.TrayAudioMenuVisibilityChanged -= DynamicIslandWindow_TrayAudioMenuVisibilityChanged;
                 closingIsland.ConnectionGuideRequested -= Player_ConnectionGuideRequested;
                 closingIsland.PlayerMenu.Opened -= IslandMenu_Opened;
@@ -729,7 +760,7 @@ namespace AFMediaBar.Views.Windows
 
             _displayMonitorService.Refresh();
             ActivateWindowMode(SettingsManager.Current.WindowMode);
-            SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard);
+            SyncDesktopMusicCardWindow(SettingsManager.Current.DesktopCard, onStartup: true);
             SyncFullscreenSecondaryCardWatcher();
             if (SettingsManager.Current.DesktopCard.AutoShowOnSecondaryWhenPrimaryFullscreen)
                 EvaluateFullscreenSecondaryCard();
@@ -831,9 +862,21 @@ namespace AFMediaBar.Views.Windows
             RequestTaskbarEnvironmentRecovery(preserveMatchingHosts: true);
         }
 
-        private TaskbarRecoveryPolicy.Target[] ResolveEffectiveTaskbarTargets() =>
-            TaskbarRecoveryPolicy.ResolveTargets(ResolveTaskbarTargetDeviceIds(),
+        private TaskbarRecoveryPolicy.Target[] ResolveEffectiveTaskbarTargets()
+        {
+            var targets = TaskbarRecoveryPolicy.ResolveTargets(ResolveTaskbarTargetDeviceIds(),
                 deviceId => _taskBarService.GetSelectedTaskbarHandle(deviceId, out _));
+            var monitors = _displayMonitorService.GetMonitors();
+            for (int i = 0; i < targets.Length; i++)
+            {
+                var handle = targets[i].Handle;
+                if (!_taskBarService.TryGetTaskbarRect(handle, out var tray)) continue;
+                var bounds = _taskBarService.GetTaskbarMonitorBounds(handle, tray);
+                if (monitors.FirstOrDefault(m => m.MonitorArea == bounds) is { } owner)
+                    targets[i] = new(owner.DeviceId, handle);
+            }
+            return targets;
+        }
 
         private IReadOnlyList<string> ResolveTaskbarTargetDeviceIds() =>
             TaskbarTargetPolicy.ResolveDeviceIds(
@@ -877,6 +920,12 @@ namespace AFMediaBar.Views.Windows
                 if (_isClosing) return;
                 foreach (var taskbarWindow in _taskbarWindows)
                     taskbarWindow.ApplyExperienceSettings();
+                if (SettingsManager.Current.WindowMode == WindowMode.Taskbar &&
+                    SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled)
+                {
+                    if (_taskbarWindows.Count == 0) ReconcileTaskbarWindows();
+                    else _taskbarWindows[0].RestoreDesktopCapsule();
+                }
                 _dynamicIslandWindow?.ApplyLayoutSettings(SettingsManager.Current.LayoutOrientationMode);
             });
         }
@@ -884,6 +933,11 @@ namespace AFMediaBar.Views.Windows
         private void ReconcileTaskbarWindows()
         {
             var targets = ResolveEffectiveTaskbarTargets();
+            // Shell replacements can suppress Shell_TrayWnd entirely. A parked
+            // host owns media routing while the independent capsule is in use.
+            if (targets.Length == 0 && SettingsManager.Current.TaskbarExperience.FloatingCapsuleEnabled &&
+                _displayMonitorService.ResolveFixedMonitor(null) is { } fallback)
+                targets = [new(fallback.DeviceId, IntPtr.Zero)];
             var previous = _taskbarWindows.ToArray();
             var bindings = previous.Select(window => window.HostBinding).ToArray();
             var matches = TaskbarRecoveryPolicy.MatchHosts(targets, bindings);
@@ -917,6 +971,7 @@ namespace AFMediaBar.Views.Windows
                     needsRefresh = true;
             }
             if (needsRefresh) _mediaSessionService.RefreshNow();
+            _taskbarWindows.FirstOrDefault()?.RestoreDesktopCapsule();
         }
 
         private TaskbarWindow CreateTaskbarWindow(string targetDeviceId)
@@ -944,7 +999,7 @@ namespace AFMediaBar.Views.Windows
             window.CanTeachCapsule = () => !_isClosing && !_firstRunOnboardingShown &&
                 _taskbarWindows.FirstOrDefault(w => w.CanAnchorPanel) == window &&
                 !_fullPanelWindows.Values.Any(panel => panel.IsVisible);
-            window.HasOpenPanel = () => _fullPanelWindows.TryGetValue(targetDeviceId, out var panel) && panel.IsVisible;
+            window.HasOpenPanel = () => _fullPanelWindows.TryGetValue(window.HostMonitorDeviceId, out var panel) && panel.IsVisible;
             window.SessionsMenuRefreshing += TaskbarWindow_SessionsMenuRefreshing;
             window.ConnectionGuideRequested += Player_ConnectionGuideRequested;
             window.CompactFlyoutVisibilityChanged += TaskbarWindow_CompactFlyoutVisibilityChanged;
@@ -1115,8 +1170,9 @@ namespace AFMediaBar.Views.Windows
                 panel.ShowAtWorkArea(workArea, monitorDeviceId);
         }
 
-        private TaskbarFullPanelWindow GetOrCreateFullPanel(string targetDeviceId)
+        private TaskbarFullPanelWindow GetOrCreateFullPanel(string? targetDeviceId)
         {
+            targetDeviceId ??= string.Empty;
             _auxiliarySurfaceIdleTimer.Stop();
             if (!_fullPanelWindows.TryGetValue(targetDeviceId, out var panel))
             {
@@ -1168,7 +1224,7 @@ namespace AFMediaBar.Views.Windows
                 window.DeactivatingForClose -= FullPanelWindow_DeactivatingForClose;
                 window.QuickLaunchRequested -= QuickLaunchRequested;
                 var target = _fullPanelWindows.FirstOrDefault(entry => ReferenceEquals(entry.Value, window)).Key;
-                if (!string.IsNullOrWhiteSpace(target))
+                if (target is not null)
                     _fullPanelWindows.Remove(target);
 
                 // 完整层是歌词与封面的另一个消费者，关闭后做一遍温和回收，并在全部辅助浮层静止 60 秒后执行深度回收。
@@ -1529,6 +1585,11 @@ namespace AFMediaBar.Views.Windows
         {
             if (_isClosing || UpdateCeremonyCardWindow.IsCurrentlyOpen)
                 return;
+            if (_memoryPruneCoordinator.CurrentLevel >= MemoryPruneLevel.DisplayOff)
+            {
+                _updateReceivedWhileDark = state.Phase is UpdatePhase.Available or UpdatePhase.Ready;
+                return;
+            }
 
             if (!UpdateCardSnoozePolicy.ShouldPresentUpdateCard(
                     state,
@@ -1576,9 +1637,10 @@ namespace AFMediaBar.Views.Windows
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
                 var hwnd = GetForegroundWindow();
                 if (hwnd == IntPtr.Zero)
-                    return exclusive;
+                    return exclusive || IsDesktopUnavailable(hwnd, state);
 
                 GetWindowThreadProcessId(hwnd, out var processId);
+                if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
                 bool isOwnProcess = processId == Environment.ProcessId;
                 var classNameBuilder = new System.Text.StringBuilder(256);
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
@@ -1587,7 +1649,6 @@ namespace AFMediaBar.Views.Windows
                     return !DisplayMonitorService.IsShellSurface(className, processId);
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
-                bool hasCaption = HasWindowCaptionStyle(style);
                 bool isToolWindow = (exStyle & 0x0000_0080) != 0;
 
                 if (!GetWindowRect(hwnd, out var windowRect))
@@ -1598,12 +1659,8 @@ namespace AFMediaBar.Views.Windows
                 if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo))
                     return false;
 
-                double coverage = ComputeMonitorIntersectionCoverage(
-                    windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
-                    monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
-
-                return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                return !isOwnProcess && !isToolWindow && (exStyle & WS_EX_TRANSPARENT) == 0 &&
+                    DisplayMonitorService.CoversDisplay(hwnd, style, windowRect, monitorInfo) &&
                     !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch
@@ -1620,7 +1677,14 @@ namespace AFMediaBar.Views.Windows
             if (_isClosing)
                 return;
 
-            if (e.Level >= MemoryPruneLevel.DisplayOff)
+            bool dark = e.Level >= MemoryPruneLevel.DisplayOff;
+            UpdateCeremonyCardWindow.SetScreenOff(dark);
+            if (!dark && _updateReceivedWhileDark)
+            {
+                _updateReceivedWhileDark = false;
+                Dispatcher.BeginInvoke(() => TryPresentUpdateCeremonyCard(_updateService.CurrentState), DispatcherPriority.Background);
+            }
+            if (dark)
             {
                 _auxiliarySurfaceIdleTimer.Stop();
                 ReleaseHiddenAuxiliaryFlyouts();
@@ -1686,8 +1750,11 @@ namespace AFMediaBar.Views.Windows
             }
         }
 
-        private void TrayFocusLyricsItem_Click(object sender, RoutedEventArgs e) =>
-            FocusLyricsWindow.Open(_mediaSessionService);
+        private void TrayFocusLyricsItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isClosing && !FocusFlightTransitionWindow.IsFlightActive)
+                FocusLyricsWindow.Open(_mediaSessionService);
+        }
 
         private void TrayCapsuleGuideItem_Click(object sender, RoutedEventArgs e)
         {
@@ -1720,7 +1787,7 @@ namespace AFMediaBar.Views.Windows
             });
         }
 
-        private void SyncDesktopMusicCardWindow(DesktopCardSettings settings, bool restorePosition = false)
+        private void SyncDesktopMusicCardWindow(DesktopCardSettings settings, bool restorePosition = false, bool onStartup = false)
         {
             if (_isClosing) return;
             if (!settings.IsOpen)
@@ -1751,14 +1818,14 @@ namespace AFMediaBar.Views.Windows
 
                 // Applying a preference to a visible card must not take keyboard focus from Settings.
                 if (!existing.IsVisible)
-                    existing.Show();
+                    existing.ShowCard(onStartup);
                 else if (promote && !SettingsManager.Current.Interaction.DesktopCardClickThrough)
                     existing.Activate();
                 return;
             }
 
             var card = _desktopMusicCardWindow ?? CreateDesktopMusicCardWindow();
-            card.Show();
+            card.ShowCard(onStartup);
         }
 
         private DesktopMusicCardWindow CreateDesktopMusicCardWindow()
@@ -1844,6 +1911,7 @@ namespace AFMediaBar.Views.Windows
                 return;
             }
 
+            if (featureEnabled && DesktopUnavailable(GetForegroundWindow())) return;
             bool isPrimaryFullscreen = featureEnabled && IsPrimaryMonitorFullscreenActive();
             _lastPrimaryFullscreenDetected = isPrimaryFullscreen;
 
@@ -1903,7 +1971,7 @@ namespace AFMediaBar.Views.Windows
                 bool exclusive = SHQueryUserNotificationState(out var state) == 0 &&
                     state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
                 if (hwnd == IntPtr.Zero)
-                    return exclusive;
+                    return exclusive || IsDesktopUnavailable(hwnd, state);
 
                 GetWindowThreadProcessId(hwnd, out var processId);
                 var classNameBuilder = new System.Text.StringBuilder(256);
@@ -1927,7 +1995,6 @@ namespace AFMediaBar.Views.Windows
                 bool isOwnProcess = processId == Environment.ProcessId;
                 int style = GetWindowLong(hwnd, -16);
                 int exStyle = GetWindowLong(hwnd, -20);
-                bool hasCaption = HasWindowCaptionStyle(style);
                 bool isToolWindow = (exStyle & 0x0000_0080) != 0;
 
                 if (!GetWindowRect(hwnd, out var windowRect))
@@ -1941,12 +2008,8 @@ namespace AFMediaBar.Views.Windows
                 if ((monitorInfo.dwFlags & MONITORINFOF_PRIMARY) == 0)
                     return false;
 
-                double coverage = ComputeMonitorIntersectionCoverage(
-                    windowRect.Left, windowRect.Top, windowRect.Right, windowRect.Bottom,
-                    monitorInfo.rcMonitor.Left, monitorInfo.rcMonitor.Top, monitorInfo.rcMonitor.Right, monitorInfo.rcMonitor.Bottom);
-
-                return FullscreenSuspensionPolicy.ShouldSuspendAnimations(
-                    isOwnProcess, isToolWindow, hasCaption, className, coverage, false) &&
+                return !isOwnProcess && !isToolWindow && (exStyle & WS_EX_TRANSPARENT) == 0 &&
+                    DisplayMonitorService.CoversDisplay(hwnd, style, windowRect, monitorInfo) &&
                     !DisplayMonitorService.IsShellSurface(className, processId);
             }
             catch

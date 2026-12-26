@@ -10,48 +10,53 @@
         Height="40" Width="310"
         WindowStyle="None" ResizeMode="NoResize"
         ShowInTaskbar="False"
+        ShowActivated="False"
         AllowsTransparency="True"
         Background="Transparent"
         Visibility="Collapsed"
         mc:Ignorable="d">
     <Window.ContextMenu>
         <ContextMenu x:Name="TrayMenu"
-                     MinWidth="240"
-                     Padding="5"
+                     MinWidth="232"
+                     Padding="6"
                      StaysOpen="False">
-            <ui:MenuItem x:Name="TraySessionsMenuItem" Header="{DynamicResource Loc.Common.SwitchMediaSource}"
+            <ContextMenu.Resources>
+                <Style x:Key="TrayCommand" TargetType="ui:MenuItem" BasedOn="{StaticResource AfMenuItemStyle}">
+                    <Setter Property="MinHeight" Value="36" />
+                    <Setter Property="Margin" Value="0" />
+                    <Setter Property="Padding" Value="10,6" />
+                    <Setter Property="FontSize" Value="13" />
+                </Style>
+                <Style x:Key="TrayGroupGap" TargetType="Separator">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Separator">
+                                <Border Height="6" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ContextMenu.Resources>
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TraySessionsMenuItem" Header="{DynamicResource Loc.Common.SwitchMediaSource}"
                          Icon="{ui:SymbolIcon MusicNote224}" />
-            <ui:MenuItem x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
-                         Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
-            <ui:MenuItem x:Name="TrayCapsuleGuideItem" Header="{DynamicResource Loc.CapsuleGuide.Menu}"
-                         Icon="{ui:SymbolIcon Play24}" Click="TrayCapsuleGuideItem_Click" />
-            <ui:MenuItem x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
-                         Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
-            <ui:MenuItem x:Name="TrayRestoreDesktopCardInput" Header="{DynamicResource Loc.Tray.RestoreDesktopCardInput}"
-                         Visibility="Collapsed" Icon="{ui:SymbolIcon CursorClick24}" Click="TrayRestoreDesktopCardInput_Click" />
-            <ui:MenuItem x:Name="TrayQuickOpenMenuItem"
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayQuickOpenMenuItem"
                          Header="{DynamicResource Loc.Common.QuickOpen}"
                          Icon="{ui:SymbolIcon Open24}"
                          Visibility="Collapsed" />
-            <Separator />
-            <ui:MenuItem x:Name="TaskbarSpaceHintMenuItem" Visibility="Collapsed"
-                         Header="{DynamicResource Loc.Common.TaskbarFullSettings}"
-                         ToolTip="{DynamicResource Loc.Common.TaskbarFullHint}"
-                         Command="{Binding ViewModel.OpenSettingsCommand}" />
-            <ui:MenuItem Header="{DynamicResource Loc.Common.ReconnectSmtc}" Icon="{ui:SymbolIcon PlugConnected24}"
-                         Command="{Binding ViewModel.ReconnectMediaSessionCommand}" />
-            <ui:MenuItem x:Name="ReloadTaskbarHostMenuItem"
-                         Header="{DynamicResource Loc.Common.ReloadTaskbarHost}"
-                         Icon="{ui:SymbolIcon ArrowSync24}"
-                         Click="ReloadTaskbarHostMenuItem_Click" />
-            <Separator />
-            <ui:MenuItem Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24}"
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayFocusLyricsItem" Header="{DynamicResource Loc.Panel.Utility.FocusLyrics}"
+                         Icon="{ui:SymbolIcon Desktop24}" Click="TrayFocusLyricsItem_Click" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayDesktopCardMenuItem" Header="{DynamicResource Loc.Common.DesktopMusicCard}"
+                         Icon="{ui:SymbolIcon Window24}" IsCheckable="True" Click="TrayDesktopCardMenuItem_Click" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayRestoreDesktopCardInput" Header="{DynamicResource Loc.Tray.RestoreDesktopCardInput}"
+                         Visibility="Collapsed" Icon="{ui:SymbolIcon CursorClick24}" Click="TrayRestoreDesktopCardInput_Click" />
+            <Separator Style="{StaticResource TrayGroupGap}" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" Header="{DynamicResource Loc.Common.Settings}" Icon="{ui:SymbolIcon Settings24}"
                          Command="{Binding ViewModel.OpenSettingsCommand}" />
             <ui:MenuItem x:Name="TrayUpdateMenuItem"
                          Header="{DynamicResource Loc.Update.Tray.Check}"
                          Click="TrayUpdateMenuItem_Click">
                 <ui:MenuItem.Style>
-                    <Style BasedOn="{StaticResource AfMenuItemStyle}" TargetType="{x:Type ui:MenuItem}">
+                    <Style BasedOn="{StaticResource TrayCommand}" TargetType="{x:Type ui:MenuItem}">
                         <Style.Triggers>
                             <Trigger Property="Tag" Value="Highlight">
                                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
@@ -64,8 +69,21 @@
                     <ui:SymbolIcon x:Name="TrayUpdateMenuIcon" Symbol="ArrowCircleUp24" />
                 </ui:MenuItem.Icon>
             </ui:MenuItem>
-            <Separator />
-            <ui:MenuItem Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon ArrowExit20}"
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TrayCapsuleGuideItem" Header="{DynamicResource Loc.CapsuleGuide.Menu}"
+                         Icon="{ui:SymbolIcon Play24}" Click="TrayCapsuleGuideItem_Click" />
+            <Separator Style="{StaticResource TrayGroupGap}" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="TaskbarSpaceHintMenuItem" Visibility="Collapsed" Icon="{ui:SymbolIcon Settings24}"
+                         Header="{DynamicResource Loc.Common.TaskbarFullSettings}"
+                         ToolTip="{DynamicResource Loc.Common.TaskbarFullHint}"
+                         Command="{Binding ViewModel.OpenSettingsCommand}" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" Header="{DynamicResource Loc.Common.ReconnectSmtc}" Icon="{ui:SymbolIcon PlugConnected24}"
+                         Command="{Binding ViewModel.ReconnectMediaSessionCommand}" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" x:Name="ReloadTaskbarHostMenuItem"
+                         Header="{DynamicResource Loc.Common.ReloadTaskbarHost}"
+                         Icon="{ui:SymbolIcon ArrowSync24}"
+                         Click="ReloadTaskbarHostMenuItem_Click" />
+            <Separator Style="{StaticResource TrayGroupGap}" />
+            <ui:MenuItem Style="{StaticResource TrayCommand}" Header="{DynamicResource Loc.Common.Exit}" Icon="{ui:SymbolIcon ArrowExit20}"
                          Command="{Binding ViewModel.ExitApplicationCommand}" />
         </ContextMenu>
     </Window.ContextMenu>

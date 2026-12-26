@@ -19,7 +19,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private const int InitialCaptureRetryMilliseconds = 100;
     private const int SecondCaptureRetryMilliseconds = 500;
     private const int ThirdCaptureRetryMilliseconds = 1_000;
-    private const int MaximumCaptureRetryMilliseconds = 3_000;
+    private const int MaximumCaptureRetryMilliseconds = 60_000;
     private const int CaptureIdleMilliseconds = 3_000;
     // audioclient.h / audiosessiontypes.h / mmreg.h：WASAPI 回环、隐藏会话标志、静音包和 WAVE 格式常量。
     // audioclient.h / audiosessiontypes.h / mmreg.h: WASAPI loopback, hidden-session flags, silent-buffer, and WAVE constants.
@@ -64,8 +64,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     // 频段边界只随柱数变化，因此按柱数缓存；采样线程每帧都要读它，不能每帧重新计算等比数列。
     // Band edges change only with the bar count, so they are cached per count: the sampling thread reads them every frame
     // and must not rebuild the geometric progression each time.
-    private float[] _bandEdges = SpectrumBandPolicy.CreateBandEdges(SpectrumComponentSettings.DefaultBandCount);
-    private int _bandEdgeCount = SpectrumComponentSettings.DefaultBandCount;
+    private readonly float[]?[] _edgesByCount = new float[SpectrumComponentSettings.MaximumBandCount + 1][];
+    private readonly float[] _peakBySlot = new float[AudioCapturePump.Kinetic + 1];
+    private readonly long[] _lastAgcBySlot = new long[AudioCapturePump.Kinetic + 1];
     private readonly float[] _kineticBandEdges = SpectrumBandPolicy.CreateBandEdges(12);
     private static readonly float[] MelodyBandEdges = PanelMelodyPolicy.CreateMelodyBandEdges(PanelMelodyPolicy.MelodyBandCount);
     private static readonly double[] MelodyBandTilts = CreateMelodyBandTilts(MelodyBandEdges);
@@ -94,6 +95,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private int _bitsPerSample;
     private ushort _formatTag;
     private long _lastPacketTick;
+    private long _lastArrivalTick;
     private readonly AudioCapturePump _pump;
     private long _nextCaptureAttemptTick;
     private int _captureFailureCount;
@@ -110,8 +112,6 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     internal event Action? DefaultOutputChanged;
     // 低音量自动增益的峰值保持与单帧带峰值暂存（见 SpectrumAutoGainPolicy）。
     // Peak hold and per-frame band maxima scratch for the low-volume auto gain (see SpectrumAutoGainPolicy).
-    private float _spectrumPeakHold;
-    private float _kineticPeakHold;
     private float _melodyPeakHold;
     private double _melodyRmsSmooth;
     private long _melodyLastAgcTick;
@@ -152,7 +152,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             DrainCapturePackets();
             CheckSilentLoopback();
             frame.Available = true;
-            int minimum = slot == AudioCapturePump.Melody ? MelodyFftSize : FftSize;
+            int minimum = slot == AudioCapturePump.Melody ? MelodyWindow(_sampleRate) :
+                slot == AudioCapturePump.Kinetic || slot <= SpectrumComponentSettings.MaximumBandCount
+                    ? FftSize * SpectrumStride(_sampleRate) : FftSize;
             if (_isStreamSilent || _sampleCount < minimum || Environment.TickCount64 - _lastPacketTick > 180)
             {
                 Array.Clear(frame.Bands);
@@ -161,8 +163,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
                     _melodyPeakHold = 0;
                     _melodyRmsSmooth = 0;
                 }
-                else if (slot == AudioCapturePump.Kinetic) _kineticPeakHold = 0;
-                else if (slot <= SpectrumComponentSettings.MaximumBandCount) _spectrumPeakHold = 0;
+                else if (slot <= AudioCapturePump.Kinetic) _peakBySlot[slot] = 0;
                 return;
             }
 
@@ -177,7 +178,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
                     break;
                 case AudioCapturePump.Kinetic:
                     ComputeFftBands(frame.Bands.AsSpan(0, 12), 12, _kineticBandEdges,
-                        ref _kineticBandMaxima, ref _kineticPeakHold);
+                        ref _kineticBandMaxima, AudioCapturePump.Kinetic);
                     break;
                 case AudioCapturePump.Melody:
                     ComputeMelodyFftBands(frame.Bands.AsSpan(0, PanelMelodyPolicy.MelodyBandCount));
@@ -189,7 +190,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[AudioMonitorService] Capture failed: {ex.Message}");
+            ServiceFailureLog.Report("AudioMonitorService", ex);
             frame.Available = false;
             ReleaseCaptureAndScheduleRetry();
         }
@@ -262,7 +263,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             return;
         }
         // ~43 ms at 48 kHz: enough to follow a kick without introducing a beat-length delay.
-        int count = Math.Min(_sampleCount, 2048);
+        int count = Math.Min(_sampleCount, MelodyWindow(_sampleRate));
         int start = (_sampleWriteIndex - count + SampleRingSize) % SampleRingSize;
         double low = 0, sum = 0, lowSum = 0;
         double coefficient = 1 - Math.Exp(-2 * Math.PI * 180 / Math.Max(1, _sampleRate));
@@ -281,7 +282,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     internal MusicBandSample MeasureMusicBands()
     {
         if (_sampleCount == 0) return default;
-        int count = Math.Min(_sampleCount, 2048);
+        int count = Math.Min(_sampleCount, MelodyWindow(_sampleRate));
         int start = (_sampleWriteIndex - count + SampleRingSize) % SampleRingSize;
         double sr = Math.Max(1, _sampleRate);
         double lowCoeff = 1 - Math.Exp(-2 * Math.PI * 165 / sr);
@@ -395,7 +396,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         catch (Exception exception)
         {
             Volatile.Write(ref _watchingDefaultRenderDevice, 0);
-            Debug.WriteLine($"[AudioMonitorService] Output notifications unavailable: {exception}");
+            ServiceFailureLog.Report("AudioMonitorService", exception);
         }
     }
 
@@ -447,8 +448,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             {
                 _ = _deviceEnumerator.UnregisterEndpointNotificationCallback(_endpointNotificationClient);
             }
-            catch
+            catch (Exception error)
             {
+                ServiceFailureLog.Report(nameof(AudioMonitorService), error);
             }
         }
 
@@ -489,8 +491,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
                         _endpointNotificationClient = sink;
                     }
                 }
-                catch
+                catch (Exception error)
                 {
+                    ServiceFailureLog.Report(nameof(AudioMonitorService), error, operation: "RegisterEndpoint");
                 }
             }
 
@@ -579,8 +582,9 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             // every consumer lets the shared WASAPI stream and its buffers go.
             return true;
         }
-        catch
+        catch (Exception error)
         {
+            ServiceFailureLog.Report(nameof(AudioMonitorService), error);
             return FailCaptureInitialization();
         }
         finally
@@ -615,16 +619,19 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     {
         ReleaseCapture();
         if (_captureFailureCount == 0) _lastPacketTick = Environment.TickCount64;
-        _captureFailureCount = Math.Min(_captureFailureCount + 1, 4);
-        var retryMilliseconds = _captureFailureCount switch
-        {
-            1 => InitialCaptureRetryMilliseconds,
-            2 => SecondCaptureRetryMilliseconds,
-            3 => ThirdCaptureRetryMilliseconds,
-            _ => MaximumCaptureRetryMilliseconds
-        };
-        _nextCaptureAttemptTick = Environment.TickCount64 + retryMilliseconds;
+        _captureFailureCount = Math.Min(_captureFailureCount + 1, 9);
+        _nextCaptureAttemptTick = Environment.TickCount64 + RetryDelay(_captureFailureCount);
+        if (_captureFailureCount >= 4)
+            ServiceFailureLog.Report(nameof(AudioMonitorService), operation: "Capture unavailable");
     }
+
+    internal static int RetryDelay(int failures) => failures switch
+    {
+        <= 1 => InitialCaptureRetryMilliseconds,
+        2 => SecondCaptureRetryMilliseconds,
+        3 => ThirdCaptureRetryMilliseconds,
+        _ => Math.Min(MaximumCaptureRetryMilliseconds, 3_000 << Math.Min(5, failures - 4))
+    };
 
     private bool ReadMixFormat(nint formatPointer)
     {
@@ -681,6 +688,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
 
             try
             {
+                _lastArrivalTick = Environment.TickCount64;
                 var frameCountInt = checked((int)frameCount);
                 var packetSilent = (flags & AudioCaptureBufferFlagsSilent) != 0 || data == nint.Zero;
                 if (packetSilent)
@@ -917,7 +925,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     private void CalculateSpectrum(float[] bands, int bandCount)
     {
         var edges = ResolveBandEdges(bandCount);
-        ComputeFftBands(bands.AsSpan(0, bandCount), bandCount, edges, ref _bandMaxima, ref _spectrumPeakHold);
+        ComputeFftBands(bands.AsSpan(0, bandCount), bandCount, edges, ref _bandMaxima, bandCount);
     }
 
     // Recover only a near-null mix of much stronger opposing channels. Compare a whole FFT
@@ -967,17 +975,21 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         int bandCount,
         float[] edges,
         ref float[] bandMaxima,
-        ref float peakHold)
+        int slot)
     {
         // All windows read the same packet ring on the dispatcher. The kinetic wave and the
         // spectrum can share the transform while retaining their own band edges and AGC.
+        var stride = SpectrumStride(_sampleRate);
         if (!_shortFftReady)
         {
-            var start = (_sampleWriteIndex - FftSize + SampleRingSize) % SampleRingSize;
+            var start = (_sampleWriteIndex - FftSize * stride + SampleRingSize) % SampleRingSize;
             double monoPower = 0;
             for (var index = 0; index < FftSize; index++)
             {
-                double sample = _sampleRing[(start + index) % SampleRingSize];
+                double sample = 0;
+                for (var offset = 0; offset < stride; offset++)
+                    sample += FiniteSample(_sampleRing[(start + index * stride + offset) % SampleRingSize]);
+                sample /= stride;
                 monoPower += sample * sample;
                 _fftReal[index] = sample * _fftWindow[index];
                 _fftImaginary[index] = 0;
@@ -987,7 +999,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
             TransformFft();
             _shortFftReady = true;
         }
-        var binWidth = _sampleRate / (double)FftSize;
+        var binWidth = _sampleRate / (double)(stride * FftSize);
         var nyquistBin = FftSize / 2 - 1;
         if (bandMaxima.Length < bandCount)
         {
@@ -999,6 +1011,7 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         var framePeak = 0f;
         for (var band = 0; band < bandCount; band++)
         {
+            if (edges[band] > nyquistBin * binWidth) { bandMaxima[band] = 0; continue; }
             var firstBin = Math.Clamp((int)Math.Ceiling(edges[band] / binWidth), 1, nyquistBin);
             var lastBin = Math.Clamp((int)Math.Floor(edges[band + 1] / binWidth), firstBin, nyquistBin);
             var maxSquared = 0d;
@@ -1021,7 +1034,10 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         // Pass 2: the gain rides ahead of the logarithmic mapping. Loud music keeps a gain of exactly 1
         // (bit-for-bit the pre-feature output), quiet music is lifted by the peak-hold gain, and sustained
         // silence gates to zero — every verdict lives in SpectrumAutoGainPolicy.
-        peakHold = SpectrumAutoGainPolicy.NextPeakHold(framePeak, peakHold);
+        var now = Stopwatch.GetTimestamp();
+        var dt = _lastAgcBySlot[slot] == 0 ? 0 : Stopwatch.GetElapsedTime(_lastAgcBySlot[slot], now).TotalSeconds;
+        _lastAgcBySlot[slot] = now;
+        var peakHold = _peakBySlot[slot] = SpectrumAutoGainPolicy.NextPeakHold(framePeak, _peakBySlot[slot], dt);
         var gain = SpectrumAutoGainPolicy.ComputeGain(peakHold);
         for (var band = 0; band < bandCount; band++)
         {
@@ -1035,15 +1051,11 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
     }
 
     /// <summary>返回请求柱数对应的频段边界，柱数变化时重建缓存。 / Returns the band edges for the requested count, rebuilding the cache when the count changes.</summary>
-    private float[] ResolveBandEdges(int bandCount)
-    {
-        if (bandCount == _bandEdgeCount)
-            return _bandEdges;
+    private float[] ResolveBandEdges(int bandCount) =>
+        _edgesByCount[bandCount] ??= SpectrumBandPolicy.CreateBandEdgesForCount(bandCount);
 
-        _bandEdges = SpectrumBandPolicy.CreateBandEdgesForCount(bandCount);
-        _bandEdgeCount = bandCount;
-        return _bandEdges;
-    }
+    internal static int SpectrumStride(int sampleRate) => Math.Clamp(sampleRate / 44100, 1, SampleRingSize / FftSize);
+    internal static int MelodyWindow(int sampleRate) => sampleRate <= 12000 ? 512 : sampleRate <= 24000 ? 1024 : MelodyFftSize;
 
     private void ComputeMelodyFftBands(Span<float> bands)
     {
@@ -1059,18 +1071,19 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         // Only run the 2048-point FFT and band accumulation when new WASAPI packets arrived; reuse results within the same packet.
         if (!_melodyFftReady)
         {
-            int start = (_sampleWriteIndex - MelodyFftSize + SampleRingSize) % SampleRingSize;
+            int length = MelodyWindow(_sampleRate);
+            int start = (_sampleWriteIndex - length + SampleRingSize) % SampleRingSize;
             double sampleEnergySum = 0;
             for (int index = 0; index < MelodyFftSize; index++)
             {
-                float rawSample = _sampleRing[(start + index) % SampleRingSize];
+                float rawSample = index < length ? _sampleRing[(start + index) % SampleRingSize] : 0;
                 if (!float.IsFinite(rawSample)) rawSample = 0;
                 sampleEnergySum += rawSample * rawSample;
-                _melodyFftReal[index] = rawSample * _melodyFftWindow[index];
+                _melodyFftReal[index] = index < length ? rawSample * _melodyFftWindow[index * (MelodyFftSize / length)] : 0;
                 _melodyFftImaginary[index] = 0;
             }
 
-            _melodyFrameRms = Math.Sqrt(sampleEnergySum / MelodyFftSize);
+            _melodyFrameRms = Math.Sqrt(sampleEnergySum / length);
             _melodyFramePeak = 0f;
 
             if (_melodyFrameRms >= 0.00012)
@@ -1078,12 +1091,13 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
                 TransformFftWithPlan(_melodyFftReal, _melodyFftImaginary, MelodyFftPlan);
                 double binWidth = _sampleRate / (double)MelodyFftSize;
                 int nyquistBin = MelodyFftSize / 2 - 1;
-                double scale = 2.0 / MelodyFftSize;
+                double scale = 2.0 / length;
                 float computedPeak = 0f;
 
                 for (int band = 0; band < count; band++)
                 {
                     double lowHz = MelodyBandEdges[band];
+                    if (lowHz > nyquistBin * binWidth) { _melodyBandMaxima[band] = 0; continue; }
                     double highHz = MelodyBandEdges[band + 1];
                     double lowPos = Math.Clamp(lowHz / binWidth, 1.0, nyquistBin);
                     double highPos = Math.Clamp(highHz / binWidth, lowPos, nyquistBin);
@@ -1295,8 +1309,8 @@ public sealed partial class AudioMonitorService : IDisposable, IMemoryPrunable
         _melodyFftReady = false;
         _melodyFrameRms = 0;
         _melodyFramePeak = 0f;
-        _spectrumPeakHold = 0f;
-        _kineticPeakHold = 0f;
+        Array.Clear(_peakBySlot);
+        Array.Clear(_lastAgcBySlot);
         _melodyPeakHold = 0f;
         _melodyRmsSmooth = 0;
         _melodyLastAgcTick = 0;

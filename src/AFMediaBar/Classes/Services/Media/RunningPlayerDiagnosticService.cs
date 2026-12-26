@@ -105,8 +105,14 @@ public static class RunningPlayerDiagnosticPolicy
             ["foobar2000"], MediaSourceKindPolicy.FoobarIdFragments, "Media.Diagnostic.Guide.Foobar2000"),
         new("musicbee", null, "MusicBee", "MusicBee.exe",
             ["MusicBee"], MediaSourceKindPolicy.MusicBeeIdFragments, "Media.Diagnostic.Guide.MusicBee"),
+        new("kuwo", "Service.MediaSource.Kuwo", string.Empty, "KwMusic.exe",
+            ["KwMusic", "KwService"], MediaSourceKindPolicy.KuwoIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("musicplayer2", null, "MusicPlayer2", "MusicPlayer2.exe",
+            ["MusicPlayer2"], MediaSourceKindPolicy.MusicPlayer2IdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("spotify", null, "Spotify", "Spotify.exe",
-            ["Spotify"], ["spotify"], "Media.Diagnostic.Guide.Spotify"),
+            ["Spotify"], MediaSourceKindPolicy.SpotifyIdFragments, "Media.Diagnostic.Guide.Spotify"),
+        new("youtubemusic", null, "YouTube Music", "YouTubeMusic.Web",
+            ["YouTube Music", "ytmdesktop", "pear-desktop"], MediaSourceKindPolicy.YouTubeMusicIdFragments, "Media.Diagnostic.Guide.YouTubeMusic"),
         new("applemusic", null, "Apple Music", "AppleMusic.exe",
             ["AppleMusic"], MediaSourceKindPolicy.AppleMusicIdFragments, "Media.Diagnostic.Guide.AppleMusic"),
         new("saltplayer", "Service.MediaSource.SaltPlayer", string.Empty, "SaltPlayer.exe",
@@ -123,6 +129,12 @@ public static class RunningPlayerDiagnosticPolicy
             ["HuaweiMusic", "HUAWEI Music"], MediaSourceKindPolicy.HuaweiMusicIds, "Media.Diagnostic.Guide.GenericSmtc"),
         new("itunes", null, "iTunes", "iTunes.exe",
             ["iTunes"], MediaSourceKindPolicy.ITunesIds, "Media.Diagnostic.Guide.ITunes"),
+        new("tidal", null, "TIDAL", "TIDAL", [], MediaSourceKindPolicy.TidalIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("qobuz", null, "Qobuz", "Qobuz", [], MediaSourceKindPolicy.QobuzIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("deezer", null, "Deezer", "Deezer", [], MediaSourceKindPolicy.DeezerIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("soundcloud", null, "SoundCloud", "SoundCloud", [], MediaSourceKindPolicy.SoundCloudIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("cider", null, "Cider", "Cider", [], MediaSourceKindPolicy.CiderIdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
+        new("listen1", null, "Listen 1", MediaSourceKindPolicy.Listen1IdFragments[0], [], MediaSourceKindPolicy.Listen1IdFragments, "Media.Diagnostic.Guide.GenericSmtc"),
         new("yesplaymusic", null, "YesPlayMusic", "YesPlayMusic.exe",
             ["YesPlayMusic"], MediaSourceKindPolicy.YesPlayMusicIdFragments, "Media.Diagnostic.Guide.GenericSmtc")
     ];
@@ -141,7 +153,7 @@ public static class RunningPlayerDiagnosticPolicy
         bool activeNetEaseIs32Bit = false,
         string? iTunesStatus = null)
     {
-        if (runningProcessNames.Count == 0)
+        if (runningProcessNames.Count == 0 && discoveredSourceIds.Count == 0 && emptyTitleSessionSourceIds is not { Count: > 0 })
         {
             return Array.Empty<UnconnectedPlayerDiagnostic>();
         }
@@ -161,12 +173,16 @@ public static class RunningPlayerDiagnosticPolicy
             }
 
             var matchedProcess = spec.ProcessNames.FirstOrDefault(runningSet.Contains);
+            var discovered = discoveredSourceIds.Concat(emptyTitleIds)
+                .FirstOrDefault(id => MediaSourceKindPolicy.MatchesSourceId(id, spec.SourceTokens));
             if (matchedProcess is null)
             {
-                continue;
+                // A dedicated music web app shares the browser executable, but identifies itself via SMTC.
+                if (discovered is null || (spec.PlayerId is not ("youtubemusic" or "spotify") &&
+                    !MediaSourceKindPolicy.IsDedicatedMusicWebApp(discovered))) continue;
+                matchedProcess = string.IsNullOrWhiteSpace(spec.BrandName) ? spec.ProcessNames.FirstOrDefault() ?? spec.PlayerId : spec.BrandName;
             }
 
-            // Independent providers can read a title even when the user has blocked that player.
             if (activeSessionSourceIds.Any(sourceId => MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens) &&
                     MediaSourceFilterPolicy.IsAllowed(sourceId, normalizedFilter)))
             {
@@ -174,13 +190,13 @@ public static class RunningPlayerDiagnosticPolicy
             }
 
             var filteredSourceId = normalizedFilter.Enabled
-                ? discoveredSourceIds.FirstOrDefault(sourceId =>
+                ? discoveredSourceIds.Concat(emptyTitleIds).FirstOrDefault(sourceId =>
                     MediaSourceKindPolicy.MatchesSourceId(sourceId, spec.SourceTokens) &&
                     !MediaSourceFilterPolicy.IsAllowed(sourceId, normalizedFilter))
                 : null;
             // With no Windows session the desktop fallback respects the allow-list
             // before it ever reads a track. Offer the same unblock action in that case.
-            if ((spec.PlayerId is "kugou" or "itunes") && normalizedFilter.Enabled &&
+            if (discovered is null && normalizedFilter.Enabled &&
                 !MediaSourceFilterPolicy.IsAllowed(spec.DefaultSourceId, normalizedFilter))
                 filteredSourceId ??= spec.DefaultSourceId;
             var filteredByAllowList = !string.IsNullOrWhiteSpace(filteredSourceId);
@@ -245,6 +261,10 @@ public static class RunningPlayerDiagnosticPolicy
     }
 
     // Guide identity only. Visibility and permission are decided by the session service.
+    internal static IReadOnlyList<string> GuideProcesses(string playerId) =>
+        KnownPlayers.FirstOrDefault(player => string.Equals(player.PlayerId, playerId, StringComparison.OrdinalIgnoreCase))
+            ?.ProcessNames ?? [];
+
     internal static bool MatchesGuidePlayer(string playerId, string sourceId)
     {
         if (MediaSourceKindPolicy.IsBrowser(sourceId)) return false;

@@ -83,7 +83,7 @@ internal sealed class MediaPlaybackExpectation
 
     // A report without a timeline has no timestamp to compare, so its playback state can still confirm.
     public bool CanConfirm(DateTimeOffset timelineUpdatedAt) =>
-        _target is not { } target || timelineUpdatedAt == default || timelineUpdatedAt >= target.TimelineUpdatedAt;
+        _target is not { } target || MediaPlaybackClaimPolicy.IsUnsetTimelineTimestamp(timelineUpdatedAt) || timelineUpdatedAt >= target.TimelineUpdatedAt;
 
     public void Arm(MediaSnapshot displayed, bool play, DateTimeOffset now)
     {

@@ -14,12 +14,13 @@ internal static class QQMusicPlaybackModeMenu
     {
         if (!Owns(player, pid)) return MediaRepeatMode.Unavailable;
         nint opened = 0;
+        BackgroundPlayerWindow? background = null;
         try
         {
             var existing = FindMenu(player, pid);
             if (existing != 0) return ReadChoices(existing);
 
-            using var background = TryOpen(player, pid);
+            background = TryOpen(player, pid);
             if (background == null) return MediaRepeatMode.Unavailable;
             if (background.NeedsLayout) await Task.Delay(150).ConfigureAwait(false);
             // QQ's song-detail view slides its transport buttons outside the window
@@ -44,14 +45,21 @@ internal static class QQMusicPlaybackModeMenu
         }
         finally
         {
-            if (opened != 0 && IsPlayerMenu(opened, player, pid))
-                NativeMethods.ShowWindow(opened, 0); // close only the popup opened for this read
+            try
+            {
+                if (opened != 0 && IsPlayerMenu(opened, player, pid))
+                    NativeMethods.ShowWindow(opened, 0); // close only the popup opened for this read
+            }
+            finally { background?.Dispose(); }
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern nint GetWindowDpiAwarenessContext(nint window);
+
     internal static bool RevealControls(nint player, int pid)
     {
-        var dpi = SetThreadDpiAwarenessContext(-4);
+        var dpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(player));
         try
         {
             return Owns(player, pid) && GetClientRect(player, out var rect) && rect.Right > 0 && rect.Bottom > 20 &&
@@ -62,7 +70,7 @@ internal static class QQMusicPlaybackModeMenu
 
     private static bool OpenFromSingleButton(nint player, int pid)
     {
-        var dpi = SetThreadDpiAwarenessContext(-4);
+        var dpi = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(player));
         try
         {
             var buttons = AutomationElement.FromHandle(player).FindAll(TreeScope.Descendants,

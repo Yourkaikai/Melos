@@ -265,12 +265,17 @@ public sealed class ProcessMemoryTrimmer : IDisposable
         }
     }
 
+    internal static event Action? LongCollection;
+
     private static void ForceCompactingCollection()
     {
         // 任一终结器都可能卡在外部调用上。串行回收线程只压缩一次，终结器释放的对象留给后续 GC。
         // A finalizer can stall on an external call. Compact once and let a later GC reclaim finalized objects.
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        var before = GC.GetTotalPauseDuration();
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        if (GC.GetTotalPauseDuration() - before >= TimeSpan.FromMilliseconds(250))
+            LongCollection?.Invoke();
     }
 
     /// <summary>

@@ -12,7 +12,7 @@ internal static class SettingsResetPolicy
     {
         var result = preferences.Clone();
         result.QQMusicFavorite = result.QQMusicFavorite with { CookieCipher = data.QQMusicFavorite.CookieCipher };
-        result.NetEaseFavorite = data.NetEaseFavorite;
+        result.NetEaseFavorite = result.NetEaseFavorite with { CookieCipher = data.NetEaseFavorite.CookieCipher };
         result.QuickLaunch = data.QuickLaunch;
         result.LyricTimingOffsets = data.LyricTimingOffsets;
         result.SongLyricsChoices = data.SongLyricsChoices;
@@ -45,13 +45,8 @@ internal static class SettingsResetPolicy
     private static FullPanelPresentationSettings PanelPreferences(AppSettings current, AppSettings source) =>
         source.FullPanelPresentation with
         {
-            FocusBilingualEnabled = current.FullPanelPresentation.FocusBilingualEnabled,
-            LyricDrumEnabled = current.FullPanelPresentation.LyricDrumEnabled,
-            // The desktop card shares this theme and solid fill.
-            VisualTheme = current.FullPanelPresentation.VisualTheme,
-            UseFocusPalette = current.FullPanelPresentation.UseFocusPalette,
-            SolidBackgroundColor = current.FullPanelPresentation.SolidBackgroundColor,
-            SolidFollowArtwork = current.FullPanelPresentation.SolidFollowArtwork
+            // Drum belongs to the lyrics page. Theme and bilingual focus are panel controls.
+            LyricDrumEnabled = current.FullPanelPresentation.LyricDrumEnabled
         };
 
     private static DesktopCardSettings DesktopPreferences(AppSettings current, AppSettings source) =>
@@ -78,9 +73,15 @@ internal static class SettingsResetPolicy
                 next.TaskbarExperience = CapsulePreferences(current, source);
                 next.LayoutOrientationMode = source.LayoutOrientationMode;
                 next.CapsulePlacement = source.CapsulePlacement;
+                next.DynamicIslandLeft = source.DynamicIslandLeft;
+                next.DynamicIslandTop = source.DynamicIslandTop;
+                next.DynamicIslandEdge = source.DynamicIslandEdge;
+                next.DynamicIslandEdgeDocked = source.DynamicIslandEdgeDocked;
+                next.DynamicIslandBackgroundMode = source.DynamicIslandBackgroundMode;
                 next.TaskbarTargetMonitorDeviceIds = source.TaskbarTargetMonitorDeviceIds;
                 next.TaskbarTargetMonitorDeviceId = source.TaskbarTargetMonitorDeviceId;
                 next.TaskbarDock = source.TaskbarDock;
+                next.MonitorDocks = source.MonitorDocks;
                 next.TaskbarBarCrossAxisOffsetDip = source.TaskbarBarCrossAxisOffsetDip;
                 next.TaskbarBarAvoidIcons = source.TaskbarBarAvoidIcons;
                 next.TaskbarBarPositionLocked = source.TaskbarBarPositionLocked;
@@ -112,7 +113,12 @@ internal static class SettingsResetPolicy
 
     internal static bool SameCapsulePlacement(AppSettings a, AppSettings b) =>
         a.CapsulePlacement == b.CapsulePlacement &&
-        a.LayoutOrientationMode == b.LayoutOrientationMode && a.TaskbarDock == b.TaskbarDock &&
+        a.DynamicIslandLeft == b.DynamicIslandLeft &&
+        a.DynamicIslandTop == b.DynamicIslandTop &&
+        a.DynamicIslandEdge == b.DynamicIslandEdge &&
+        a.DynamicIslandEdgeDocked == b.DynamicIslandEdgeDocked &&
+        a.DynamicIslandBackgroundMode == b.DynamicIslandBackgroundMode &&
+        a.LayoutOrientationMode == b.LayoutOrientationMode && a.TaskbarDock == b.TaskbarDock && a.MonitorDocks.SequenceEqual(b.MonitorDocks) &&
         a.TaskbarBarCrossAxisOffsetDip == b.TaskbarBarCrossAxisOffsetDip &&
         a.TaskbarBarAvoidIcons == b.TaskbarBarAvoidIcons && a.TaskbarBarPositionLocked == b.TaskbarBarPositionLocked;
 }

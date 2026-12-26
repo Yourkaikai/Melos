@@ -264,20 +264,17 @@
 
         <Grid x:Name="EditorHeader" Grid.Row="0" Margin="4,0,14,10" MaxWidth="{StaticResource AfSettingsContentMaxWidth}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="EditLabel" Style="{StaticResource AfSettingsRowDescriptionStyle}" VerticalAlignment="Center"
-                       LineStackingStrategy="MaxHeight" Margin="4,0,10,0" Text="{DynamicResource Loc.Settings.Edit.Label}" />
-            <Border Grid.Column="1" Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
-                <UniformGrid Columns="3">
+            <Border Grid.Column="0" Style="{StaticResource AfSettingsSegmentTrackStyle}" HorizontalAlignment="Stretch">
+                <UniformGrid Columns="3" AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Label}">
                     <RadioButton GroupName="EditObject" Style="{StaticResource AfSettingsCompactOptionStyle}"
                         AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Capsule}"
                         AutomationProperties.HelpText="{DynamicResource Loc.Settings.Edit.CapsuleHint}"
                         ToolTip="{DynamicResource Loc.Settings.Edit.CapsuleHint}"
-                        IsChecked="{Binding ViewModel.IsTaskbarMode, Mode=OneWay}" Padding="3,6" MinHeight="35"
+                        IsChecked="{Binding ViewModel.IsTaskbarMode, Mode=OneWay}" Padding="8,6" MinHeight="32"
                         Command="{Binding ViewModel.SwitchToTaskbarModeCommand}">
                         <components:SettingsChoiceLabel>
                             <TextBlock x:Name="CapsuleEditorTitle" Text="{DynamicResource Loc.Settings.Edit.Capsule}" TextAlignment="Center" />
@@ -290,7 +287,7 @@
                         AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Panel}"
                         AutomationProperties.HelpText="{DynamicResource Loc.Settings.Edit.PanelHint}"
                         ToolTip="{DynamicResource Loc.Settings.Edit.PanelHint}"
-                        IsChecked="{Binding ViewModel.IsFullPanelMode, Mode=OneWay}" Padding="3,6" MinHeight="35"
+                        IsChecked="{Binding ViewModel.IsFullPanelMode, Mode=OneWay}" Padding="8,6" MinHeight="32"
                         Command="{Binding ViewModel.SwitchToFullPanelModeCommand}">
                         <components:SettingsChoiceLabel>
                             <TextBlock x:Name="PanelEditorTitle" Text="{DynamicResource Loc.Settings.Edit.Panel}" TextAlignment="Center" />
@@ -303,7 +300,7 @@
                         AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Desktop}"
                         AutomationProperties.HelpText="{DynamicResource Loc.Settings.Edit.DesktopHint}"
                         ToolTip="{DynamicResource Loc.Settings.Edit.DesktopHint}"
-                        IsChecked="{Binding ViewModel.IsDesktopCardMode, Mode=OneWay}" Padding="3,6" MinHeight="35"
+                        IsChecked="{Binding ViewModel.IsDesktopCardMode, Mode=OneWay}" Padding="8,6" MinHeight="32"
                         Command="{Binding ViewModel.SwitchToDesktopCardModeCommand}">
                         <components:SettingsChoiceLabel>
                             <TextBlock x:Name="DesktopEditorTitle" Text="{DynamicResource Loc.Settings.Edit.Desktop}" TextAlignment="Center" />
@@ -314,16 +311,18 @@
                     </RadioButton>
                 </UniformGrid>
             </Border>
-            <ui:Button x:Name="TogglePreview" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                Style="{StaticResource AfSettingsButtonStyle}" Padding="8,6" Click="TogglePreview_Click"
+            <ui:Button x:Name="TogglePreview" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Stretch"
+                Style="{StaticResource AfSettingsButtonStyle}" Padding="0" Width="40" Click="TogglePreview_Click"
                 ToolTip="{DynamicResource Loc.Settings.Preview.Collapse}"
                 AutomationProperties.Name="{DynamicResource Loc.Settings.Preview.Collapse}">
                 <ui:SymbolIcon x:Name="PreviewIcon" Symbol="Eye24" FontSize="16" />
             </ui:Button>
-            <ui:Button x:Name="UndoEdit" Grid.Column="3" Margin="6,0,0,0" VerticalAlignment="Center"
-                Style="{StaticResource AfSettingsButtonStyle}" Padding="8,6" Click="UndoEdit_Click"
-                IsEnabled="False" Icon="{ui:SymbolIcon ArrowUndo24}" ToolTip="{DynamicResource Loc.Settings.Edit.UndoHint}"
-                AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Undo}" />
+            <ui:Button x:Name="UndoEdit" Grid.Column="2" Margin="6,0,0,0" VerticalAlignment="Stretch"
+                Style="{StaticResource AfSettingsButtonStyle}" Padding="0" Width="40" Click="UndoEdit_Click"
+                IsEnabled="False" ToolTip="{DynamicResource Loc.Settings.Edit.UndoHint}"
+                AutomationProperties.Name="{DynamicResource Loc.Settings.Edit.Undo}">
+                <ui:SymbolIcon Symbol="ArrowUndo24" FontSize="16" />
+            </ui:Button>
         </Grid>
         <components:SettingsPreviewToolbar Grid.Row="1" x:Name="PreviewStage"
             MaxWidth="{StaticResource AfSettingsContentMaxWidth}" Margin="4,0,14,10">
@@ -593,6 +592,14 @@
                                 <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.DisplayModes.Corner.Title}"
                                     Style="{StaticResource AfSettingsToggleStyle}"
                                     IsChecked="{Binding ViewModel.TaskbarCornerEnabled, Mode=TwoWay}" />
+                            </components:SettingsRow>
+                            <components:SettingsRow Title="{DynamicResource Loc.FloatingCapsule.OnDesktop}"
+                                Description="{Binding ViewModel.FloatingCapsuleHint}"
+                                Icon="{ui:SymbolIcon Desktop24}">
+                                <ui:ToggleSwitch AutomationProperties.Name="{DynamicResource Loc.FloatingCapsule.OnDesktop}"
+                                    Style="{StaticResource AfSettingsToggleStyle}"
+                                    IsEnabled="{Binding ViewModel.IsTaskbarHostingActive}"
+                                    IsChecked="{Binding ViewModel.FloatingCapsuleEnabled, Mode=TwoWay}" />
                             </components:SettingsRow>
                             <components:SettingsRow Title="{DynamicResource Loc.DisplayModes.GameCapsule.Title}"
                                 Description="{DynamicResource Loc.DisplayModes.GameCapsule.Description}"

@@ -97,10 +97,10 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
         }
 
         var includeGpu = _subscriptions.Any(item => !item.IsDisposed && item.Metrics.Contains(MetricKind.SystemGpu));
-        _ = SampleInBackgroundAsync(due, includeGpu);
+        _ = SampleInBackgroundAsync(due, includeGpu, now);
     }
 
-    private async Task SampleInBackgroundAsync(Subscription[] due, bool includeGpu)
+    private async Task SampleInBackgroundAsync(Subscription[] due, bool includeGpu, DateTime startedAt)
     {
         SystemMetricsSnapshot? snapshot = null;
         try
@@ -142,15 +142,14 @@ public sealed class SystemMetricsMonitorService : IDisposable, IMemoryPrunable
                         return;
                     }
 
-                    var completedAt = DateTime.UtcNow;
-                    foreach (var item in due)
+                        foreach (var item in due)
                     {
                         // 前一个回调可能同步关闭另一个显示器宿主；快照里的已释放订阅绝不能再回调旧控件。
                         // A preceding callback may synchronously close another monitor host; a disposed subscription captured in this snapshot must not reach stale UI.
                         if (item.IsDisposed)
                             continue;
 
-                        item.NextDueUtc = completedAt + item.Interval;
+                        item.NextDueUtc = startedAt + item.Interval;
                         try
                         {
                             item.Callback(resolved);

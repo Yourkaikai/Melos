@@ -79,6 +79,7 @@ internal static class QQMusicPlaybackMode
         var daemon = NativeMethods.FindWindow(daemonClass, null);
         if (daemon == 0 || NativeMethods.FindWindowEx(0, daemon, daemonClass, null) != 0) return 0;
         NativeMethods.GetWindowThreadProcessId(daemon, out pid);
+        if (!PlayerWindowAccess.CanControl(pid)) return 0;
         var caption = new StringBuilder(512);
         if (GetWindowText(daemon, caption, caption.Capacity) is not (> 0 and < 511)) return 0;
         string title = caption.ToString();

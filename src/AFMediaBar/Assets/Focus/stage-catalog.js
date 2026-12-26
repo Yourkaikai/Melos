@@ -291,7 +291,7 @@
       en: 'gold',
       group: 'curated',
       engine: 'gold',
-      poster: 'gold.webp',
+      poster: 'gold.webp?v=20261226-focus',
       texture: TEXTURE_NAMES.stardust,
       shaderType: 'stardust',
       swatch: ['#120e0d', '#62473f', '#ffdb85'],

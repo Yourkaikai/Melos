@@ -29,9 +29,16 @@ public partial class AudioControlFlyoutWindow : LayeredGlassWindow
     {
         _mouseInput = mouseInput;
         ViewModel = viewModel;
+        IsVisibleChanged += (_, _) => ViewModel.FlyoutVisible = IsVisible;
         DataContext = viewModel;
         InitializeComponent();
         _preferredMaxHeight = MaxHeight;
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() =>
+            {
+                if (IsVisible && !_isHiding && !_allowClose)
+                    PositionAtAnchor();
+            }));
         ApplyMotionEffects();
         appearanceService.AttachCustomRoundedSurface(this);
         SizeChanged += (_, _) =>

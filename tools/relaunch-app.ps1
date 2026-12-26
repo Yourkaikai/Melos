@@ -61,6 +61,13 @@ $applied = [System.Collections.Generic.Stack[object]]::new()
 try {
     $inputs = @(
         Get-ChildItem -LiteralPath (Join-Path $PublishPath 'Assets\Focus') -File -Recurse
+        # Carry notices with the payload. Rollback archives can predate these files.
+        foreach ($notice in @('COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES-GradFlow.txt',
+                'Licenses\OFL-Inter.txt', 'Licenses\OFL-NotoSansSC.txt',
+                'Licenses\WebView2-LICENSE.txt', 'Licenses\WebView2-NOTICE.txt')) {
+            $sourceNotice = Join-Path $PublishPath $notice
+            if ([IO.File]::Exists($sourceNotice)) { Get-Item -LiteralPath $sourceNotice }
+        }
         # Older test payloads keep their icon in the executable and remain usable for rollback.
         $desktopMark = Join-Path $PublishPath 'Assets\Melos-Shortcut.ico'
         if ([IO.File]::Exists($desktopMark)) { Get-Item -LiteralPath $desktopMark }

@@ -41,6 +41,7 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
     private readonly List<(Recording Owner, Reading Clock)> _recentTracks = [];
     private readonly HashSet<Reading> _parkedDuringHandover = [];
     private Reading? _pendingDuration;
+    private bool _pendingAutoAdvance;
     private DateTimeOffset _pendingSince;
     private DateTimeOffset _pendingLastSeen;
     private DateTimeOffset _trackChangedAt;
@@ -64,9 +65,12 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
     // A missing field is common on a second read. Only conflicting, known values
     // distinguish two recordings that have identical titles and performers.
     internal bool IsDifferentEdition(string? album, long trackNumber) =>
-        (_album.Length != 0 && !string.IsNullOrWhiteSpace(album) &&
-         !string.Equals(_album, album.Trim(), StringComparison.OrdinalIgnoreCase)) ||
-        (_trackNumber > 0 && trackNumber > 0 && _trackNumber != trackNumber);
+        IsDifferentEdition(_album, _trackNumber, album, trackNumber);
+
+    internal static bool IsDifferentEdition(string? currentAlbum, long currentNumber, string? album, long trackNumber) =>
+        (!string.IsNullOrWhiteSpace(currentAlbum) && !string.IsNullOrWhiteSpace(album) &&
+         !string.Equals(currentAlbum.Trim(), album.Trim(), StringComparison.OrdinalIgnoreCase)) ||
+        (currentNumber > 0 && trackNumber > 0 && currentNumber != trackNumber);
 
     public void Select(object? session, string title, string artist, string? album = null, long trackNumber = 0)
     {
@@ -216,7 +220,7 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
             // A new timestamp alone can be one last heartbeat of the old song.
             if (_previous is { } previous && SameDuration(previous, reading) &&
                 (reading == previous || reading.UpdatedAt < previous.UpdatedAt ||
-                 (now - _trackChangedAt < HandoverWindow && ContinuesClock(previous, reading))))
+                 (now - _trackChangedAt < HandoverWindow && (ContinuesClock(previous, reading) || reading.Position == 0))))
                 return null;
             if (_replacedBeforeTitleChange is { } replaced && SameDuration(replaced, reading))
                 _replacedBeforeTitleChange = null;
@@ -256,11 +260,16 @@ internal sealed class QQMusicTrackTimeline(TimeProvider? clock = null)
         {
             _pendingDuration = reading;
             _pendingSince = now;
+            // A reset at the projected end of the outgoing recording is
+            // evidence of auto-advance, not a correction of its duration.
+            var gap = (reading.UpdatedAt - current.UpdatedAt).TotalSeconds;
+            _pendingAutoAdvance = reading.Position <= HandoverWindow.TotalSeconds &&
+                Math.Abs(current.Position + gap - current.Duration) <= HandoverWindow.TotalSeconds * 2;
         }
         else
         {
             _pendingDuration = reading;
-            if (now - _pendingSince >= HandoverWindow)
+            if (!_pendingAutoAdvance && now - _pendingSince >= HandoverWindow)
             {
                 _earlyStart = null;
                 _replacedByCorrection = _previous = current;

@@ -23,6 +23,12 @@
     ink.scale(fit, fit);
     ink.fillText(emoji, (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
       (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+    if (stampCache.size >= 32) {
+      const first = stampCache.keys().next().value;
+      const old = stampCache.get(first);
+      old.width = old.height = 1;
+      stampCache.delete(first);
+    }
     stampCache.set(emoji, canvas);
     return canvas;
   }
@@ -272,5 +278,8 @@
     ctx.restore();
   }
 
-  window.focusEmojiStickers = { place, draw };
+  window.focusEmojiStickers = { place, draw, clear() {
+    for (const stamp of stampCache.values()) stamp.width = stamp.height = 1;
+    stampCache.clear();
+  } };
 })();

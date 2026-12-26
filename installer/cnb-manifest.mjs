@@ -12,10 +12,18 @@ const branch = 'melos-updates';
 const ref = 'refs/heads/' + branch;
 const endpoint = repository + '/-/git/raw/' + branch + '/latest.json';
 
+export function releaseTag(m) {
+  if (typeof m.version !== 'string' || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){1,3}$/.test(m.version))
+    throw new Error('Invalid release version.');
+  const full = 'V' + m.version;
+  const short = full.replace(/^(V\d+\.\d+)\.0(?:\.0)?$/, '$1').replace(/^(V\d+\.\d+\.\d+)\.0$/, '$1');
+  return m.releasePageUrl === 'https://github.com/Yourkaikai/Melos/releases/tag/' + full ? full : short;
+}
+
 function validate(bytes) {
   if (bytes.length > 256 * 1024) throw new Error('Manifest too large.');
   const m = JSON.parse(bytes);
-  const tag = 'V' + m.version;
+  const tag = releaseTag(m);
   const path = '/download/' + tag + '/Melos-Setup-' + tag + '.exe';
   const github = 'https://github.com/Yourkaikai/Melos/releases';
   const [copy, original] = m.packages ?? [];
@@ -79,7 +87,8 @@ async function run() {
   if (GITHUB_REPOSITORY !== 'Yourkaikai/Melos' || MELOS_CNB_REPOSITORY !== GITHUB_REPOSITORY || !MELOS_CNB_MANIFEST_TOKEN)
     throw new Error('Expected the configured Melos mirror.');
   const bytes = execFileSync('git', ['show', 'refs/remotes/origin/main:docs/latest.json']);
-  if ('V' + validate(bytes) !== GITHUB_REF_NAME) throw new Error('The primary release has changed.');
+  validate(bytes);
+  if (releaseTag(JSON.parse(bytes)) !== GITHUB_REF_NAME) throw new Error('The primary release has changed.');
   const pages = execFileSync('git', ['show', 'refs/remotes/origin/gh-pages:latest.json']);
   if (!bytes.equals(pages)) throw new Error('Primary and Pages manifests do not agree.');
   publishBranch(bytes, repository, MELOS_CNB_MANIFEST_TOKEN);

@@ -14,11 +14,11 @@ internal static class SodaShareLyrics
 
     internal sealed record Match(string Title, string Artist, double Duration, LyricsResult Lyrics);
 
-    internal static Task<Match?> FetchAsync(string input, CancellationToken cancellationToken = default) =>
-        FetchAsync(LyricsHttpClients.SharePage, input, cancellationToken);
+    internal static Task<Match?> FetchAsync(string input, CancellationToken cancellationToken = default, bool filterInfoLines = true) =>
+        FetchAsync(LyricsHttpClients.SharePage, input, cancellationToken, filterInfoLines);
 
     internal static async Task<Match?> FetchAsync(
-        HttpClient client, string input, CancellationToken cancellationToken = default)
+        HttpClient client, string input, CancellationToken cancellationToken = default, bool filterInfoLines = true)
     {
         if (!TryUrl(input, out var url, out var id)) return null;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -31,7 +31,7 @@ internal static class SodaShareLyrics
             {
                 var next = response.Headers.Location;
                 if (next is null || !Uri.TryCreate(url, next, out var resolved) ||
-                    !TrySingleUrl(resolved.AbsoluteUri, out url, out id)) return null;
+                    !TrySingleUrl(resolved.AbsoluteUri, out url, out id, redirect: true)) return null;
                 continue;
             }
 
@@ -46,7 +46,7 @@ internal static class SodaShareLyrics
                 if (output.Length + read > MaxPageBytes) return null;
                 output.Write(buffer, 0, read);
             }
-            return Parse(output.ToArray(), id);
+            return Parse(output.ToArray(), id, filterInfoLines);
         }
         return null;
     }
@@ -63,20 +63,21 @@ internal static class SodaShareLyrics
         return false;
     }
 
-    private static bool TrySingleUrl(string input, out Uri url, out string? trackId)
+    private static bool TrySingleUrl(string input, out Uri url, out string? trackId, bool redirect = false)
     {
         url = null!;
         trackId = null;
         if (input.Length > ShareLinkExtractor.MaxUrlLength || !Uri.TryCreate(input.Trim(), UriKind.Absolute, out var source) ||
-            source.Scheme != Uri.UriSchemeHttps || !source.IsDefaultPort || source.UserInfo.Length != 0) return false;
+            (source.Scheme != Uri.UriSchemeHttps && !(redirect && source.Scheme == Uri.UriSchemeHttp)) ||
+            !source.IsDefaultPort || source.UserInfo.Length != 0) return false;
         if (source.Host == "qishui.douyin.com" && source.AbsolutePath.StartsWith("/s/", StringComparison.Ordinal))
         {
             var token = source.AbsolutePath[3..].TrimEnd('/');
-            if (token.Length is < 4 or > 40 || !token.All(char.IsAsciiLetterOrDigit)) return false;
+            if (token.Length is < 4 or > 40 || !token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
             url = new Uri($"https://qishui.douyin.com/s/{token}/");
             return true;
         }
-        if (source.Host != "music.douyin.com" || source.AbsolutePath != "/qishui/share/track") return false;
+        if (source.Host != "music.douyin.com" || source.AbsolutePath.TrimEnd('/') != "/qishui/share/track") return false;
         var ids = source.Query.TrimStart('?').Split('&')
             .Where(p => p.StartsWith("track_id=", StringComparison.Ordinal)).Select(p => p[9..]).ToArray();
         if (ids is not [var id] || id.Length is < 10 or > 20 || !id.All(char.IsAsciiDigit)) return false;
@@ -85,7 +86,7 @@ internal static class SodaShareLyrics
         return true;
     }
 
-    internal static Match? Parse(ReadOnlySpan<byte> page, string trackId)
+    internal static Match? Parse(ReadOnlySpan<byte> page, string trackId, bool filterInfoLines = true)
     {
         int begin = page.IndexOf(Encoding.UTF8.GetBytes(Marker));
         if (begin < 0 || page.Length > MaxPageBytes) return null;
@@ -127,9 +128,12 @@ internal static class SodaShareLyrics
                     }
                 }
                 wordsText = LyricTextEncoding.DecodePlain(wordsText);
+                if (LyricPlaceholderPolicy.IsPlaceholder(wordsText)) continue;
                 LyricTextEncoding.RepairWordBoundaries(words, wordsText);
                 lines.Add(new LyricLine(start, end, wordsText) { Words = words.AsReadOnly() });
             }
+            if (filterInfoLines)
+                LyricsTextParser.FilterSharedLines(lines, new LyricsRequest(title, artist, "", duration, null));
             if (lines.Count < 2) return null;
             var sync = lines.All(l => l.Words.Count > 0) ? LyricsSyncType.SyllableSynced :
                        lines.Any(l => l.Words.Count > 0) ? LyricsSyncType.MixedSynced : LyricsSyncType.LineSynced;

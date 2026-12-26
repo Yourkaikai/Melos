@@ -3,7 +3,6 @@ using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using AFMediaBar.Classes.Models.Updates;
-using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services.Updates;
 
@@ -25,6 +24,11 @@ public sealed record UpdateDownloadOutcome(
 {
     /// <summary>是否成功。/ Whether the operation succeeded.</summary>
     public bool Succeeded => Record is not null;
+    internal UpdateFailure? FailureDetail { get; init; }
+
+    internal static UpdateDownloadOutcome Failure(UpdateFailure reason, string? host) =>
+        new(null, null, reason.Text, false, host) { FailureDetail = reason };
+
     internal bool RangeDigestMismatch { get; init; }
 
     /// <summary>构造成功结果。/ Creates a success result.</summary>
@@ -164,7 +168,26 @@ public sealed class UpdatePackageDownloader
             return await DownloadCoreAsync(retryWhole, asset, version, progress, token, null,
                 allowRanges: false).ConfigureAwait(false);
         }
-        return outcome ?? UpdateDownloadOutcome.Failure(Translations.Get("Update.Reason.NoUsableSource"), null);
+        // Keep direct routes first. A proxy-only network may still allow the same verified package
+        // through the system proxy already used for checking updates. Never mix the two byte streams.
+        if (ReferenceEquals(_client, SharedClient) && !token.IsCancellationRequested)
+        {
+            foreach (var source in plan.Where(s => !s.IsAccelerated))
+            {
+                if (token.IsCancellationRequested) return UpdateDownloadOutcome.CanceledOutcome;
+                if (!Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) ||
+                    uri.Scheme != Uri.UriSchemeHttps || HttpClient.DefaultProxy.IsBypassed(uri)) continue;
+                using var handler = CreateDownloadHandler();
+                handler.UseProxy = true;
+                using var proxyClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                var fallback = new UpdatePackageDownloader(_store, proxyClient, _idleTimeout, _isFullscreen);
+                onSource(source);
+                outcome = await fallback.DownloadCoreAsync(source, asset, version, progress, token, null,
+                    allowRanges: false).ConfigureAwait(false);
+                if (outcome.Succeeded || outcome.Canceled) return outcome;
+            }
+        }
+        return outcome ?? UpdateDownloadOutcome.Failure(new UpdateFailure("Update.Reason.NoUsableSource"), null);
     }
 
     private async Task<UpdateDownloadOutcome> DownloadCoreAsync(
@@ -186,7 +209,7 @@ public sealed class UpdatePackageDownloader
             if (response is { IsSuccessStatusCode: false })
             {
                 return UpdateDownloadOutcome.Failure(
-                    Translations.Format("Update.Reason.DownloadHttp", (int)response.StatusCode),
+                    new UpdateFailure("Update.Reason.DownloadHttp", (int)response.StatusCode),
                     source.HostName);
             }
 
@@ -292,7 +315,7 @@ public sealed class UpdatePackageDownloader
             {
                 _store.RemoveInstaller(temporary);
                 return UpdateDownloadOutcome.Failure(
-                    Translations.Format("Update.Reason.DownloadHashMismatch", received),
+                    new UpdateFailure("Update.Reason.DownloadHashMismatch", received),
                     source.HostName) with { RangeDigestMismatch = usedRanges };
             }
 
@@ -308,12 +331,12 @@ public sealed class UpdatePackageDownloader
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or InvalidDataException)
         {
-            Debug.WriteLine($"[Update] Download from {source.Url} failed: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageDownloader", exception);
             _store.RemoveInstaller(temporary);
             return UpdateDownloadOutcome.Failure(
                 exception is OperationCanceledException
-                    ? Translations.Get("Update.Reason.DownloadTimeout")
-                    : Translations.Get("Update.Reason.DownloadFailed"),
+                    ? new UpdateFailure("Update.Reason.DownloadTimeout")
+                    : new UpdateFailure("Update.Reason.DownloadFailed"),
                 source.HostName);
         }
     }
@@ -369,7 +392,7 @@ public sealed class UpdatePackageDownloader
             {
                 _store.DiscardInvalidInstaller(path);
                 return UpdateDownloadOutcome.Failure(
-                    Translations.Get("Update.Reason.VerifyHashMismatch"),
+                    new UpdateFailure("Update.Reason.VerifyHashMismatch"),
                     null);
             }
 
@@ -384,10 +407,10 @@ public sealed class UpdatePackageDownloader
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Debug.WriteLine($"[Update] Re-verification of {path} failed: {exception.Message}");
+            ServiceFailureLog.Report("UpdatePackageDownloader", exception);
             // Only a confirmed digest mismatch invalidates the package. A locked file or
             // failed metadata write can be retried without destroying the last good pair.
-            return UpdateDownloadOutcome.Failure(Translations.Get("Update.Reason.VerifyUnreadable"), null);
+            return UpdateDownloadOutcome.Failure(new UpdateFailure("Update.Reason.VerifyUnreadable"), null);
         }
     }
 }

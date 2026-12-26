@@ -14,7 +14,7 @@
         duplicated per page, so pages express intent instead of raw values.
     -->
 
-    <!-- 版心与字段宽度 / Content measure and field widths (OnStartup publishes disk-mapped Noto Sans SC into AfSettingsTypeface) -->
+    <!-- 版心与字段宽度 / Content measure and field widths (App publishes the selected UI font at startup) -->
     <FontFamily x:Key="AfSettingsTypeface">Microsoft YaHei UI, Segoe UI</FontFamily>
     <sys:Double x:Key="AfSettingsContentMaxWidth">900</sys:Double>
     <sys:Double x:Key="AfSettingsFieldWidth">380</sys:Double>
@@ -65,7 +65,7 @@
 
     <Style x:Key="AfSettingsRowDescriptionStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="LineHeight" Value="19" />
         <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
@@ -714,7 +714,7 @@
 
     <Style x:Key="AfSettingsPageSubtitleStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="13.5" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="LineHeight" Value="19" />
         <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
@@ -737,7 +737,7 @@
 
     <Style x:Key="AfSettingsCardDescriptionStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="LineHeight" Value="19" />
         <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
@@ -763,7 +763,7 @@
 
     <Style x:Key="AfSettingsHintTextStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="LineHeight" Value="17.5" />
         <Setter Property="LineStackingStrategy" Value="MaxHeight" />
         <Setter Property="TextWrapping" Value="Wrap" />
@@ -818,7 +818,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="FocusVisualStyle" Value="{DynamicResource AfSettingsFocusVisualStyle}" />
         <Setter Property="Template">
@@ -1167,7 +1167,7 @@
         <Setter Property="Padding" Value="10,6" />
         <Setter Property="Margin" Value="0,1.5" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
         <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
@@ -1240,7 +1240,7 @@
         <Setter Property="MinHeight" Value="34" />
         <Setter Property="Padding" Value="11,4,28,4" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="Background" Value="{DynamicResource AfSettingsControlFillBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
@@ -1391,6 +1391,7 @@
             </Trigger>
             <Trigger Property="IsDropDownOpen" Value="True">
                 <Setter Property="Background" Value="{DynamicResource AfSettingsPopupControlHoverBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -1431,7 +1432,7 @@
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-                <Setter Property="Background" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+                <Setter Property="Background" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsPopupAccentBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
             </Trigger>
@@ -1595,7 +1596,7 @@
         <Setter Property="MinHeight" Value="34" />
         <Setter Property="Padding" Value="11,6" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="CaretBrush" Value="{DynamicResource AfSettingsPrimaryTextBrush}" />
         <Setter Property="SelectionBrush" Value="{DynamicResource AfSettingsSwitchFillBrush}" />
@@ -1639,8 +1640,8 @@
         <Setter Property="Foreground" Value="{DynamicResource AfSettingsPopupTextBrush}" />
         <Setter Property="PressedForeground" Value="{DynamicResource AfSettingsPopupHoverTextBrush}" />
         <Setter Property="Background" Value="{DynamicResource AfSettingsButtonFillBrush}" />
-        <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsButtonHoverBrush}" />
-        <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsControlPressedBrush}" />
+        <Setter Property="MouseOverBackground" Value="{DynamicResource AfSettingsPopupButtonHoverBrush}" />
+        <Setter Property="PressedBackground" Value="{DynamicResource AfSettingsPopupPressedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AfSettingsButtonStrokeBrush}" />
         <Setter Property="MouseOverBorderBrush" Value="{DynamicResource AfSettingsButtonHoverStrokeBrush}" />
         <Setter Property="CornerRadius" Value="10" />

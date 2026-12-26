@@ -141,12 +141,16 @@ public class SettingsGroupStrip : Control
         // 先减后加：同一个控件重新进入可视树时不会累积第二次订阅。
         // Subtract before adding, so re-entering the visual tree cannot accumulate a second subscription.
         Translations.LanguageChanged -= OnLanguageChanged;
+        StopJump();
+        _divider?.BeginAnimation(UIElement.OpacityProperty, null);
         Translations.LanguageChanged += OnLanguageChanged;
     }
 
     private void OnStripUnloaded(object sender, RoutedEventArgs e)
     {
         Translations.LanguageChanged -= OnLanguageChanged;
+        StopJump();
+        _divider?.BeginAnimation(UIElement.OpacityProperty, null);
         ClearHighlight();
     }
 
@@ -287,7 +291,7 @@ public class SettingsGroupStrip : Control
             var redirect = SettingsSearchLocator.Locate(group, alternative);
             destination = redirect with
             {
-                Notice = destination.Notice,
+                Notice = redirect.Notice ?? destination.Notice,
                 FollowAfterActivation = destination.FollowAfterActivation || redirect.FollowAfterActivation
             };
         }
@@ -549,6 +553,7 @@ public class SettingsGroupStrip : Control
             previous.Loaded -= strip.OnTargetLoaded;
             previous.ScrollChanged -= strip.OnScrollChanged;
             previous.PreviewMouseWheel -= strip.OnUserScrollInput;
+            previous.PreviewKeyDown -= strip.OnUserScrollInput;
             previous.PreviewMouseLeftButtonDown -= strip.OnUserScrollInput;
         }
 
@@ -556,6 +561,7 @@ public class SettingsGroupStrip : Control
         {
             current.ScrollChanged += strip.OnScrollChanged;
             current.PreviewMouseWheel += strip.OnUserScrollInput;
+            current.PreviewKeyDown += strip.OnUserScrollInput;
             current.PreviewMouseLeftButtonDown += strip.OnUserScrollInput;
             current.Loaded += strip.OnTargetLoaded;
         }
@@ -575,14 +581,6 @@ public class SettingsGroupStrip : Control
 
     private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        // 用户自己滚动（滚轮、拖动、键盘）时放弃正在进行的手动跳转，避免动画与手互相拉扯。
-        // Abandon a running jump as soon as the user scrolls by hand, so the animation and the hand never
-        // fight over the same offset.
-        if (!_isJumping && Math.Abs(e.VerticalChange) > 0.5d)
-        {
-            StopJump();
-        }
-
         UpdateState(forceRebuild: false);
     }
 
@@ -691,13 +689,19 @@ public class SettingsGroupStrip : Control
             return;
         }
 
-        _dividerOpacity = target;
+        double from = _divider.Opacity;
+        _dividerOpacity = _divider.Opacity = target;
+        if (!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
+        {
+            _divider.BeginAnimation(UIElement.OpacityProperty, null);
+            return;
+        }
         _divider.BeginAnimation(
             UIElement.OpacityProperty,
-            new DoubleAnimation(target, DividerFadeDuration)
+            new DoubleAnimation(from, target, DividerFadeDuration)
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                FillBehavior = FillBehavior.HoldEnd
+                FillBehavior = FillBehavior.Stop
             },
             HandoffBehavior.SnapshotAndReplace);
     }
@@ -765,25 +769,27 @@ public class SettingsGroupStrip : Control
             return;
         }
 
-        if (!animate)
+        if (!animate || !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
         {
             StopJump();
             target.ScrollToVerticalOffset(destination);
             return;
         }
 
+        StopJump();
         _isJumping = true;
-        BeginAnimation(
-            JumpOffsetProperty,
-            new DoubleAnimation(target.VerticalOffset, destination, JumpDuration)
-            {
-                // 滚动是屏上移动，用 ease-in-out；曲线取强版本，避免结尾拖沓。
-                // Scrolling is on-screen movement, so ease in and out; the curve is a strong variant so the
-                // tail does not drag.
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
-                FillBehavior = FillBehavior.HoldEnd
-            },
-            HandoffBehavior.SnapshotAndReplace);
+        var jump = new DoubleAnimation(target.VerticalOffset, destination, JumpDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        jump.Completed += (_, _) =>
+        {
+            if (!_isJumping || !ReferenceEquals(target, Target)) return;
+            _isJumping = false;
+            JumpOffset = destination;
+            BeginAnimation(JumpOffsetProperty, null);
+        };
+        BeginAnimation(JumpOffsetProperty, jump, HandoffBehavior.SnapshotAndReplace);
     }
 
     /// <summary>标签条使用的跳转命令；它只是一个薄适配器，让标签可以只声明式地绑定。/ The jump command used by the tabs: a thin adapter so tabs can bind declaratively.</summary>

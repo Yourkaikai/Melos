@@ -23,7 +23,7 @@
                 </Grid>
                 <Grid x:Name="Fallback" Visibility="Collapsed">
                     <media:VinylPlaceholder x:Name="BareRecord"/>
-                    <Ellipse Width="22" Height="22" Fill="#141416"/>
+                    <Ellipse x:Name="CenterLabel" Width="22" Height="22" Fill="#141416"/>
                 </Grid>
                 <Grid x:Name="Status" Width="14" Height="14" HorizontalAlignment="Center">
                     <Path x:Name="Playing" Data="M1.5,5.5 V8.5 M5,2.5 V11.5 M8.5,4 V10 M12,5.75 V8.25"

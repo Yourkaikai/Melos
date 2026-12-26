@@ -25,6 +25,29 @@ public static class TaskbarRecoveryPolicy
     public static TimeSpan GetDelay(int attempt) =>
         TimeSpan.FromMilliseconds(attempt == 0 ? InitialDelayMilliseconds : RetryDelayMilliseconds);
 
+    // A command may still be running after the UI has stopped waiting. A late completion
+    // must never arm a new watch or transfer the old one to a replacement taskbar.
+    internal struct SeekWatch
+    {
+        private TaskbarDockService.DockBinding? _target;
+        private long _until;
+
+        internal readonly bool Matches(TaskbarDockService.DockBinding target, long now) =>
+            _target == target && now < _until;
+
+        internal void Begin(TaskbarDockService.DockBinding target, long now)
+        {
+            _target = target;
+            _until = now + (long)PanelSeekConfirmation.ConfirmationTimeout.TotalMilliseconds;
+        }
+
+        internal void Finish(long now)
+        {
+            if (_target.HasValue && now < _until)
+                _until = now + 350;
+        }
+    }
+
     // Position, animation and media updates can all ask to reveal the same popup.
     // Only an unanswered probe should hold off the next one, and only for this binding.
     internal struct VisibilityProbe

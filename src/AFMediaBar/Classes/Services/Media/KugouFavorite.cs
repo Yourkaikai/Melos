@@ -54,7 +54,7 @@ internal static partial class KugouClientControls
                         }
                     }
                 }
-                catch (System.Runtime.InteropServices.COMException)
+                catch (Exception error) when (IsAccessibilityFailure(error))
                 {
                     // A button may be replaced during invocation. Read the result before deciding.
                 }
@@ -184,27 +184,35 @@ internal static partial class KugouClientControls
             NativeMethods.GetWindowThreadProcessId(player, out var processId);
             NativeMethods.EnumWindows((window, unused) =>
             {
-                if (window == player || !BackgroundPlayerWindow.Owns(window, processId) ||
-                    !NativeMethods.IsWindowVisible(window) ||
-                    NativeMethods.GetAncestor(window, 3) != player ||
-                    OpenAccessibility(window, acquired) is not { } popup)
+                try
+                {
+                    if (window == player || !BackgroundPlayerWindow.Owns(window, processId) ||
+                        !NativeMethods.IsWindowVisible(window) ||
+                        NativeMethods.GetAncestor(window, 3) != player ||
+                        OpenAccessibility(window, acquired) is not { } popup)
+                        return true;
+                    var items = Children(popup, acquired);
+                    if (!items.Any(item => Role(item) == TextRole && Name(item) == "取消喜欢") ||
+                        !items.Any(item => Role(item) == TextRole && Name(item) == "设置喜欢程度"))
+                        return true;
+                    // The three like levels are nested in a group. The removal button is
+                    // the sole direct button and visually shares a column with its caption.
+                    var buttons = items.Where(item => Role(item) == ButtonRole &&
+                        (Convert.ToInt32(item.get_accState(0)) & 1) == 0).Take(2).ToArray();
+                    if (buttons.Length != 1) return true;
+                    var label = items.First(item => Role(item) == TextRole && Name(item) == "取消喜欢");
+                    label.accLocation(out int lx, out int ly, out int lw, out _, 0);
+                    buttons[0].accLocation(out int bx, out int by, out int bw, out int bh, 0);
+                    if (bw <= 0 || bh <= 0 || lw <= 0 || bx + bw / 2 < lx || bx + bw / 2 >= lx + lw ||
+                        by > ly || ly - by > bh * 3) return true;
+                    remove = buttons[0];
+                    return false;
+                }
+                catch (Exception error) when (IsAccessibilityFailure(error))
+                {
+                    // A transient sibling popup must not abort enumeration of the remaining windows.
                     return true;
-                var items = Children(popup, acquired);
-                if (!items.Any(item => Role(item) == TextRole && Name(item) == "取消喜欢") ||
-                    !items.Any(item => Role(item) == TextRole && Name(item) == "设置喜欢程度"))
-                    return true;
-                // The three like levels are nested in a group. The removal button is
-                // the sole direct button and visually shares a column with its caption.
-                var buttons = items.Where(item => Role(item) == ButtonRole &&
-                    (Convert.ToInt32(item.get_accState(0)) & 1) == 0).Take(2).ToArray();
-                if (buttons.Length != 1) return true;
-                var label = items.First(item => Role(item) == TextRole && Name(item) == "取消喜欢");
-                label.accLocation(out int lx, out int ly, out int lw, out _, 0);
-                buttons[0].accLocation(out int bx, out int by, out int bw, out int bh, 0);
-                if (bw <= 0 || bh <= 0 || lw <= 0 || bx + bw / 2 < lx || bx + bw / 2 >= lx + lw ||
-                    by > ly || ly - by > bh * 3) return true;
-                remove = buttons[0];
-                return false;
+                }
             }, 0);
             token.ThrowIfCancellationRequested();
             if (remove is null || !MatchesCaption(ReadCaption(player), track.Title, track.Artist)) return false;

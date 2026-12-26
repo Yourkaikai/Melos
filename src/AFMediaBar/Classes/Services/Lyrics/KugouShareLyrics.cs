@@ -125,13 +125,11 @@ internal static class KugouShareLyrics
     {
         if (string.IsNullOrWhiteSpace(source))
             return false;
-        var normalized = source.Replace('\\', '/').Split('/')[^1];
-        return normalized.Equals("kugou", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("KuGou.exe", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("KuGouMusic.exe", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("kugoumusic", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("kgmusic", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("kgmusic.exe", StringComparison.OrdinalIgnoreCase);
+        // A branded app ID can contain the player name. Do not infer identity from an unrelated executable suffix.
+        if (source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !source.Contains('!') &&
+            System.IO.Path.GetFileNameWithoutExtension(source).ToLowerInvariant() is not ("kugou" or "kugoumusic" or "kgmusic"))
+            return false;
+        return KugouClientControls.IsSource(source);
     }
 
     internal static bool MatchesRecording(LyricsRequest request, string? title, string? artist, int durationMilliseconds)
@@ -139,38 +137,52 @@ internal static class KugouShareLyrics
         return IsKugouSource(request.SourceAppId) &&
                request.DurationSeconds is double duration && double.IsFinite(duration) && duration > 0 &&
                durationMilliseconds > 0 && Math.Abs(duration * 1000 - durationMilliseconds) <= 2000 &&
-               EqualText(title, request.Title) && EqualText(artist, request.Artist);
+               EqualText(title, request.Title) && ArtistsMatch(artist, request);
+    }
+
+    private static bool ArtistsMatch(string? actual, LyricsRequest request)
+    {
+        if (EqualText(actual, request.Artist)) return true;
+        var separators = request.ArtistSeparators ?? AFMediaBar.Classes.Settings.ArtistSeparatorSettings.Default.Separators;
+        return QQMusicDesktopCatalog.MatchArtists(ArtistSeparatorPolicy.Split(request.Artist, separators),
+            ArtistSeparatorPolicy.Split(actual, separators), EqualText);
     }
 
     private static bool TryGetHashFromDirectUrl(string input, out string hash)
     {
         hash = "";
-        if (string.IsNullOrWhiteSpace(input) || input.Length > ShareLinkExtractor.MaxUrlLength || input.Contains('%') ||
+        if (string.IsNullOrWhiteSpace(input) || input.Length > ShareLinkExtractor.MaxUrlLength ||
             !Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort ||
             uri.UserInfo.Length != 0 ||
             (uri.IdnHost != "www.kugou.com" && uri.IdnHost != "kugou.com") ||
-            uri.AbsolutePath is not ("/song" or "/song/") ||
-            (uri.Query.Length > 0 && uri.Fragment.Length > 0))
+            uri.AbsolutePath is not ("/song" or "/song/"))
             return false;
 
-        var parameters = uri.Fragment.Length > 0 ? uri.Fragment : uri.Query;
-        if (parameters.Length < 2)
-            return false;
-
+        // Uri normalizes escaped unreserved characters, including a forged "%68ash" key.
+        // Percent encoding is meaningful only in parameter values of this endpoint.
+        if (input.Split('?', '#', '&').Any(part => part.Split('=', 2)[0].Contains('%'))) return false;
         string? value = null;
         var albumSeen = false;
-        foreach (var token in parameters[1..].Split('&'))
+        foreach (var parameters in new[] { uri.Query, uri.Fragment })
+        foreach (var token in parameters.TrimStart('?', '#').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var pair = token.Split('=', 2);
-            if (pair.Length != 2)
+            if (pair[0].Length == 0 || pair[0].Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-')))
                 return false;
+            if (pair.Length != 2)
+            {
+                if (parameters == uri.Fragment && !pair[0].Equals("hash", StringComparison.OrdinalIgnoreCase)) continue;
+                return false;
+            }
             if (pair[0] == "hash" && value is null && pair[1].Length == 32 && pair[1].All(Uri.IsHexDigit))
                 value = pair[1];
             else if (pair[0] == "album_id" && !albumSeen && pair[1].Length is > 0 and <= 20 &&
                      pair[1].All(char.IsAsciiDigit))
                 albumSeen = true;
-            else
+            else if (pair[0].Equals("hash", StringComparison.OrdinalIgnoreCase) ||
+                     pair[0].Equals("album_id", StringComparison.OrdinalIgnoreCase) ||
+                     Uri.UnescapeDataString(pair[1]).Any(c => char.IsControl(c) || c is ':' or '/' or '\\' or '?' or '#' or '@' or '&'))
                 return false;
         }
 
@@ -365,5 +377,5 @@ internal static class KugouShareLyrics
         string.Equals(FormatText(left), FormatText(right), StringComparison.OrdinalIgnoreCase);
 
     private static string FormatText(string value) => Regex.Replace(
-        value.Trim().Normalize(NormalizationForm.FormKC), @"\s+(?=\()", "");
+        value.Trim().Normalize(NormalizationForm.FormKC).Replace(", ", ","), @"\s+(?=\()", "");
 }

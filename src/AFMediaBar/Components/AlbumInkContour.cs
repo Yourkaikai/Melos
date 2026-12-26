@@ -16,7 +16,7 @@ internal sealed class AlbumInkContour : ShaderEffect
     {
         PixelShader = new PixelShader { UriSource = new Uri("pack://application:,,,/AFMediaBar;component/Resources/Shaders/AlbumInkContour.ps") };
         DdxUvDdyUvRegisterIndex = 0;
-        PaddingLeft = PaddingRight = PaddingTop = PaddingBottom = 2;
+        PaddingLeft = PaddingRight = PaddingTop = PaddingBottom = 3;
         SetValue(InkProperty, ink);
         UpdateShaderValue(InputProperty);
         UpdateShaderValue(InkProperty);

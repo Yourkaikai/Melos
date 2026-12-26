@@ -10,13 +10,15 @@ namespace AFMediaBar.Classes.Services;
 internal sealed class QQMusicProcessRecovery
 {
     internal readonly record struct Owner(int Pid, DateTimeOffset Started);
-    internal Owner? Current { get; private set; }
+    // Publish the HWND and owner together to the native reader. The other transitions run on the dispatcher.
+    private sealed record WindowOwner(nint Window, Owner? Process);
+    private volatile WindowOwner _active = new(0, null);
+    internal Owner? Current => _active.Process;
     public bool Waiting { get; private set; }
     public int Generation { get; private set; }
     private QQMusicTrackPreview.Track? _retired;
     private bool _processChanged;
     private DateTimeOffset _changed;
-    private nint _daemon;
 
     public bool ObserveProcess(MediaSnapshot previous)
     {
@@ -26,7 +28,7 @@ internal sealed class QQMusicProcessRecovery
         NativeMethods.GetWindowThreadProcessId(window, out int pid);
         if (Current is { } old && old.Pid == pid)
         {
-            _daemon = window;
+            _active = new(window, old);
             return false;
         }
         if (Current is null && pid == 0)
@@ -49,21 +51,20 @@ internal sealed class QQMusicProcessRecovery
         }
         catch (ArgumentException) { } // Exited between the HWND query and opening the process.
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { return false; }
-        _daemon = window;
-        return Observe(observed, previous, DateTimeOffset.UtcNow);
+        return Observe(observed, previous, DateTimeOffset.UtcNow, window);
     }
 
-    internal bool Observe(Owner? observed, MediaSnapshot previous, DateTimeOffset now)
+    internal bool Observe(Owner? observed, MediaSnapshot previous, DateTimeOffset now, nint window = 0)
     {
         if (observed == Current) return false;
         if (Current is null && !Waiting)
         {
-            Current = observed;
+            _active = new(window, observed);
             return false;
         }
         if (previous.SourceId == QQMusicPlaybackMonitor.SourceId && !string.IsNullOrWhiteSpace(previous.Title))
             _retired = QQMusicTrackPreview.Track.From(previous.Title, previous.Artist);
-        Current = observed;
+        _active = new(window, observed);
         _processChanged = true;
         Waiting = true;
         _changed = now;
@@ -81,8 +82,9 @@ internal sealed class QQMusicProcessRecovery
         Generation++;
     }
 
-    internal QQMusicTrackPreview.Track? ReadCaption() =>
-        Current is { } owner && _daemon != 0 ? QQMusicTrackPreviewWindow.Read(_daemon, owner.Pid) : null;
+    internal QQMusicTrackPreview.Track? ReadCaption(QQMusicTrackPreview.Track? expected = null) =>
+        _active is { Window: not 0, Process: { } owner } active
+            ? QQMusicTrackPreviewWindow.Read(active.Window, owner.Pid, expected) : null;
 
     internal bool CanAccept(QQMusicPlaybackMonitor.Sample sample, QQMusicTrackPreview.Track? caption)
     {

@@ -67,7 +67,7 @@
             <Style BasedOn="{StaticResource AfMenuSeparatorStyle}" TargetType="{x:Type Separator}" />
         </Style.Resources>
         <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
         <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
@@ -116,7 +116,7 @@
         <Setter Property="Margin" Value="0,1.5" />
         <Setter Property="FontFamily" Value="{DynamicResource AfSettingsTypeface}" />
         <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontWeight" Value="{DynamicResource AppTextFontWeight}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
         <Setter Property="TextOptions.TextHintingMode" Value="Animated" />

@@ -17,6 +17,7 @@ public partial class TaskbarFullPanelWindow
     private readonly PanelSeekConfirmation _seekConfirmation = new();
     private readonly CancellationTokenSource _interactionLifetime = new();
     private readonly PanelAudioCommandQueue _audioCommandQueue = new();
+    private readonly PanelAudioCommandQueue _outputCommandQueue = new();
     private int _seekDispatchVersion;
     private int _keyboardSeekVersion;
     private bool _isKeyboardSeeking;
@@ -173,7 +174,17 @@ public partial class TaskbarFullPanelWindow
         return track.Minimum + fraction * (track.Maximum - track.Minimum);
     }
 
-    private void ProgressSlider_MouseMove(object sender, MouseEventArgs e) => UpdatePointerTime(e.GetPosition(ProgressSlider));
+    private void ProgressSlider_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_isSeeking && (e.LeftButton != MouseButtonState.Pressed || !ProgressSlider.IsMouseCaptured))
+        {
+            CancelPanelSeeking();
+            UpdateProgress();
+            UpdateLyrics();
+            return;
+        }
+        UpdatePointerTime(e.GetPosition(ProgressSlider));
+    }
 
     private void UpdatePointerTime(Point pointer)
     {
@@ -459,7 +470,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
         var now = DateTimeOffset.UtcNow;
-        if (_isClosing || _isRefreshingAudio || (!force && (_deviceChangePending || now - _lastAudioRefreshAt < TimeSpan.FromSeconds(2))))
+        if (_displaySuspended || _isClosing || _isRefreshingAudio || (!force && (_deviceChangePending || now - _lastAudioRefreshAt < TimeSpan.FromSeconds(2))))
             return;
         _lastAudioRefreshAt = now;
         _isRefreshingAudio = true;
@@ -566,6 +577,7 @@ public partial class TaskbarFullPanelWindow
 
     private void DeviceCombo_DropDownClosed(object? sender, EventArgs e)
     {
+        ReviewPanelFocusAfterPopup();
         if (_deferredDevices is not { } deferred || _isClosing) return;
         _deferredDevices = null;
         if (_deviceChangePending) return;
@@ -575,7 +587,7 @@ public partial class TaskbarFullPanelWindow
 
     private void OnAudioEnvironmentChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs e)
     {
-        if (Dispatcher.HasShutdownStarted || _isClosing)
+        if (e.Role != AudioDeviceRole.Default || Dispatcher.HasShutdownStarted || _isClosing || _displaySuspended)
             return;
         _ = Dispatcher.BeginInvoke(new Action(async () =>
         {
@@ -587,7 +599,7 @@ public partial class TaskbarFullPanelWindow
             try
             {
                 await Task.Delay(250, _interactionLifetime.Token);
-                if (_isClosing || version != _audioEnvironmentVersion || _deviceChangePending)
+                if (_isClosing || _displaySuspended || version != _audioEnvironmentVersion || _deviceChangePending)
                     return;
                 await RefreshAudioCoreAsync(force: true);
             }
@@ -618,7 +630,7 @@ public partial class TaskbarFullPanelWindow
             timeout.CancelAfter(TimeSpan.FromSeconds(4));
             bool Current() => Latest() && !timeout.IsCancellationRequested && output == _audioMonitor.DefaultOutputVersion;
             if (Current()) ShowAudioFeedback("Panel.Feedback.DeviceSwitching");
-            var accepted = Current() && await RunSerializedAudioWriteAsync(async () =>
+            var accepted = Current() && await _outputCommandQueue.RunAsync(async () =>
                 await _audioInteractionService.SwitchOutputIfNeededAsync(device, output, initialId, Current) is not null,
                 Current, timeout.Token).WaitAsync(timeout.Token);
             if (!Latest()) return;
@@ -700,7 +712,7 @@ public partial class TaskbarFullPanelWindow
             if (!TryApplyVolumeReadback(version, source, PanelAudioConfirmationPolicy.SameProcess(volume.ProcessName, actual) ? actual : null))
                 return;
             if (!_audioInteractionService.IsLatestEdit(edit)) return;
-            var confirmed = volume.SameRoute(actual) && PanelAudioConfirmationPolicy.VolumeConfirmed(applied, volume.ProcessName, value, actual);
+            var confirmed = volume.SameRoute(actual) && PanelAudioConfirmationPolicy.VolumeConfirmed(applied, volume.ProcessName, value, actual, preserveExternalMute: !volume.IsMuted);
             ShowAudioFeedback(confirmed ? "Panel.Feedback.VolumeSet" : "Panel.Feedback.VolumeFailed", !confirmed,
                 actual?.VolumePercent ?? value);
         }
@@ -950,7 +962,7 @@ public partial class TaskbarFullPanelWindow
             return;
         }
         var activeTimeline = (_snapshot.IsPlaying && (_sections.MediaControlsVisible || PanelPreferences.LyricsVisible)) ||
-            (_sections.MediaControlsVisible && (_isSeeking || _isKeyboardSeeking || _seekConfirmation.IsPending));
+            _seekConfirmation.IsPending || (_sections.MediaControlsVisible && (_isSeeking || _isKeyboardSeeking));
         if (!activeTimeline && !_toggleLatched && _anchorTaskbar is null)
         {
             if (_timer.IsEnabled)

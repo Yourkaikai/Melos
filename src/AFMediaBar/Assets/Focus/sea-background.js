@@ -23,6 +23,8 @@
   let pendingTime = null;
   let playbackRequested = false;
   let active = false;
+  let generation = 0, retries = 0, retryTimer = 0;
+  let failedUhd = false, failedHd = false, awaitingSource = false;
   let reducedState = false;
 
   // Static 192x108 refraction cache sourced only from the poster image so the live
@@ -59,7 +61,10 @@
     video.disablePictureInPicture = true;
     video.disableRemotePlayback = true;
     video.setAttribute('aria-hidden', 'true');
-    video.addEventListener('loadedmetadata', restoreVideoTime);
+    video.addEventListener('loadedmetadata', () => {
+      awaitingSource = false;
+      restoreVideoTime();
+    });
     video.addEventListener('loadeddata', onMediaReady);
     video.addEventListener('playing', syncPlayingState);
     video.addEventListener('seeked', onMediaReady);
@@ -92,8 +97,8 @@
 
   function hasVideoFrame() {
     return (
-      pendingTime === null &&
-      video &&
+      !awaitingSource && pendingTime === null &&
+      video && !video.error &&
       video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
       video.videoWidth > 0 &&
       !video.seeking
@@ -108,7 +113,7 @@
   }
 
   function restoreVideoTime() {
-    if (!video || pendingTime === null || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    if (awaitingSource || !video || pendingTime === null || !Number.isFinite(video.duration) || video.duration <= 0) return;
     const time = Math.min(pendingTime, Math.max(0, video.duration - 0.04));
     for (let i = 0; i < video.seekable.length; i++) {
       if (video.seekable.start(i) <= time && video.seekable.end(i) >= time) {
@@ -129,6 +134,14 @@
   }
 
   function onMediaError() {
+    if (!active || !activeTier) return;
+    suspend();
+    if (activeTier === uhd) {
+      failedUhd = true;
+      if (!reducedState && !document.hidden) play(hd);
+      return;
+    }
+    failedHd = true;
     pendingTime = null;
     clearBridge();
     syncPlayingState();
@@ -137,7 +150,7 @@
 
   function chooseTier(frame) {
     const tier = document.body?.dataset?.perfTier || 'high';
-    if (tier === 'minimal' || tier === 'efficiency' || tier === 'balanced') return hd;
+    if (failedUhd || tier === 'minimal' || tier === 'efficiency' || tier === 'balanced') return hd;
     const dpr = window.devicePixelRatio || 1;
     const pw = frame.w * dpr;
     const ph = frame.h * dpr;
@@ -162,19 +175,34 @@
       suspend();
       pendingTime = prevTime > 0.04 ? prevTime : null;
       activeTier = tier;
+      awaitingSource = true;
+      retries = 0;
       syncPlayingState();
       video.src = tier.video;
     }
 
-    if (!playbackRequested) {
+    if (!playbackRequested && !retryTimer && !failedHd) {
       playbackRequested = true;
-      restoreVideoTime();
-      video.play().catch(() => {});
+      const request = ++generation;
+      video.play().then(() => {
+        if (request === generation) retries = 0;
+      }).catch(() => {
+        if (request !== generation) return;
+        playbackRequested = false;
+        if (video.error || ++retries > 2) return onMediaError();
+        retryTimer = setTimeout(() => {
+          retryTimer = 0;
+          if (request === generation && active && !document.hidden) play(tier);
+        }, 500 * retries);
+      });
     }
     syncPlayingState();
   }
 
   function suspend() {
+    generation++;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = 0;
     if (!playbackRequested || !video) return;
     playbackRequested = false;
     video.pause();
@@ -189,6 +217,7 @@
     caustics?.remove();
     caustics = null;
     gleam = 0;
+    failedUhd = failedHd = awaitingSource = false;
     activeTier = null;
     pendingTime = null;
     refractKey = '';

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
 using AFMediaBar.Classes.Models;
@@ -43,12 +44,27 @@ internal static class LxMusicFavorite
     {
         var json = await Http.GetStringAsync("/status?filter=status,name,singer,duration,collect", token).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        return ParseFavorite(track, doc.RootElement);
+    }
+
+    internal static bool? ParseFavorite(MediaSnapshot track, JsonElement root)
+    {
+        static bool MatchingDuration(JsonElement duration, double expected)
+        {
+            double seconds;
+            if (duration.ValueKind == JsonValueKind.Number)
+            {
+                if (!duration.TryGetDouble(out seconds)) return false;
+            }
+            else if (duration.ValueKind != JsonValueKind.String ||
+                !double.TryParse(duration.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)) return false;
+            return double.IsFinite(seconds) && Math.Abs(seconds - expected) <= 1;
+        }
+
         if (root.ValueKind != JsonValueKind.Object || ReadText("status") is not ("playing" or "paused") ||
-            ReadText("name") != track.Title.Trim() || ReadText("singer") != track.Artist.Trim() ||
+            ReadText("name") != track.Title.Trim() || (ReadText("singer") ?? "") != track.Artist.Trim() ||
             (track.Duration > 0 && (!root.TryGetProperty("duration", out var duration) ||
-             duration.ValueKind != JsonValueKind.Number || !duration.TryGetDouble(out var seconds) ||
-             Math.Abs(seconds - track.Duration) > 1)) || !root.TryGetProperty("collect", out var collect)) return null;
+             !MatchingDuration(duration, track.Duration))) || !root.TryGetProperty("collect", out var collect)) return null;
         return collect.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
 
         string? ReadText(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String

@@ -44,7 +44,7 @@ internal static partial class NetEaseProgress
     private static readonly TimeSpan PrewarmCooldown = TimeSpan.FromSeconds(5);
     private static long _lastPrewarmTick;
     private static int _prewarmRunning;
-    private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, BarTarget Bar, DateTimeOffset CachedAt)? _cachedBar;
+    private static (nint Host, nint Renderer, int Pid, int ClientWidth, int ClientHeight, uint Dpi, BarTarget Bar, long CachedAt)? _cachedBar;
     private static readonly object LocateFailureGate = new();
     internal readonly record struct WindowState(int Pid, nint Host, bool Visible, bool Minimized)
     {
@@ -590,11 +590,10 @@ internal static partial class NetEaseProgress
             if (_cachedBar is not { } cached ||
                 cached.Host != host ||
                 cached.Pid != processId ||
-                DateTimeOffset.UtcNow - cached.CachedAt > BarCacheLifetime ||
+                Stopwatch.GetElapsedTime(cached.CachedAt) > BarCacheLifetime ||
                 !Owns(cached.Renderer, processId) ||
-                !GetClientRect(cached.Renderer, out var client) ||
-                client.Right != cached.ClientWidth ||
-                client.Bottom != cached.ClientHeight)
+                cached.Dpi == 0 || NativeMethods.GetDpiForWindow(cached.Renderer) != cached.Dpi ||
+                ClientSize(cached.Renderer) != (cached.ClientWidth, cached.ClientHeight))
             {
                 return null;
             }
@@ -604,12 +603,13 @@ internal static partial class NetEaseProgress
 
     private static void CacheBar(nint host, int processId, BarTarget bar)
     {
-        if (!GetClientRect(bar.Renderer, out var client) || client.Right <= 0 || client.Bottom <= 0)
+        var dpi = NativeMethods.GetDpiForWindow(bar.Renderer);
+        if (dpi == 0 || ClientSize(bar.Renderer) is not { Width: > 0, Height: > 0 } client)
             return;
         ClearLocateFailure();
         lock (BarCacheGate)
         {
-            _cachedBar = (host, bar.Renderer, processId, client.Right, client.Bottom, bar, DateTimeOffset.UtcNow);
+            _cachedBar = (host, bar.Renderer, processId, client.Width, client.Height, dpi, bar, Stopwatch.GetTimestamp());
         }
     }
 

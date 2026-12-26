@@ -92,7 +92,8 @@ body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .s
   opacity: 0;
   transition: opacity 105ms ease-out;
 }
-#studio-popover.is-peeking { cursor: none; }
+body.is-fullscreen.is-window-active #studio-popover.is-peeking,
+body.is-fullscreen.is-window-active #studio-popover.is-peeking #studio-peek { cursor: none; }
 #studio-popover [hidden] { display: none; }
 #studio-popover button { -webkit-tap-highlight-color: transparent; }
 #studio-popover button:focus-visible {
@@ -420,18 +421,18 @@ body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .s
 
 /* The right edge has no frame. Lyrics and swatches move together, independent
    of the background and of the current translation's vertical position. */
-@media (min-width: 800px) and (min-height: 480px) and (forced-colors: none) {
+@media (min-width: 800px) and (min-height: 480px) and (orientation: landscape) and (forced-colors: none) {
   body {
     --picker-width: clamp(375px, 34vw, 510px);
     --picker-edge: clamp(26px, 5vw, 116px);
   }
   /* The edge of the reading field is visible when the page scales down.
      Bring it to zero before the bounds, including on very wide screens. */
-  body:not(.is-sea) .lyric-page { z-index: 1; }
-  body:not(.is-sea) #verse-stack {
+  body .lyric-page { z-index: 1; }
+  body .lyric-page #verse-stack {
     background: radial-gradient(ellipse 50% 50%, rgb(7 12 23 / 24%), rgb(7 12 23 / 14%) 56%, transparent);
   }
-  body:not(.is-sea) .lyric-page[data-surface="light"] #verse-stack {
+  body .lyric-page[data-surface="light"] #verse-stack {
     background: radial-gradient(ellipse 50% 50%, rgb(255 253 247 / 26%), transparent);
   }
 
@@ -495,14 +496,40 @@ body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .s
   body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .lyric-page
     :is(#verse-stack,#rest-dots,.focus-empty,#lyric-canvas,.focus-bilingual):not([hidden]) { opacity: 1; }
 }
-@media (min-width: 960px) and (min-height: 480px) and (forced-colors: none) {
+@media (min-width: 960px) and (min-height: 480px) and (orientation: landscape) and (forced-colors: none) {
   .stage-viewport { --preview-scale: .65; }
 }
-@media (min-width: 1280px) and (min-height: 480px) and (forced-colors: none) {
+@media (min-width: 1280px) and (min-height: 480px) and (orientation: landscape) and (forced-colors: none) {
   .stage-viewport { --preview-scale: .71; }
 }
-@media (min-width: 1600px) and (min-height: 480px) and (forced-colors: none) {
+@media (min-width: 1600px) and (min-height: 480px) and (orientation: landscape) and (forced-colors: none) {
   .stage-viewport { --preview-scale: .77; }
+}
+
+/* On tall displays keep the live preview above the controls. */
+@media (orientation: portrait) and (min-height: 960px) and (forced-colors: none) {
+  #studio-popover {
+    top: auto;
+    bottom: max(var(--panel-bottom), 17dvh - 160px);
+    translate: -50% 0;
+    max-height: 44dvh;
+  }
+  body .lyric-page #verse-stack {
+    background: radial-gradient(ellipse 50% 50%, rgb(7 12 23 / 23%), transparent);
+  }
+  body .lyric-page[data-surface="light"] #verse-stack {
+    background: radial-gradient(ellipse 50% 50%, rgb(250 253 246 / 25%), transparent);
+  }
+  .stage-viewport::after {
+    mask-image: linear-gradient(to bottom, transparent 22%, black 50%);
+  }
+  body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .lyric-page {
+    z-index: 1;
+    translate: 0 clamp(-27dvh, -340px + 8dvh, -16dvh);
+    scale: .41;
+  }
+  body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .lyric-page
+    :is(#verse-stack,#rest-dots,.focus-empty,#lyric-canvas,.focus-bilingual):not([hidden]) { opacity: 1; }
 }
 
 @media (max-width: 1150px), (max-height: 620px) {
@@ -594,7 +621,7 @@ body:has(#studio-popover:not(.is-peeking):is(:popover-open, .\:popover-open)) .s
   .ink-pills .ink-pill { flex-direction: row; justify-content: center; gap: 4px; height: 34px; padding-block: 2px; }
   .ink-pills .ink-pill canvas { width: 32px; }
   .ink-pills .ink-pill span::before { display: none; }
-  #studio-advanced { justify-content: center; }
+  #studio-advanced { justify-content: safe center; }
   #studio-popover .seg-control button { height: 23px; }
 }
 @media (max-height: 330px) {

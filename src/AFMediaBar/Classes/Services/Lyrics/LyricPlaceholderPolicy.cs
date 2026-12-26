@@ -86,7 +86,8 @@ public static class LyricPlaceholderPolicy
 
         for (int i = 0; i < NormalizedMarkers.Length; i++)
         {
-            if (normalized.Contains(NormalizedMarkers[i], StringComparison.OrdinalIgnoreCase))
+            if (!char.IsAsciiLetter(NormalizedMarkers[i][0]) &&
+                normalized.Contains(NormalizedMarkers[i], StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

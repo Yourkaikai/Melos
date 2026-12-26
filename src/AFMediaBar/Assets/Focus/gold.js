@@ -447,6 +447,11 @@ window.focusGold = (() => {
       ink = { low, glyphs: [] };
       inks.set(plan, ink);
     }
+    if (plan.warming) {
+      const glyph = plan.glyphs[ink.glyphs.length];
+      if (glyph) ink.glyphs.push(glyph.isColorEmoji || !glyph.inkBounds ? null : bakeGlyph(glyph, plan.size, low));
+      return;
+    }
     let first = 0, last = -1;
     ctx.save();
     for (let i = 0; i < plan.glyphs.length; i++) {
@@ -532,12 +537,17 @@ window.focusGold = (() => {
     return 'url(' + tile.toDataURL() + ')';
   }
 
+  function release(plan, free) {
+    for (const item of inks.get(plan)?.glyphs || []) if (item) free(item);
+    inks.delete(plan);
+  }
+
   function deactivate() {
     window.focusGoldMorph?.clear();
     sky = null;
     inks = new WeakMap();
   }
 
-  return { drawBackground, drawInk, leafTexture, deactivate,
+  return { drawBackground, drawInk, leafTexture, deactivate, release,
     get paint() { return sky?.paint || gold; }, get guide() { return this.paint.crest; } };
 })();

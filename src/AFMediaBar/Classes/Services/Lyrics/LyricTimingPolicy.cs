@@ -317,7 +317,7 @@ public static class LyricTimingPolicy
         for (int i = 0; i < words.Count; i++)
         {
             var word = words[i];
-            if (string.IsNullOrEmpty(word.Text) || !double.IsFinite(word.Start) || !double.IsFinite(word.End))
+            if (string.IsNullOrEmpty(word.Text) || !double.IsFinite(word.Start) || !double.IsFinite(word.End) || word.End <= word.Start)
                 continue;
             if (word.Start < previousStart) alreadySorted = false;
             previousStart = word.Start;
@@ -337,17 +337,17 @@ public static class LyricTimingPolicy
         // Some syllable formats (QRC among them) write syllable times as offsets from the line start: when the whole
         // timeline sits before the line start yet has a positive span, it is restored as relative offsets, otherwise
         // clamping would collapse every syllable to zero length and lose the per-syllable information.
-        var offset = ordered[^1].End <= start && ordered[^1].End > ordered[0].Start ? start : 0d;
+        // A relative timeline may run past the absolute start of an early line.
+        // Only re-anchor in that case if the first word starts at zero and the span fits.
+        var maxEnd = ordered.Max(static w => w.End);
+        var offset = ordered[0].Start >= 0 && ordered[0].Start < start &&
+            (maxEnd <= start || ordered[0].Start == 0 && maxEnd <= end - start + 0.001) ? start : 0d;
 
         var clamped = new List<LyricWord>(ordered.Count);
         foreach (var word in ordered)
         {
             var wordStart = Math.Max(start, Math.Min(end, word.Start + offset));
             var wordEnd = Math.Max(start, Math.Min(end, word.End + offset));
-            if (wordEnd < wordStart)
-            {
-                (wordStart, wordEnd) = (wordEnd, wordStart);
-            }
 
             // 夹取后没有长度的音节不再参与进度，否则擦亮会被一个落在行外的片段拖住。
             // A syllable with no length after clamping no longer drives the progress, otherwise a span outside the window would

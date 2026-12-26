@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using AFMediaBar.Classes.Models.Updates;
-using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Services.Updates;
 
@@ -42,7 +41,7 @@ public static class UpdateManifestParser
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestEmpty"));
+            return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestEmpty"));
         }
 
         JsonDocument document;
@@ -52,7 +51,7 @@ public static class UpdateManifestParser
         }
         catch (JsonException)
         {
-            return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestInvalidJson"));
+            return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestInvalidJson"));
         }
 
         using (document)
@@ -60,12 +59,12 @@ public static class UpdateManifestParser
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestRootNotObject"));
+                return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestRootNotObject"));
             }
 
             if (requiredProduct is not null && !string.Equals(ReadString(root, "product"), requiredProduct, StringComparison.Ordinal))
             {
-                return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestWrongProduct"));
+                return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestWrongProduct"));
             }
 
             if (root.TryGetProperty("schemaVersion", out var schemaElement))
@@ -74,13 +73,13 @@ public static class UpdateManifestParser
                     !schemaElement.TryGetInt32(out var schemaVersion) ||
                     schemaVersion < 1)
                 {
-                    return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestSchemaInvalid"));
+                    return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestSchemaInvalid"));
                 }
 
                 if (schemaVersion > SupportedSchemaVersion)
                 {
                     return UpdateManifestParseResult.Failure(
-                        Translations.Format(
+                        new UpdateFailure(
                             "Update.Reason.ManifestSchemaTooNew",
                             schemaVersion,
                             SupportedSchemaVersion));
@@ -90,13 +89,13 @@ public static class UpdateManifestParser
             var version = ReadString(root, "version");
             if (version is null)
             {
-                return UpdateManifestParseResult.Failure(Translations.Get("Update.Reason.ManifestVersionMissing"));
+                return UpdateManifestParseResult.Failure(new UpdateFailure("Update.Reason.ManifestVersionMissing"));
             }
 
             if (!UpdateVersionPolicy.TryParse(version, out _))
             {
                 return UpdateManifestParseResult.Failure(
-                    Translations.Format("Update.Reason.ManifestVersionUnparsable", version));
+                    new UpdateFailure("Update.Reason.ManifestVersionUnparsable", version));
             }
 
             var changelog = ReadChangelog(root);

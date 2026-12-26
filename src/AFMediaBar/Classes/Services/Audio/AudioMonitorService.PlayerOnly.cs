@@ -58,6 +58,10 @@ public sealed partial class AudioMonitorService
         _refreshSessionsAt = _checkPlaybackAt = _nextProcessProbe = 0;
     }
 
+    internal static int ProcessRetryDelay(int hresult) =>
+        unchecked((uint)hresult) is 0x88890004 or 0x88890010 or 0x88890026 or 0x80010108 or 0x80070490
+            ? 600 : ProbeCooldownMs;
+
     private void SamplePlayer(int slot, AudioCapturePump.Frame frame)
     {
         if (_disposed || _displaySuspended || _playerSource is not { } source || slot != AudioCapturePump.Music)
@@ -104,15 +108,21 @@ public sealed partial class AudioMonitorService
                 _processProbe = null;
                 using (probe)
                 {
-                    if (!probe.Completed || AdoptProcessLoopback(probe) != 0)
-                        _nextProcessProbe = now + ProbeCooldownMs;
+                    if (!probe.Completed) _nextProcessProbe = now + ProbeCooldownMs;
+                    else if (AdoptProcessLoopback(probe) is var hr && hr != 0)
+                        _nextProcessProbe = now + ProcessRetryDelay(hr);
                 }
             }
 
             if (_captureClient is not null)
             {
                 DrainCapturePackets();
-                if (now - _lastPacketTick <= 180)
+                if (now - _lastArrivalTick >= SilentWindowMs)
+                {
+                    ReleaseCapture();
+                    _nextProcessProbe = now + 600;
+                }
+                else if (now - _lastPacketTick <= 180)
                 {
                     // Do not start a song with a meter peak while the first
                     // packet is filling the RMS window; peak and RMS differ.
@@ -132,12 +142,12 @@ public sealed partial class AudioMonitorService
                 frame.Available = true;
             }
         }
-        catch (Exception)
+        catch (Exception error)
         {
             // Device removal and expired COM sessions are expected while switching outputs.
             ResetPlayer();
             _refreshSessionsAt = now + 500;
-            _nextProcessProbe = now + ProbeCooldownMs;
+            _nextProcessProbe = now + ProcessRetryDelay(error.HResult);
         }
     }
 }

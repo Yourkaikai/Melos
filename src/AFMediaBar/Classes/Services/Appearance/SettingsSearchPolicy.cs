@@ -198,7 +198,7 @@ public static class SettingsSearchPolicy
     // Keep literal labels such as “滚轮怎么用” intact. Retry a split Chinese question only on a miss.
     private static string QuestionText(string term)
     {
-        term = term.TrimEnd('?').TrimEnd();
+        term = term.TrimEnd('?', '.', '。', '、', '!', '！', ' ');
         if (term.StartsWith("请问", StringComparison.Ordinal) || term.StartsWith("請問", StringComparison.Ordinal))
             term = term[2..].TrimStart(',', ' ');
 

@@ -83,10 +83,11 @@ internal sealed partial class GameCapsuleWindow
         _dragGrip = null;
         ApplyWidth(_preferredWidth);
         var point = _animating ? _goal : _position;
-        var fit = GameCapsuleGesture.Constrain(point,DesktopBounds,
-            (int)Math.Ceiling(ActualWidth*_dpi),(int)Math.Ceiling(ActualHeight*_dpi),_dpi);
+        var fit = GameCapsuleGesture.SnapDesktop(point, DesktopBounds, DesktopWidth, DesktopHeight, _dpi);
+        SaveDesktop(fit);
         if (point != fit) GlideBack(fit,false);
         else ConfirmPosition(fit);
+        SyncFocus();
     }
 
     private void CompleteDesktopDrop()
@@ -123,8 +124,9 @@ internal sealed partial class GameCapsuleWindow
         _dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         ApplyWidth(_preferredWidth);
         // Constrain the measured size at the actual DPI, preserving the original grab point.
-        Place(AtGrip(_dpi), DesktopBounds);
+        Place(GameCapsuleGesture.SnapDesktop(AtGrip(_dpi), DesktopBounds, DesktopWidth, DesktopHeight, _dpi), DesktopBounds);
         _goal = _position;
+        SaveDesktop(_position);
         ConfirmPosition(_position);
         SyncFocus();
     }
@@ -156,6 +158,7 @@ internal sealed partial class GameCapsuleWindow
     internal void ReturnToDock()
     {
         if (_closed || _returning) return;
+        ForgetDesktopSession();
         StopGripChecks();
         _dragGrip = null;
         EndCarry();
@@ -210,7 +213,7 @@ internal sealed partial class GameCapsuleWindow
         if (_returning) Opacity = Math.Min(1,(1-t)*2);
         if (!_gliding && !AdvanceCarry(elapsed)) return;
         if (t < 1) return;
-        if (!_returning) ConfirmPosition(_goal);
+        if (!_returning) { ConfirmPosition(_goal); SyncFocus(); }
         StopMotion();
         if (_returning) Close();
         else if (_landing)
@@ -323,7 +326,9 @@ internal sealed partial class GameCapsuleWindow
     private void SyncFocus()
     {
         if (!_landed || _closed || _returning || _inFlight || _landing) return;
-        bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0;
+        bool covered = FocusLyricsWindow.FullscreenOn(MonitorUtil.GetMonitor(_handle)) != 0 ||
+            _passive && (!SettingsManager.Current.TaskbarExperience.FullscreenCapsuleEnabled ||
+                         _snapshot is not { IsConnected: true, IsPlaying: true });
         if (_pointerAvoidance.IsHidden)
         {
             if (!covered && !_passive) return;

@@ -37,6 +37,10 @@ public static class QQMusicFavoriteResolveKey
     /// 当前 SMTC 来源是否就是 QQ 音乐客户端（正在 QQ 里播的歌必然在其曲库里）。
     /// Whether the current SMTC source is the QQ Music client (a track playing inside QQ is in its catalog by definition).
     /// </summary>
+    internal static bool SupportsCloud(string? sourceId) =>
+        MediaRepeatAvailability.IsQQMusic(sourceId) ||
+        (MediaSourceKindPolicy.IsDedicatedMusicWebApp(sourceId) && MediaSourceKindPolicy.TryResolveCanonicalFamily(sourceId) == "qqmusic");
+
     public static bool IsQqMusicSource(string? sourceId) =>
         !string.IsNullOrWhiteSpace(sourceId) &&
         sourceId.Contains("qqmusic", StringComparison.OrdinalIgnoreCase);

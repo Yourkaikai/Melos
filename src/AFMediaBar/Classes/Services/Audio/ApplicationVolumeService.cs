@@ -94,7 +94,8 @@ public sealed partial class ApplicationVolumeService
 
     internal IReadOnlyCollection<string> GetActiveAudioProcessNames(Dictionary<uint, string>? activeById)
     {
-        lock (_gate)
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) return [];
+        try
         {
             var activeProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             ForEachSession((processId, processName, _, _, _, state, _, _, _) =>
@@ -110,6 +111,7 @@ public sealed partial class ApplicationVolumeService
 
             return activeProcesses;
         }
+        finally { Monitor.Exit(_gate); }
     }
 
     private IReadOnlyList<ApplicationVolumeSnapshot> GetApplicationsCore(
@@ -179,7 +181,8 @@ public sealed partial class ApplicationVolumeService
     internal bool ApplyToProcess(string processName, int? percent, bool mute,
         ApplicationVolumeSnapshot? expected, Func<bool> current)
     {
-        lock (_gate)
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) return false;
+        try
         {
             if (!current()) return false;
             var actual = GetApplicationsCore(null, null, includeIcons: false)
@@ -188,6 +191,7 @@ public sealed partial class ApplicationVolumeService
             if (expected is not null) actual = actual with { OutputVersion = expected.OutputVersion };
             return ApplyToSessions(expected ?? actual, actual, percent, mute, current);
         }
+        finally { Monitor.Exit(_gate); }
     }
 
     private static string? SessionId(ISimpleAudioVolume control) =>
@@ -206,7 +210,8 @@ public sealed partial class ApplicationVolumeService
     internal bool ApplyToSessions(ApplicationVolumeSnapshot expected, ApplicationVolumeSnapshot actual,
         int? percent, bool mute, Func<bool> current)
     {
-        lock (_gate)
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(750))) return false;
+        try
         {
             if (!expected.SameRoute(actual) || actual.SessionIds.Length == 0 || !current()) return false;
             var changed = 0;
@@ -230,6 +235,7 @@ public sealed partial class ApplicationVolumeService
             });
             return changed == actual.SessionIds.Length && current();
         }
+        finally { Monitor.Exit(_gate); }
     }
 
     private void ForEachSession(Action<uint, string, string?, string?, string?, AudioSessionState, float, bool, ISimpleAudioVolume> visitor,
@@ -418,6 +424,8 @@ public sealed partial class ApplicationVolumeService
                 return "Apple Music";
             }
 
+            if (processName.StartsWith("AFMediaBar.Process.", StringComparison.Ordinal))
+                return Translations.Get("Audio.Application.Unknown");
             return MediaSourceNameFormatter.GetDisplayName(processName, processName);
         }
 

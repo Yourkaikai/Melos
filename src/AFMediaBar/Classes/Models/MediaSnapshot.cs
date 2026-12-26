@@ -80,6 +80,10 @@ public sealed record MediaSnapshot(
     // Album/track are independent edition evidence. A title-only preview carries neither.
     internal string? QQAlbumTitle { get; init; }
     internal string? LyricsAlbum { get; init; }
+    // A provider can merge into a system session with a different AUMID.
+    // Retain its lookup identity without rerouting playback commands.
+    internal string? LyricsSourceId { get; init; }
+    internal double? LyricsSourceDuration { get; init; }
     // The visible browser/file title may include an artist prefix or a channel suffix.
     internal bool NormalizeLyricsMetadata { get; init; }
     internal long QQTrackNumber { get; init; }

@@ -402,6 +402,26 @@ public sealed class VerifiedYouTubeMusicFallbackTests
     }
 
     [STATestMethod]
+    public void Bug752_OnlyMetadataRechecksAnExistingBrowserCoverAndFailurePreservesIt()
+    {
+        var icon = CreateSolidBitmap(Colors.Gray);
+        var real = CreateSolidBitmap(Colors.Orange);
+        int calls = 0;
+        using var provider = new YouTubeMusicWebProvider(null, null, null, (_, _) =>
+            Task.FromResult<(ImageSource?, int)>(++calls switch { 1 => (icon, 1), 2 => (real, 2), _ => (null, 0) }));
+        var track = VerifiedTab with { Title = "Iris", Artist = "Test" };
+        provider.SetPageForTesting(new YouTubeMusicPage(1, null!, null!, track, ["Test"], "test0000001", null, null, null, "A"));
+        provider.EnrichSelectedSnapshot(track);
+        PumpDispatcherUntil(() => provider.EnrichSelectedSnapshot(track).Artwork == icon, 1500);
+        provider.RefreshBrowserCover();
+        Assert.AreSame(icon, provider.EnrichSelectedSnapshot(track).Artwork);
+        PumpDispatcherUntil(() => provider.EnrichSelectedSnapshot(track).Artwork == real, 1500);
+        provider.RefreshBrowserCover();
+        Assert.AreSame(real, provider.EnrichSelectedSnapshot(track).Artwork);
+        Assert.AreEqual(3, calls);
+    }
+
+    [STATestMethod]
     public void VerifiedWebArtworkClearsImmediatelyOnTrackSwitchAndRejectsLateOldTrackCover()
     {
         var cover1 = CreateSolidBitmap(Color.FromRgb(0xE0, 0x30, 0x30));
@@ -776,6 +796,124 @@ public sealed class VerifiedYouTubeMusicFallbackTests
             discoveredSourceIds: [],
             filterSettings: new SmtcSourceFilterSettings(false, [], AllowOtherMediaSources: true));
         Assert.AreEqual(2, optInDiag.Count);
+    }
+
+    [STATestMethod]
+    public void Bug723_YouTubeMusicPwaDetectionDiagnosticAndTrackSwitchReconnect()
+    {
+        // 1. Space-separated YouTube Music desktop/PWA AUMIds and process resolver stay aligned (including pear-desktop).
+        Assert.IsTrue(MediaSourceKindPolicy.IsDedicatedMusicWebApp("YouTube Music.exe"));
+        Assert.IsTrue(MediaSourceKindPolicy.IsSupportedMusicSource("YouTube Music"));
+        Assert.AreEqual("youtubemusic", MediaSourceKindPolicy.TryResolveCanonicalFamily("YouTube Music.exe"));
+        var resolver = new AFMediaBar.Classes.Services.Audio.MediaSourceProcessResolver();
+        var ytmProcesses = resolver.ResolveProcessNames("YouTube Music");
+        Assert.IsTrue(ytmProcesses.Contains("YouTube Music", StringComparer.OrdinalIgnoreCase));
+        var pearProcesses = resolver.ResolveProcessNames("pear-desktop");
+        Assert.IsTrue(pearProcesses.Contains("pear-desktop", StringComparer.OrdinalIgnoreCase));
+
+        // 2. Manual connection guide includes YouTube Music with non-empty localized guidance and without web-only opt-in action.
+        var ytmGuide = ConnectionPanelStatePolicy.FindManualGuide("youtubemusic");
+        Assert.IsNotNull(ytmGuide);
+        Assert.IsFalse(ConnectionPanelStatePolicy.ShouldOfferEnableWebSourcesAction(ytmGuide, allowOtherMediaSources: false));
+
+        // 3. RunningPlayerDiagnosticPolicy surfaces both standalone YouTube Music wrappers and blocked/empty-title Chrome/Edge PWAs,
+        // while staying completely quiet for ordinary Chrome users without any YouTube Music session.
+        var standaloneDiag = RunningPlayerDiagnosticPolicy.Evaluate(
+            runningProcessNames: ["YouTube Music"],
+            audioSessionProcessNames: ["YouTube Music"],
+            activeSessionSourceIds: [],
+            discoveredSourceIds: [],
+            filterSettings: SmtcSourceFilterSettings.Default);
+        Assert.AreEqual(1, standaloneDiag.Count);
+        Assert.AreEqual("youtubemusic", standaloneDiag[0].PlayerId);
+        Assert.AreEqual(PlayerDiagnosticState.PlayingWithoutSmtc, standaloneDiag[0].EffectiveState);
+
+        const string edgePwaId = "MSEdge._crx_cinhimbnkkaeohfgghhklpknlkffjgod";
+        var pwaBlockedDiag = RunningPlayerDiagnosticPolicy.Evaluate(
+            runningProcessNames: ["msedge"],
+            audioSessionProcessNames: ["msedge"],
+            activeSessionSourceIds: [],
+            discoveredSourceIds: [edgePwaId],
+            filterSettings: new SmtcSourceFilterSettings(true, ["cloudmusic.exe"]));
+        Assert.AreEqual(1, pwaBlockedDiag.Count);
+        Assert.AreEqual("youtubemusic", pwaBlockedDiag[0].PlayerId);
+        Assert.AreEqual(PlayerDiagnosticState.FilteredByAllowList, pwaBlockedDiag[0].EffectiveState);
+
+        var ordinaryChromeDiag = RunningPlayerDiagnosticPolicy.Evaluate(
+            runningProcessNames: ["chrome", "msedge"],
+            audioSessionProcessNames: ["chrome"],
+            activeSessionSourceIds: [],
+            discoveredSourceIds: ["chrome.exe"],
+            filterSettings: SmtcSourceFilterSettings.Default);
+        Assert.AreEqual(0, ordinaryChromeDiag.Count);
+
+        // 4. During a track switch (SMTC already on Song B while UIA briefly returns null), null-hold starts from first null read,
+        // keeps 500 ms fast polling even under Idle and across PollSelected ticks, and still releases after 2200 ms.
+        var t0 = new DateTimeOffset(2026, 12, 25, 15, 30, 0, TimeSpan.Zero);
+        var midTrack = VerifiedTab with { SourceId = "YouTubeMusic.Web:msedge", Title = "Song A", Artist = "Artist A", Position = 60, Duration = 210, TimelineUpdatedAt = t0 };
+        var midPage = new YouTubeMusicPage(10, null!, null!, midTrack, ["Artist A"], "vid00000001", null, null, null, "Album");
+        var smtcTrackB = new BrowserSmtcSnapshot("msedge.exe", "Song B", "Artist B", "Album B", true, 1, 220, t0.AddSeconds(1), null);
+        Assert.IsTrue(YouTubeMusicWebPollPolicy.ShouldHoldNullRead(midPage, [smtcTrackB], elapsedSinceLastSeenMs: 1_000));
+        Assert.IsTrue(YouTubeMusicWebPollPolicy.ShouldHoldNullRead(midPage, [smtcTrackB], elapsedSinceLastSeenMs: 2_100));
+        Assert.IsFalse(YouTubeMusicWebPollPolicy.ShouldHoldNullRead(midPage, [smtcTrackB], elapsedSinceLastSeenMs: 2_200));
+        Assert.AreEqual(TimeSpan.FromMilliseconds(500),
+            YouTubeMusicWebPollPolicy.ResolvePollInterval(midPage, idlePruned: true, hardwareMultiplier: 2.0, now: t0, holdingNullTransition: true));
+
+        using (var idleNullProvider = new YouTubeMusicWebProvider())
+        {
+            idleNullProvider.SetPageForTesting(midPage, selected: true);
+            idleNullProvider.Prune(MemoryPruneLevel.Idle);
+            idleNullProvider.ApplyReadResultForTesting(null, [smtcTrackB], t0.AddSeconds(3));
+            Assert.IsNotNull(idleNullProvider.SelectedPage, "First null read under Idle must hold rather than drop immediately.");
+            Assert.AreEqual(TimeSpan.FromMilliseconds(500), idleNullProvider.CurrentPollIntervalForTesting);
+            idleNullProvider.RunPollTickForTesting();
+            Assert.AreEqual(TimeSpan.FromMilliseconds(500), idleNullProvider.CurrentPollIntervalForTesting,
+                "PollSelected must not overwrite the 500 ms fast retry interval while holding a null transition.");
+        }
+
+        // 5. Ordinary unrelated browser activity must NEVER bypass the 5s / 15s discovery cooldown (zero 600 ms UIA scan storm).
+        using (var ordinaryProvider = new YouTubeMusicWebProvider())
+        {
+            ordinaryProvider.Discover([], new HashSet<string>());
+            Assert.IsFalse(ordinaryProvider.CanDiscover);
+            ordinaryProvider.NotifyBrowserActivity("chrome");
+            Assert.IsFalse(ordinaryProvider.CanDiscover, "Ordinary Chrome traffic with no recent YTM disconnect must honor cooldown.");
+
+            ordinaryProvider.Prune(MemoryPruneLevel.Idle);
+            ordinaryProvider.NotifyBrowserActivity("chrome");
+            Assert.IsFalse(ordinaryProvider.CanDiscover, "Idle Chrome traffic with no recent YTM disconnect must honor 15s cooldown.");
+        }
+
+        // 6. After DismissStalledPage disconnects from msedge, msedge recovery events clear cooldown (subject to 600 ms floor)
+        // while another browser (chrome) still honors cooldown.
+        var nearEndTrack = midTrack with { Position = 209 };
+        var nearEndPage = midPage with { Track = nearEndTrack };
+        using var provider = new YouTubeMusicWebProvider();
+        provider.SetPageForTesting(nearEndPage, selected: true);
+        provider.ApplyReadResultForTesting(
+            nearEndPage with { Track = nearEndTrack with { TimelineUpdatedAt = t0.AddSeconds(3) } },
+            [smtcTrackB],
+            t0.AddSeconds(3));
+        Assert.IsNull(provider.SelectedPage, "Stalled end-of-track page while SMTC moved on must disconnect via DismissStalledPage.");
+        provider.SetSelected(false);
+        Assert.IsFalse(provider.CanDiscover, "DismissStalledPage initially imposes discovery cooldown.");
+        Assert.IsTrue(provider.IsRecentDisconnectedBrowser("msedge"));
+        Assert.IsFalse(provider.IsRecentDisconnectedBrowser("chrome"));
+
+        provider.NotifyBrowserActivity("chrome");
+        Assert.IsFalse(provider.CanDiscover, "Unrelated browser activity must not clear msedge's post-disconnect cooldown.");
+
+        provider.NotifyBrowserActivity("msedge", allowCooldownClear: false);
+        Assert.IsFalse(provider.CanDiscover, "Pause/close browser notifications must not clear discovery cooldown.");
+
+        provider.NotifyBrowserActivity("msedge");
+        Assert.IsTrue(provider.CanDiscover, "Track-change activity from the recently disconnected browser must clear cooldown for automatic reconnect.");
+
+        // Rapid burst immediately after a fresh Discover stays throttled inside ActivityDiscoveryFloorMilliseconds.
+        provider.Discover([], new HashSet<string>());
+        Assert.IsFalse(provider.CanDiscover);
+        provider.NotifyBrowserActivity("msedge");
+        Assert.IsFalse(provider.CanDiscover, "Rapid browser events right after a discovery scan must stay throttled inside the 600 ms floor.");
     }
 
     private static BitmapSource CreateSolidBitmap(Color color)

@@ -70,7 +70,10 @@ test('BUG-596 local pictures stay outside the scrolling list and only bounded pi
   const bitmap = { width: 4608, height: 2592, close() { closed++; } };
   const canvas = {
     getContext: () => ({ drawImage(image) { assert.equal(image, bitmap); } }),
-    toBlob(done, type) { done(failed ? null : { type }); }
+    toBlob(done, type) {
+      assert.deepEqual([this.width, this.height], [2560, 1440]);
+      done(failed ? null : { type });
+    }
   };
   const start = viewer.indexOf('async function preparePicture');
   const end = viewer.indexOf('async function changePicture', start);
@@ -82,11 +85,23 @@ test('BUG-596 local pictures stay outside the scrolling list and only bounded pi
   await assert.rejects(prepare({ type: 'image/svg+xml', size: 100 }));
   await assert.rejects(prepare({ type: 'image/webp', size: 21 * 1024 * 1024 }));
   assert.equal(decoded, 0);
-  assert.equal((await prepare({ type: 'image/png', size: 512 })).type, 'image/jpeg');
-  assert.deepEqual([canvas.width, canvas.height], [2560, 1440]);
+  const png = (w, h) => {
+    const data = Buffer.alloc(32);
+    data.write('89504e470d0a1a0a0000000d49484452', 'hex');
+    data.writeUInt32BE(w, 16);
+    data.writeUInt32BE(h, 20);
+    return new Blob([data], { type: 'image/png' });
+  };
+  await assert.rejects(prepare(png(16384, 16384)));
+  await assert.rejects(prepare(png(0, 120)));
+  await assert.rejects(prepare(new Blob(['no image'], { type: 'image/jpeg' })));
+  assert.equal(decoded, 0);
+  assert.equal((await prepare(png(4608, 2592))).type, 'image/jpeg');
+  assert.deepEqual([canvas.width, canvas.height], [1, 1]);
   failed = true;
-  await assert.rejects(prepare({ type: 'image/jpeg', size: 512 }));
+  await assert.rejects(prepare(png(9200, 6900)));
   assert.equal(closed, 2);
+  assert.deepEqual([canvas.width, canvas.height], [1, 1]);
 });
 
 function loadViewerText() {
@@ -292,7 +307,7 @@ test('BUG-311 contrast lyrics page by keyboard, keep a line for context and rese
   let dispatch, open = false;
   const scope = {
     document: { addEventListener(type, listener) { if (type === 'keydown') dispatch = listener; } },
-    frame: { text: '首行' }, line: { translation: 'Translation' }, previewLine: false, bilingualEnabled: true,
+    photo: { active: false }, frame: { text: '首行' }, line: { translation: 'Translation' }, previewLine: false, bilingualEnabled: true,
     emptyTitle: { textContent: 'Song' }, emptyDetail: { textContent: 'No synced lyrics' }, showEmpty: false,
     lyricLive, forcedColors: { matches: true }, dockEl: { inert: false },
     getComputedStyle: () => ({ lineHeight: '25.515px' }), isAnyPopoverOpen: () => open,
@@ -490,4 +505,134 @@ test('BUG-536 transport buttons skip recordings, independent of lyric lines or s
   assert.deepEqual(events, [['skipNext', 42], ['skipPrevious', 42]]);
   assert.match(script, /if \(key === 'ArrowRight'\).*jumpLine\(1\)/);
   assert.match(script, /if \(key === 'ArrowLeft'\).*jumpLine\(-1\)/);
+});
+
+test('BUG-724 focus hides cursor only in active fullscreen quiet mode and wakes immediately on fullscreen re-entry', () => {
+  const css = read('stage.css');
+  const verseArtCss = read('verse-art.css');
+  const script = read('viewer.js');
+
+  assert.doesNotMatch(css, /body\.is-quiet\s*\{\s*cursor:\s*none/m);
+  assert.doesNotMatch(css, /body\.is-quiet\s+\.verse:not\(:disabled\)\s*\{\s*cursor:\s*none/m);
+  assert.doesNotMatch(css, /body\.is-fullscreen\.is-quiet\s*\{\s*cursor:\s*none/m);
+  assert.doesNotMatch(css, /^#photo\s*\{[^}]*cursor:\s*none/m);
+  assert.match(css, /body\.is-fullscreen\.is-window-active\.is-quiet\s*\{\s*cursor:\s*none;/m);
+  assert.match(css, /body\.is-fullscreen\.is-window-active\.is-quiet\s+\.verse:not\(:disabled\)\s*\{\s*cursor:\s*none;/m);
+  assert.match(css, /body\.is-fullscreen\.is-window-active\s+#photo\s*\{\s*cursor:\s*none;\s*\}/m);
+  assert.match(css, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse:not\(:disabled\):not\(\[inert\]\):hover/);
+  assert.doesNotMatch(verseArtCss, /body:not\(\.is-quiet\)\s+\.verse/);
+  assert.match(verseArtCss, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse\[data-cue-time\]/);
+  assert.match(verseArtCss, /body:is\(:not\(\.is-quiet\), :not\(\.is-fullscreen\), :not\(\.is-window-active\)\)\s+\.verse\[data-depth="2"\]:hover/);
+
+  const start = script.indexOf("  // Cursor visibility can generate a synthetic move at the same coordinates.");
+  const end = script.indexOf("  document.addEventListener('pointerdown',", start);
+  const syncStart = script.indexOf("  function syncFullscreenButton()");
+  const syncEnd = script.indexOf("  async function toggleFullscreen()", syncStart);
+  assert.ok(start > 0 && end > start && syncStart > 0 && syncEnd > syncStart);
+
+  const listeners = {};
+  const bodyClasses = new Set(['is-quiet']);
+  const fullBtnClasses = new Set();
+  const makeClassList = set => ({
+    toggle(name, force) {
+      const next = force === undefined ? !set.has(name) : Boolean(force);
+      if (next) set.add(name); else set.delete(name);
+      return next;
+    },
+    contains: name => set.has(name),
+  });
+  const cursorHidden = () =>
+    bodyClasses.has('is-fullscreen') && bodyClasses.has('is-window-active') && bodyClasses.has('is-quiet');
+  let wakes = 0, hides = 0, reveals = 0, cancels = 0;
+  let nowMs = 1000;
+  const scope = {
+    document: {
+      body: { classList: makeClassList(bodyClasses) },
+      fullscreenElement: null,
+      hasFocus: () => false,
+      addEventListener(type, handler) { listeners[type] = handler; },
+    },
+    window: {},
+    performance: { now: () => nowMs },
+    host: {},
+    media: { isFullScreen: false, isWindowActive: true },
+    photo: { active: false },
+    fullBtn: { classList: makeClassList(fullBtnClasses), setAttribute() {}, title: '' },
+    dockEl: { inert: true },
+    studioPopover: {},
+    stageViewport: { contains: () => true },
+    bgWrap: { getBoundingClientRect: () => ({ left: 0 }) },
+    height: 720,
+    width: 1280,
+    lastPtrX: -999,
+    lastPtrY: -999,
+    quietEnteredAt: 0,
+    dockHovered: false,
+    revealTimer: 0,
+    t: k => k,
+    wake() { wakes++; scope.dockEl.inert = false; bodyClasses.delete('is-quiet'); },
+    scheduleAutoHide() { hides++; },
+    cancelReveal() { cancels++; scope.revealTimer = 0; },
+    showWindowActions() {},
+    isPopoverOpen: () => false,
+    setTimeout() { reveals++; return 1; },
+  };
+
+  runInNewContext([script.slice(syncStart, syncEnd), script.slice(start, end)].join('\n'), scope);
+
+  // 1. Windowed + active: dock stays quiet on middle hover, cursor stays visible.
+  scope.syncFullscreenButton();
+  scope.syncWindowActive();
+  assert.equal(cursorHidden(), false);
+  listeners.pointermove({ pointerType: 'mouse', clientX: 400, clientY: 300, buttons: 0, target: {} });
+  assert.equal(wakes, 0);
+  assert.equal(scope.dockEl.inert, true);
+  assert.equal(cancels, 1);
+  assert.equal(cursorHidden(), false);
+
+  // 2. Fullscreen + inactive (e.g., secondary monitor while working on primary monitor): cursor NEVER hides.
+  scope.media.isFullScreen = true;
+  scope.media.isWindowActive = false;
+  scope.syncFullscreenButton();
+  scope.syncWindowActive();
+  assert.equal(bodyClasses.has('is-fullscreen'), true);
+  assert.equal(bodyClasses.has('is-window-active'), false);
+  assert.equal(cursorHidden(), false);
+
+  // 3. Fullscreen + active: quiet hides cursor, synthetic zero-distance move does not wake, real move wakes.
+  scope.media.isWindowActive = true;
+  scope.syncWindowActive();
+  assert.equal(cursorHidden(), true);
+  scope.lastPtrX = 400;
+  scope.lastPtrY = 300;
+  listeners.pointermove({ pointerType: 'mouse', clientX: 400, clientY: 300, buttons: 0, target: {} });
+  assert.equal(wakes, 0);
+  assert.equal(cursorHidden(), true);
+  listeners.pointermove({ pointerType: 'mouse', clientX: 403, clientY: 300, buttons: 0, target: {} });
+  assert.equal(wakes, 1);
+  assert.equal(scope.dockEl.inert, false);
+  assert.equal(cursorHidden(), false);
+
+  // 4. Leaving active fullscreen resets lastPtrX/Y so re-entering at the exact same pixel wakes immediately.
+  listeners.pointerleave();
+  scope.dockEl.inert = true;
+  bodyClasses.add('is-quiet');
+  assert.equal(cursorHidden(), true);
+  listeners.pointermove({ pointerType: 'mouse', clientX: 403, clientY: 300, buttons: 0, target: {} });
+  assert.equal(wakes, 2);
+  assert.equal(scope.dockEl.inert, false);
+  assert.equal(cursorHidden(), false);
+});
+
+test('BUG-816 short seeks reject static readback and natural playback drift', () => {
+  const js = read('viewer.js');
+  const scope = { performance: { now: () => 300 } };
+  runInNewContext(js.slice(js.indexOf('  function confirmsSeek('), js.indexOf('  function commitScrub(')), scope);
+  const seek = { started: 0, rate: 1, origin: 10, position: 10.5 };
+  assert.equal(scope.confirmsSeek(seek, { position: 10 }), false);
+  assert.equal(scope.confirmsSeek(seek, { position: 10.3 }), false);
+  assert.equal(scope.confirmsSeek(seek, { position: 10.5 }), true);
+  seek.position = 9.7;
+  assert.equal(scope.confirmsSeek(seek, { position: 10.1 }), false);
+  assert.equal(scope.confirmsSeek(seek, { position: 9.7 }), true);
 });

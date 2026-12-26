@@ -31,6 +31,14 @@ public static class FullscreenSuspensionPolicy
             !ForegroundFullscreenPolicy.IsFullscreen(workArea, monitor));
     }
 
+    // A focused video control or menu can be a small owned popup. Only its
+    // own visible, same-screen, same-process parent may supply coverage.
+    internal static bool CanUseFullscreenOwner(int popupPid, int ownerPid, int ownerExStyle,
+        bool visible, bool minimized, bool sameMonitor) =>
+        popupPid > 0 && popupPid == ownerPid && popupPid != Environment.ProcessId &&
+        visible && !minimized && sameMonitor &&
+        (ownerExStyle & (0x80 | AFMediaBar.Classes.Interop.NativeMethods.WS_EX_TRANSPARENT)) == 0;
+
     // A fullscreen game may span several displays. Treat unknown geometry
     // as covered and do not hide a neighbouring bar just for a frame overhang.
     internal static bool IsUncoveredTaskbar(Rect content, Rect trayMonitor) =>
@@ -48,7 +56,7 @@ public static class FullscreenSuspensionPolicy
     /// Shell/taskbar class names: naturally borderless and monitor-filling, so explicitly excluded.</summary>
     public static readonly string[] ExcludedClassNames =
     {
-        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "MultitaskingViewFrame"
     };
 
     /// <summary>是否应该挂起动效。/ Whether animations should suspend.</summary>
@@ -91,6 +99,8 @@ public static class FullscreenSuspensionPolicy
     internal static bool IsShellSurface(string className, string? processName)
     {
         if (IsShellClassName(className)) return true;
+        if (System.IO.Path.GetFileNameWithoutExtension(processName)?.ToUpperInvariant() is
+            "SCREENCLIPPINGHOST" or "SNIPPINGTOOL" or "WIDGETS" or "LOCKAPP" or "GAMEBAR" or "GAMEBARFTSERVER") return true;
         if (!TaskbarOverlayOwnerPolicy.IsShellOwned(processName)) return false;
         return !string.Equals(System.IO.Path.GetFileNameWithoutExtension(processName), "explorer",
                    StringComparison.OrdinalIgnoreCase) ||

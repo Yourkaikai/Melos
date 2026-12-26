@@ -158,6 +158,54 @@ public sealed class SettingsSearchPopupTests
         Assert.IsFalse(SettingsWindow.PageSearchResults(list, Key.PageUp, ModifierKeys.None, true));
     }
 
+    [STATestMethod]
+    public void Bug722_ClickOutsideSearchSurfaceOrPopupDismissesWithoutBreakingInternalTargets()
+    {
+        var searchInput = new TextBox { Focusable = true };
+        var browseButton = new Button { Focusable = false, Content = new TextBlock { Text = "分组" } };
+        var searchSurface = new Border
+        {
+            Child = new StackPanel { Children = { searchInput, browseButton } }
+        };
+        var popupItem = new TextBlock { Text = "外观" };
+        var popupChild = new Border { Child = popupItem };
+        var blankBackground = new Border();
+        var blankRun = new Run("空白标题");
+        var blankLabel = new TextBlock(blankRun);
+        var outsideButton = new Button { Focusable = true, Content = "确认" };
+        var root = new StackPanel { Children = { searchSurface, blankBackground, blankLabel, outsideButton } };
+
+        // Clicking inside SearchSurface (TextBox, BrowseSections, or nested visual text) or Popup.Child keeps the popup open.
+        Assert.IsTrue(SettingsWindow.IsSearchPopupOrigin(searchInput, searchSurface, popupChild));
+        Assert.IsTrue(SettingsWindow.IsSearchPopupOrigin(browseButton, searchSurface, popupChild));
+        Assert.IsTrue(SettingsWindow.IsSearchPopupOrigin((DependencyObject)browseButton.Content, searchSurface, popupChild));
+        Assert.IsTrue(SettingsWindow.IsSearchPopupOrigin(popupChild, searchSurface, popupChild));
+        Assert.IsTrue(SettingsWindow.IsSearchPopupOrigin(popupItem, searchSurface, popupChild));
+
+        // Clicking blank background, non-Visual Run content, or an outside button must dismiss the popup.
+        Assert.IsFalse(SettingsWindow.IsSearchPopupOrigin(blankBackground, searchSurface, popupChild));
+        Assert.IsFalse(SettingsWindow.IsSearchPopupOrigin(blankRun, searchSurface, popupChild));
+        Assert.IsFalse(SettingsWindow.IsSearchPopupOrigin(outsideButton, searchSurface, popupChild));
+        Assert.IsFalse(SettingsWindow.IsSearchPopupOrigin(null, searchSurface, popupChild));
+
+        // Source-level guard: SettingsWindow keeps deferred CancelSearch (never Keyboard.ClearFocus, which kills Ctrl+F),
+        // non-client caption CancelSearch, and logical FocusManager cleanup on Deactivated so Alt+Tab never re-opens the popup.
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/SettingsWindow.xaml.cs"));
+        var source = File.ReadAllText(path);
+        StringAssert.Contains(source, "protected override void OnPreviewMouseDown(MouseButtonEventArgs e)");
+        StringAssert.Contains(source, "protected override void OnDeactivated(EventArgs e)");
+        StringAssert.Contains(source, "IsSearchPopupOrigin(origin, SearchSurface, SearchPopup.Child)");
+        StringAssert.Contains(source, "FocusManager.SetFocusedElement(this, target)");
+        StringAssert.Contains(source, "nonClientRightDown");
+        var deactivated = source[source.IndexOf("protected override void OnDeactivated(EventArgs e)", StringComparison.Ordinal)..];
+        deactivated = deactivated[..deactivated.IndexOf("internal static bool IsSearchPopupOrigin", StringComparison.Ordinal)];
+        Assert.IsFalse(deactivated.Contains("if (!SearchPopup.IsOpen) return;", StringComparison.Ordinal),
+            "OnDeactivated must still clear logical focus from SearchInput when WM_KILLFOCUS closed SearchPopup first.");
+        Assert.IsFalse(source.Contains("Keyboard.ClearFocus()", StringComparison.Ordinal),
+            "Keyboard.ClearFocus() detaches WPF keyboard routing and breaks Ctrl+F/Tab on SettingsWindow.");
+    }
+
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)

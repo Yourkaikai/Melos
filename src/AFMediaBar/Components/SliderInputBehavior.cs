@@ -85,14 +85,14 @@ public static class SliderInputBehavior
     /// </summary>
     private static void OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is Slider slider && !slider.IsKeyboardFocusWithin)
+        if (e.ChangedButton == MouseButton.Left && sender is Slider slider && !slider.IsKeyboardFocusWithin)
             slider.Focus();
     }
 
-    private static SliderAdjustmentDirection? DirectionFor(Key key) => key switch
+    internal static SliderAdjustmentDirection? DirectionFor(Key key) => key switch
     {
-        Key.Left => SliderAdjustmentDirection.Decrease,
-        Key.Right => SliderAdjustmentDirection.Increase,
+        Key.Left or Key.Down => SliderAdjustmentDirection.Decrease,
+        Key.Right or Key.Up => SliderAdjustmentDirection.Increase,
         _ => null
     };
 
@@ -182,7 +182,8 @@ public static class SliderInputBehavior
             return;
 
         var direction = e.Delta > 0 ? SliderAdjustmentDirection.Increase : SliderAdjustmentDirection.Decrease;
-        ApplyStep(slider, ResolveBaseStep(slider), direction);
+        StopHold(slider);
+        ApplyStep(slider, ResolveBaseStep(slider) * Math.Max(1, Math.Abs((long)e.Delta) / 120), direction);
         e.Handled = true;
     }
 

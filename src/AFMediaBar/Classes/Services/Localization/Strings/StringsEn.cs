@@ -351,6 +351,7 @@ internal static class StringsEn
         table.Add("Appearance.Theme.Light", "Light");
 
         // ---- Audio ----
+        table.Add("Audio.Application.Unknown", "Unknown application");
         table.Add("Audio.Application.SystemSounds", "System sounds");
         table.Add("Audio.Error.CreateDeviceEnumerator", "The Windows audio device enumerator could not be created.");
         table.Add("Audio.Error.CreatePolicyConfig", "The Windows audio policy service could not be created.");
@@ -482,7 +483,9 @@ internal static class StringsEn
         table.Add("Settings.Reset.FullPanel", "the expanded card");
         table.Add("Settings.Reset.CapsuleHint", "Capsule visibility, text size, spectrum visibility and both cards stay as they are.");
         table.Add("Settings.Reset.DesktopHint", "The card stays open or closed as it is.");
-        table.Add("Settings.Reset.PanelHint", "Shared colors, lyric language, 3D scrolling and timing stay as they are.");
+        table.Add("Settings.Reset.PanelHint", "Desktop cards following this theme will also change color. Lyric wheel and timing adjustments stay unchanged.");
+        table.Add("Settings.Reset.PanelColor", "Card colors and theme");
+        table.Add("Settings.Reset.FocusLanguage", "Bilingual lyrics in Focus");
         table.Add("Settings.Reset.LyricsHint", "Includes shared lyric language and the 3D drum. Keeps timing adjustments for songs and players.");
         table.Add("Settings.Reset.MediaHint", "Restores source filters, notifications, spectrum and heart visibility. Keeps signed-in accounts and quick-launch apps.");
         table.Add("Common.ResetPageDefaults", "Restore this page's defaults");
@@ -514,7 +517,7 @@ internal static class StringsEn
         table.Add("Diagram.LyricsTwoLine.Label.SecondLine", "Second line");
         table.Add("Diagram.NotificationPlacement.Caption", "Choose where notifications appear. They stay clear of the taskbar.");
         table.Add("Diagram.Spectrum.Caption", "Bands × height. The demo uses a simulated signal and captures no audio.");
-        table.Add("Diagram.Spectrum.Off", "Spectrum is off. Turn it on to adjust the settings and try the demo.");
+        table.Add("Diagram.Spectrum.Off", "Turn on the side spectrum to adjust it and try the demo. The lyric waveform works separately.");
         table.Add("Diagram.Spectrum.Full", "Full spectrum");
         table.Add("Diagram.Spectrum.Capsule", "Capsule");
         table.Add("Diagram.Spectrum.Kinetic", "Kinetic stage");
@@ -989,6 +992,7 @@ internal static class StringsEn
         table.Add("Media.Diagnostic.Guide.SaltPlayer", "Ensure you are running a Salt Player desktop build with Windows SMTC support and start playback, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.SodaMusic", "Play a song in Soda Music, then click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Spotify", "In Spotify Settings → Display, enable “Show desktop overlay when using media keys”. Already on? Quit Spotify from the system tray, reopen it, change tracks and select Re-scan.");
+        table.Add("Media.Diagnostic.Guide.YouTubeMusic", "Play a song in YouTube Music (browser tab or web app). If missing, set chrome://flags/#hardware-media-key-handling (edge:// in Edge) to Default or Enabled, restart the browser and click Re-scan.");
         table.Add("Media.Diagnostic.Guide.Vlc", "Start playback in VLC and ensure Windows media control integration is enabled.");
         table.Add("Media.Diagnostic.OpenGuide", "Connection guide");
         table.Add("Media.Diagnostic.Refresh", "Re-scan");
@@ -1068,6 +1072,8 @@ internal static class StringsEn
         table.Add("Media.NetEaseFavorite.QrDialog.Instruction", "Scan with the NetEase Cloud Music mobile app (works for phone, WeChat, QQ, and all NetEase accounts).");
         table.Add("Media.NetEaseFavorite.QrDialog.Waiting", "Waiting for scan in NetEase Cloud Music app…");
         table.Add("Media.NetEaseFavorite.QrDialog.Scanned", "Scanned! Please confirm login in the NetEase Cloud Music app");
+        table.Add("Media.Login.Unreadable", "Sign in again to use this account on this PC.");
+        table.Add("Media.Login.SaveFailed", "Could not save your sign-in. Try again later.");
         table.Add("Media.NetEaseFavorite.Status.NotConfigured", "Client mode (sign in for reliable tray & web cloud sync)");
         table.Add("Media.NetEaseFavorite.Status.Valid", "Cloud linked ({0})");
         table.Add("Media.NetEaseFavorite.Status.Expired", "NetEase sign-in expired, please scan again");
@@ -1107,7 +1113,11 @@ internal static class StringsEn
         table.Add("Media.QuickLaunch.NeedsTwo", "Add at least two apps to change their order.");
         table.Add("Media.QuickLaunch.Remove", "Remove from list");
         table.Add("Media.RestComponents.Description", "Off · Expand to preview styles");
-        table.Add("Media.AllowOtherSources.Description", "Right-click the Melos tray icon and choose Switch media source. Regular tabs never take over.");
+        table.Add("Media.AllowOtherSources.Description", "Right-click the tray icon and choose Switch media source.");
+        table.Add("Media.IdleBrowser.Title", "Follow browser audio when music is idle");
+        table.Add("Media.IdleBrowser.Description", "Follow a playing tab until music resumes. Manual selections take priority.");
+        table.Add("Media.IdleBrowser.Off", "Turn on “Allow web browsers & other players” above first.");
+        table.Add("Media.SourceList.AutoName", "{0} · Follows when music is idle");
         table.Add("Media.AllowOtherSources.Title", "Allow web browsers & other players");
         table.Add("Media.SourceFilter.Description", "Use only apps in Source list. Your list is saved when off.");
         table.Add("Media.SourceFilter.AllSuspended", "Turn on “Allow web browsers & other players” or enable a music app in Source list.");
@@ -1138,10 +1148,10 @@ internal static class StringsEn
         table.Add("Media.Spectrum.Summary", "On · {0} · {1} Hz");
         table.Add("Media.SourceList.Description", "Play a song, then choose Re-scan.");
         table.Add("Media.SourceList.Title", "Source list");
-        table.Add("Media.Spectrum.BandCount.Description", "Number of spectrum bars (9–24); the bar width is fixed, so more bars make the spectrum wider");
+        table.Add("Media.Spectrum.BandCount.Description", "Dynamic Island uses 9–24 bars. The taskbar shows up to 4, or 5 with Acoustic Kinetic Stage.");
         table.Add("Media.Spectrum.BandCount.Title", "Bar count");
         table.Add("Media.Spectrum.BandCount.Value", "{0} bars");
-        table.Add("Media.Spectrum.ContentHeight.Description", "Adjust bar height without changing spectrum width.");
+        table.Add("Media.Spectrum.ContentHeight.Description", "Dynamic Island uses the full height. The taskbar caps it at 14, or 16 with Acoustic Kinetic Stage.");
         table.Add("Media.Spectrum.ContentHeight.Title", "Spectrum height");
         table.Add("Media.Spectrum.ContentHeight.Value", "{0:0}");
         table.Add("Media.Spectrum.Parameters.Description", "Bar count, height, refresh rate, and sensitivity");
@@ -1157,6 +1167,8 @@ internal static class StringsEn
         table.Add("Media.Spectrum.Style.Title", "Style");
         table.Add("Media.Spectrum.Style.Waveform", "Waveform");
         table.Add("Media.Spectrum.Visible.Description", "A live audio spectrum on the right side of the taskbar capsule");
+        table.Add("Media.Spectrum.Voiceprint.Title", "Lyric waveform");
+        table.Add("Media.Spectrum.Voiceprint.Description", "A soft wave moves behind the title or lyrics in the horizontal capsule. Hidden with reduced motion.");
         table.Add("Media.Spectrum.Visible.Title", "Show spectrum");
         table.Add("Media.Status.AddedToQuickLaunch", "Added to Open music apps.");
         table.Add("Media.Status.AlreadyFirst", "The entry is already first in the list.");
@@ -1203,10 +1215,12 @@ internal static class StringsEn
         table.Add("Panel.Connect.ManualFollowActive", "Manual follow");
         table.Add("Panel.Connect.NoPlayerHeadline", "Already playing? Pick your player");
         table.Add("Panel.Connect.NoPlayerHint", "Select the music app or browser you're using to see its setup steps.");
-        table.Add("Panel.Connect.BrowserPlayingHint", "Select a browser below to follow the playing tab. Regular tabs never take over automatically.");
+        table.Add("Panel.Connect.BrowserPlayingHint", "Select a browser below to follow the playing tab.");
         table.Add("Panel.Connect.TitlePendingHint", "No title yet. Change tracks, then Re-scan or try Other players.");
         table.Add("Panel.Connect.PlayerChoiceHint", "Choose the source playing your music. If you still don’t see a title, try changing tracks in your player.");
         table.Add("Panel.Connect.TargetReady", "Track detected. Choose a track below to follow its player.");
+        table.Add("Panel.Connect.OpenSelected", "Open {0}");
+        table.Add("Panel.Connect.ChooseLaunch", "Choose player…");
         table.Add("Panel.Connect.OpenMusicApp", "Open music app");
         table.Add("Panel.Connect.PlayingHeadline", "Audio detected from {0}");
         table.Add("Panel.Connect.ConnectedHeadline", "{0} is connected");
@@ -1221,7 +1235,7 @@ internal static class StringsEn
         table.Add("Panel.Connect.Status.StillWaiting", "No track title yet — skip to a new track after changing the setting and retry");
         table.Add("Panel.Connect.Status.WebSourcesEnabled", "Enabled web & other players, scanning…");
         table.Add("Panel.Connect.WebGuide", "Select “Enable web & other players”, play music in your browser, then choose it here. You can also enable this in Settings → Media & alerts. Supported music web apps and verified YouTube Music tabs can sync automatically.");
-        table.Add("Panel.Connect.WebReady", "Choose a browser here or under Switch media source. Regular tabs never take over automatically.");
+        table.Add("Panel.Connect.WebReady", "Choose a browser here or under Switch media source.");
         table.Add("Panel.Connect.WebEnabled", "Web playback is enabled. Play music in your browser, then select it here or under Switch media source. If it’s missing, click “Copy Chrome settings link” and paste it into Chrome’s address bar. For Edge, open edge://flags/#hardware-media-key-handling. Select Default or Enabled and restart the browser.");
         table.Add("Panel.Connect.WebPlayback", "Web playback");
         table.Add("Panel.FullPanel.NoMedia", "No media");
@@ -1326,6 +1340,11 @@ internal static class StringsEn
         table.Add("Service.MediaSource.Kuwo", "Kuwo Music");
         table.Add("Service.MediaSource.LxMusic", "LX Music");
         table.Add("Service.MediaSource.NetEaseCloudMusic", "NetEase Cloud Music");
+        table.Add("Service.MediaSource.QQBrowser", "QQ Browser");
+        table.Add("Service.MediaSource.Browser360", "360 Browser");
+        table.Add("Service.MediaSource.SogouBrowser", "Sogou Browser");
+        table.Add("Service.MediaSource.QuarkBrowser", "Quark Browser");
+        table.Add("Service.MediaSource.QuarkDrive", "Quark Cloud Drive");
         table.Add("Service.MediaSource.QQMusic", "QQ Music");
         table.Add("Service.MediaSource.SaltPlayer", "Salt Player");
         table.Add("Service.MediaSource.NeriPlayer", "NeriPlayer");
@@ -1567,7 +1586,7 @@ internal static class StringsEn
         table.Add("Update.Card.Action.UpdateNow", "Update now");
         table.Add("Update.Card.Action.ViewFullChangelog", "View full changelog");
         table.Add("Update.Card.Demo.Highlight1", "Watch the needle move inward.");
-        table.Add("Update.Card.Demo.Highlight2", "Follow the red playhead.");
+        table.Add("Update.Card.Demo.Highlight2", "The playhead marks download progress.");
         table.Add("Update.Card.Demo.Highlight3", "Minimize to keep downloading.");
         table.Add("Update.Card.Demo.Highlight4", "Click the capsule to return.");
         table.Add("Update.Card.Detail.BackgroundHint", "Minimize to follow progress in the taskbar capsule");
@@ -1579,9 +1598,9 @@ internal static class StringsEn
         table.Add("Update.Card.Detail.ReadyManual", "Installer verified. Restart now or install later from About & updates.");
         table.Add("Update.Card.Detail.TransferPercent", "Downloaded {0}%");
         table.Add("Update.Card.Detail.VerifyingSignature", "Checking the downloaded files before installation.");
-        table.Add("Update.Card.HeadlineDefault", "Melos {0} is available");
+        table.Add("Update.Card.HeadlineDefault", "Update available");
         table.Add("Update.Card.MandatoryHint", "This release includes important fixes and compatibility updates.");
-        table.Add("Update.Card.MoreHighlights", "+{0} more changes");
+        table.Add("Update.Card.HighlightsCount", "{0} changes");
         table.Add("Update.Card.Phase.Convergence", "Update ready to install");
         table.Add("Update.Card.Phase.Downloading", "Downloading update");
         table.Add("Update.Card.Phase.FailedDownload", "Download did not complete");
@@ -1779,6 +1798,17 @@ internal static class StringsEn
         table.Add("FloatingCapsule.Right", "Right →");
         table.Add("FloatingCapsule.Top", "↑ Focus");
         table.Add("FloatingCapsule.Title", "Floating capsule");
+        table.Add("FloatingCapsule.OnDesktop", "Show capsule on desktop");
+        table.Add("FloatingCapsule.DesktopHint", "Drag to an edge to snap. Right-click to pick a corner or lock the position. Double-click to dock.");
+        table.Add("FloatingCapsule.HiddenHint", "Control playback even when the taskbar is hidden. Right-click to choose a corner.");
+        table.Add("FloatingCapsule.SwitchHost", "Switch to the taskbar layout to use the desktop capsule.");
+        table.Add("FloatingCapsule.Corner", "Snap to corner");
+        table.Add("FloatingCapsule.TopLeft", "Top left");
+        table.Add("FloatingCapsule.TopRight", "Top right");
+        table.Add("FloatingCapsule.BottomLeft", "Bottom left");
+        table.Add("FloatingCapsule.BottomRight", "Bottom right");
+        table.Add("FloatingCapsule.Lock", "Lock position");
+        table.Add("FloatingCapsule.Standby", "Waiting for music");
         table.Add("FloatingCapsule.Width", "Width");
         table.Add("FloatingCapsule.Opacity", "Opacity");
         table.Add("FloatingCapsule.Reset", "Reset");
@@ -1865,6 +1895,12 @@ internal static class StringsEn
         table.Add("About.PerformanceMode.Option.Balanced", "Balanced (up to 120 Hz)");
         table.Add("About.PerformanceMode.Option.Efficiency", "Efficiency (60 Hz)");
         table.Add("About.PerformanceMode.Option.Minimal", "Minimal (30 Hz)");
+        table.Add("About.PerformanceMode.Hardware.Vram", "{0} VRAM");
+        table.Add("About.PerformanceMode.Hardware.Memory", "{0:0} GB RAM");
+        table.Add("About.PerformanceMode.Hardware.Threads", "{0} threads");
+        table.Add("About.PerformanceMode.Hardware.Remote", "Remote Desktop");
+        table.Add("About.PerformanceMode.Hardware.Saver", "Battery Saver");
+        table.Add("About.PerformanceMode.Hardware.Battery", "On battery");
         table.Add("About.PerformanceMode.StatusWithHardware", "Active: {0} (up to {1} Hz) · {2}");
         table.Add("About.PerformanceMode.StatusNoHardware", "Active: {0} (up to {1} Hz)");
         table.Add("Lyrics.SystemAnimationDisabled.Message", "Windows \"Animation effects\" is turned off, so taskbar ambient glow and syllable highlighting are automatically disabled. Turn on \"Animation effects\" in Windows Settings → Accessibility → Visual effects to restore them.");

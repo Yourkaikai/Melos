@@ -27,6 +27,7 @@ internal sealed record KuwoFooterClientLayout(
     int ProgressY)
 {
     /// <summary>是否具备有效的进度条水平区间与纵坐标。/ Whether a valid progress-bar horizontal span and vertical coordinate are available.</summary>
+    internal uint Dpi { get; init; } = NativeMethods.GetDpiForWindow(Window);
     internal bool HasProgressBar => ProgressRight - ProgressLeft >= 40 && ProgressY > 0;
 }
 
@@ -191,7 +192,7 @@ internal sealed record KuwoFooter(
                     Heart: heartClient,
                     ProgressLeft: progressLeftClient,
                     ProgressRight: progressRightClient,
-                    ProgressY: progressYClient);
+                    ProgressY: progressYClient) { Dpi = rawDpi };
 
                 lock (LayoutCacheGate)
                 {
@@ -234,7 +235,7 @@ internal sealed record KuwoFooter(
             cached = _cachedLayout;
         }
 
-        if (cached is null || cached.Window != window)
+        if (cached is null || cached.Window != window || cached.Dpi == 0 || NativeMethods.GetDpiForWindow(window) != cached.Dpi)
         {
             return null;
         }
@@ -897,6 +898,7 @@ internal sealed record KuwoFooter(
         {
             if (_cachedLayout is { } cached &&
                 cached.Window == window &&
+                cached.Dpi != 0 && cached.Dpi == NativeMethods.GetDpiForWindow(window) &&
                 cached.WindowWidth == width &&
                 cached.WindowHeight == height)
             {

@@ -83,6 +83,8 @@ public static class TaskbarOverlayRangePolicy
         range = default;
         rejection = TaskbarOverlayRejection.None;
 
+        if ((long)taskbarRect.Right - taskbarRect.Left is <= 0 or > int.MaxValue ||
+            (long)taskbarRect.Bottom - taskbarRect.Top is <= 0 or > int.MaxValue) return false;
         var (primaryLength, crossLength) = ResolveLengths(taskbarRect, orientation);
         if (primaryLength <= 0 || crossLength <= 0)
             return false;
@@ -90,14 +92,14 @@ public static class TaskbarOverlayRangePolicy
         var (windowStart, windowEnd, windowCrossStart, windowCrossEnd) = ToAxes(windowRect, orientation);
         var (taskbarStart, taskbarEnd, taskbarCrossStart, taskbarCrossEnd) = ToAxes(taskbarRect, orientation);
 
-        var crossOverlap = Math.Min(windowCrossEnd, taskbarCrossEnd) - Math.Max(windowCrossStart, taskbarCrossStart);
+        var crossOverlap = (long)Math.Min(windowCrossEnd, taskbarCrossEnd) - Math.Max(windowCrossStart, taskbarCrossStart);
         if (crossOverlap < crossLength * MinimumCrossOverlapRatio)
         {
             rejection = TaskbarOverlayRejection.NotOverTaskbar;
             return false;
         }
 
-        var windowCrossSize = windowCrossEnd - windowCrossStart;
+        var windowCrossSize = (long)windowCrossEnd - windowCrossStart;
         if (windowCrossSize > crossLength * MaximumCrossSizeRatio)
         {
             rejection = TaskbarOverlayRejection.TooTall;

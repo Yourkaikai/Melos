@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if (!$IsWindows) {
     throw 'Run this script with PowerShell 7 on Windows to verify the installer version resources.'
 }
@@ -93,7 +94,12 @@ function Publish-Manifest([string]$File, [version]$Version, $Package) {
                 Write-Host "Both release manifest branches already match $Tag."
                 return $true
             }
-            & git -C $root push --atomic origin @updates | Out-Host
+            # The public fetch needs no credential. Git consults gh only for this push.
+            $pushConfig = @()
+            if ($env:GITHUB_ACTIONS -eq 'true' -and $env:GH_TOKEN) {
+                $pushConfig = @('-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential')
+            }
+            & git -C $root @pushConfig push --atomic origin @updates | Out-Host
             if ($LASTEXITCODE -eq 0) {
                 return $true
             }

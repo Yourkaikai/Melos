@@ -457,6 +457,7 @@ public partial class LyricsViewModel : ObservableObject
         {
             _isSavingSeparators = false;
         }
+        if (SeparatorEntries.Count == 0) RefreshSeparatorEntries();
     }
 
     /// <summary>按设置重建分隔符列表。/ Rebuilds the separator list from the settings.</summary>

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using AFMediaBar.Classes.Models;
+using AFMediaBar.Classes.Interop;
 
 namespace AFMediaBar.Classes.Services;
 
@@ -19,69 +20,72 @@ internal static class AppleMusicFavorite
         if (!Supports(track))
             return null;
 
-        await Access.WaitAsync(token).ConfigureAwait(false);
+        return await PlayerWindowAccess.ReadBoundedAsync<bool?>(Access,
+            current => ApplyCoreAsync(track, target, current), token, TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+    }
+
+    private static async Task<bool?> ApplyCoreAsync(MediaSnapshot track, bool? target, CancellationToken token)
+    {
+        int pid = 0;
+        var processes = Process.GetProcessesByName("AppleMusic");
         try
         {
-            return await Task.Run<bool?>(async () =>
+            using var self = Process.GetCurrentProcess();
+            foreach (var process in processes)
             {
-                nint mainWindowHandle = 0;
-                var processes = Process.GetProcessesByName("AppleMusic");
                 try
                 {
-                    foreach (var process in processes)
-                    {
-                        if (mainWindowHandle != 0)
-                            continue;
-
-                        try
-                        {
-                            if (!process.HasExited && process.MainWindowHandle != 0)
-                                mainWindowHandle = process.MainWindowHandle;
-                        }
-                        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
-                        {
-                        }
-                    }
+                    if (process.HasExited || process.SessionId != self.SessionId) continue;
+                    if (pid != 0) return null;
+                    pid = process.Id;
                 }
-                finally
-                {
-                    foreach (var process in processes)
-                        process.Dispose();
-                }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or UnauthorizedAccessException) { }
+            }
+        }
+        finally
+        {
+            foreach (var process in processes) process.Dispose();
+        }
 
-                if (mainWindowHandle == 0)
-                    return null;
-
-                var window = AutomationElement.FromHandle(mainWindowHandle);
+        if (pid == 0) return null;
+        var windows = new List<nint>();
+        NativeMethods.EnumWindows((window, _) =>
+        {
+            if (BackgroundPlayerWindow.Owns(window, pid)) windows.Add(window);
+            return true;
+        }, 0);
+        foreach (var candidate in windows.OrderByDescending(PlayerWindowAccess.Area))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!BackgroundPlayerWindow.Owns(candidate, pid)) continue;
+            bool invoked = false;
+            try
+            {
+                var window = AutomationElement.FromHandle(candidate);
                 var lcd = window.FindFirst(TreeScope.Descendants, ById("TransportBar"))?
                     .FindFirst(TreeScope.Descendants, ById("LCD"));
-                if (lcd is null || ReadStar(lcd, track) is not { } before)
-                    return null;
-                if (!target.HasValue || before.Liked == target)
-                    return before.Liked;
-                if (!before.Button.TryGetCurrentPattern(InvokePattern.Pattern, out var action))
-                    return null;
-
+                if (lcd is null || ReadStar(lcd, track) is not { } before) continue;
+                if (!target.HasValue || before.Liked == target) return before.Liked;
+                if (!before.Button.TryGetCurrentPattern(InvokePattern.Pattern, out var action) ||
+                    !PlayerWindowAccess.CanControl(pid) || !BackgroundPlayerWindow.Owns(candidate, pid)) return null;
                 token.ThrowIfCancellationRequested();
+                invoked = true;
                 ((InvokePattern)action).Invoke();
                 for (var attempt = 0; attempt < 15; attempt++)
                 {
                     await Task.Delay(120, token).ConfigureAwait(false);
-                    if (ReadStar(lcd, track)?.Liked == target)
-                        return target;
+                    if (ReadStar(lcd, track)?.Liked == target) return target;
                 }
                 return null;
-            }, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or ElementNotEnabledException or
+                                      InvalidOperationException or COMException or Win32Exception or ArgumentException or UnauthorizedAccessException)
+            {
+                if (ex is UnauthorizedAccessException) PlayerWindowAccess.Warn("Apple Music accessibility denied", pid);
+                if (invoked) return null;
+            }
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or ElementNotEnabledException or
-                                   InvalidOperationException or COMException or Win32Exception or ArgumentException)
-        {
-            return null;
-        }
-        finally
-        {
-            Access.Release();
-        }
+        return null;
     }
 
     private static (AutomationElement Button, bool Liked)? ReadStar(AutomationElement lcd, MediaSnapshot track)

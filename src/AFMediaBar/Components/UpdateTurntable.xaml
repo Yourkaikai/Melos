@@ -33,8 +33,8 @@
                 </TransformGroup>
             </Canvas.RenderTransform>
             <Ellipse Canvas.Left="-52" Canvas.Top="2" Width="236" Height="236" Fill="{StaticResource Shadow}" />
-            <Ellipse Canvas.Left="-40" Canvas.Top="12" Width="212" Height="212" Fill="#65504D41" />
-            <local:MatteVinylDisc Canvas.Left="-39" Canvas.Top="9" Width="210" Height="210" RimColor="#38342D" />
+            <Ellipse Canvas.Left="-40" Canvas.Top="12" Width="212" Height="212" Fill="#68515152" />
+            <local:MatteVinylDisc Canvas.Left="-39" Canvas.Top="9" Width="210" Height="210" RimColor="#45464A" />
             <!-- The grooves reflect a stationary light. Only the printed label rotates with the platter. -->
             <Canvas Canvas.Left="-39" Canvas.Top="9">
                 <Path Data="M105,105 L50,18 A103,103 0 0 1 122,3 Z M105,105 L160,192 A103,103 0 0 1 88,207 Z">
@@ -52,12 +52,12 @@
                 <Canvas.RenderTransform>
                     <RotateTransform x:Name="LabelRotation" CenterX="35" CenterY="35" />
                 </Canvas.RenderTransform>
-                <Ellipse Width="70" Height="70" Fill="#EA4A22" Stroke="#180F0C" StrokeThickness=".8" />
-                <Ellipse Canvas.Left="3" Canvas.Top="3" Width="64" Height="64" Stroke="#8BF9B594" StrokeThickness=".55" />
+                <Ellipse Width="70" Height="70" x:Name="RecordLabel" Fill="#55575C" Stroke="#180F0C" StrokeThickness=".8" />
+                <Ellipse Canvas.Left="3" Canvas.Top="3" Width="64" Height="64" Stroke="#75FFFFFF" StrokeThickness=".55" />
                 <TextBlock Canvas.Top="9" Width="70" TextAlignment="Center" FontFamily="Georgia"
-                           FontWeight="Bold" FontStyle="Italic" FontSize="15" Foreground="#FFEFCE" Text="Melos" />
-                <Path Stroke="#7A2316" StrokeThickness=".6" Data="M7,35 H24 M46,35 H63 M23,49 H47 M26,52 H44 M30,55 H40" />
-                <Ellipse Canvas.Left="27" Canvas.Top="27" Width="16" Height="16" Stroke="#BD3517" StrokeThickness=".7" />
+                           FontWeight="Bold" FontStyle="Italic" FontSize="15" Foreground="#F9F9FA" Text="Melos" />
+                <Path Stroke="#9317181A" StrokeThickness=".6" Data="M7,35 H24 M46,35 H63 M23,49 H47 M26,52 H44 M30,55 H40" />
+                <Ellipse Canvas.Left="27" Canvas.Top="27" Width="16" Height="16" Stroke="#9620242A" StrokeThickness=".7" />
             </Canvas>
             <Ellipse Canvas.Left="62" Canvas.Top="110" Width="8" Height="8" Fill="{StaticResource Steel}" Stroke="#201D1C" StrokeThickness="1.1" />
         </Canvas>
@@ -73,14 +73,14 @@
                 <Rectangle Canvas.Left="-3" Canvas.Top="-22" Width="6" Height="146" Fill="{StaticResource Aluminium}" />
                 <Rectangle Canvas.Left="-7" Canvas.Top="-26" Width="14" Height="15" Fill="{StaticResource Aluminium}" RadiusX="1.5" RadiusY="1.5" Stroke="#272727" StrokeThickness=".6" />
                 <Rectangle Canvas.Left="-5.5" Canvas.Top="-2" Width="11" Height="27" RadiusX="2" RadiusY="2" Fill="#262625" Stroke="#565450" />
-                <Rectangle Canvas.Left="-5" Canvas.Top="20" Width="10" Height="2" Fill="#F5552B" />
+                <Rectangle Canvas.Left="-5" Canvas.Top="20" Width="10" Height="2" Fill="#DDDFE3" />
                 <Ellipse Canvas.Left="-9" Canvas.Top="-9" Width="18" Height="18" Fill="{StaticResource Steel}" Stroke="#151515" />
                 <Ellipse Canvas.Left="-5.5" Canvas.Top="-5.5" Width="11" Height="11" Fill="#232321" />
                 <Ellipse Canvas.Left="-2.5" Canvas.Top="-2.5" Width="5" Height="5" Fill="{StaticResource Steel}" />
                 <Path Fill="#171715" Stroke="#85847E" StrokeThickness=".65" Data="M-4,111 H4 L6,120 V134 H-6 V120 Z" />
                 <Path Stroke="#C3C1B7" StrokeThickness="1.3" Data="M4,120 L14,119 17,115" />
                 <Path Stroke="#63635D" StrokeThickness="1" Data="M-2,116 V125 M2,116 V125" />
-                <Rectangle Canvas.Left="-5" Canvas.Top="129" Width="10" Height="6" Fill="#F8572D" />
+                <Rectangle Canvas.Left="-5" Canvas.Top="129" Width="10" Height="6" Fill="#ECEDEF" />
             </Canvas>
         </Canvas>
         <!-- The printed jacket is a sibling of the platter, not a second copy of the disc. -->
@@ -91,16 +91,16 @@
             <Border Canvas.Top="5" Canvas.Left="2" Width="151" Height="150" CornerRadius="3" Background="#440E0903">
                 <Border.Effect><BlurEffect Radius="9" /></Border.Effect>
             </Border>
-            <Border Canvas.Left="2" Canvas.Top="1.5" Width="150" Height="150" CornerRadius="2" Background="#533624" />
+            <Border Canvas.Left="2" Canvas.Top="1.5" Width="150" Height="150" CornerRadius="2" Background="#2D2E31" />
             <Canvas x:Name="Cover" Width="150" Height="150" ClipToBounds="True">
-                <Ellipse Canvas.Left="79" Canvas.Top="50" Width="51" Height="51" Fill="#FFF0C7" />
+                <Ellipse Canvas.Left="79" Canvas.Top="50" Width="51" Height="51" Fill="#FAF9F5" />
                 <Path x:Name="Grooves" StrokeThickness="2.4" />
                 <TextBlock Canvas.Left="10" Canvas.Top="6" FontFamily="Georgia" FontStyle="Italic" FontWeight="Bold"
-                           FontSize="30" Foreground="#FFF3D7" Text="Melos" />
+                           FontSize="30" Foreground="#FFFFFF" Text="Melos" />
                 <Border Canvas.Left="120" Canvas.Top="15" CornerRadius="8.5" Width="17" Height="17"
-                        BorderThickness="1" BorderBrush="#FFF1D2">
+                        BorderThickness="1" BorderBrush="#F7F8FA">
                     <TextBlock x:Name="SideLetter" Text="A" FontSize="10.5" FontFamily="Arial" FontWeight="Bold"
-                               Foreground="#FFF1D2" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                               Foreground="#F7F8FA" VerticalAlignment="Center" HorizontalAlignment="Center" />
                 </Border>
                 <Rectangle Width="150" Height="150">
                     <Rectangle.Fill>

@@ -13,7 +13,7 @@ public static class TaskbarAutoPositionPolicy
     private const string ExplorerAdvancedKeyPath = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
     private const string TaskbarAlignmentValueName = "TaskbarAl";
     private const int Windows11FirstBuild = 22000;
-    private const int LeftEdgeRangeStartThresholdPixels = 80;
+    private const int LeftEdgeRangeStartThresholdDip = 180;
     private const int CenteredIconClusterMinimumPixels = 200;
 
     /// <summary>
@@ -63,9 +63,10 @@ public static class TaskbarAutoPositionPolicy
         bool isTaskbarCentered,
         IReadOnlyList<TaskbarPrimaryRange> safeRanges,
         int requiredPrimaryPixels = 0,
-        int primaryLength = 0) =>
+        int primaryLength = 0,
+        double dpiScale = 1) =>
         configured == TaskbarBarPosition.Auto
-            ? Resolve(edge, isTaskbarCentered, safeRanges, requiredPrimaryPixels, primaryLength)
+            ? Resolve(edge, isTaskbarCentered, safeRanges, requiredPrimaryPixels, primaryLength, dpiScale)
             : configured;
 
     /// <summary>
@@ -82,7 +83,8 @@ public static class TaskbarAutoPositionPolicy
         bool isTaskbarCentered,
         IReadOnlyList<TaskbarPrimaryRange> safeRanges,
         int requiredPrimaryPixels = 0,
-        int primaryLength = 0)
+        int primaryLength = 0,
+        double dpiScale = 1)
     {
         if (edge is TaskbarEdge.Left or TaskbarEdge.Right)
             return TaskbarBarPosition.End;
@@ -112,13 +114,14 @@ public static class TaskbarAutoPositionPolicy
             ? usableRanges[0]
             : safeRanges.OrderByDescending(range => range.Length).First();
 
-        if (candidate.Start <= LeftEdgeRangeStartThresholdPixels)
+        var scale = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1;
+        if (candidate.Start <= LeftEdgeRangeStartThresholdDip * scale)
             return TaskbarBarPosition.Start;
 
-        if (safeRanges.Any(range => range.Length > 0 && range.Start - candidate.End >= CenteredIconClusterMinimumPixels))
+        if (safeRanges.Any(range => range.Length > 0 && (long)range.Start - candidate.End >= CenteredIconClusterMinimumPixels))
             return TaskbarBarPosition.Start;
 
-        if (primaryLength > 0 && candidate.End <= primaryLength / 2)
+        if (primaryLength > 0 && (long)candidate.Start + candidate.End <= primaryLength)
             return TaskbarBarPosition.Start;
 
         return TaskbarBarPosition.End;

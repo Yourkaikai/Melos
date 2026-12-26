@@ -12,8 +12,9 @@ namespace AFMediaBar.Components;
 /// </summary>
 public partial class UpdateTurntable : UserControl
 {
-    private static readonly Brush Vermilion = PrintInk(233, 72, 34);
-    private static readonly Brush Charcoal = PrintInk(36, 35, 32);
+    private Brush _sleeve = PrintInk(90, 94, 100);
+    private Brush _reverseInk = PrintInk(181, 185, 192);
+    private static readonly Brush Charcoal = PrintInk(26, 28, 32);
     private static readonly Geometry PrintedGrooves = DrawGrooves();
     private bool _onRecord;
     private bool _stopped;
@@ -22,7 +23,7 @@ public partial class UpdateTurntable : UserControl
     public UpdateTurntable()
     {
         InitializeComponent();
-        Paper.Fill = BlueNoiseDitherBrush.LightSurface;
+        BlueNoiseDitherBrush.Apply(Paper, System.Windows.Shapes.Shape.FillProperty, true);
         Grooves.Data = PrintedGrooves;
         SetSleeve(false, false, false);
         PositionRecord(0);
@@ -32,13 +33,22 @@ public partial class UpdateTurntable : UserControl
         "Exposure", typeof(double), typeof(UpdateTurntable),
         new PropertyMetadata(0d, (d, e) => ((UpdateTurntable)d).PositionRecord((double)e.NewValue)));
 
+    internal void SetPrintColors(Brush sleeve, Brush label, Brush reverseInk)
+    {
+        _sleeve = sleeve;
+        _reverseInk = reverseInk;
+        RecordLabel.Fill = label;
+        Cover.Background = SideLetter.Text == "B" ? Charcoal : sleeve;
+        Grooves.Stroke = SideLetter.Text == "B" ? reverseInk : Charcoal;
+    }
+
     internal void SetSleeve(bool open, bool back, bool animate, bool waitForArm = false)
     {
         if (!open)
         {
             SideLetter.Text = back ? "B" : "A";
-            Cover.Background = back ? Charcoal : Vermilion;
-            Grooves.Stroke = back ? Vermilion : Charcoal;
+            Cover.Background = back ? Charcoal : _sleeve;
+            Grooves.Stroke = back ? _reverseInk : Charcoal;
         }
 
         GlassControlMotion.Animate(this, ExposureProperty, open ? 1 : 0,

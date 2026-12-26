@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using AFMediaBar.Classes.Interop;
 using AFMediaBar.Classes.Models;
 
@@ -56,6 +57,8 @@ public sealed class ShellTrayIconService : IDisposable
     private string? _trackTitle, _trackArtist, _audioHint;
     private volatile bool _isAdded;
     private volatile bool _disposed;
+    private readonly DispatcherTimer _registrationRetry = new(DispatcherPriority.Background);
+    private int _retryCount;
 
     /// <summary>
     /// 创建隐藏消息窗口、注册 Explorer 重建消息并立即安装通知区域图标。
@@ -75,6 +78,7 @@ public sealed class ShellTrayIconService : IDisposable
             WindowStyle = NativeMethods.WS_POPUP,
             ExtendedWindowStyle = NativeMethods.WS_EX_NOACTIVATE
         });
+        _registrationRetry.Tick += RetryRegistration;
         _messageWindow.AddHook(WindowHook);
         _messageWindowHandle = _messageWindow.Handle;
         _taskbarCreatedMessage = unchecked((uint)NativeMethods.RegisterWindowMessage("TaskbarCreated"));
@@ -178,7 +182,7 @@ public sealed class ShellTrayIconService : IDisposable
         var normalized = string.IsNullOrWhiteSpace(text)
             ? string.Empty
             : string.Join(" ", text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
-        return normalized.Length <= maximumLength ? normalized : normalized[..maximumLength];
+        return normalized.Length <= maximumLength ? normalized : normalized[..MarqueeTextBoundary.SnapBackward(normalized, maximumLength)];
     }
 
     // 悬停和单击均由界面线程发起。同一版本的冷查询共用一次等待，滚轮钩子不进入此路径。
@@ -296,8 +300,9 @@ public sealed class ShellTrayIconService : IDisposable
 
     private IntPtr WindowHook(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (unchecked((uint)message) == _taskbarCreatedMessage)
+        if (!_disposed && _taskbarCreatedMessage != 0 && unchecked((uint)message) == _taskbarCreatedMessage)
         {
+            _retryCount = 0;
             _isAdded = false;
             _bounds.Invalidate();
             OnApplicationIconChanged();
@@ -410,8 +415,16 @@ public sealed class ShellTrayIconService : IDisposable
     // tooltip when idle so the regular audio instructions remain available.
     private uint TooltipFlags => NativeMethods.NIF_TIP | (HasTrackPreview ? 0u : NativeMethods.NIF_SHOWTIP);
 
+    private void RetryRegistration(object? sender, EventArgs e)
+    {
+        _registrationRetry.Stop();
+        if (!_disposed && !_isAdded) AddIcon();
+    }
+
     private void AddIcon()
     {
+        _registrationRetry.Stop();
+        if (_disposed) return;
         var data = CreateData();
         data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | TooltipFlags;
         _isAdded = NativeMethods.ShellNotifyIcon(NativeMethods.NIM_ADD, ref data);
@@ -419,9 +432,12 @@ public sealed class ShellTrayIconService : IDisposable
         if (!_isAdded)
         {
             Debug.WriteLine($"[ShellTrayIconService] Add failed: {Marshal.GetLastWin32Error()}");
+            _registrationRetry.Interval = TimeSpan.FromMilliseconds(250 << Math.Min(7, _retryCount++));
+            _registrationRetry.Start();
             return;
         }
 
+        _retryCount = 0;
         data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
         NativeMethods.ShellNotifyIcon(NativeMethods.NIM_SETVERSION, ref data);
     }
@@ -450,6 +466,8 @@ public sealed class ShellTrayIconService : IDisposable
         }
 
         _disposed = true;
+        _registrationRetry.Stop();
+        _registrationRetry.Tick -= RetryRegistration;
         _bounds.Invalidate();
         if (_isAdded)
         {

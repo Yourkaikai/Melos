@@ -47,7 +47,7 @@ window.focusGoldMorph = (() => {
     if (!line || (paused && position === line.start)) return null;
     const index = position - line.start < Math.min(.49, line.duration * .29) ? i - 1 : i;
     const from = lines[index], to = lines[index + 1];
-    if (!from || !to || from === to) return null;
+    if (!from || !to || from.native || to.native || from === to) return null;
     const end = Math.min(from.end, to.start);
     if (to.start - end > .86 || end - from.start < .68 || to.duration < .68) return null;
     const start = end - Math.min(.54, (end - from.start) * .33);
@@ -68,8 +68,8 @@ window.focusGoldMorph = (() => {
     return { glyphs, font: plan.font, size: plan.size };
   }
 
-  function multi(row, frame) {
-    const plan = window.focusStageType.measureVerse(row, frame);
+  function multi(verses, i, frame) {
+    const plan = verses.geometryAt ? verses.geometryAt(i, frame) : window.focusStageType.measureVerse(verses.rowAt(i), frame);
     if (!plan) return null;
     return { ...plan, glyphs: plan.glyphs.filter(g => g.char.trim()) };
   }
@@ -101,6 +101,7 @@ window.focusGoldMorph = (() => {
       }
       return { char, points };
     });
+    atlas.width = atlas.height = 0;
     return groups.filter(group => group.points.length);
   }
 
@@ -154,7 +155,7 @@ window.focusGoldMorph = (() => {
 
   function build(ctx, frame, stage, verses, stickers, bilingual, low) {
     const { from, to, index } = frame.relay;
-    const plan = (line, i) => verses ? multi(verses.rowAt(i), frame) : single(ctx, frame, line, stage, stickers, bilingual);
+    const plan = (line, i) => verses ? multi(verses, i, frame) : single(ctx, frame, line, stage, stickers, bilingual);
     const a = plan(from, index), b = plan(to, index + 1);
     let seed = 7181 + index;
     const random = () => { seed = Math.imul(seed, 1664525) + 1013904223 | 0; return (seed >>> 0) / 4294967296; };
@@ -168,6 +169,10 @@ window.focusGoldMorph = (() => {
     const { relay, w, h } = frame;
     const { from, to, progress } = relay;
     const low = ['minimal', 'efficiency'].includes(document.body.dataset.perfTier);
+    if (upcoming && upcoming.from === from && upcoming.to === to) {
+      cache = upcoming;
+      upcoming = null;
+    }
     if (!cache || cache.from !== from || cache.to !== to || cache.w !== w || cache.h !== h ||
         cache.type !== frame.lyricType || cache.low !== low || cache.verses !== verses ||
         cache.stickers !== stickers || cache.bilingual !== bilingual)
@@ -233,5 +238,14 @@ window.focusGoldMorph = (() => {
     return true;
   }
 
-  return { at, draw, clear() { cache = null; } };
+  function prepare(ctx, frame, stage, verses, stickers, bilingual, from, to) {
+    const relay = at([from, to], Math.min(from.end, to.start) - .01, 0, false);
+    if (!relay) return;
+    relay.index = frame.index;
+    const low = ['minimal', 'efficiency'].includes(document.body.dataset.perfTier);
+    upcoming = build(ctx, { ...frame, relay }, stage, verses, stickers, bilingual, low);
+  }
+
+  let upcoming;
+  return { at, draw, prepare, clear() { cache = upcoming = null; } };
 })();

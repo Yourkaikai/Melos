@@ -30,7 +30,7 @@ public sealed class ITunesMediaProviderTests
         Marshal.ThrowExceptionForHR(RegisterActiveObject(player, in clsid, 0, out var cookie));
         try
         {
-            Assert.IsTrue(ITunesAutomation.WithPlayer(process, clsid, (app, instance) =>
+            Assert.IsTrue(ITunesAutomation.WithPlayer(process, clsid, () => true, (app, instance) =>
             {
                 var song = ITunesAutomation.Read(app, instance, null, () => true);
                 Assert.AreEqual("Song", song?.Title);
@@ -44,7 +44,7 @@ public sealed class ITunesMediaProviderTests
     [STATestMethod]
     public void Bug688_EmptySystemBridgesCannotHideTheDesktopSongOrReplaceNativeMetadata()
     {
-        using var provider = new ITunesMediaProvider(_ => false, TimeSpan.FromSeconds(1));
+        using var provider = new ITunesMediaProvider((_, _) => false, TimeSpan.FromSeconds(1));
         var empty = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "iTunes.SMTC.exe" };
         var song = Read(new Player());
         foreach (var unique in new[] { true, false })
@@ -63,7 +63,7 @@ public sealed class ITunesMediaProviderTests
     {
         var player = new Player { CurrentTrack = null };
         Exception? error = new COMException("private", unchecked((int)0x80040154));
-        using var provider = new ITunesMediaProvider(action =>
+        using var provider = new ITunesMediaProvider((_, action) =>
             error is not null ? throw error : action(player, "test"), TimeSpan.FromSeconds(2));
         await provider.PollAsync();
         Assert.AreEqual("itunes.notRegistered", provider.BridgeStatus);
@@ -280,7 +280,7 @@ public sealed class ITunesMediaProviderTests
     {
         var player = new ModernPlayer();
         var instance = "one";
-        using var provider = new ITunesMediaProvider(action => action(player, instance), TimeSpan.FromSeconds(2));
+        using var provider = new ITunesMediaProvider((_, action) => action(player, instance), TimeSpan.FromSeconds(2));
         MediaSnapshot? track = null;
         provider.SnapshotChanged += (_, value) => track = value;
         var session = MediaSnapshot.Disconnected with { IsConnected = true, SourceId = "iTunes.SMTC.exe" };
@@ -315,16 +315,32 @@ public sealed class ITunesMediaProviderTests
         Assert.IsNull(track);
     }
 
+    [TestMethod]
+    public void Bug908_ActivationRequiresTheSameWindowAndALiveRequestAtDispatch()
+    {
+        bool valid = true;
+        Assert.IsTrue(ITunesAutomation.CanUseLocalServer(() => valid, () => 42, () => true));
+        Assert.IsFalse(ITunesAutomation.CanUseLocalServer(() => valid, () => 0, () => true));
+        Assert.IsFalse(ITunesAutomation.CanUseLocalServer(() => valid, () => 42, () => false));
+        int handle = 42;
+        Assert.IsFalse(ITunesAutomation.CanUseLocalServer(() => valid, () => handle++, () => true));
+        Assert.IsFalse(ITunesAutomation.CanUseLocalServer(() => valid, () => 42, () => { valid = false; return true; }));
+        Assert.IsFalse(ITunesAutomation.CanUseLocalServer(() => valid, () => throw new InvalidOperationException(), () => true));
+    }
+
     [STATestMethod]
     public async Task DisplayOffRetiresPendingReadAndResumesOnWake()
     {
         var player = new Player();
         using var entered = new ManualResetEventSlim();
         using var leave = new ManualResetEventSlim();
-        using var provider = new ITunesMediaProvider(action =>
+        int activations = 0;
+        using var provider = new ITunesMediaProvider((valid, action) =>
         {
             entered.Set();
-            return leave.Wait(3000) && action(player, "session");
+            if (!leave.Wait(3000) || !ITunesAutomation.CanUseLocalServer(valid, () => 42, () => true)) return false;
+            Interlocked.Increment(ref activations);
+            return action(player, "session");
         }, TimeSpan.FromSeconds(2));
         MediaSnapshot? track = null;
         provider.SnapshotChanged += (_, value) => track = value;
@@ -338,21 +354,51 @@ public sealed class ITunesMediaProviderTests
         finally { leave.Set(); }
         await pending;
         Assert.IsNull(track);
+        Assert.AreEqual(0, activations);
         await provider.PollAsync();
         Assert.IsNotNull(track);
+        Assert.AreEqual(1, activations);
+    }
+
+    [STATestMethod]
+    public async Task Bug908_ChangingSourceDuringDiscoveryRetiresActivation()
+    {
+        var player = new Player();
+        bool selected = true;
+        bool reading = true;
+        int activations = 0;
+        using var provider = new ITunesMediaProvider((valid, action) =>
+        {
+            if (reading) return action(player, "session");
+            selected = false;
+            if (!ITunesAutomation.CanUseLocalServer(valid, () => 42, () => true)) return false;
+            activations++;
+            return action(player, "session");
+        }, TimeSpan.FromSeconds(2));
+        await provider.PollAsync();
+        reading = false;
+        Assert.IsFalse(await provider.TryExecuteCommandAsync(MediaTransportCommand.Next, () => selected));
+        Assert.IsFalse(selected);
+        Assert.AreEqual(0, activations);
+        Assert.AreEqual(0, player.Calls.Count);
     }
 
     [STATestMethod]
     public async Task BlockedAutomationTimesOutWithoutQueuingWorkersOrSendingLateClicks()
     {
-        int calls = 0;
+        int calls = 0, lateActivations = 0;
         var player = new Player();
         using var leave = new ManualResetEventSlim();
         using var done = new ManualResetEventSlim();
-        using var provider = new ITunesMediaProvider(action =>
+        using var provider = new ITunesMediaProvider((valid, action) =>
         {
             if (Interlocked.Increment(ref calls) == 1) return action(player, "session");
-            try { return leave.Wait(3000) && action(player, "session"); }
+            try
+            {
+                if (!leave.Wait(3000) || !ITunesAutomation.CanUseLocalServer(valid, () => 42, () => true)) return false;
+                Interlocked.Increment(ref lateActivations);
+                return action(player, "session");
+            }
             finally { done.Set(); }
         }, TimeSpan.FromMilliseconds(250));
         await provider.PollAsync();
@@ -365,6 +411,7 @@ public sealed class ITunesMediaProviderTests
         }
         finally { leave.Set(); }
         Assert.IsTrue(done.Wait(1500));
+        Assert.AreEqual(0, lateActivations);
         Assert.AreEqual(0, player.Calls.Count);
     }
 }

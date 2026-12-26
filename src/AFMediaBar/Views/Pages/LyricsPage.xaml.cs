@@ -334,21 +334,23 @@ public partial class LyricsPage : INavigableView<LyricsViewModel>
     internal virtual async Task<LyricsResult?> FetchShareLyricsAsync(
         MediaSnapshot before, string input, bool soda, bool kuwo, CancellationToken token)
     {
+        var settings = SettingsManager.Current;
+        var request = new LyricsRequest(before.Title, before.Artist, "", before.Duration, null,
+            FilterInfoLines: settings.LyricsInfoLineFilterEnabled, SourceAppId: before.SourceId,
+            ArtistSeparators: settings.LyricsArtistSeparators.Separators);
         if (soda)
         {
-            var match = await SodaShareLyrics.FetchAsync(input, token);
+            var match = await SodaShareLyrics.FetchAsync(input, token, request.FilterInfoLines);
             return match is not null && SodaShareLyrics.SameSong(before, match) ? match.Lyrics : null;
         }
 
         if (kuwo)
-            return await KuwoShareLyrics.FetchAsync(input, before, token);
+            return await KuwoShareLyrics.FetchAsync(input, before, token, request);
 
         var kugouProvider = _lyricsService.KugouProvider;
         if (kugouProvider is null)
             return null;
 
-        var request = new LyricsRequest(
-            before.Title, before.Artist, "", before.Duration, null, SourceAppId: before.SourceId);
         return await kugouProvider.GetLyricsForShareAsync(request, input, token);
     }
 

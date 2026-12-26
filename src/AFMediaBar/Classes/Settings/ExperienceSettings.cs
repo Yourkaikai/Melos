@@ -141,12 +141,17 @@ public enum LyricsTextAlignment
 public readonly record struct SmtcSourceFilterSettings(
     bool Enabled,
     IReadOnlyList<string>? AllowedSourceIds,
-    bool AllowOtherMediaSources = false)
+    bool AllowOtherMediaSources = false,
+    bool AutoFollowBrowserWhenIdle = false)
 {
     public static SmtcSourceFilterSettings Default { get; } = new(false, [], false);
 
+    internal bool CanAutoFollowBrowser => AllowOtherMediaSources && AutoFollowBrowserWhenIdle;
+
     public SmtcSourceFilterSettings Normalize() => this with
     {
+        // Turning off web access also revokes automatic following. A later manual opt-in cannot silently restore it.
+        AutoFollowBrowserWhenIdle = CanAutoFollowBrowser,
         AllowedSourceIds = (AllowedSourceIds ?? [])
             .Where(value => !string.IsNullOrWhiteSpace(value) && !MediaSourceKindPolicy.IsAlwaysBlockedSource(value))
             .Select(value => value.Trim())
@@ -161,6 +166,12 @@ public readonly record struct QuickLaunchSettings(IReadOnlyList<QuickLaunchEntry
 {
     public static QuickLaunchSettings Default { get; } = new([]);
 
+    internal static bool IsAppId(string id) =>
+        id.Length is > 2 and <= 128 && char.IsAsciiLetterOrDigit(id[0]) && char.IsAsciiLetterOrDigit(id[^1]) &&
+        (id.Contains('!') || id.Contains('.')) &&
+        id.IndexOf('!') == id.LastIndexOf('!') &&
+        id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-' or '!');
+
     public QuickLaunchSettings Normalize()
     {
         var entries = new List<QuickLaunchEntry>();
@@ -171,6 +182,7 @@ public readonly record struct QuickLaunchSettings(IReadOnlyList<QuickLaunchEntry
             if (entry is null || string.IsNullOrWhiteSpace(entry.Target) || !Enum.IsDefined(entry.Kind))
                 continue;
             var target = entry.Target.Trim();
+            if (entry.Kind == QuickLaunchTargetKind.AppUserModelId && !IsAppId(target)) continue;
             if (!targets.Add($"{entry.Kind}:{target}"))
                 continue;
             // 滚轮预览按 ID 找回当前项。保留首个有效目标的 ID，为后续冲突项生成独立 ID。
@@ -221,6 +233,9 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
     /// never read as some other style.
     /// </summary>
     public SpectrumStyle Style { get; init; } = SpectrumStyle.Bars;
+
+    /// <summary>在横向任务栏文字后显示独立的声纹。 / Show a separate voiceprint behind horizontal taskbar text.</summary>
+    public bool VoiceprintEnabled { get; init; }
 
     /// <summary>
     /// 柱数下限。频谱组件宽度随柱数增长，柱宽保持固定，因此柱数不能再降到 9 以下：
@@ -309,6 +324,7 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
         SnapSensitivityPercent(SensitivityPercent))
     {
         Style = Enum.IsDefined(Style) ? Style : SpectrumStyle.Bars,
+        VoiceprintEnabled = VoiceprintEnabled,
         ContentHeightDip = SnapContentHeightDip(ContentHeightDip)
     };
 
@@ -321,6 +337,7 @@ public readonly record struct SpectrumComponentSettings(int BandCount, int Refre
     /// <param name="sensitivityPercent">待换算的灵敏度（百分比）。/ Sensitivity to normalize, in percent.</param>
     public static int SnapSensitivityPercent(int sensitivityPercent)
     {
+        sensitivityPercent = Math.Clamp(sensitivityPercent, MinimumSensitivityPercent, MaximumSensitivityPercent);
         var snapped = (int)Math.Round(sensitivityPercent / (double)SensitivityStepPercent, MidpointRounding.AwayFromZero)
                       * SensitivityStepPercent;
         return Math.Clamp(snapped, MinimumSensitivityPercent, MaximumSensitivityPercent);
@@ -507,6 +524,9 @@ public enum CapsuleMotionMode
 /// <summary>自动全屏胶囊在可拖动区域内的相对位置。 / Relative position in the fullscreen overlay's available travel.</summary>
 public readonly record struct FullscreenCapsulePosition(double X, double Y);
 
+/// <summary>桌面胶囊相对工作区的位置，和全屏位置分开保存。 / Work-area anchor for the desktop capsule, independent of fullscreen placement.</summary>
+public readonly record struct DesktopCapsulePosition(string DeviceId, double X, double Y);
+
 /// <summary>任务栏三层体验设置。 / Settings for the three-layer taskbar experience.</summary>
 [method: JsonConstructor]
 public readonly record struct TaskbarExperienceSettings(
@@ -584,6 +604,15 @@ public readonly record struct TaskbarExperienceSettings(
 
     /// <summary>首次拖动前使用底部居中位置。 / Use bottom center until the first successful fullscreen drag.</summary>
     public FullscreenCapsulePosition? FullscreenPosition { get; init; }
+
+    /// <summary>在桌面保留胶囊。 / Keep a capsule on the desktop.</summary>
+    public bool FloatingCapsuleEnabled { get; init; }
+
+    /// <summary>锁定桌面胶囊的拖放与边缘缩放。 / Lock desktop drag and edge resizing.</summary>
+    public bool FloatingCapsuleLocked { get; init; }
+
+    /// <summary>上次放下胶囊的显示器与相对坐标。 / Last desktop monitor and relative drop position.</summary>
+    public DesktopCapsulePosition? FloatingCapsulePosition { get; init; }
 
     /// <summary>拖到桌面后的独立宽度。 / Preferred width of the detached capsule in DIPs.</summary>
     public int FloatingCapsuleWidth { get; init; } = DefaultFloatingCapsuleWidth;
@@ -757,6 +786,8 @@ public readonly record struct TaskbarExperienceSettings(
                 ? Math.Clamp(ComponentSpacingDip, MinimumComponentSpacingDip, MaximumComponentSpacingDip)
                 : defaults.ComponentSpacingDip,
             PerformanceVisible = false,
+            FloatingCapsulePosition = FloatingCapsulePosition is { X: >= 0 and <= 1, Y: >= 0 and <= 1, DeviceId.Length: > 0 and <= 128 }
+                ? FloatingCapsulePosition : null,
             FullscreenPosition = FullscreenPosition is { X: >= 0 and <= 1, Y: >= 0 and <= 1 } ? FullscreenPosition : null,
             // schema 7 及更早的设置文件没有该字段，反序列化得到 0；0 与任何合法值都不同，因此回退到默认值。
             // Settings files up to schema 7 lack this field and deserialize it as 0; 0 is outside every legal value, so it

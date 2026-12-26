@@ -15,7 +15,9 @@ public sealed class AudioProcessInfoService
     private const uint ProcessQueryLimitedInformation = 0x1000;
 
     /// <summary>尝试读取进程可执行文件路径。 / Tries to read the process executable path.</summary>
-    public string? GetExecutablePath(uint processId)
+    public string? GetExecutablePath(uint processId) => QueryImagePath(processId);
+
+    internal static string? QueryImagePath(uint processId)
     {
         if (processId == 0 || processId > int.MaxValue)
         {

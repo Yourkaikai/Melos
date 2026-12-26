@@ -76,8 +76,8 @@ internal static class KuwoClientControls
         double position = hasShared ? shared.PositionSeconds : 0d;
         double duration = hasShared ? shared.DurationSeconds : 0d;
         double rate = hasShared ? shared.PlaybackRate : 1.0;
-        bool canControl = layout is not null;
-        bool canSeek = layout is { HasProgressBar: true } && hasShared && duration > 0d && !IsLikelyVipPreviewDuration(duration);
+        bool canControl = layout is not null && PlayerWindowAccess.CanControl(current.ProcessId);
+        bool canSeek = canControl && layout is { HasProgressBar: true } && hasShared && duration > 0d && !IsLikelyVipPreviewDuration(duration);
 
         return current.Track with
         {
@@ -102,6 +102,7 @@ internal static class KuwoClientControls
             return false;
         }
 
+        if (!PlayerWindowAccess.CanControl(player.ProcessId)) return false;
         var layout = KuwoFooter.GetOrReadClientLayout(player.Window);
         if (layout is null)
         {
@@ -121,6 +122,13 @@ internal static class KuwoClientControls
             return true;
         }
 
+        // Revalidate before issuing any button press. A scan is safe to
+        // retry, a click without a verified result is not.
+        if (KuwoFooter.TryGetCachedClientLayout(player.Window) != layout)
+        {
+            layout = KuwoFooter.GetOrReadClientLayout(player.Window);
+            if (layout is null) return false;
+        }
         var clientPoint = command switch
         {
             MediaTransportCommand.Previous => layout.Previous,
@@ -138,10 +146,7 @@ internal static class KuwoClientControls
         bool skip = command is MediaTransportCommand.Previous or MediaTransportCommand.Next;
         for (int attempt = 0; attempt < 12; attempt++)
         {
-            if (token.WaitHandle.WaitOne(80))
-            {
-                token.ThrowIfCancellationRequested();
-            }
+            Task.Delay(80, token).GetAwaiter().GetResult();
 
             if (FindCurrent(token) is not { } after || after.Window != player.Window)
             {

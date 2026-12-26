@@ -13,7 +13,7 @@
         WindowCornerPreference="DoNotRound"
         ExtendsContentIntoTitleBar="True" Background="Transparent"
         FontFamily="{DynamicResource AfSettingsTypeface}"
-        FontWeight="Normal"
+        FontWeight="{DynamicResource AppTextFontWeight}"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale" TextOptions.TextHintingMode="Animated"
         Foreground="{DynamicResource AfSettingsPopupTextBrush}"

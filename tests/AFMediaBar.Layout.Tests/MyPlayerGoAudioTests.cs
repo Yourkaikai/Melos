@@ -1,0 +1,119 @@
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using AFMediaBar.Classes.Services;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Windows.Media;
+using Evidence = AFMediaBar.Classes.Services.MyPlayerGoAudio.Evidence;
+
+namespace AFMediaBar.Layout.Tests;
+
+[TestClass]
+public sealed class MyPlayerGoAudioTests
+{
+    [TestMethod]
+    public void Process32FirstWPreservesTheWholeExecutableName()
+    {
+        // Without Unicode marshaling the name read from PROCESSENTRY32W was just the first letter.
+        var entry = typeof(MyPlayerGoAudio).GetNestedType("ProcessEntry", System.Reflection.BindingFlags.NonPublic);
+        Assert.IsNotNull(entry);
+        Assert.AreEqual(System.Runtime.InteropServices.CharSet.Unicode, entry.StructLayoutAttribute?.CharSet);
+        Assert.AreEqual(IntPtr.Size == 8 ? 568 : 556, System.Runtime.InteropServices.Marshal.SizeOf(entry));
+    }
+
+    [TestMethod]
+    public void OnlyExactDesktopIdentitiesAndMainPipesAreAllowed()
+    {
+        foreach (var id in new[] { "WhiteBr1ck.MyPlayerGO", "myplayergo.EXE", @"C:\Player\MyPlayerGO.exe" })
+            Assert.IsTrue(MyPlayerGoAudio.IsSource(id));
+        foreach (var id in new[] { null, "mpv.exe", "WhiteBr1ck.MyPlayerGO.Web", "notMyPlayerGO.exe", "https://example/myplayergo.exe" })
+            Assert.IsFalse(MyPlayerGoAudio.IsSource(id));
+        foreach (var name in new[] { "myplayergo-mpv-34", "myplayergo-mpv-34-1", "myplayergo-mpv-34-204" })
+            Assert.IsTrue(MyPlayerGoAudio.IsPlaybackPipe(name, 34));
+        foreach (var name in new[] { "myplayergo-mpv-345-1", "myplayergo-thumbs-34-1", "myplayergo-mpv-34-0",
+                     "myplayergo-mpv-34--1", "myplayergo-mpv-34-9.exe", "mpv" })
+            Assert.IsFalse(MyPlayerGoAudio.IsPlaybackPipe(name, 34));
+    }
+
+    [TestMethod]
+    public void MusicTypeAloneCannotBeTrustedAndIpcOverridesTags()
+    {
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Unavailable, MediaPlaybackType.Music, null, "  "));
+        Assert.IsTrue(MyPlayerGoAudio.Accept(Evidence.Unavailable, MediaPlaybackType.Music, "Singer", null));
+        Assert.IsTrue(MyPlayerGoAudio.Accept(Evidence.Unavailable, MediaPlaybackType.Music, null, "Album"));
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Unavailable, null, "Singer", "Album"));
+        Assert.IsTrue(MyPlayerGoAudio.Accept(Evidence.Audio, null, null, null));
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Rejected, MediaPlaybackType.Music, "Singer", "Album"));
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Unknown, MediaPlaybackType.Music, "Singer", "Album"));
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Audio, MediaPlaybackType.Video, "Singer", "Album"));
+        Assert.IsFalse(MyPlayerGoAudio.Accept(Evidence.Audio, MediaPlaybackType.Image, "Singer", "Album"));
+    }
+
+    [TestMethod]
+    [DataRow("""[{"type":"audio"}]""", true)]
+    [DataRow("""[{"type":"audio"},{"type":"video","albumart":true}]""", true)]
+    [DataRow("""[{"type":"video","image":true},{"type":"sub"},{"type":"audio"}]""", true)]
+    [DataRow("""[{"type":"audio"},{"type":"video","selected":false}]""", false)]
+    [DataRow("""[{"type":"audio"},{"type":"video","image":false}]""", false)]
+    [DataRow("""[{"type":"audio"},{"type":"video","albumart":"true"}]""", false)]
+    [DataRow("""[{"type":"video","albumart":true}]""", false)]
+    [DataRow("""[{"type":"audio"},{}]""", false)]
+    [DataRow("[]", false)]
+    [DataRow("null", false)]
+    public void OnlyAudioWithOptionalStaticCoverIsAccepted(string tracks, bool expected)
+    {
+        using var doc = JsonDocument.Parse(tracks);
+        Assert.AreEqual(expected, MyPlayerGoAudio.AudioTracks(doc.RootElement));
+    }
+
+    [TestMethod]
+    [DataRow("没有歌手", "没有歌手", true)]
+    [DataRow("没有歌手", "其他内容", false)]
+    [DataRow("不相关", "不相关", false)]
+    [DataRow("单曲_名.flac", "单曲_名.flac", true)]
+    public async Task ReadOnlyRequestsRejectUnrelatedOrChangingSongs(string first, string last, bool expected)
+    {
+        string pipe = $"melos-test-{Guid.NewGuid():N}";
+        using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var token = timeout.Token;
+        var connected = server.WaitForConnectionAsync(token);
+        await client.ConnectAsync(token);
+        await connected;
+        var result = MyPlayerGoAudio.ReadAsync(client, "单曲 名", token);
+        using var reader = new StreamReader(server, leaveOpen: true);
+        int request = 0;
+        foreach (string key in new[] { "media-title", "metadata/by-key/title", "track-list", "media-title" })
+        {
+            using var json = JsonDocument.Parse((await reader.ReadLineAsync(token))!);
+            var root = json.RootElement;
+            var command = root.GetProperty("command");
+            Assert.AreEqual(++request, root.GetProperty("request_id").GetInt32());
+            Assert.AreEqual(2, command.GetArrayLength());
+            Assert.AreEqual("get_property", command[0].GetString());
+            Assert.AreEqual(key, command[1].GetString());
+        }
+        string tag = first == "没有歌手" ? "单曲 名" : "";
+        string reply = $$"""
+            {"event":"client-message"}
+            {"request_id":1,"error":"success","data":"{{first}}"}
+            {"request_id":2,"error":"success","data":"{{tag}}"}
+            {"request_id":3,"error":"success","data":[{"type":"audio"}]}
+            {"request_id":4,"error":"success","data":"{{last}}"}
+
+            """;
+        var data = Encoding.UTF8.GetBytes(reply);
+        await server.WriteAsync(data.AsMemory(0, 43), token);
+        await server.WriteAsync(data.AsMemory(43), token);
+        Assert.AreEqual(expected, await result);
+    }
+
+    [TestMethod]
+    public async Task CancellationAndExplicitVideoNeverProbe()
+    {
+        Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("WhiteBr1ck.MyPlayerGO", MediaPlaybackType.Video, "Movie", "Artist", null));
+        Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("WhiteBr1ck.MyPlayerGO", MediaPlaybackType.Music, "Song", "Singer", null, new CancellationToken(true)));
+        Assert.IsFalse(await MyPlayerGoAudio.IsMusicAsync("mpv.exe", MediaPlaybackType.Music, "Song", "Singer", null));
+    }
+}

@@ -10,6 +10,7 @@
     const credit = dialog.querySelector('.photo-credit');
     const art = new Image();
     art.alt = '';
+    art.draggable = false;
     art.onerror = () => art.remove();
     let session;
 
@@ -59,7 +60,7 @@
     function open({ media, lyrics, position, bilingual, type, background, stage, surface, ink, cover }) {
       if (dialog.open) return;
       const timeline = window.focusMediaTimeline;
-      const phrase = timeline.presentationAt(lyrics, position, media.duration);
+      const phrase = timeline.presentationAt(lyrics, position, media.duration, true);
       session = { lines: lyrics, bilingual, scale: type.scale, anchor: phrase?.rest?.nextIndex ?? 0 };
       canvas.width = background.width;
       canvas.height = background.height;
@@ -105,18 +106,22 @@
 
     dialog.addEventListener('click', close);
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
-    dialog.addEventListener('keydown', event => {
+    function handleKey(event) {
       event.stopPropagation();
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key;
-      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      if (key === 'Tab') {
+        event.preventDefault();
+        dialog.focus({ preventScroll: true });
+      } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
         event.preventDefault();
         move(key === 'ArrowLeft' ? -1 : 1);
       } else if (key.toLowerCase() === 'p' || key === 'Escape' || key === 'Enter') {
         event.preventDefault();
         if (!event.repeat) close();
       }
-    });
-    return { open, fit, get active() { return dialog.open; } };
+    }
+    dialog.addEventListener('keydown', handleKey);
+    return { open, fit, handleKey, get active() { return dialog.open; } };
   };
 })();

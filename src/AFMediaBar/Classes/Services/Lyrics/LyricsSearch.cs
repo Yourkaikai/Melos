@@ -157,7 +157,8 @@ public static class LyricsSearch
     internal static async Task<ISearchResult?> FindAsync(
         TrackMetadata track, Func<string, Task<List<ISearchResult>?>> search, CompareHelper.MatchType minimumMatch,
         CancellationToken cancellationToken, IReadOnlyList<string>? artistSeparators = null, bool includeAliases = true,
-        TimeSpan? hedgeDelay = null, TimeSpan? searchBudget = null, TimeSpan? fallbackBudget = null)
+        TimeSpan? hedgeDelay = null, TimeSpan? searchBudget = null, TimeSpan? fallbackBudget = null,
+        Func<string, CancellationToken, Task<List<ISearchResult>?>>? cancelableSearch = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(track.Title))
@@ -198,7 +199,7 @@ public static class LyricsSearch
                 // The SDK has no transport cancellation. Observe late faults without waiting
                 // beyond our window, and never free a slot just because its hedge timer fired.
                 LyricifyHttpTimeoutConfig.EnsureConfigured();
-                var raw = search(query);
+                var raw = cancelableSearch is null ? search(query) : cancelableSearch(query, searchToken);
                 LyricifyHttpTimeoutConfig.ObserveFault(raw);
                 return raw;
             }
@@ -330,8 +331,8 @@ public static class LyricsSearch
         !(result is KugouSearchResult && track.DurationMs is > 0 && result.DurationMs is > 0 &&
           Math.Abs((long)track.DurationMs.Value - result.DurationMs.Value) <= 1500 &&
           QQMusicDesktopCatalog.SameAlbum(track.Album, result.Album, allowAlias: true)) &&
-        !string.Equals(track.Album.Trim().Normalize(NormalizationForm.FormKC),
-            result.Album.Trim().Normalize(NormalizationForm.FormKC), StringComparison.OrdinalIgnoreCase);
+        !string.Equals(LyricsMatchPolicy.NormalizeText(track.Album),
+            LyricsMatchPolicy.NormalizeText(result.Album), StringComparison.OrdinalIgnoreCase);
 
     internal static ISearchResult? SelectRecording(
         TrackMetadata track, IEnumerable<ISearchResult> candidates, CompareHelper.MatchType minimumMatch,

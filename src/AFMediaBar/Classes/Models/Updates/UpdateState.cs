@@ -1,6 +1,13 @@
 using AFMediaBar.Classes.Settings;
+using AFMediaBar.Resources;
 
 namespace AFMediaBar.Classes.Models.Updates;
+
+// 保留失败时的参数，由当前界面语言决定文本。Keep the arguments until the UI reads the failure.
+internal sealed record UpdateFailure(string Key, params object?[] Arguments)
+{
+    internal string Text => Arguments.Length == 0 ? Translations.Get(Key) : Translations.Format(Key, Arguments);
+}
 
 /// <summary>
 /// 更新下载器的阶段。
@@ -95,6 +102,16 @@ public sealed record UpdateState(
     public bool IsInstallBlocked => InstallBlockedReason is not null;
 
     internal UpdateInstallMode InstallMode { get; init; }
+
+    private readonly string? _failureReason = FailureReason;
+    internal UpdateFailure? FailureDetail { get; init; }
+
+    /// <summary>按当前语言显示失败详情，显式赋值或重置时移除旧原因。/ A fresh reason or reset supersedes the localized detail.</summary>
+    public string? FailureReason
+    {
+        get => FailureDetail?.Text ?? _failureReason;
+        init { _failureReason = value; FailureDetail = null; }
+    }
 
     internal string? InstallFailureKey { get; init; }
 
