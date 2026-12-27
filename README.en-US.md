@@ -25,8 +25,8 @@
     <a href="README.md">简体中文</a> · <b>English</b>
     <br>
     <a href="https://yourkaikai.github.io/Melos/#download"><b>Website Download</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.23/Melos-Setup-V2.0.23.exe"><b>Direct Installer (V2.0.23)</b></a> ·
-    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.23">Releases</a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-Setup-V2.0.24.exe"><b>Direct Installer (V2.0.24)</b></a> ·
+    <a href="https://github.com/Yourkaikai/Melos/releases/tag/V2.0.24">Releases</a> ·
     <a href="RELEASE_NOTES.md">Release notes</a> ·
     <a href="CHANGELOG.en-US.md">Changelog</a> ·
     <a href="https://github.com/Yourkaikai/Melos/issues">Issues &amp; Feedback</a>
@@ -36,14 +36,14 @@
 
 </div>
 
-## Download Melos V2.0.23
+## Download Melos V2.0.24
 
 | Channel | Recommended File | Notes |
 | --- | --- | --- |
-| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.23.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.23/Melos-Setup-V2.0.23.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
-| **Portable ZIP** | [Download `Melos-V2.0.23-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.23/Melos-V2.0.23-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
-| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.23/Melos-Setup-V2.0.23.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.23/Melos-V2.0.23-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
-| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.23.exe` is missing from the folder. |
+| **GitHub Direct (Recommended)** | [Download `Melos-Setup-V2.0.24.exe`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-Setup-V2.0.24.exe) (123.2 MiB) | Per-user install by default, one-click updates in the app |
+| **Portable ZIP** | [Download `Melos-V2.0.24-win-x64.zip`](https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-V2.0.24-win-x64.zip) (146.5 MiB) | Extract the whole archive and run `AFMediaBar.exe`. By default it shares settings with the installed app for the same Windows user. |
+| **China mirror (CNB)** | [Installer](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.24/Melos-Setup-V2.0.24.exe) · [Portable ZIP](https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.24/Melos-V2.0.24-win-x64.zip) | No sign-in required. Same SHA-256 as the GitHub files. |
+| **Mainland China mirror** | [Quark Drive (no passcode)](https://pan.quark.cn/s/2d22fe9c3d2a) | Use GitHub if `Melos-Setup-V2.0.24.exe` is missing from the folder. |
 | **Interactive Website** | [yourkaikai.github.io/Melos](https://yourkaikai.github.io/Melos/#download) | Interactive preview & download hub |
 
 > [!CAUTION]
@@ -86,7 +86,7 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 
 ## 3-Step Quick Start
 
-1. **Install**: Run **`Melos-Setup-V2.0.23.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
+1. **Install**: Run **`Melos-Setup-V2.0.24.exe`**. Melos includes .NET 10 and installs for the current user by default without administrator rights. Installing for all users requires administrator rights. If Visual C++ is missing, Microsoft's installer may ask for permission separately.
 2. **Play a song** in one of the supported players listed below. Ordinary browser tabs do not take over the capsule automatically.
 3. **No song title?** Right-click the Melos tray icon and choose **Switch media source**. If a player is listed with a troubleshooting message, select that entry. Otherwise, choose **Can't see song title? Connection guide**. Follow the steps for your player, then select **Done, reconnect now**.
 
@@ -97,11 +97,11 @@ Windows 11 centers your taskbar icons and leaves the far left empty; dual-monito
 <details>
 <summary><b>How do I check my download?</b></summary>
 
-The **V2.0.23 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.23 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.23).
+The **V2.0.24 Windows installer is unsigned**. Open PowerShell in the download folder. Compare the result of this command with the matching entry in `SHA256SUMS.txt` on the [V2.0.24 release page](https://github.com/Yourkaikai/Melos/releases/tag/V2.0.24).
 
 ```powershell
-Get-FileHash .\Melos-Setup-V2.0.23.exe -Algorithm SHA256
-# 26e08b78680b5f9e802e8e16c8b82b9e91b9ea61b3c76bbf7ca73eac68ca87e3
+Get-FileHash .\Melos-Setup-V2.0.24.exe -Algorithm SHA256
+# 4e02a690efd47b6d5e1db70a3f7c193d9a8d2125da9c20b8fed13778bb1721e1
 ```
 
 A matching checksum confirms that the file contents agree. If the values differ or Windows blocks the installer, stop the installation, leave Windows protection enabled and report the filename and warning to the project.
@@ -176,7 +176,7 @@ Melos uses public Windows APIs and official local player APIs to read playback a
 
 ### Code signing policy
 
-The V2.0.23 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
+The V2.0.24 Windows installer is unsigned. For details about the signing program, see [SignPath.io](https://signpath.io/) and the [SignPath Foundation](https://signpath.org/).
 
 - **Team roles**:
   - **Authors**: [Yourkaikai](https://github.com/Yourkaikai)
@@ -186,7 +186,7 @@ The V2.0.23 Windows installer is unsigned. For details about the signing program
 
 ## Building from Source
 
-Use the [V2.0.23 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.23/Melos-V2.0.23-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.23.zip).
+Use the [V2.0.24 source package](https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-V2.0.24-source.zip) to build and test the desktop app. For work on the website, download the [full repository](https://github.com/Yourkaikai/Melos/archive/refs/tags/V2.0.24.zip).
 
 You need Windows, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and PowerShell. Run from the repository root:
 
