@@ -1,23 +1,17 @@
 {
-  "version": "V2.0.24",
-  "title": "Melos V2.0.24",
-  "installerFilename": "Melos-Setup-V2.0.24.exe",
-  "portableFilename": "Melos-V2.0.24-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.24-source.zip",
+  "version": "V2.0.25",
+  "title": "Melos V2.0.25",
+  "installerFilename": "Melos-Setup-V2.0.25.exe",
+  "portableFilename": "Melos-V2.0.25-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.25-source.zip",
   "changelog": [
-    "改善汽水音乐在歌曲结束时的切歌响应。切歌前会核对当前歌曲，减少重复跳歌和卡顿。",
-    "改善打开开始菜单、点击任务栏和退出全屏后，胶囊被遮住或没有及时恢复的问题。",
-    "改善酷狗音乐切歌、长时间暂停后歌词停在开头的问题。",
-    "提高深色卡片、纯色背景下歌词和间奏提示的对比度。",
-    "同一句粤语歌词有两种注音时，优先显示不带声调数字的版本。只有一份注音时保留原样。",
-    "改进封面加载。网易云缩略图失效时会尝试原图，仍找不到合适封面时可从 QQ 音乐补查。"
+    "改善点击开始菜单或任务栏图标时胶囊短暂消失的问题，尤其是在高刷新率屏幕上。",
+    "如果弹出菜单后胶囊仍被任务栏遮住，Melos 会重新检查可用空间，尝试自动恢复显示。",
+    "先开 Melos 再开汽水音乐时，Melos 会等几秒再读取播放栏和收藏状态，减少启动时的卡顿。"
   ],
   "englishChangelog": [
-    "Improved track changes in Soda Music at the end of a song. Melos checks which track is still playing before sending a queued skip.",
-    "Improved taskbar capsule visibility after opening Start, clicking the taskbar or leaving full screen.",
-    "Improved lyric timing in KuGou Music after switching tracks or resuming from a long pause.",
-    "Increased contrast for lyrics and interlude cues on dark cards and solid backgrounds.",
-    "When two Cantonese readings are available for a line, Melos prefers the one without tone numbers. A sole reading stays intact.",
-    "Improved cover loading. Melos can try the original NetEase image when a thumbnail fails and look up a matching release on QQ Music if artwork is still missing."
+    "Reduced brief flickers of the capsule when clicking Start or a taskbar icon, especially on high refresh rate displays.",
+    "If the taskbar still obscures the capsule after a menu opens, Melos checks the available space again and tries to bring the capsule back.",
+    "When Soda Music starts while Melos is running, Melos waits a few seconds before reading playback and favorite status to reduce startup stalls."
   ]
 }
