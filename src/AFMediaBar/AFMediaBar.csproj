@@ -23,8 +23,8 @@
     <AssemblyTitle>Melos</AssemblyTitle>
     <Product>Melos</Product>
     <Description>Music controls, synchronized lyrics and audio visualization for the Windows taskbar.</Description>
-    <Version>2.0.24</Version>
-    <ReleaseDisplayVersion>V2.0.24</ReleaseDisplayVersion>
+    <Version>2.0.25</Version>
+    <ReleaseDisplayVersion>V2.0.25</ReleaseDisplayVersion>
     <InformationalVersion>$(ReleaseDisplayVersion)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Yourkaikai</Authors>

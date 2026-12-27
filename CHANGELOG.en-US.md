@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.25
+
+- Reduced brief flickers of the capsule when clicking Start or a taskbar icon, especially on high refresh rate displays.
+- If the taskbar still obscures the capsule after a menu opens, Melos checks the available space again and tries to bring the capsule back.
+- When Soda Music starts while Melos is running, Melos waits a few seconds before reading playback and favorite status to reduce startup stalls.
+
 ## V2.0.24
 
 - Improved track changes in Soda Music at the end of a song. Melos checks which track is still playing before sending a queued skip.
