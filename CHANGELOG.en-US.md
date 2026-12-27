@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## V2.0.24
+
+- Improved track changes in Soda Music at the end of a song. Melos checks which track is still playing before sending a queued skip.
+- Improved taskbar capsule visibility after opening Start, clicking the taskbar or leaving full screen.
+- Improved lyric timing in KuGou Music after switching tracks or resuming from a long pause.
+- Increased contrast for lyrics and interlude cues on dark cards and solid backgrounds.
+- When two Cantonese readings are available for a line, Melos prefers the one without tone numbers. A sole reading stays intact.
+- Improved cover loading. Melos can try the original NetEase image when a thumbnail fails and look up a matching release on QQ Music if artwork is still missing.
+
 ## V2.0.23
 
 - Use local lyrics across players. Choose a folder under Settings → Lyrics → Lyrics sources. Melos checks it and its subfolders for a matching LRC file before trying your other sources.

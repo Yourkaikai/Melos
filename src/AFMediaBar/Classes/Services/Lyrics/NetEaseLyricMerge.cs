@@ -49,12 +49,12 @@ public static class NetEaseLyricMerge
             var document = LyricsTextParser.Parse(
                 candidate,
                 wordLevel?.Ytlrc?.Lyric,
-                wordLevel?.Yromalrc?.Lyric,
+                Normalize(wordLevel?.Yromalrc?.Lyric) ?? Normalize(legacy?.Yromalrc?.Lyric),
                 request,
                 request.DurationSeconds,
                 request.FilterInfoLines,
                 legacy?.Tlyric?.Lyric,
-                legacy?.Romalrc?.Lyric);
+                Normalize(legacy?.Romalrc?.Lyric) ?? Normalize(wordLevel?.Romalrc?.Lyric));
             if (document.Lines.Count > 0)
             {
                 return new LyricsResult(sourceName, document, matchScore);

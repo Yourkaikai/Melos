@@ -158,6 +158,12 @@ public static class SolidCardThemePalette
         return Color.FromArgb((byte)lo, opaque.R, opaque.G, opaque.B);
     }
 
+    internal static double MinimumTextOpacity(Color ink, Color surface)
+    {
+        var minimum = ContrastInk(Color.FromArgb(0, ink.R, ink.G, ink.B), surface);
+        return Math.Clamp(minimum.A / (double)Math.Max(1, (int)ink.A), 0, 1);
+    }
+
     internal static PanelColorFieldPolicy.ColorFieldPalette SystemPalette()
     {
         var surface = System.Windows.SystemColors.WindowColor;

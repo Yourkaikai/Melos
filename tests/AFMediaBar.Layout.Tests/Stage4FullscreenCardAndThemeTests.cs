@@ -21,6 +21,59 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class Stage4FullscreenCardAndThemeTests
 {
     [TestMethod]
+    public void Bug1368_SolidThemesDoNotFadeThroughAnUnreadableMidpoint()
+    {
+        var dark = SolidCardThemePalette.BuildColorFieldPalette(Colors.Black);
+        var light = SolidCardThemePalette.BuildColorFieldPalette(Colors.White);
+        Assert.IsTrue(PanelColorFieldPolicy.CanBlend(dark,
+            SolidCardThemePalette.BuildColorFieldPalette(Color.FromRgb(22, 28, 35))));
+        Assert.IsFalse(PanelColorFieldPolicy.CanBlend(dark, light));
+        Assert.IsFalse(PanelColorFieldPolicy.CanBlend(light, dark));
+        double worst = Enumerable.Range(0, 101).Min(i => PanelArtworkPalettePolicy.ContrastRatio(
+            PerceptualColorAnimation.Lerp(dark.LyricSung, light.LyricSung, i / 100d),
+            PerceptualColorAnimation.Lerp(dark.FieldMid, light.FieldMid, i / 100d)));
+        Assert.IsTrue(worst < 1.1, $"Expected an unreadable intermediate frame, got {worst}");
+    }
+
+    [STATestMethod]
+    public void Bug1368_TranslationKeepsContrastAfterApplyingTheHostOpacity()
+    {
+        for (int i = 0; i <= 255; i++)
+        {
+            var surface = Color.FromRgb((byte)i, (byte)i, (byte)i);
+            var ink = SolidCardThemePalette.BuildColorFieldPalette(surface).LyricContext;
+            double opacity = Math.Max(.78, SolidCardThemePalette.MinimumTextOpacity(ink, surface));
+            ink.A = (byte)Math.Round(ink.A * opacity);
+            double ratio = PanelArtworkPalettePolicy.ContrastRatio(CapsuleContrastPolicy.Composite(ink, surface), surface);
+            Assert.IsTrue(ratio >= 4.5, $"{surface} {ink} {ratio}");
+        }
+        if (Environment.GetEnvironmentVariable("MELOS_AUDIT_VISUALS") is not { Length: > 0 } path) return;
+        var rows = new System.Windows.Controls.StackPanel();
+        foreach (byte value in new byte[] { 22, 117, 248 })
+        {
+            var field = SolidCardThemePalette.BuildColorFieldPalette(Color.FromRgb(value, value, value));
+            var row = new System.Windows.Controls.StackPanel { Background = new SolidColorBrush(field.FieldMid), Height = 66 };
+            row.Children.Add(new System.Windows.Controls.TextBlock { Text = "今日天氣好", FontSize = 18,
+                Margin = new Thickness(18, 9, 0, 2), Foreground = new SolidColorBrush(field.LyricSung) });
+            row.Children.Add(new System.Windows.Controls.TextBlock { Text = "gam jat tin hei hou", FontSize = 11.25,
+                Margin = new Thickness(18, 0, 0, 0), Foreground = new SolidColorBrush(field.LyricContext),
+                Opacity = Math.Max(.78, SolidCardThemePalette.MinimumTextOpacity(field.LyricContext, field.FieldMid)) });
+            rows.Children.Add(row);
+        }
+        VisualTreeHelper.SetRootDpi(rows, new DpiScale(2, 2));
+        rows.Measure(new Size(260, 198));
+        rows.Arrange(new Rect(0, 0, 260, 198));
+        rows.UpdateLayout();
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap(520, 396, 192, 192, PixelFormats.Pbgra32);
+        image.Render(rows);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        System.IO.Directory.CreateDirectory(path);
+        using var stream = System.IO.File.Create(System.IO.Path.Combine(path, "solid-translation.png"));
+        encoder.Save(stream);
+    }
+
+    [TestMethod]
     public void Bug408_ManualGraysKeepTheSolidSurfaceAndAllForegroundChannelsNeutral()
     {
         for (int level = 0; level <= 255; level++)

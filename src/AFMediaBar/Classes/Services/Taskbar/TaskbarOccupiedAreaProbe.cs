@@ -1036,7 +1036,7 @@ public sealed class TaskbarOccupiedAreaProbe : ITaskbarOccupiedAreaProbe
         return false;
     }
 
-    private static bool IsWindowCloaked(IntPtr hwnd)
+    internal static bool IsWindowCloaked(IntPtr hwnd)
     {
         try
         {

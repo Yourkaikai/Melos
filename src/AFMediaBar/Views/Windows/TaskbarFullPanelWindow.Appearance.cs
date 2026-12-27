@@ -124,7 +124,6 @@ public partial class TaskbarFullPanelWindow
         bool animate = _hasArtworkPalette && !focusChanged && IsVisible && !_isClosing &&
             ResolvePanelMotion().UseDecorativeEffects && PanelMotionStrength > 0;
         bool hadPalette = _hasArtworkPalette;
-        bool previousLightSurface = _activeColorField.IsLightSurface;
         double scale = .65 + .35 * Math.Clamp(PanelMotionStrength, 0, 1);
         var fieldDuration = TimeSpan.FromMilliseconds(460 * scale);
         var detailDuration = TimeSpan.FromMilliseconds(420 * scale);
@@ -180,8 +179,7 @@ public partial class TaskbarFullPanelWindow
                 field = PanelColorFieldPolicy.Soften(field);
             // Cross-fading light text on dark into dark text on light necessarily
             // passes through equal luminance. Commit both together on a polarity flip.
-            if (hadPalette && (field.IsLightSurface != previousLightSurface ||
-                field.UsesCloudPink != _activeColorField.UsesCloudPink)) animate = false;
+            if (hadPalette && !PanelColorFieldPolicy.CanBlend(_activeColorField, field)) animate = false;
             field = PanelColorFieldPolicy.EnsureActiveHeart(field);
             if (field.UsesCloudPink || TitleText.Effect is Components.AlbumInkContour)
             {
@@ -190,6 +188,7 @@ public partial class TaskbarFullPanelWindow
                 KineticLyricStage.Effect = contour;
             }
             _activeColorField = field;
+            SetTranslationOpacityFloor(0);
             var panoramaShade = field.IsLightSurface
                 ? Mix(field.FieldEnd, Colors.White, 0.72)
                 : Mix(field.FieldMid, Color.FromRgb(10, 8, 13), 0.68);

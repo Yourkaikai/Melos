@@ -15,6 +15,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     private readonly Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> _invoke;
     private readonly SemaphoreSlim _access = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _activeScan;
     private MediaSnapshot? _current;
     private SodaClientReading? _previous;
     private DateTimeOffset _lastRead;
@@ -63,13 +64,24 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     {
         if (native == _native) return;
         _native = native;
-        _generation++;
+        InvalidateScan();
         if (native)
         {
             _timer.Stop();
             Clear();
         }
-        else Start();
+        else
+        {
+            // SMTC can disappear briefly between songs while the footer is rebuilding.
+            _nextPollAt = Math.Max(_nextPollAt, Environment.TickCount64 + 500);
+            Start();
+        }
+    }
+
+    private void InvalidateScan()
+    {
+        _generation++;
+        _activeScan?.Cancel();
     }
 
     public void Start() => ForceRefreshNow();
@@ -79,7 +91,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         if (_disposed || _native || _pruneLevel >= MemoryPruneLevel.DisplayOff) return;
         if (!MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter))
         {
-            _generation++;
+            InvalidateScan();
             _timer.Stop();
             Clear();
             return;
@@ -94,7 +106,7 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         if (level >= MemoryPruneLevel.DisplayOff)
         {
             StopEnrichment();
-            _generation++;
+            InvalidateScan();
             _timer.Stop();
         }
         else ForceRefreshNow();
@@ -111,10 +123,22 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         var started = Environment.TickCount64;
         if (started < _nextPollAt) { ForceRefreshNow(); return; }
         if (!_access.Wait(0)) return;
+        // A system session can disappear just after a command. Check inside the
+        // shared gate, then leave it free during the renderer's settle interval.
+        int delay = SodaClientControls.PassiveReadDelay();
+        if (delay > 0)
+        {
+            _access.Release();
+            _nextPollAt = Environment.TickCount64 + delay;
+            ForceRefreshNow();
+            return;
+        }
         int generation = _generation;
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _activeScan = scan;
         try
         {
-            if (!await RunExclusiveAsync(PollAsync, _lifetime.Token, () =>
+            if (!await RunExclusiveAsync(PollAsync, scan.Token, () =>
             {
                 if (generation != _generation || _disposed) return;
                 // Space stalled probe starts by at least one slow polling interval,
@@ -128,12 +152,16 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
                 _timer.Interval = TimeSpan.FromMilliseconds(3500);
             }
         }
-        catch (OperationCanceledException) when (_disposed) { }
+        catch (OperationCanceledException) when (scan.IsCancellationRequested) { }
         catch (ObjectDisposedException) when (_disposed) { }
         catch (Exception ex)
         {
             AppLogService.Current?.Info("SodaSource", $"Poll failed: {ex.GetType().Name}");
             if (!_disposed && generation == _generation) _timer.Interval = TimeSpan.FromMilliseconds(3500);
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeScan, scan)) _activeScan = null;
         }
 
         async Task<bool> PollAsync(CancellationToken token)

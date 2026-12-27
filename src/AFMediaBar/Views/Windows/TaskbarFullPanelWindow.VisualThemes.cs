@@ -92,6 +92,19 @@ public partial class TaskbarFullPanelWindow
         });
     }
 
+    private double _translationOpacityFloor;
+    private double TranslationRestOpacity => Math.Max(0.84, _translationOpacityFloor);
+
+    private void SetTranslationOpacityFloor(double floor)
+    {
+        if (_translationOpacityFloor == floor) return;
+        _translationOpacityFloor = floor;
+        if (PanelTranslationLyric is null || _panelLyricGlide is not null || EmphasizesNextLyric ||
+            (ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro)) return;
+        Components.GlassControlMotion.Animate(PanelTranslationLyric, OpacityProperty,
+            TranslationRestOpacity, TimeSpan.Zero, false);
+    }
+
     private void ApplySolidColorTheme(bool animate)
     {
         if (_isClosing || _surfaceDisposed)
@@ -105,12 +118,12 @@ public partial class TaskbarFullPanelWindow
             fromArtwork: PanelPreferences.SolidFollowArtwork && _snapshot.Artwork is not null,
             highContrast: SystemParameters.HighContrast);
         bool neutral = field.UsesNeutralSolidInk;
+        animate &= !SystemParameters.HighContrast && PanelColorFieldPolicy.CanBlend(_activeColorField, field);
         if (_activeColorField.UsesCloudPink)
-        {
-            animate = false;
             TitleText.Effect = KineticLyricStage.Effect = null;
-        }
         _activeColorField = field;
+        SetTranslationOpacityFloor(SystemParameters.HighContrast ? 1 :
+            SolidCardThemePalette.MinimumTextOpacity(field.LyricContext, field.FieldMid));
 
         // 关闭 GPU 流体着色器、环境光云与高光薄纱，确保零着色器开销与纯净单色表面。
         // Disable the GPU GradFlow shader, floating ambient orbs, and specular sheen for a clean solid backdrop.

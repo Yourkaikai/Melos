@@ -28,6 +28,40 @@ public static class LyricLanguagePresentationPolicy
     internal static LyricsLanguageMode OutsideCapsule(LyricsLanguageMode mode) =>
         mode == LyricsLanguageMode.TranslationFirst ? LyricsLanguageMode.Bilingual : mode;
 
+    // Only compare two readings of the same Han line. Keep the source text intact,
+    // including tones when no matching plain reading exists.
+    internal static bool PreferPlainReading(string original, string numbered, string plain)
+    {
+        if (plain.Length == 0 || !numbered.AsSpan().ContainsAnyInRange('1', '6')) return false;
+        int count = 0;
+        foreach (char c in original)
+        {
+            if (c is >= '\u3400' and <= '\u9fff') count++;
+            else if (!char.IsWhiteSpace(c) && !char.IsPunctuation(c)) return false;
+        }
+        return count >= 2 && MatchesReading(numbered, true, count) && MatchesReading(plain, false, count);
+
+        static bool MatchesReading(ReadOnlySpan<char> text, bool toned, int remaining)
+        {
+            foreach (var part in text.SplitAny(" \t\r\n,.;:!?，。；：！？、…-"))
+            {
+                var token = text[part];
+                if (token.IsEmpty) continue;
+                if (toned)
+                {
+                    if (token[^1] is < '1' or > '6') return false;
+                    token = token[..^1];
+                }
+                if (--remaining < 0 || token.Length is 0 or > 7 ||
+                    (!token.ContainsAny("aeiouyAEIOUY") && !token.Equals("ng", StringComparison.OrdinalIgnoreCase) &&
+                     !token.Equals("m", StringComparison.OrdinalIgnoreCase))) return false;
+                foreach (char c in token)
+                    if (!char.IsAsciiLetter(c)) return false;
+            }
+            return remaining == 0;
+        }
+    }
+
     /// <summary>
     /// 按给定语言模式解析单句歌词的主行文本、副行文本与高亮时间轴。
     /// Resolves the primary text, secondary text, and highlight timing line for one lyric line under the given language mode.
@@ -64,6 +98,8 @@ public static class LyricLanguagePresentationPolicy
             default:
             {
                 string secondary = translation.Length > 0 && translation != original ? translation : romanization;
+                if (secondary == translation && PreferPlainReading(original, translation, romanization))
+                    secondary = romanization;
                 if (string.Equals(secondary, original, StringComparison.Ordinal))
                     secondary = string.Empty;
                 return new LyricDisplayContent(original, secondary, line, UsedTranslationAsPrimary: false);

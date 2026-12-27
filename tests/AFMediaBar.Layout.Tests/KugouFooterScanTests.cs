@@ -31,6 +31,32 @@ public sealed class KugouFooterScanTests
     }
 
     [STATestMethod]
+    public void Bug1373_TransportCanExposeClockAsValueOrNestedNextToItsButtons()
+    {
+        var play = new Node { Role = 43, Label = "暂停" };
+        var next = new Node { Role = 43, Label = "下一首" };
+        var clock = new Node { Role = 41, Label = "播放时间", ClockValue = "01:13 / 03:25" };
+        var ordinary = new Node { Role = 41, Label = "01:13 / 03:25" };
+        var slider = new Node { IsProgress = true };
+        var acquired = new List<IAccessible>();
+        foreach (var panel in new[] { new Node(slider, clock), new Node(play, next, new Node(ordinary)),
+            new Node(play, next, clock) })
+        {
+            Assert.IsTrue(KugouClientControls.TryReadCaptionPanel(new Node(panel), CancellationToken.None,
+                acquired, out var position, out var duration, out var conflict));
+            Assert.AreEqual(73d, position);
+            Assert.AreEqual(205d, duration);
+            Assert.IsFalse(conflict);
+        }
+        var other = new Node { Role = 41, Label = "00:22 / 04:00" };
+        foreach (var panel in new[] { new Node(play, next, new Node(ordinary) { Label = "内嵌页" }),
+            new Node(play, next, new Node(ordinary, other)), new Node(play, new Node(ordinary)),
+            new Node(ordinary), new Node(play, next, new Node(ordinary) { Label = "播放列表" }) })
+            Assert.IsFalse(KugouClientControls.TryReadCaptionPanel(new Node(panel), CancellationToken.None,
+                acquired, out _, out _, out _));
+    }
+
+    [STATestMethod]
     public void Bug936_ExpandedTransportClockWithoutSliderIsReadOnlyAndNotAPlaylistTime()
     {
         var elapsed = new Node { Role = 41, Label = "01:13 / 03:25" };
@@ -85,7 +111,8 @@ public sealed class KugouFooterScanTests
         public string get_accHelp(object child) => throw new NotSupportedException();
         public int get_accHelpTopic(out string file, object child) => throw new NotSupportedException();
         public string get_accKeyboardShortcut(object child) => throw new NotSupportedException();
-        public string get_accValue(object child) => throw new NotSupportedException();
+        public string ClockValue { get; init; } = "";
+        public string get_accValue(object child) => ClockValue;
         public void set_accName(object child, string value) => throw new NotSupportedException();
         public void set_accValue(object child, string value) => throw new NotSupportedException();
         public void accSelect(int flags, object child) => throw new NotSupportedException();

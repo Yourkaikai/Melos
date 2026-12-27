@@ -572,7 +572,7 @@ public partial class TaskbarFullPanelWindow
 
             if (PanelTranslationShift is not null)
                 PanelTranslationShift.Y = glide.FlatScroll ? 0 : (forward ? 2.5 : -2.5) * remaining;
-            PanelTranslationLyric.Opacity = 0.58 + 0.26 * eased;
+            PanelTranslationLyric.Opacity = 0.58 + (TranslationRestOpacity - 0.58) * eased;
             return;
         }
 
@@ -654,7 +654,7 @@ public partial class TaskbarFullPanelWindow
         if (PanelTranslationShift is not null)
             PanelTranslationShift.Y = (forward ? 3.5 : -3.5) * (1.0 - subEase);
         double startSubOpacity = glide.CarriedActiveSubLyric ? 0.54 : 0.22;
-        PanelTranslationLyric.Opacity = startSubOpacity + (0.84 - startSubOpacity) * subEase;
+        PanelTranslationLyric.Opacity = startSubOpacity + (TranslationRestOpacity - startSubOpacity) * subEase;
     }
 
     private static void ApplyFlatContextPose(
@@ -752,7 +752,7 @@ public partial class TaskbarFullPanelWindow
         }
         if (!glide.PreviewEntry && !EmphasizesNextLyric && (!ShowsMelody || _melodyMode != PanelMelodyStageMode.Outro))
         {
-            PanelTranslationLyric.Opacity = 0.84;
+            PanelTranslationLyric.Opacity = TranslationRestOpacity;
             if (PanelTranslationShift is not null) PanelTranslationShift.Y = 0;
         }
         ApplyRestingDrumGeometry();

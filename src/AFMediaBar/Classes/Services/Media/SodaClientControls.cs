@@ -48,6 +48,12 @@ internal static class SodaClientControls
         bool? confirmation = null) =>
         Access(null, track, token, target, confirmation);
 
+    internal static bool CanUseSkipButton(object? state)
+    {
+        const int unavailable = 0x1, busy = 0x800;
+        return state is not int flags || (flags & (unavailable | busy)) == 0;
+    }
+
     internal static bool Invoke(MediaTransportCommand command, MediaSnapshot track, CancellationToken token, Func<bool> canSend)
     {
         int button = command switch
@@ -124,8 +130,12 @@ internal static class SodaClientControls
             {
                 if (!Responsive(player) || canSend?.Invoke() != true) return null;
                 token.ThrowIfCancellationRequested();
+                if (index is 0 or 2 && !CanUseSkipButton(controls[index].Accessible.get_accState(0))) return null;
                 if (!PlayerWindowAccess.CanControl(player.Pid) || !canSend()) return null;
+                if (index is 0 or 2)
+                    AppLogService.Current?.Info("Transport", $"Soda {(index == 2 ? "next" : "previous")} dispatch=footer");
                 token.ThrowIfCancellationRequested();
+                if (!canSend()) return null;
                 try { controls[index].Accessible.accDoDefaultAction(0); }
                 finally { LetRendererSettle(); }
                 return new(track.Title, track.Artist, null, null, null);

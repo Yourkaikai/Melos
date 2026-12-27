@@ -391,7 +391,8 @@ internal sealed partial class GameCapsuleWindow : Window
 
     internal bool IsGameOverlay(nint foreground)
     {
-        if (foreground == 0 || foreground == _foreground || !Automatic || !NativeMethods.IsWindowVisible(_foreground)) return false;
+        if (foreground == 0 || foreground == _foreground || !Automatic ||
+            !DisplayMonitorService.IsVisibleOnDesktop(_foreground) || NativeMethods.IsIconic(_foreground)) return false;
         return IsSystemGameOverlay(foreground);
     }
 

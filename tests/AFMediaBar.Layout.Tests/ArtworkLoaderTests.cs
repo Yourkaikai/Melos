@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using AFMediaBar.Classes.Services;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AFMediaBar.Classes.Utils;
@@ -89,6 +91,99 @@ public sealed class ArtworkLoaderTests
         Assert.IsTrue(image.IsFrozen);
         Assert.AreEqual(2, image.PixelWidth);
         Assert.IsTrue(ArtworkLoader.TryGetThumbnailHash(image, out _));
+    }
+
+    private sealed class CoverHandler(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        internal List<string> Calls { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var uri = request.RequestUri!;
+            Calls.Add(uri.AbsoluteUri);
+            return Task.FromResult(respond(uri));
+        }
+    }
+
+    [TestMethod]
+    public async Task Bug1374_OnlyExactQQAlbumUrlsUseTheCatalogAndNeverFollowRedirects()
+    {
+        const string prefix = "https://y.gtimg.cn/music/photo_new/T002R800x800M000";
+        const string cover = prefix + "Album123.jpg";
+        foreach (var untrusted in new[] { prefix + ".jpg", prefix + "../a.jpg", cover + "?url=x",
+            prefix + "a%2Fb.jpg", prefix + new string('a', 49) + ".jpg",
+            cover.Replace("https:", "http:"), cover.Replace(".cn/", ".cn.example/"), cover + "#x" })
+            Assert.IsFalse(OnlineArtworkService.IsQQAlbumUrl(untrusted));
+        Assert.IsTrue(OnlineArtworkService.IsQQAlbumUrl(cover));
+        using var redirect = new CoverHandler(_ => new HttpResponseMessage(HttpStatusCode.Redirect)
+            { Headers = { Location = new Uri("https://other.example/cover.jpg") } });
+        using var client = new HttpClient(redirect);
+        Assert.IsNull(await OnlineArtworkService.DownloadCatalogImageAsync(cover, default, client));
+        CollectionAssert.AreEqual(new[] { cover }, redirect.Calls);
+        var png = CreatePng();
+        using var valid = new CoverHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new ByteArrayContent(png) });
+        using var catalog = new HttpClient(valid);
+        var image = await OnlineArtworkService.DownloadCatalogImageAsync(cover, default, catalog);
+        Assert.IsNotNull(image);
+        Assert.IsTrue(image.IsFrozen);
+        CollectionAssert.AreEqual(new[] { cover }, valid.Calls);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Bug1370_AlbumArtworkRetainsOriginalForResizeFailure(bool corrupt)
+    {
+        using var doc = JsonDocument.Parse("""{"songs":[{"album":{"name":"Live","picUrl":"https://p1.music.126.net/a.jpg"}}]}""");
+        Assert.IsNull(OnlineArtworkService.ReadNetEaseArtworkUrl(doc.RootElement, "Studio"));
+        var raw = OnlineArtworkService.ReadNetEaseArtworkUrl(doc.RootElement, "Live");
+        Assert.AreEqual("https://p1.music.126.net/a.jpg", raw);
+        var png = CreatePng();
+        var handler = new CoverHandler(uri => uri.Query.Length == 0
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(png) }
+            : corrupt ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(handler);
+        var image = await ArtworkLoader.GetImageFromUrlAsync(raw!, default, client);
+        CollectionAssert.AreEqual(new[] { raw + "?param=800y800", raw }, handler.Calls);
+        Assert.IsNotNull(image);
+        Assert.IsTrue(image.IsFrozen);
+    }
+
+    [TestMethod]
+    [DataRow("?param=300y300", 1)]
+    [DataRow("?signature=abc", 1)]
+    [DataRow("", 2)]
+    public async Task Bug1370_ExistingQueriesAndRedirectsNeverRetryTheSameAddress(string query, int calls)
+    {
+        const string raw = "https://p1.music.126.net/a.jpg";
+        var handler = new CoverHandler(uri => uri.Query == "?param=800y800"
+            ? new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri(raw) } }
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(handler);
+        Assert.IsNull(await ArtworkLoader.GetImageFromUrlAsync(raw + query, default, client));
+        Assert.AreEqual(calls, handler.Calls.Count);
+        Assert.AreEqual(raw + query, handler.Calls[^1]);
+    }
+
+    [TestMethod]
+    public async Task Bug1370_CancelledResizeNeverStartsTheOriginalRequest()
+    {
+        using var stop = new CancellationTokenSource();
+        var handler = new CoverHandler(_ =>
+        {
+            stop.Cancel();
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(handler);
+        try
+        {
+            await ArtworkLoader.GetImageFromUrlAsync("https://p1.music.126.net/a.jpg", stop.Token, client);
+            Assert.Fail("Cancellation should propagate.");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Assert.AreEqual(1, handler.Calls.Count);
     }
 
     [TestMethod]

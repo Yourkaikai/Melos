@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Threading;
@@ -275,6 +276,7 @@ public sealed class SodaMusicContentionTests
                     provider.Prune(MemoryPruneLevel.DisplayOff);
                     provider.Prune(MemoryPruneLevel.None);
                 }
+                if (mode is "native" or "display") Assert.IsTrue(token.IsCancellationRequested);
                 if (mode == "timeout")
                 {
                     await Task.Delay(2300);
@@ -505,6 +507,94 @@ public sealed class SodaMusicContentionTests
                 CollectionAssert.AreEqual(wanted, calls, string.Join(", ", calls));
             }
             finally { continueClient.Set(); timer.Stop(); }
+        });
+
+    [TestMethod]
+    public void Bug1375_SkipRequiresAStableTrackAndDoesNotJumpTwiceAfterAutoAdvance()
+    {
+        var ended = MediaSnapshot.Disconnected with
+        {
+            IsConnected = true, SourceId = "SodaMusic.exe", Title = "A", Duration = 201, Position = 201
+        };
+        var next = ended with { Title = "B", Position = 0, IsPlaying = true };
+        Assert.IsTrue(MediaSessionService.CanSkipDisplayedSodaTrack(ended, ended));
+        Assert.IsFalse(MediaSessionService.CanSkipDisplayedSodaTrack(ended, next));
+        Assert.IsFalse(MediaSessionService.CanSkipDisplayedSodaTrack(ended, ended with { IsPlaybackChanging = true }));
+        Assert.IsFalse(MediaSessionService.CanSkipDisplayedSodaTrack(ended, ended with { Duration = 150 }));
+        Assert.IsFalse(MediaSessionService.CanSkipDisplayedSodaTrack(ended, null));
+        Assert.IsTrue(MediaSessionService.HasNewSodaTrack(ended, next));
+        Assert.IsFalse(MediaSessionService.HasNewSodaTrack(ended, ended));
+        Assert.IsFalse(MediaSessionService.HasNewSodaTrack(ended, next with { IsPlaybackChanging = true }));
+        Assert.IsFalse(MediaSessionService.HasNewSodaTrack(ended, next with { SourceId = "other" }));
+        Assert.IsFalse(MediaSessionService.HasNewSodaTrack(ended, next with { Title = "" }));
+    }
+
+    [TestMethod]
+    public void Bug1375_OnlyReadySkipButtonsReceiveCommandsIncludingAtEndOfTrack()
+    {
+        Assert.IsTrue(NativeMediaTransport.CanSkipSoda("next", Status.Stopped, true, false));
+        Assert.IsTrue(NativeMediaTransport.CanSkipSoda("previous", Status.Playing, false, true));
+        Assert.IsTrue(NativeMediaTransport.CanSkipSoda("next", null, null, null));
+        Assert.IsFalse(NativeMediaTransport.CanSkipSoda("next", Status.Changing, true, true));
+        Assert.IsFalse(NativeMediaTransport.CanSkipSoda("previous", Status.Closed, true, true));
+        Assert.IsFalse(NativeMediaTransport.CanSkipSoda("next", Status.Playing, false, true));
+        Assert.IsFalse(NativeMediaTransport.CanSkipSoda("previous", Status.Playing, true, false));
+        Assert.IsFalse(SodaClientControls.CanUseSkipButton(0x801));
+        Assert.IsFalse(SodaClientControls.CanUseSkipButton(0x800));
+        Assert.IsFalse(SodaClientControls.CanUseSkipButton(1));
+        Assert.IsTrue(SodaClientControls.CanUseSkipButton(4));
+        Assert.IsTrue(SodaClientControls.CanUseSkipButton(null));
+    }
+
+    [STATestMethod]
+    public void Bug1375_NaturalSongChangeDoesNotStartAFooterScanDuringAShortNativeGap() =>
+        RunWithDispatcher(async () =>
+        {
+            var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var provider = new SodaMusicMediaProvider(_ =>
+            {
+                firstRead.TrySetResult();
+                return new("A", "Singer", 200, 200, true);
+            }, (_, _, _, _) => false);
+            var native = MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, IsPlaying = true, SourceId = provider.PrimarySourceId, Title = "A"
+            };
+            provider.UpdateSessionSnapshot(native);
+            provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected);
+            provider.ForceRefreshNow();
+            await Task.Delay(230);
+            provider.UpdateSessionSnapshot(native with { Title = "B" });
+            Assert.IsFalse(firstRead.Task.IsCompleted);
+            provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected);
+            await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        });
+
+    [STATestMethod]
+    public void Bug1367_SessionDropoutDefersTheFooterWithoutHoldingTheCommandSlot() =>
+        RunWithDispatcher(async () =>
+        {
+            var firstRead = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var provider = new SodaMusicMediaProvider(_ =>
+            {
+                firstRead.TrySetResult(SodaClientControls.PassiveReadDelay());
+                return new SodaClientReading("A", "Artist", 21, 200, true);
+            }, (_, _, _, _) => false);
+            provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected with
+            {
+                IsConnected = true, IsPlaying = true, SourceId = provider.PrimarySourceId, Title = "A"
+            });
+            Assert.IsTrue(await SodaClientControls.SendSystemAsync(_ => Task.FromResult(true), () => true));
+            provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected);
+            await Task.Delay(220);
+            var slot = HoldRead(provider);
+            slot.Release();
+
+            // Another command renews the deadline while the first retry is pending.
+            Assert.IsTrue(await SodaClientControls.SendSystemAsync(_ => Task.FromResult(true), () => true));
+            provider.ForceRefreshNow();
+            Assert.AreEqual(0, await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(2)),
+                "The footer entered Chromium during a post-command repaint.");
         });
 
     [TestMethod]

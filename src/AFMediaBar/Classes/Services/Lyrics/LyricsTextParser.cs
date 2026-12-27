@@ -175,7 +175,7 @@ public static partial class LyricsTextParser
                 drafts[i] = draft with
                 {
                     Translation = draft.Translation ?? Choose(ms, slot, translations, fallbackTranslations),
-                    Romanization = draft.Romanization ?? Choose(ms, slot, romanizations, fallbackRomanizations)
+                    Romanization = draft.Romanization ?? Choose(ms, slot, romanizations, fallbackRomanizations, draft.Text)
                 };
             }
         }
@@ -227,10 +227,15 @@ public static partial class LyricsTextParser
     private sealed record Secondary(int Start, string Text, int Order);
 
     private static string? Choose(int owner, int slot, Dictionary<(int, int), Secondary>? preferred,
-        Dictionary<(int, int), Secondary>? fallback)
+        Dictionary<(int, int), Secondary>? fallback, string? readingFor = null)
     {
         var primary = preferred?.GetValueOrDefault((owner, slot));
         var other = fallback?.GetValueOrDefault((owner, slot));
+        if (readingFor is not null && primary is not null && other is not null)
+        {
+            if (LyricLanguagePresentationPolicy.PreferPlainReading(readingFor, primary.Text, other.Text)) return other.Text;
+            if (LyricLanguagePresentationPolicy.PreferPlainReading(readingFor, other.Text, primary.Text)) return primary.Text;
+        }
         // One centisecond is ordinary LRC rounding noise, not a reason to
         // discard the provider's preferred translation for a legacy copy.
         return primary is not null && (other is null ||

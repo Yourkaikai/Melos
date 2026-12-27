@@ -96,6 +96,9 @@ internal static class NativeMediaTransport
     internal static T? SelectTarget<T>(IReadOnlyList<T> matches, T? selectedOnAmbiguity) where T : class =>
         matches.Count switch { 0 => null, 1 => matches[0], _ => selectedOnAmbiguity };
 
+    internal static bool CanSkipSoda(string name, Status? status, bool? next, bool? previous) =>
+        status is not (Status.Changing or Status.Closed) && (name == "next" ? next : previous) != false;
+
     internal static string ResolveAction(string requested, Status? state, bool play, bool pause, bool toggle) =>
         requested switch
         {
@@ -143,13 +146,15 @@ internal static class NativeMediaTransport
         }, token), TimeSpan.FromSeconds(3));
 
     internal static async Task<bool> SendAsync(string name, string source, Session selected, Func<Session, Task<bool>> send,
-        Func<bool> stillSelected, Func<Session, Task> publish, Func<bool> canSend)
+        Func<bool> stillSelected, Func<Session, Task> publish, Func<bool> canSend,
+        Func<bool>? skipStillCurrent = null)
     {
         if (!MediaSourceFilterPolicy.IsAllowed(source, SettingsManager.Current.SmtcSourceFilter) || !stillSelected()) return false;
         var apple = IsAppleMusic(source);
         var soda = MediaSourceKindPolicy.MatchesSourceId(source, MediaSourceKindPolicy.SodaMusicIdFragments);
         // The full selection check and publication belong to WPF. The worker reads
-        // only version flags and uses one manager for both discovery and readback.
+        // only version flags and published snapshots, and uses one manager for both discovery and readback.
+        bool sodaSkip = soda && name is ("next" or "previous");
         var result = soda
             ? await SodaClientControls.SendSystemAsync(SendOnWorkerAsync, canSend)
             : await Commands.RunAsync(source, token => Task.Run(() => SendOnWorkerAsync(token), token),
@@ -161,7 +166,8 @@ internal static class NativeMediaTransport
         async Task<(bool Confirmed, Session? Observed)> SendOnWorkerAsync(CancellationToken token)
         {
             bool Current() => !token.IsCancellationRequested && canSend();
-            if (!Current() || !string.Equals(source, MediaSessionGuard.SourceId(selected), StringComparison.OrdinalIgnoreCase))
+            if (!Current() || (sodaSkip && skipStillCurrent?.Invoke() == false) ||
+                !string.Equals(source, MediaSessionGuard.SourceId(selected), StringComparison.OrdinalIgnoreCase))
                 return (false, null);
             var manager = await MediaSessionGuard.WaitForReadAsync(
                 GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), token).ConfigureAwait(false);
@@ -180,6 +186,14 @@ internal static class NativeMediaTransport
         Task<bool> SendCurrent(Session current, CancellationToken deadline)
         {
             var playback = current.GetPlaybackInfo();
+            // Check again after the asynchronous pre-skip metadata read. A successful
+            // skip must still be allowed to read the *new* track back.
+            if (sodaSkip && (!CanSkipSoda(name, playback?.PlaybackStatus, playback?.Controls?.IsNextEnabled,
+                    playback?.Controls?.IsPreviousEnabled) || skipStillCurrent?.Invoke() == false))
+            {
+                AppLogService.Current?.Info("Transport", $"Soda {name} withheld status={playback?.PlaybackStatus}");
+                return Task.FromResult(false);
+            }
             var action = !apple && playback?.Controls is { } controls
                 ? ResolveAction(name, playback.PlaybackStatus, controls.IsPlayEnabled, controls.IsPauseEnabled, controls.IsPlayPauseToggleEnabled)
                 : name;
@@ -188,6 +202,7 @@ internal static class NativeMediaTransport
             if (name == "play" && playback?.PlaybackStatus == Status.Playing ||
                          name == "pause" && playback?.PlaybackStatus is Status.Paused or Status.Stopped)
                 return Task.FromResult(true);
+            if (sodaSkip) AppLogService.Current?.Info("Transport", $"Soda {name} dispatch=system status={playback?.PlaybackStatus}");
             return action == name ? send(current) : action switch
             {
                 "toggle" => current.TryTogglePlayPauseAsync().AsTask(),
@@ -221,7 +236,9 @@ internal static class NativeMediaTransport
         if (!stillSelected()) return (false, false, null);
         // The outer player lane bounds the caller. Keep the lane until the real write completes.
         bool accepted = await send(session).ConfigureAwait(false);
-        if (!stillSelected()) return (accepted, false, null);
+        if (!stillSelected() || (!accepted && skip &&
+            MediaSourceKindPolicy.MatchesSourceId(source, MediaSourceKindPolicy.SodaMusicIdFragments)))
+            return (accepted, false, null);
         var deadline = Stopwatch.StartNew();
         do
         {

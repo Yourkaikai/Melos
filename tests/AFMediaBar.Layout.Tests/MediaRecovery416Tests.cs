@@ -35,6 +35,28 @@ public sealed class MediaRecovery416Tests
     private static string Media(string file) => Code("Classes/Services/Media/" + file + ".cs");
 
     [TestMethod]
+    public void Bug1373_ResumeReopensFastProbingOrPreservesTheRealPausePosition()
+    {
+        var service = Empty<MediaSessionService>();
+        var now = DateTimeOffset.UnixEpoch.AddHours(1);
+        var change = typeof(MediaSessionService).GetMethod("UpdateKugouClockForPlayback", Hidden)!;
+        Set(service, "_kugouMisses", 8);
+        Set(service, "_kugouReadAt", now);
+        change.Invoke(service, [true, now]);
+        Assert.AreEqual(default(DateTimeOffset), Get<DateTimeOffset>(service, "_kugouReadAt"));
+        Assert.AreEqual(450d, MediaSessionService.TimelineProbeDelay(
+            Get<int>(service, "_kugouMisses") + 1, true, false).TotalMilliseconds);
+
+        Set(service, "_lastResolvedSnapshot", MediaSnapshot.Disconnected with { PlaybackRate = 1.5 });
+        Set(service, "_kugouState", new KugouClientState(10, 200, now.AddSeconds(-2), default));
+        change.Invoke(service, [false, now]);
+        change.Invoke(service, [true, now.AddMinutes(6)]);
+        var restored = Get<KugouClientState>(service, "_kugouState");
+        Assert.AreEqual(13d, restored.Position);
+        Assert.AreEqual(now.AddMinutes(6), restored.UpdatedAt);
+    }
+
+    [TestMethod]
     public void Bug858_UnreadableTimelineIsBoundedWhileRetainingRecovery()
     {
         Assert.AreEqual(450, MediaSessionService.TimelineProbeDelay(0, true, false).TotalMilliseconds);

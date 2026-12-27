@@ -103,7 +103,7 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
             var read = await KugouClientControls.DiscoverAsync(_lifetime.Token);
             if (!CanPoll || generation != _generation) return;
             if (!Allowed) { Clear(); return; }
-            if (!read.Busy) Observe(read.Track);
+            ObserveDiscovery(read);
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Exception ex)
@@ -118,6 +118,15 @@ internal sealed class KugouMusicMediaProvider : IControllableMediaSourceProvider
                 _timer.Interval = TimeSpan.FromMilliseconds(_current is null ? 3000 :
                     _level == MemoryPruneLevel.Idle ? 2000 : 1000);
         }
+    }
+
+    internal void ObserveDiscovery(KugouClientControls.Discovery? read)
+    {
+        if (!CanPoll) return;
+        // A timed-out worker may keep Access indefinitely. Waiting for a second
+        // miss could leave the old track playing as every later scan reports busy.
+        if (read is null) Clear();
+        else if (!read.Value.Busy) Observe(read.Value.Track);
     }
 
     internal void Observe(KugouClientControls.Track? track)

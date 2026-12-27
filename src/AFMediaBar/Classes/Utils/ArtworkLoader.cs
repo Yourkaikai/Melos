@@ -330,14 +330,19 @@ internal static class ArtworkLoader
         try
         {
             var primaryUri = NormalizeArtworkUri(uri, 800);
-            using (var response = await GetPublicResponseAsync(client ?? HttpClient, primaryUri, cancellationToken).ConfigureAwait(false))
+            // The resize endpoint may itself redirect to the original. Never fetch a URL twice.
+            HashSet<Uri> visited = [];
+            using (var response = await GetPublicResponseAsync(client ?? HttpClient, primaryUri, visited, cancellationToken).ConfigureAwait(false))
             {
                 if (response.IsSuccessStatusCode)
-                    return await DecodeResponseAsync(response.Content, cancellationToken).ConfigureAwait(false);
+                {
+                    var image = await DecodeResponseAsync(response.Content, cancellationToken).ConfigureAwait(false);
+                    if (image is not null) return image;
+                }
             }
 
-            if (primaryUri == uri) return null;
-            using var fallback = await GetPublicResponseAsync(client ?? HttpClient, uri, cancellationToken).ConfigureAwait(false);
+            if (visited.Contains(uri)) return null;
+            using var fallback = await GetPublicResponseAsync(client ?? HttpClient, uri, visited, cancellationToken).ConfigureAwait(false);
             return fallback.IsSuccessStatusCode
                 ? await DecodeResponseAsync(fallback.Content, cancellationToken).ConfigureAwait(false)
                 : null;
@@ -388,10 +393,12 @@ internal static class ArtworkLoader
         catch { socket.Dispose(); throw; }
     }
 
-    private static async Task<HttpResponseMessage> GetPublicResponseAsync(HttpClient client, Uri uri, CancellationToken token)
+    private static async Task<HttpResponseMessage> GetPublicResponseAsync(
+        HttpClient client, Uri uri, HashSet<Uri> visited, CancellationToken token)
     {
-        for (int redirects = 0; redirects <= 3 && AllowsArtworkUrl(uri); redirects++)
+        for (int redirects = 0; redirects <= 3 && AllowsArtworkUrl(uri) && visited.Add(uri); redirects++)
         {
+            token.ThrowIfCancellationRequested();
             var response = await client.GetAsync(uri, token).ConfigureAwait(false);
             if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
             using (response)
@@ -404,7 +411,7 @@ internal static class ArtworkLoader
         throw new HttpRequestException("Invalid artwork location");
     }
 
-    private static async Task<BitmapImage?> DecodeResponseAsync(HttpContent content, CancellationToken token)
+    internal static async Task<BitmapImage?> DecodeResponseAsync(HttpContent content, CancellationToken token)
     {
         // GetAsync already buffered a bounded response. Borrow its seekable stream during
         // decode instead of copying the whole file. Only the current track may activate the hash.

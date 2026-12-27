@@ -193,6 +193,22 @@ public sealed class Stage4LyricsAndFontTests
     }
 
     [TestMethod]
+    [DataRow("你好", "nei5 hou2", "nei hou", "nei hou")]
+    [DataRow("你好", "nei5 hou2", null, "nei5 hou2")]
+    [DataRow("你好", "你好 2026", "nei hou", "你好 2026")]
+    [DataRow("你好", "Hello there", "nei5 hou2", "Hello there")]
+    [DataRow("你好", "Model3 v2", "nei hou", "Model3 v2")]
+    [DataRow("你好", "nei5 hou2", "hello", "nei5 hou2")]
+    [DataRow("こんにちは", "nei5 hou2", "nei hou", "nei5 hou2")]
+    public void Bug1372_FocusKeepsTranslationsAndSingleSourceReadings(
+        string text, string translation, string? romanization, string expected)
+    {
+        var line = new LyricLine(1, 3, text) { Translation = translation, Romanization = romanization };
+        Assert.AreEqual(expected, FocusLyricsWindow.ResolveFocusLineTranslation(line));
+        Assert.AreEqual(translation, line.Translation);
+    }
+
+    [TestMethod]
     public void FocusLineTranslationFiltersBlankAndDuplicateTranslations()
     {
         var translated = new LyricLine(0, 3, "You are my everything") { Translation = "  你是我的一切  " };

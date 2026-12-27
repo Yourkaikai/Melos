@@ -181,14 +181,14 @@ public sealed class TaskbarPlacementRecoveryTests
                 }
                 return IntPtr.Zero;
             });
-            Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, parent.Handle), initial, 1, out var stale), change);
+            Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, parent.Handle), initial, 1, null, out var stale, out _), change);
             Assert.IsTrue(entered, change);
             Assert.AreEqual(default(RECT), stale, change);
 
             var expected = change == "Parent" ? replacement.Handle : parent.Handle;
             Assert.AreEqual(IntPtr.Zero, GetParent(child.Handle), "Rebinding must leave the popup independent.");
             Assert.IsTrue(dock.TryGetTaskbarRect(expected, out var current));
-            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, expected), current, dock.Scale, out var fresh), change);
+            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(child.Handle, expected), current, dock.Scale, null, out var fresh, out _), change);
             Assert.AreEqual(current, fresh, change);
         }
     }
@@ -250,6 +250,125 @@ public sealed class TaskbarPlacementRecoveryTests
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+
+    [STATestMethod]
+    public void Bug1365_OnlyCloakedShellSurfacesMayBeSkippedWhenBoundsOverlap()
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var menu = TestTrayDocking.VisibleTray("Flyout");
+        Assert.IsTrue(GetWindowRect(tray.Handle, out var rect));
+        const int cloak = 13;
+        foreach (int requested in new[] { 0, 1, 0 })
+        {
+            int value = requested;
+            Assert.AreEqual(0, DwmSetWindowAttribute(menu.Handle, cloak, ref value, sizeof(int)));
+            Assert.IsTrue(IsWindowVisible(menu.Handle));
+            Assert.IsTrue(GetWindowRect(menu.Handle, out var current));
+            Assert.AreEqual(rect, current);
+            bool placed = false;
+            bool result = TaskbarDockService.AlignPastClearWindows(menu.Handle, tray.Handle, false,
+                _ => 0, _ => true, h => TaskbarDockService.IsClearOfTray(h, rect),
+                _ => { placed = true; return 0; });
+            Assert.AreEqual(requested == 1, result);
+            Assert.AreEqual(result, placed);
+        }
+    }
+
+    [STATestMethod]
+    public void Bug1371_CloakedOwnerCannotSupplyFullscreenCoverageToItsPopup()
+    {
+        using var owner = new HwndSource(new HwndSourceParameters("Video owner", 800, 480)
+        {
+            WindowStyle = WS_POPUP, ExtendedWindowStyle = WS_EX_NOACTIVATE,
+            PositionX = -24000, PositionY = -24000
+        });
+        using var popup = new HwndSource(new HwndSourceParameters("Video controls", 260, 36)
+        {
+            WindowStyle = WS_POPUP, ExtendedWindowStyle = WS_EX_NOACTIVATE,
+            ParentWindow = owner.Handle, PositionX = -23900, PositionY = -23600
+        });
+        const uint show = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER;
+        Assert.IsTrue(SetWindowPos(owner.Handle, 0, 0, 0, 0, 0, show));
+        Assert.IsTrue(SetWindowPos(popup.Handle, 0, 0, 0, 0, 0, show));
+        var root = GetAncestor(popup.Handle, 3); // GA_ROOTOWNER
+        Assert.AreEqual(owner.Handle, root);
+        Assert.IsTrue(GetWindowRect(root, out var bounds));
+
+        // The production policy excludes Melos itself. Model the player's PID only.
+        int external = Environment.ProcessId + 1;
+        foreach (int requested in new[] { 0, 1, 0 })
+        {
+            int cloak = requested;
+            Assert.AreEqual(0, DwmSetWindowAttribute(root, 13, ref cloak, sizeof(int)));
+            Assert.IsTrue(IsWindowVisible(root));
+            Assert.IsTrue(GetWindowRect(root, out var current));
+            Assert.AreEqual(bounds, current);
+            Assert.AreEqual(requested == 0, FullscreenSuspensionPolicy.CanUseFullscreenOwner(
+                external, external, GetWindowLong(root, GWL_EXSTYLE),
+                DisplayMonitorService.IsVisibleOnDesktop(root), IsIconic(root), sameMonitor: true));
+        }
+    }
+
+    [STATestMethod]
+    public void Bug1365_DeniedOrderKeepsOnlyTheSameProvenVisibleViewport()
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray");
+        using var child = HiddenSource("Capsule", 150, 28);
+        using var menu = TestTrayDocking.VisibleTray("Flyout");
+        var dock = new TestDock();
+        Assert.IsTrue(dock.DockAndPump(child.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(child.Handle, tray.Handle);
+        Assert.IsTrue(dock.TryGetTaskbarRect(tray.Handle, out var area));
+        Assert.IsTrue(TaskbarDockService.AlignIndependent(binding, area, true));
+        Assert.IsTrue(dock.ApplyInputRegion(child.Handle, [new RECT { Left = 4, Top = 3, Right = 127, Bottom = 37 }]));
+        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
+        var previous = new TaskbarWindow.TaskbarClientViewport(child.Handle, tray.Handle, area, 1);
+        bool deny = true;
+        var placement = new TaskbarWindow.NativePlacement
+        {
+            Align = (target, bounds, move) => deny
+                ? TaskbarDockService.TryPositionWithoutNeighbor(target, bounds, move, menu.Handle, 5)
+                : TaskbarDockService.AlignIndependent(target, bounds, move)
+        };
+
+        void Check(TaskbarWindow.TaskbarClientViewport? proof, bool expected)
+        {
+            bool ok = placement.TryMeasure(dock, binding, area, 1, proof, out var measured, out bool deferred);
+            Assert.AreEqual(expected, ok);
+            Assert.AreEqual(expected && deny, deferred);
+            Assert.AreEqual(expected ? area : default, measured);
+        }
+
+        Check(null, false);
+        Check(previous with { Parent = menu.Handle }, false);
+        Check(previous with { Child = menu.Handle }, false);
+        Check(previous with { ClientOnScreen = default }, false);
+        Check(previous with { DpiScale = 1.5 }, false);
+        dock.Scale = 1.5;
+        Check(previous, false);
+        dock.Scale = 1;
+        Check(previous, true);
+        Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((child.Handle, true, 4, 3, 127, 37)));
+        Assert.IsTrue(IsWindowVisible(child.Handle));
+
+        Assert.IsTrue(SetWindowPos(child.Handle, -1, 0, 0, 0, 0, flags));
+        Assert.IsFalse(TaskbarDockService.SameDockBand(binding));
+        // Force the demotion itself to fail. A successful demotion would already be safe.
+        var failed = new TaskbarWindow.NativePlacement { Align = (_, _, _) => false };
+        Assert.IsFalse(failed.TryMeasure(dock, binding, area, 1, previous, out _, out _));
+        Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_HIDEWINDOW));
+        Check(previous, false);
+        Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
+        deny = false;
+        Check(previous, true);
+        Assert.IsTrue(SetWindowPos(tray.Handle, 0, area.Left + 1, area.Top, 0, 0,
+            SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE));
+        Check(previous, false);
+    }
+
     [STATestMethod]
     public void Bug119_DestroyedTrayCannotPublishAndAReplacementCan()
     {
@@ -264,18 +383,18 @@ public sealed class TaskbarPlacementRecoveryTests
             previousParent = parent.Handle;
             Assert.IsTrue(dock.DockAndPump(previousChild, previousParent));
             Assert.IsTrue(dock.TryGetTaskbarRect(previousParent, out initial));
-            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, out _));
+            Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, null, out _, out _));
         }
         Assert.AreEqual(previousChild, child.Handle, "Losing the tray must not destroy the popup.");
         Assert.IsFalse(dock.TryGetTaskbarRect(previousParent, out _));
-        Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, out _));
+        Assert.IsFalse(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(previousChild, previousParent), initial, 1, null, out _, out _));
 
         using var replacement = TestTrayDocking.VisibleTray("Replacement", 1200, 60);
         using var freshChild = HiddenSource("New capsule", 150, 28);
         dock.Scale = 1.5;
         Assert.IsTrue(dock.DockAndPump(freshChild.Handle, replacement.Handle));
         Assert.IsTrue(dock.TryGetTaskbarRect(replacement.Handle, out var current));
-        Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(freshChild.Handle, replacement.Handle), current, 1.5, out var fresh));
+        Assert.IsTrue(placement.TryMeasure(dock, TaskbarDockService.DockBinding.Capture(freshChild.Handle, replacement.Handle), current, 1.5, null, out var fresh, out _));
         Assert.AreEqual(current, fresh);
     }
 
