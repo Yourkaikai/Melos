@@ -89,14 +89,18 @@ public class TaskbarDockService : ITaskbarDockService
 
     internal static bool IsClearOfTray(nint rejected, RECT tray) =>
         tray.Right > tray.Left && tray.Bottom > tray.Top && IsWindow(rejected) &&
-        (!IsWindowVisible(rejected) ||
+        (!IsWindowVisible(rejected) || TaskbarOccupiedAreaProbe.IsWindowCloaked(rejected) ||
          (GetWindowRect(rejected, out var overlay) &&
           (overlay.Left >= tray.Right || overlay.Right <= tray.Left ||
            overlay.Top >= tray.Bottom || overlay.Bottom <= tray.Top)));
 
+    internal static bool SameDockBand(DockBinding binding) =>
+        ((GetWindowLong(binding.Child, GWL_EXSTYLE) ^ GetWindowLong(binding.Tray, GWL_EXSTYLE)) & Topmost) == 0;
+
     private static bool TryAlignPastFlyout(DockBinding binding, nint rejected, RECT area, bool move)
     {
         if (!GetWindowRect(binding.Tray, out var tray)) return false;
+        // Lyrics can expand after placement. Keep the whole tray clear of visible overlays.
         int band = GetWindowLong(binding.Tray, GWL_EXSTYLE) & Topmost;
         // HWND_TOP never demotes a topmost window. Force that transition through
         // HWND_NOTOPMOST in the caller. Promotion is safe only past clear neighbors.
@@ -106,7 +110,8 @@ public class TaskbarDockService : ITaskbarDockService
 
         int Place(nint anchor)
         {
-            if (!StillCurrent()) return 1400;
+            if (!StillCurrent() || !GetWindowRect(binding.Tray, out var current) || !current.Equals(tray))
+                return 1400;
             if (anchor == binding.Child && !move) return 0;
             uint flags = PopupPositionFlags | (move ? 0 : SWP_NOMOVE | SWP_NOSIZE);
             if (anchor == binding.Child) flags |= SWP_NOZORDER;

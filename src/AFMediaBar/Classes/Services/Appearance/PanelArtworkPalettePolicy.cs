@@ -128,7 +128,7 @@ public static class PanelArtworkPalettePolicy
         return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
     }
 
-    private static double Luminance(Color color) =>
+    internal static double Luminance(Color color) =>
         0.2126 * OklchColor.SrgbByteToLinear(color.R) +
         0.7152 * OklchColor.SrgbByteToLinear(color.G) +
         0.0722 * OklchColor.SrgbByteToLinear(color.B);

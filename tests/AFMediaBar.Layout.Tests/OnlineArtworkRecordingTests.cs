@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using AFMediaBar.Classes.Services;
+using QQ = Lyricify.Lyrics.Providers.Web.QQMusic;
 using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Searchers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -17,6 +21,93 @@ public sealed class OnlineArtworkRecordingTests
 
     private static Task<ISearchResult?> Search(TrackMetadata request, Func<string, Task<List<ISearchResult>?>> lookup,
         CancellationToken token = default) => OnlineArtworkService.FindArtworkAsync(request, lookup, token);
+
+    private sealed class Suggestions(params string[] mids) : HttpMessageHandler
+    {
+        internal List<string> Keys { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.AreEqual("c.y.qq.com", request.RequestUri!.Host);
+            Keys.Add(Uri.UnescapeDataString(request.RequestUri.Query.Split("key=")[1]));
+            var items = mids.Select(mid => new { mid, name = "Song", singer = "Singer" });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { code = 0, data = new { song = new { itemlist = items } } })
+            });
+        }
+    }
+
+    private static QQ.Song Detail(string mid, string title = "Song", string singer = "Singer",
+        string release = "Studio", string albumMid = "cover123") => new()
+    {
+        Mid = mid, Id = "12345", Name = title, Title = title, Interval = 200,
+        Singer = [new QQ.Singer { Name = singer, Title = singer }],
+        Album = new QQ.Album { Name = release, Title = release, Mid = albumMid }
+    };
+
+    [TestMethod]
+    public async Task Bug1374_SuggestionVerifiesTheReleaseOnceAndReusesItsAlbumMid()
+    {
+        using var suggestions = new Suggestions("track1", "track1");
+        using var client = new HttpClient(suggestions);
+        int loads = 0;
+        var url = await OnlineArtworkService.FindSuggestedArtworkAsync(Request("Studio - EP"), client,
+            (mid, _) => { loads++; return Task.FromResult<QQ.Song?>(Detail(mid)); }, default);
+        CollectionAssert.AreEqual(new[] { "Song Singer" }, suggestions.Keys);
+        Assert.AreEqual(1, loads);
+        Assert.AreEqual("https://y.gtimg.cn/music/photo_new/T002R800x800M000cover123.jpg", url);
+    }
+
+    [TestMethod]
+    [DataRow("Song (Live)", "Singer", "Studio", "track1", "cover")]
+    [DataRow("Song", "Someone else", "Studio", "track1", "cover")]
+    [DataRow("Song", "Singer", "Live", "track1", "cover")]
+    [DataRow("Song", "Singer", "", "track1", "cover")]
+    [DataRow("Song", "Singer", "Studio", "other", "cover")]
+    [DataRow("Song", "Singer", "Studio", "track1", "bad/mid")]
+    public async Task Bug1374_SuggestionAloneNeverSuppliesUnverifiedArtwork(
+        string title, string singer, string album, string mid, string albumMid)
+    {
+        using var client = new HttpClient(new Suggestions("track1"));
+        var url = await OnlineArtworkService.FindSuggestedArtworkAsync(Request("Studio"), client,
+            (_, _) => Task.FromResult<QQ.Song?>(Detail(mid, title, singer, album, albumMid)), default);
+        Assert.IsNull(url);
+    }
+
+    [TestMethod]
+    public async Task Bug1374_NoArtistOrAmbiguousSuggestionsNeverChooseAnArbitraryCover()
+    {
+        using var suggestions = new Suggestions("a", "b", "../skip");
+        using var client = new HttpClient(suggestions);
+        var loads = new List<string>();
+        Task<QQ.Song?> Load(string mid, CancellationToken token)
+        {
+            loads.Add(mid);
+            return Task.FromResult<QQ.Song?>(Detail(mid, albumMid: "album" + mid));
+        }
+        var unknown = new TrackMetadata { Title = "Song", Artist = "" };
+        Assert.IsNull(await OnlineArtworkService.FindSuggestedArtworkAsync(unknown, client, Load, default));
+        Assert.AreEqual(0, suggestions.Keys.Count);
+        Assert.IsNull(await OnlineArtworkService.FindSuggestedArtworkAsync(Request(null), client, Load, default));
+        CollectionAssert.AreEqual(new[] { "a", "b" }, loads);
+    }
+
+    [TestMethod]
+    public async Task Bug1374_ChangingTrackDuringDetailReadCancelsTheSuggestion()
+    {
+        using var client = new HttpClient(new Suggestions("a", "b"));
+        using var source = new CancellationTokenSource();
+        int loads = 0;
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(() =>
+            OnlineArtworkService.FindSuggestedArtworkAsync(Request(null), client, (mid, _) =>
+            {
+                loads++;
+                source.Cancel();
+                return Task.FromResult<QQ.Song?>(Detail(mid));
+            }, source.Token));
+        Assert.AreEqual(1, loads);
+    }
 
     [TestMethod]
     public async Task Bug1085_RejectsOtherPerformersAndLiveVariantsEvenWithoutAlbum()

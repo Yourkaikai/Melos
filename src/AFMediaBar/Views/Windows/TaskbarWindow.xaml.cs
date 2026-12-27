@@ -139,6 +139,7 @@ public partial class TaskbarWindow : Window
     private bool _fullscreenCoversTaskbar;
     private IntPtr _foregroundBoundsHook;
     private IntPtr _foregroundHideHook;
+    private IntPtr _foregroundCloakHook;
     private IntPtr _watchedForeground;
     private static readonly TimeSpan FullscreenPollInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan FullscreenChangeDelay = TimeSpan.FromMilliseconds(64);
@@ -662,15 +663,17 @@ public partial class TaskbarWindow : Window
             if (_isClosing || _isEnvironmentSuspended || _capsuleDisabled || IsBackgroundPruned) return;
             // The out-of-context hook runs on our dispatcher. Coalesce resize bursts;
             // never classify windows, move the dock or change focus in the callback.
-            if (eventType == EVENT_SYSTEM_FOREGROUND || hook == _foregroundBoundsHook || hook == _foregroundHideHook)
+            bool watchedEvent = hook != IntPtr.Zero &&
+                (hook == _foregroundBoundsHook || hook == _foregroundHideHook || hook == _foregroundCloakHook);
+            if (eventType == EVENT_SYSTEM_FOREGROUND || watchedEvent)
             {
                 if ((eventType == EVENT_SYSTEM_FOREGROUND ||
                      (hwnd == _watchedForeground && objectId == OBJID_WINDOW && childId == 0)) &&
                     _fullscreenProbeTimer.IsEnabled && _fullscreenProbeTimer.Interval == FullscreenPollInterval)
                     _fullscreenProbeTimer.Interval = FullscreenChangeDelay;
-                if (hook == _foregroundBoundsHook || hook == _foregroundHideHook)
+                if (watchedEvent)
                 {
-                    if (eventType == EVENT_OBJECT_HIDE && hwnd == _watchedForeground &&
+                    if (eventType is EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED && hwnd == _watchedForeground &&
                         objectId == OBJID_WINDOW && childId == 0 && _independentDock is { } activeDock)
                         BeginDockOrderChecks(activeDock);
                     return;
@@ -765,6 +768,9 @@ public partial class TaskbarWindow : Window
         if (_foregroundHideHook != IntPtr.Zero)
             UnhookWinEvent(_foregroundHideHook);
         _foregroundHideHook = IntPtr.Zero;
+        if (_foregroundCloakHook != IntPtr.Zero)
+            UnhookWinEvent(_foregroundCloakHook);
+        _foregroundCloakHook = IntPtr.Zero;
         _watchedForeground = hwnd;
         if (hwnd != IntPtr.Zero && threadId != 0 && _taskbarLocationCallback != null && _taskbarLocationHook != IntPtr.Zero)
         {
@@ -772,12 +778,17 @@ public partial class TaskbarWindow : Window
                 IntPtr.Zero, _taskbarLocationCallback, 0, threadId, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             _foregroundHideHook = SetWinEventHook(EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE,
                 IntPtr.Zero, _taskbarLocationCallback, 0, threadId, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            // Start/Search can lose their DWM surface without losing WS_VISIBLE or firing HIDE.
+            _foregroundCloakHook = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CLOAKED,
+                IntPtr.Zero, _taskbarLocationCallback, 0, threadId, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
     }
 
     private readonly DispatcherTimer _dockPressRecheck = new(DispatcherPriority.Render);
     private TaskbarDockService.DockBinding? _pressedDock;
     private int _remainingDockPressChecks;
+    private int _dockFramesLeft;
+    private long _dockFrameDeadline;
 
     internal void ObserveTaskbarPress(int x, int y)
     {
@@ -791,9 +802,16 @@ public partial class TaskbarWindow : Window
 
     private void BeginDockOrderChecks(TaskbarDockService.DockBinding dock)
     {
+        if (HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
+            _fullscreenCoversTaskbar || IsBackgroundPruned || _independentDock != dock) return;
         // A second press or a flyout closing just before the deadline needs its own settling time.
         _pressedDock = dock;
         QueueDockOrderRepair(dock);
+        // Explorer can raise the tray after the first repair, between timer ticks.
+        // Cover the next two WPF frames only. The timer also detaches if rendering stalls.
+        if (_dockFramesLeft == 0) CompositionTarget.Rendering += CheckDockBeforeRender;
+        _dockFramesLeft = 2;
+        _dockFrameDeadline = Environment.TickCount64 + 48;
         // A first reorder can precede the final flyout transition. It must not
         // cancel the remaining checks. Bound the whole burst to six ticks.
         _remainingDockPressChecks = 6;
@@ -802,8 +820,29 @@ public partial class TaskbarWindow : Window
         _dockPressRecheck.Start();
     }
 
+    private void StopDockFrameChecks()
+    {
+        if (_dockFramesLeft == 0) return;
+        CompositionTarget.Rendering -= CheckDockBeforeRender;
+        _dockFramesLeft = 0;
+    }
+
+    private void CheckDockBeforeRender(object? sender, EventArgs e)
+    {
+        if (_dockFramesLeft == 0) return;
+        if (_pressedDock is not { } dock || Environment.TickCount64 >= _dockFrameDeadline)
+        {
+            StopDockFrameChecks();
+            return;
+        }
+        if (_dockFramesLeft == 1) StopDockFrameChecks();
+        else _dockFramesLeft--;
+        RepairDockOrderIfCurrent(dock, allowReveal: false);
+    }
+
     private void RecheckAfterTaskbarPress(object? sender, EventArgs e)
     {
+        if (Environment.TickCount64 >= _dockFrameDeadline) StopDockFrameChecks();
         if (_pressedDock is { } dock && _independentDock == dock && !HostUnavailable &&
             !IsTaskbarPresentationSuspended && !_isDragging && IsVisible &&
             !_fullscreenCoversTaskbar && !IsBackgroundPruned)
@@ -816,6 +855,7 @@ public partial class TaskbarWindow : Window
             }
         }
         _dockPressRecheck.Stop();
+        StopDockFrameChecks();
         _pressedDock = null;
     }
 
@@ -827,18 +867,22 @@ public partial class TaskbarWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             Interlocked.Exchange(ref _dockOrderQueued, 0);
-            if (_independentDock != dock || dock.Tray != _lastTaskbarHandle ||
-                HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
-                _fullscreenCoversTaskbar || IsBackgroundPruned) return;
-            if (!IsWindowVisible(dock.Child))
-            {
-                // Explorer may hide the HWND without changing WPF Visibility. Use the
-                // existing asynchronous tray liveness + paint-region checks to reveal it.
-                ApplyMediaBarVisibility(verifyNative: true);
-                return;
-            }
-            TaskbarDockService.AlignIndependent(dock, default, move: false);
+            RepairDockOrderIfCurrent(dock, allowReveal: true);
         }, _pressedDock == dock ? DispatcherPriority.Render : DispatcherPriority.Input);
+    }
+
+    private void RepairDockOrderIfCurrent(TaskbarDockService.DockBinding dock, bool allowReveal)
+    {
+        if (_independentDock != dock || dock.Tray != _lastTaskbarHandle || dock.Child != _windowHandle ||
+            HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
+            _fullscreenCoversTaskbar || IsBackgroundPruned) return;
+        if (!IsWindowVisible(dock.Child))
+        {
+            // Never change visibility or layout from a rendering callback.
+            if (allowReveal) ApplyMediaBarVisibility(verifyNative: true);
+            return;
+        }
+        TaskbarDockService.AlignIndependent(dock, default, move: false);
     }
 
     private static bool IsTaskbarLayoutChild(IntPtr hwnd, IntPtr taskbarHandle)
@@ -871,6 +915,7 @@ public partial class TaskbarWindow : Window
         _visibilityRetryTimer.Stop();
         StopSeekRecovery();
         _dockPressRecheck.Stop();
+        StopDockFrameChecks();
         _pressedDock = null;
         _taskbarButtonsSettleTimer.Stop();
         if (_taskbarForegroundHook != IntPtr.Zero)
@@ -4510,7 +4555,7 @@ public partial class TaskbarWindow : Window
         {
             var hwnd = NativeMethods.GetForegroundWindow();
             if (NativeMethods.DesktopUnavailable(hwnd)) return;
-            if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+            if (!DisplayMonitorService.IsVisibleOnDesktop(hwnd) || IsIconic(hwnd))
             {
                 WatchForegroundBounds(IntPtr.Zero, 0);
                 SyncGameCapsule(0);

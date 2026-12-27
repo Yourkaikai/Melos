@@ -1443,7 +1443,6 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
 
         // A polarity change switches the surface and ink together, avoiding a light-on-light frame.
         // The sleeve itself can still dissolve independently.
-        bool wasLight = _activeColorField.IsLightSurface;
         TimeSpan duration = animate && DesktopMotion.UseDecorativeEffects
             ? TimeSpan.FromMilliseconds(isSolidTheme ? 240 : 520)
             : TimeSpan.Zero;
@@ -1463,7 +1462,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             field = SystemParameters.HighContrast ? SolidCardThemePalette.SystemPalette() : SolidCardThemePalette.BuildColorFieldPalette(solidColor,
                 fromArtwork: presentation.SolidFollowArtwork && _snapshot.Artwork is not null,
                 highContrast: SystemParameters.HighContrast);
-            if (field.IsLightSurface != wasLight) duration = TimeSpan.Zero;
+            if (!PanelColorFieldPolicy.CanBlend(_activeColorField, field)) duration = TimeSpan.Zero;
             _activeColorField = field;
 
             if (ColorFieldOrbCanvas is not null)
@@ -1517,7 +1516,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             if (focusPalette)
                 field = PanelColorFieldPolicy.Soften(field);
             field = PanelColorFieldPolicy.EnsureActiveHeart(field);
-            if (field.IsLightSurface != wasLight) duration = TimeSpan.Zero;
+            if (!PanelColorFieldPolicy.CanBlend(_activeColorField, field)) duration = TimeSpan.Zero;
             _activeColorField = field;
 
             if (ColorFieldOrbCanvas is not null)
@@ -1761,9 +1760,7 @@ public partial class DesktopMusicCardWindow : LayeredGlassWindow
             primary = field.DockInkStrong;
             secondary = field.LyricContext;
             minimumOpacity = SystemParameters.HighContrast ? 1 :
-                SolidCardThemePalette.ContrastInk(Color.FromArgb(0, secondary.R, secondary.G, secondary.B), field.FieldMid).A /
-                (double)Math.Max(1, (int)secondary.A);
-            minimumOpacity = Math.Clamp(minimumOpacity, 0, 1);
+                SolidCardThemePalette.MinimumTextOpacity(secondary, field.FieldMid);
         }
         TintResourceSolid("CardCurrentLyricBrush", primary);
         TintResourceSolid("CardNeighborLyricBrush", useAlbumInk ? field.LyricContext : primary);

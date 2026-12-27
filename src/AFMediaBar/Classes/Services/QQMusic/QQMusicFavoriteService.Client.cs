@@ -42,6 +42,18 @@ public sealed partial class QQMusicFavoriteService
         // KuGou SMTC starts at Duration=0 before MSAA timeline hydration fills in the real duration;
         // ignore duration in the resolve key so KuGou favorite state is fetched only once per track.
         var (key, webPage) = ClientSelection(snapshot);
+        if (applyFavorite == SodaFavorite.ApplyAsync && (_displayOff || !SodaFavorite.CanReadPassively(snapshot)))
+        {
+            // Cancel only passive work. Keep a confirmed heart for the same recording.
+            if (_resolvedTrackKey != key || _state.Phase == QQMusicFavoritePhase.Resolving)
+                SetInactiveUnlocked(QQMusicFavoritePhase.Disabled);
+            else if (_clientReading)
+            {
+                _clientRead?.Cancel();
+                _clientReading = false;
+            }
+            return true;
+        }
         if (_resolvedTrackKey == key && ReferenceEquals(_webDocument, webPage?.Document))
             return true;
 
@@ -170,7 +182,7 @@ public sealed partial class QQMusicFavoriteService
                 // A hover while paused must not wake Soda's renderer just before Play.
                 // _clientTrack is the initial recording, so use the current play state.
                 if (SodaFavorite.Supports(track) &&
-                    (_mediaSessions.CurrentSnapshot?.IsPlaying != true || !IsCurrentClientSelection())) return;
+                    (_displayOff || !SodaFavorite.CanReadPassively(_mediaSessions.CurrentSnapshot))) return;
                 StartClientFavoriteUnlocked(track, null);
             }
         }
@@ -215,7 +227,12 @@ public sealed partial class QQMusicFavoriteService
                     }
                 }
                 else if (applyFavorite is not null)
+                {
+                    // Let transient metadata settle outside the player access gate.
+                    if (!target.HasValue && applyFavorite == SodaFavorite.ApplyAsync)
+                        await Task.Delay(500, token).ConfigureAwait(false);
                     actual = await applyFavorite(track, target, token);
+                }
                 else actual = target is bool liked
                     ? await NetEaseClientFavorite.SetAsync(track, liked, token)
                     : await NetEaseClientFavorite.ReadAsync(track, token);

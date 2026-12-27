@@ -30,24 +30,18 @@ internal static partial class KugouClientControls
 
     // The full-screen player can have a clock beside transport buttons but no exposed slider.
     // Only the passive reader may use this layout. Never turn it into a seek or repeat target.
-    private static bool IsClockPanel(IAccessible[] children)
+    private static bool HasTransportPair(IAccessible[] children)
     {
-        bool toggle = false, transport = false, clock = false;
+        bool toggle = false, transport = false;
         foreach (var child in children)
         {
-            switch (Role(child))
-            {
-                case ButtonRole:
-                    var name = Name(child);
-                    toggle |= name is "播放" or "暂停";
-                    transport |= name is "上一首" or "下一首" or "收起歌曲详情页";
-                    break;
-                case TextRole:
-                    clock |= TryReadClock(Name(child), out _, out _);
-                    break;
-            }
+            if (Role(child) != ButtonRole) continue;
+            var name = Name(child);
+            toggle |= name is "播放" or "暂停";
+            transport |= name is "上一首" or "下一首" or "收起歌曲详情页";
+            if (toggle && transport) return true;
         }
-        return toggle && transport && clock;
+        return false;
     }
 
     internal static bool TryReadCaptionPanel(IAccessible root, CancellationToken token,
@@ -57,10 +51,12 @@ internal static partial class KugouClientControls
         bool ambiguous = false;
         bool Accept(IAccessible node, IAccessible[] children)
         {
-            if (!children.Any(IsProgressSlider) && !IsClockPanel(children)) return false;
+            // Some layouts put the time in a child group beside the buttons.
+            bool hasSlider = children.Any(IsProgressSlider);
+            if (!hasSlider && !HasTransportPair(children)) return false;
             // A slider without a clock can be a sibling of the full-screen controls.
             // A conflicting clock is different: stop immediately and reject the read.
-            return TryReadUniqueClock(node, token, acquired, out pos, out length, out ambiguous) || ambiguous;
+            return TryReadUniqueClock(node, token, acquired, out pos, out length, out ambiguous, maxDepth: hasSlider ? 4 : 2) || ambiguous;
         }
         var panel = FindFooterCore(root, FooterSearchDepth, true, token, acquired, Accept) ??
                     FindFooterCore(root, FooterSearchDepth, false, token, acquired, Accept);
@@ -69,11 +65,15 @@ internal static partial class KugouClientControls
     }
 
     private static KugouClientState? ReadCaptionLyricsClock(MediaSnapshot track, bool uniqueNativeSession,
-        CancellationToken token, KugouClientState? previous)
+        CancellationToken token, KugouClientState? previous, out string miss)
     {
+        // Log only the failed stage, never the caption, track, PID or window handle.
+        miss = "session-not-ready";
         if (!CanReadCaptionClock(track, uniqueNativeSession)) return null;
+        miss = "no-unique-window";
         var (window, pid) = FindWindow(null, requireSingle: true);
         if (window == 0) return null;
+        miss = "caption-mismatch";
         var first = CaptionArtist(track, ReadCaption(window));
         if (first is null) return null;
 
@@ -82,8 +82,12 @@ internal static partial class KugouClientControls
         var acquired = new List<IAccessible>();
         try
         {
+            miss = "window-inaccessible";
             if (BackgroundPlayerWindow.Responsive(window, pid) && OpenAccessibility(window, acquired) is { } root)
+            {
                 hasClock = TryReadCaptionPanel(root, token, acquired, out position, out duration, out conflict);
+                miss = conflict ? "ambiguous-clock" : hasClock ? "clock-mismatch" : "no-player-clock";
+            }
         }
         catch (Exception error) when (IsAccessibilityFailure(error)) { /* Tray windows may drop MSAA. */ }
         finally { ReleaseAll(acquired); }
@@ -175,15 +179,20 @@ internal static partial class KugouClientControls
             CaptionLyricsArtist: firstArtist);
     }
 
-    internal static async Task<(Track? Track, bool Busy)> DiscoverAsync(CancellationToken token)
-    {
-        if (!Access.Wait(0, token)) return (null, true);
-        try
+    // A completed scan may have no track. Only a timed-out scan returns no outcome.
+    internal readonly record struct Discovery(Track? Track, bool Busy = false);
+
+    internal static Task<Discovery?> DiscoverAsync(CancellationToken token) =>
+        DiscoverAsync(Access, deadline => InspectTransport(null, null, deadline, null), TimeSpan.FromSeconds(2), token);
+
+    internal static Task<Discovery?> DiscoverAsync(SemaphoreSlim access, Func<CancellationToken, Track?> inspect,
+        TimeSpan budget, CancellationToken token) =>
+        PlayerWindowAccess.ReadBoundedAsync<Discovery?>(access, deadline =>
         {
-            return (await Task.Run(() => InspectTransport(null, null, token, null), token).ConfigureAwait(false), false);
-        }
-        finally { Access.Release(); }
-    }
+            var track = inspect(deadline);
+            deadline.ThrowIfCancellationRequested();
+            return Task.FromResult<Discovery?>(new Discovery(track));
+        }, token, budget, waitForAccess: false, busyResult: new Discovery(null, Busy: true));
 
     internal static async Task<bool> InvokeAsync(MediaTransportCommand command, MediaSnapshot expected,
         Func<bool> current, CancellationToken token)

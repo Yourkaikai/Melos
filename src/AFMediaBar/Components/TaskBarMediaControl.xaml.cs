@@ -3756,7 +3756,9 @@ namespace AFMediaBar.Components
             string Alternative(string text) => languageMode == LyricsLanguageMode.Bilingual &&
                 !text.AsSpan().Trim().SequenceEqual(resolved.PrimaryText.AsSpan()) ? text : string.Empty;
 
-            var translation = Alternative(update.TranslationText);
+            // Keep the user's second-line order. Only use the resolved reading when this
+            // slot actually has text, so an absent translation cannot displace next-line preview.
+            var translation = Alternative(update.TranslationText).Length == 0 ? string.Empty : resolved.SecondaryText;
             var romanization = Alternative(update.RomanizationText);
             bool textChanged = update.Changed ||
                 !string.Equals(_activeLyric, resolved.PrimaryText, StringComparison.Ordinal) ||

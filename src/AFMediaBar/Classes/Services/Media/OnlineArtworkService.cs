@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AFMediaBar.Classes.Models;
 using AFMediaBar.Classes.Services.Lyrics;
 using AFMediaBar.Classes.Utils;
 using Lyricify.Lyrics.Models;
@@ -30,6 +31,8 @@ public sealed class OnlineArtworkService
     public const int MinimumAcceptableThumbnailPixels = 200;
 
     private static HttpClient HttpClient => LyricsHttpClients.Catalog;
+    private static readonly TimeSpan CatalogBudget = TimeSpan.FromSeconds(7);
+    private const string QQAlbumPrefix = "https://y.gtimg.cn/music/photo_new/T002R800x800M000";
     private readonly Api _qqApi = new();
 
     /// <summary>
@@ -130,13 +133,29 @@ public sealed class OnlineArtworkService
         }
 
         var startedAt = Stopwatch.GetTimestamp();
-        var url = await GetArtworkUrlAsync(title, artist, album, cancellationToken, sourceId).ConfigureAwait(false);
+        var url = await GetCatalogUrlAsync(title, artist, album, cancellationToken, sourceId).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(url))
         {
             return null;
         }
 
-        var image = await ArtworkLoader.GetImageFromUrlAsync(url, cancellationToken).ConfigureAwait(false);
+        var image = await DownloadCatalogImageAsync(url, cancellationToken).ConfigureAwait(false);
+        // A catalog hit is not a usable cover if neither the resized nor the original
+        // image decodes. In that case only try the other source, never the same URL.
+        var remaining = CatalogBudget - Stopwatch.GetElapsedTime(startedAt);
+        if (image is null && !IsQQAlbumUrl(url) && remaining > TimeSpan.Zero)
+        {
+            using var rescue = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            rescue.CancelAfter(remaining);
+            try
+            {
+                var suggestion = await SuggestArtworkAsync(NormalizeTrack(title, artist, album, sourceId), rescue.Token)
+                    .ConfigureAwait(false);
+                if (suggestion is not null)
+                    image = await DownloadCatalogImageAsync(suggestion, rescue.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        }
         if (image is not null)
         {
             AppLogService.Current?.Info(
@@ -205,18 +224,25 @@ public sealed class OnlineArtworkService
     /// 根据曲目元数据检索在线封面 URL。
     /// Searches for an online artwork URL based on track metadata.
     /// </summary>
-    public Task<string?> GetArtworkUrlAsync(
+    public async Task<string?> GetArtworkUrlAsync(
         string title,
         string artist,
         string? album,
-        CancellationToken cancellationToken) =>
-        GetArtworkUrlAsync(title, artist, album, cancellationToken, null);
+        CancellationToken cancellationToken)
+    {
+        var url = await GetCatalogUrlAsync(title, artist, album, cancellationToken, null).ConfigureAwait(false);
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            ? ArtworkLoader.NormalizeArtworkUri(uri, 800).AbsoluteUri
+            : url;
+    }
 
-    private async Task<string?> GetArtworkUrlAsync(string title, string artist, string? album,
+    // Only URL consumers need the preferred size here. The image loader needs
+    // the original address so it can fall back if the resize service fails.
+    private async Task<string?> GetCatalogUrlAsync(string title, string artist, string? album,
         CancellationToken parent, string? sourceId)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(parent);
-        budget.CancelAfter(TimeSpan.FromSeconds(7));
+        budget.CancelAfter(CatalogBudget);
         try { return await ResolveUrlAsync(title, artist, album, sourceId, budget.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!parent.IsCancellationRequested && budget.IsCancellationRequested)
         {
@@ -232,16 +258,7 @@ public sealed class OnlineArtworkService
             return null;
         }
 
-        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, album);
-        var queryTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
-        var queryArtist = normalized.Artist;
-
-        var track = new TrackMetadata
-        {
-            Title = queryTitle,
-            Artist = queryArtist,
-            Album = album
-        };
+        var track = NormalizeTrack(title, artist, album, sourceId);
 
         // 1. QQ 音乐检索
         try
@@ -251,16 +268,10 @@ public sealed class OnlineArtworkService
 
             if (match is QQMusicSearchResult qq && qq.Id is { Length: > 0 and <= 48 } && qq.Id.All(char.IsAsciiLetterOrDigit))
             {
-                LyricifyHttpTimeoutConfig.EnsureConfigured(_qqApi);
-                var song = await LyricifyHttpTimeoutConfig
-                    .AwaitObservingFaultAsync(_qqApi.GetSong(qq.Id), cancellationToken)
-                    .ConfigureAwait(false);
-                var release = song?.Data?.FirstOrDefault()?.Album;
-                var mid = release?.Mid;
-                if (mid is { Length: > 0 and <= 48 } && mid.All(char.IsAsciiLetterOrDigit) && RecordingAlbum.From(album).Accepts(release?.Name, release?.Title))
-                {
-                    return $"https://y.gtimg.cn/music/photo_new/T002R800x800M000{mid}.jpg";
-                }
+                var song = await LoadSongAsync(qq.Id, cancellationToken).ConfigureAwait(false);
+                if (song?.Album is { } release && (song.Id == qq.Id || song.Mid == qq.Id) &&
+                    RecordingAlbum.From(album).Accepts(release.Name, release.Title) &&
+                    QQArtworkUrl(release.Mid) is { } url) return url;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -287,20 +298,9 @@ public sealed class OnlineArtworkService
                     cancellationToken).ConfigureAwait(false);
 
                 using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("songs", out var songs) &&
-                    songs.GetArrayLength() > 0 &&
-                    songs[0].TryGetProperty("album", out var al) &&
-                    (!al.TryGetProperty("name", out var name) || RecordingAlbum.From(album).Accepts(name.GetString())) &&
-                    al.TryGetProperty("picUrl", out var picUrlProp))
-                {
-                    var picUrl = picUrlProp.GetString();
-                    if (!string.IsNullOrWhiteSpace(picUrl))
-                    {
-                        return Uri.TryCreate(picUrl, UriKind.Absolute, out var picUri)
-                            ? ArtworkLoader.NormalizeArtworkUri(picUri, 800).AbsoluteUri
-                            : picUrl;
-                    }
-                }
+                var url = ReadNetEaseArtworkUrl(doc.RootElement, album);
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && ArtworkLoader.AllowsArtworkUrl(uri))
+                    return url;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -312,6 +312,118 @@ public sealed class OnlineArtworkService
             // 忽略非致命异常
         }
 
-        return null;
+        return await SuggestArtworkAsync(track, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static TrackMetadata NormalizeTrack(string title, string artist, string? album, string? sourceId)
+    {
+        var normalized = TrackMetadataNormalizer.NormalizeForEnrichment(title, artist, sourceId, album);
+        var queryTitle = string.IsNullOrWhiteSpace(normalized.Title) ? title : normalized.Title;
+        var queryArtist = normalized.Artist;
+
+        return new TrackMetadata
+        {
+            Title = queryTitle,
+            Artist = queryArtist,
+            Album = album
+        };
+    }
+
+    private async Task<string?> SuggestArtworkAsync(TrackMetadata track, CancellationToken cancellationToken)
+    {
+        // Only after both normal catalog searches miss. Share their 7 s deadline and
+        // the lyric catalog's shorter suggestion budget, without issuing a lyric request.
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            return await FindSuggestedArtworkAsync(track, LyricsHttpClients.Catalog, LoadSongAsync, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch
+        {
+            // An optional provider's malformed response must not interrupt playback.
+            return null;
+        }
+    }
+
+    private async Task<Song?> LoadSongAsync(string id, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        LyricifyHttpTimeoutConfig.EnsureConfigured(_qqApi);
+        var result = await LyricifyHttpTimeoutConfig.AwaitObservingFaultAsync(_qqApi.GetSong(id), token)
+            .ConfigureAwait(false);
+        return result?.Code == 0 ? result.Data?.FirstOrDefault() : null;
+    }
+
+    private static bool ValidMid(string? mid) =>
+        mid is { Length: > 0 and <= 48 } && mid.All(char.IsAsciiLetterOrDigit);
+
+    private static string? QQArtworkUrl(string? mid) => ValidMid(mid)
+        ? $"{QQAlbumPrefix}{mid}.jpg" : null;
+
+    internal static bool IsQQAlbumUrl(string url) =>
+        url.Length > QQAlbumPrefix.Length + 4 && url.Length <= QQAlbumPrefix.Length + 52 &&
+        url.StartsWith(QQAlbumPrefix, StringComparison.Ordinal) && url.EndsWith(".jpg", StringComparison.Ordinal) &&
+        ValidMid(url[QQAlbumPrefix.Length..^4]);
+
+    internal static async Task<BitmapImage?> DownloadCatalogImageAsync(
+        string url, CancellationToken token, HttpClient? qqCatalog = null)
+    {
+        // Only the fixed QQ album endpoint may use the proxy-aware catalog client.
+        // Never pass an arbitrary metadata URL or a redirect to that client.
+        if (!IsQQAlbumUrl(url))
+            return await ArtworkLoader.GetImageFromUrlAsync(url, token).ConfigureAwait(false);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            using var response = await (qqCatalog ?? HttpClient).GetAsync(url, token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode
+                ? await ArtworkLoader.DecodeResponseAsync(response.Content, token).ConfigureAwait(false)
+                : null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { return null; }
+    }
+
+    internal static async Task<string?> FindSuggestedArtworkAsync(TrackMetadata track, HttpClient catalog,
+        Func<string, CancellationToken, Task<Song?>> loadSong, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist)) return null;
+
+        // The suggestion query contains only the title and artist. Verify the requested
+        // edition locally from the detail, which also carries the album MID for the image.
+        var request = new LyricsRequest(track.Title, track.Artist, string.Empty, null, null);
+        var album = RecordingAlbum.From(track.Album);
+        var details = new Dictionary<string, Song?>(StringComparer.Ordinal);
+        var (match, ambiguous) = await QQMusicCatalogLookup.FindCandidateAsync(
+            request, requireSameRelease: true, token, catalog, CheckDetailAsync).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return !ambiguous && match?.Mid is { } mid && details.TryGetValue(mid, out var selected)
+            ? QQArtworkUrl(selected?.Album?.Mid) : null;
+
+        async Task<QQMusicSearchResult?> CheckDetailAsync(string mid, CancellationToken deadline)
+        {
+            if (!ValidMid(mid)) return null;
+            if (!details.TryGetValue(mid, out var song))
+                details[mid] = song = await loadSong(mid, deadline).ConfigureAwait(false);
+            if (song?.Mid != mid || string.IsNullOrWhiteSpace(song.Id) || song.Singer is not { Length: > 0 } ||
+                song.Album is not { } release || !ValidMid(release.Mid)) return null;
+            if (album.Name is not null && !album.Matches(RecordingAlbum.From(release.Name)) &&
+                !album.Matches(RecordingAlbum.From(release.Title))) return null;
+            return new QQMusicSearchResult(song);
+        }
+    }
+
+    internal static string? ReadNetEaseArtworkUrl(JsonElement root, string? album)
+    {
+        if (!root.TryGetProperty("songs", out var songs) || songs.GetArrayLength() == 0 ||
+            !songs[0].TryGetProperty("album", out var release) ||
+            (release.TryGetProperty("name", out var name) && !RecordingAlbum.From(album).Accepts(name.GetString())) ||
+            !release.TryGetProperty("picUrl", out var picture))
+            return null;
+        var url = picture.GetString();
+        return string.IsNullOrWhiteSpace(url) ? null : url;
     }
 }

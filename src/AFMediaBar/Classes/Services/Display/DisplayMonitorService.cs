@@ -109,7 +109,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
                 state == QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN;
             var foreground = NativeMethods.GetForegroundWindow();
             if (foreground == IntPtr.Zero) return exclusive;
-            if (!NativeMethods.IsWindowVisible(foreground) || NativeMethods.IsIconic(foreground))
+            if (!IsVisibleOnDesktop(foreground) || NativeMethods.IsIconic(foreground))
                 return false;
 
             NativeMethods.GetWindowThreadProcessId(foreground, out var processId);
@@ -151,6 +151,10 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         }
     }
 
+    // A cloaked window keeps WS_VISIBLE and its old fullscreen bounds.
+    internal static bool IsVisibleOnDesktop(nint hwnd) =>
+        hwnd != 0 && IsWindowVisible(hwnd) && !TaskbarOccupiedAreaProbe.IsWindowCloaked(hwnd);
+
     internal static bool TryGetFullscreenOwner(nint popup, int processId, nint monitor, MONITORINFOEX info,
         out nint owner, out uint thread)
     {
@@ -160,7 +164,7 @@ public sealed class DisplayMonitorService : IDisplayMonitorService
         if (owner == 0 || owner == popup) return false;
         thread = GetWindowThreadProcessId(owner, out int ownerPid);
         if (thread == 0 || !FullscreenSuspensionPolicy.CanUseFullscreenOwner(processId, ownerPid,
-            GetWindowLong(owner, GWL_EXSTYLE), IsWindowVisible(owner), IsIconic(owner),
+            GetWindowLong(owner, GWL_EXSTYLE), IsVisibleOnDesktop(owner), IsIconic(owner),
             MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) == monitor) ||
             !GetWindowRect(owner, out var bounds) ||
             !DisplayMonitorService.CoversDisplay(owner, GetWindowLong(owner, GWL_STYLE), bounds, info))

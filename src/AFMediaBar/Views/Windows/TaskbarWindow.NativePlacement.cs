@@ -12,6 +12,7 @@ public partial class TaskbarWindow
     private const int PromptHostRechecks = 2;
     private static readonly long HostSettleSpacing = Math.Max(1, Stopwatch.Frequency * 120 / 1000);
     private TaskbarClientViewport? _confirmedTaskbarViewport;
+    private bool _dockOrderDeferred;
     private readonly NativePlacement _nativePlacement = new();
     private int _promptHostRechecksRemaining = PromptHostRechecks;
 
@@ -19,6 +20,7 @@ public partial class TaskbarWindow
     {
         _coldProbeCheck.Cancel();
         _confirmedTaskbarViewport = null;
+        _dockOrderDeferred = false;
         _nativePlacement.Invalidate();
         _promptHostRechecksRemaining = PromptHostRechecks;
     }
@@ -38,13 +40,27 @@ public partial class TaskbarWindow
 
     private bool ConfirmNativeTaskbarPlacement(IntPtr parent, IntPtr child, RECT outerBefore, double dpiScale)
     {
+        var previous = IsVisible && !_isDragging && CanPresentCapsule ? _confirmedTaskbarViewport : null;
         _confirmedTaskbarViewport = null;
         if (_independentDock is not { } binding || binding.Tray != parent || binding.Child != child ||
-            !_nativePlacement.TryMeasure(_taskBarService, binding, outerBefore, dpiScale, out var viewport) ||
+            !_nativePlacement.TryMeasure(_taskBarService, binding, outerBefore, dpiScale, previous, out var viewport, out bool orderDeferred) ||
             _independentDock != binding || HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
             return false;
 
-        _confirmedTaskbarViewport = new TaskbarClientViewport(child, parent, viewport, dpiScale);
+        var measured = new TaskbarClientViewport(child, parent, viewport, dpiScale);
+        if (orderDeferred)
+        {
+            // A protected Shell neighbor can reject a reorder even with correct coordinates.
+            // Only keep an existing safe surface. Never reveal or reuse stale input bounds here.
+            if (!IsVisible || !_hasSafePlacement || _fullscreenCoversTaskbar || _isDragging ||
+                _lastAppliedPaintRegion is not { HasRect: true } region || region.WindowHandle != child ||
+                !MatchesNativePaintRegion(region))
+                return false;
+            // A persistent protected neighbor must not rearm the burst on every layout tick.
+            if (!_dockOrderDeferred && _pressedDock != binding) BeginDockOrderChecks(binding);
+        }
+        _dockOrderDeferred = orderDeferred;
+        _confirmedTaskbarViewport = measured;
         _promptHostRechecksRemaining = PromptHostRechecks;
         return true;
     }
@@ -56,6 +72,16 @@ public partial class TaskbarWindow
         private long _nextRequest;
         internal int Revision { get; private set; }
 
+        internal Func<TaskbarDockService.DockBinding, RECT, bool, bool> Align { private get; init; } =
+            TaskbarDockService.AlignIndependent;
+
+        private static bool CanDeferOrder(ITaskbarDockService service, TaskbarDockService.DockBinding binding,
+            RECT outerBefore, RECT measured, double dpiScale, TaskbarClientViewport? previous) =>
+            previous == new TaskbarClientViewport(binding.Child, binding.Tray, measured, dpiScale) &&
+            IsWindowVisible(binding.Tray) && IsWindowVisible(binding.Child) && TaskbarDockService.SameDockBand(binding) &&
+            TryReadTaskbarPlacement(service, binding, outerBefore, out var current, out var child) &&
+            current.Equals(measured) && IsChildRectAlignedWithTaskbar(child, current);
+
         internal void Invalidate()
         {
             Revision++;
@@ -63,8 +89,9 @@ public partial class TaskbarWindow
         }
 
         internal bool TryMeasure(ITaskbarDockService service, TaskbarDockService.DockBinding binding,
-            RECT outerBefore, double dpiScale, out RECT viewport)
+            RECT outerBefore, double dpiScale, TaskbarClientViewport? previous, out RECT viewport, out bool orderDeferred)
         {
+            orderDeferred = false;
             viewport = default;
             var revision = Revision;
             if (!TryReadTaskbarPlacement(service, binding, outerBefore, out var area, out var childBounds) ||
@@ -72,7 +99,8 @@ public partial class TaskbarWindow
                 return false;
 
             bool move = !IsChildRectAlignedWithTaskbar(childBounds, area);
-            if (!move && !TaskbarDockService.AlignIndependent(binding, area, false))
+            bool defer = !move && !Align(binding, area, false);
+            if (defer && (!CanDeferOrder(service, binding, outerBefore, area, dpiScale, previous) || revision != Revision))
                 return false;
             if (move)
             {
@@ -81,7 +109,7 @@ public partial class TaskbarWindow
                     return false;
 
                 _nextRequest = now + HostSettleSpacing;
-                if (!TaskbarDockService.AlignIndependent(binding, area, true))
+                if (!Align(binding, area, true))
                     return false;
 
                 if (revision != Revision ||
@@ -95,6 +123,7 @@ public partial class TaskbarWindow
 
             _nextRequest = 0;
             viewport = area;
+            orderDeferred = defer;
             return true;
         }
     }
@@ -144,7 +173,7 @@ public partial class TaskbarWindow
     }
 
     // A single measured coordinate space for placement, animation, occupancy queries and dragging.
-    private readonly record struct TaskbarClientViewport(IntPtr Child, IntPtr Parent, RECT ClientOnScreen, double DpiScale);
+    internal readonly record struct TaskbarClientViewport(IntPtr Child, IntPtr Parent, RECT ClientOnScreen, double DpiScale);
 
     [DllImport("user32.dll", EntryPoint = "GetClientRect")]
     [return: MarshalAs(UnmanagedType.Bool)]

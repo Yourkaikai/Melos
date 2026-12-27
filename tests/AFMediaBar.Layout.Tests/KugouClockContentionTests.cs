@@ -37,6 +37,68 @@ public sealed class KugouClockContentionTests
         Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(3)));
         gate.Release();
     }
+    [STATestMethod]
+    public void Bug1369_TimeoutRetiresStalePlaybackWhileBusyAndOneMissKeepIt()
+    {
+        using var provider = new KugouMusicMediaProvider();
+        var updates = new List<MediaSnapshot?>();
+        provider.SnapshotChanged += (_, track) => updates.Add(track);
+        var song = new KugouClientControls.Track("A", "Artist", true, true, true);
+        provider.ObserveDiscovery(new KugouClientControls.Discovery(song));
+        provider.ObserveDiscovery(new KugouClientControls.Discovery(null));
+        provider.ObserveDiscovery(new KugouClientControls.Discovery(null, Busy: true));
+        Assert.AreEqual(1, updates.Count);
+        Assert.AreEqual("A", updates[^1]?.Title);
+        provider.ObserveDiscovery(new KugouClientControls.Discovery(song)); // reset the miss count
+        provider.ObserveDiscovery(null);
+        Assert.IsNull(updates[^1]);
+        provider.ObserveDiscovery(new KugouClientControls.Discovery(song with { Title = "B" }));
+        Assert.AreEqual("B", updates[^1]?.Title);
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Bug1369_StandaloneDiscoveryBoundsTheWaitButKeepsTheSlotUntilReturn(bool cancel)
+    {
+        using var gate = new SemaphoreSlim(1, 1);
+        using var stop = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var stale = new KugouClientControls.Track("A", "Artist", true, true, true);
+        var fresh = stale with { Title = "B" };
+        var read = KugouClientControls.DiscoverAsync(gate, _ =>
+        {
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(8)); // Simulate MSAA ignoring cancellation.
+            return stale;
+        }, TimeSpan.FromMilliseconds(cancel ? 5000 : 800), stop.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if (cancel) stop.Cancel();
+            try
+            {
+                Assert.IsNull(await read.WaitAsync(TimeSpan.FromSeconds(3)));
+                Assert.IsFalse(cancel, "Caller cancellation is not an empty scan.");
+            }
+            catch (OperationCanceledException) when (cancel) { }
+
+            var busy = await KugouClientControls.DiscoverAsync(gate,
+                _ => throw new AssertFailedException("Do not start a second scan."), TimeSpan.FromSeconds(1), default);
+            Assert.IsTrue(busy is { Busy: true });
+            Assert.AreEqual(0, gate.CurrentCount);
+        }
+        finally { release.Set(); }
+
+        Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(3)));
+        gate.Release();
+        var miss = await KugouClientControls.DiscoverAsync(gate, _ => null, TimeSpan.FromSeconds(1), default);
+        Assert.IsTrue(miss is { Busy: false, Track: null });
+        var recovered = await KugouClientControls.DiscoverAsync(gate, _ => fresh, TimeSpan.FromSeconds(1), default);
+        Assert.AreEqual(fresh, recovered?.Track);
+    }
+
     [TestMethod]
     public void Bug534_WholeSecondsPreserveFractionAndNoLongerCrossLyricBoundariesBackwards()
     {

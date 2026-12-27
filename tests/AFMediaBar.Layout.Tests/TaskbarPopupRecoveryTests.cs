@@ -103,6 +103,25 @@ public sealed class TaskbarPopupRecoveryTests
     }
 
     [TestMethod]
+    public void Bug1365_FlyoutCloakingAndEarlyFrameChecksHaveBoundedLifetimes()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs"));
+        StringAssert.Contains(source, "SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CLOAKED,");
+        StringAssert.Contains(source, "UnhookWinEvent(_foregroundCloakHook)");
+        StringAssert.Contains(source, "EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED && hwnd == _watchedForeground");
+        var checks = source.Split("private void BeginDockOrderChecks(")[1].Split("private static bool IsTaskbarLayoutChild(")[0];
+        StringAssert.Contains(checks, "if (_dockFramesLeft == 0) CompositionTarget.Rendering += CheckDockBeforeRender");
+        StringAssert.Contains(checks, "_dockFramesLeft = 2");
+        StringAssert.Contains(checks, "Environment.TickCount64 >= _dockFrameDeadline");
+        StringAssert.Contains(checks, "CompositionTarget.Rendering -= CheckDockBeforeRender");
+        StringAssert.Contains(checks, "RepairDockOrderIfCurrent(dock, allowReveal: false)");
+        StringAssert.Contains(checks, "if (allowReveal) ApplyMediaBarVisibility(verifyNative: true)");
+        StringAssert.Contains(checks, "_fullscreenCoversTaskbar || IsBackgroundPruned");
+        StringAssert.Contains(source.Split("private void UnregisterTaskbarLocationHook(")[1], "StopDockFrameChecks()");
+    }
+
+    [TestMethod]
     public void Bug833_RepairsStayAsynchronousAndPopupCoverageDoesNotPromoteGameMode()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Views/Windows/TaskbarWindow.xaml.cs");

@@ -230,7 +230,7 @@ public partial class TaskbarFullPanelWindow
         GlassControlMotion.Animate(NextLyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate && !previewGlideActive);
         GlassControlMotion.Animate(Next2LyricHost, OpacityProperty, hideContext ? 0 : 1, duration, animate);
         GlassControlMotion.Animate(LiveLyricsCard, OpacityProperty, ShowsMelody && _melodyMode == PanelMelodyStageMode.Outro ? 0 : 1, duration, animate);
-        GlassControlMotion.Animate(PanelTranslationLyric, OpacityProperty, hideContext ? 0 : 0.78, duration, animate && !preview);
+        GlassControlMotion.Animate(PanelTranslationLyric, OpacityProperty, hideContext ? 0 : Math.Max(0.78, _translationOpacityFloor), duration, animate && !preview);
     }
 
     private void SyncMelodyShortcut()

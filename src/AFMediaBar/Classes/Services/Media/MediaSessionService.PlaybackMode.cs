@@ -32,10 +32,12 @@ public sealed partial class MediaSessionService
         return TimeSpan.FromSeconds(Math.Min(15, floor << Math.Min(4, misses - 3)));
     }
 
-    private static void RecordProbe(ref int misses, bool success, string name)
+    private static void RecordProbe(ref int misses, bool success, string name, string? reason = null)
     {
         misses = success ? 0 : Math.Min(8, misses + 1);
-        if (misses == 3) AppLogService.Current?.Info("Timeline", name + " timeline unavailable, backing off");
+        if (misses == 3)
+            AppLogService.Current?.Info("Timeline", name + " timeline unavailable, backing off" +
+                (reason is null ? "" : " reason=" + reason));
     }
     private readonly SemaphoreSlim _foobarTimelineAccess = new(1, 1);
     private readonly DispatcherTimer _foobarTimelineTimer;
@@ -216,6 +218,25 @@ public sealed partial class MediaSessionService
         AppLogService.Current?.Info("Transport", $"playback mode source={displayedSource} changed={changed} mode={mode}");
     }
 
+    private void UpdateKugouClockForPlayback(bool playing, DateTimeOffset now)
+    {
+        if (playing)
+        {
+            // The player may rebuild its footer only after the first resume probe.
+            if (_kugouState is null) _kugouMisses = 0;
+            else if (_kugouState.Duration > 0) _kugouState = _kugouState with { UpdatedAt = now };
+            _kugouReadAt = default;
+            return;
+        }
+        if (_kugouState is not { Duration: > 0 } current) return;
+        double elapsed = current.UpdatedAt != default ? Math.Max(0, (now - current.UpdatedAt).TotalSeconds) : 0;
+        _kugouState = current with
+        {
+            Position = Math.Clamp(current.Position + elapsed * MediaSessionGuard.Rate(_lastResolvedSnapshot.PlaybackRate), 0, current.Duration),
+            UpdatedAt = now
+        };
+    }
+
     private async Task ReadKugouStateAsync(MediaSnapshot snapshot, CancellationToken deadline)
     {
         if (!TryAcquireKugouToken(out var kugouContext, out var sourceToken)) return;
@@ -249,6 +270,7 @@ public sealed partial class MediaSessionService
                     knownDuration = existingKugou.Duration;
             }
 
+            var probeStarted = DateTimeOffset.UtcNow;
             var outcome = canReadKugou
                 ? await KugouClientControls.TryReadAsync(raw, token, knownDuration, uniqueKugouSession, previous)
                 : new KugouReadOutcome(null, IsBusy: false);
@@ -269,8 +291,10 @@ public sealed partial class MediaSessionService
                     (!_catalog.HasUniqueNativeSession(KugouClientControls.IsSource) ||
                      _lastResolvedSnapshot.KugouSession != snapshot.KugouSession || _lastResolvedSnapshot.IsPlaybackChanging))
                     outcome = new KugouReadOutcome(null, IsBusy: false);
-                RecordProbe(ref _kugouMisses, outcome.State is not null, "Kugou");
-                _kugouReadAt = DateTimeOffset.UtcNow;
+                RecordProbe(ref _kugouMisses, outcome.State is not null, "Kugou", outcome.Miss);
+                // The timer already spaces probes by the backoff interval. Counting the full
+                // interval again from a slow failed read would skip the next scheduled retry.
+                _kugouReadAt = outcome.State is null && _kugouMisses >= 3 ? probeStarted : DateTimeOffset.UtcNow;
                 // Preserve the last verified Kugou clock across up to 2 transient null reads (e.g. tray hide or UI rebuild);
                 // clear stale state after 3 consecutive null reads so a hidden/unreadable client does not linger indefinitely.
                 if (outcome.State is { } state)

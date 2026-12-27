@@ -28,6 +28,33 @@ public sealed class FavoriteSelectionBoundaryTests
     };
 
     [STATestMethod]
+    public void Bug1375_SodaSkipsUnstableInitialReadsAndCancelsPendingReadsAtTheEnd()
+    {
+        var session = Session();
+        using var service = new QQMusicFavoriteService(session, Dispatcher.CurrentDispatcher);
+        var track = First with { SourceId = "SodaMusic.exe", IsPlaying = true };
+        var evaluate = typeof(QQMusicFavoriteService).GetMethod("EvaluateClientFavoriteUnlocked",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void Observe(MediaSnapshot snapshot)
+        {
+            typeof(MediaSessionService).GetProperty(nameof(session.CurrentSnapshot))!.SetValue(session, snapshot);
+            Assert.IsTrue((bool)evaluate.Invoke(service, [snapshot])!);
+        }
+        var ended = track with { Position = track.Duration };
+        Observe(ended);
+        Observe(track with { IsPlaying = false });
+        Observe(track with { IsPlaybackChanging = true });
+        Assert.IsNull(Field("_clientRead").GetValue(service));
+        Observe(track);
+        var pending = ((CancellationTokenSource)Field("_clientRead").GetValue(service)!).Token;
+        Assert.IsFalse(pending.IsCancellationRequested);
+        Observe(ended);
+        Assert.IsTrue(pending.IsCancellationRequested);
+        Observe(track with { Title = "New" });
+        Assert.IsNotNull(Field("_clientRead").GetValue(service));
+    }
+
+    [STATestMethod]
     public async Task Bug937_HoverDoesNotWakePausedSodaOrScanThePreviousSong()
     {
         var session = Session();
@@ -45,7 +72,8 @@ public sealed class FavoriteSelectionBoundaryTests
             return Task.FromResult<bool?>(true);
         }));
         var snapshot = typeof(MediaSessionService).GetProperty(nameof(session.CurrentSnapshot))!;
-        foreach (var other in new[] { track with { IsPlaying = false }, track with { Title = "New" } })
+        foreach (var other in new[] { track with { IsPlaying = false }, track with { Title = "New" },
+            track with { IsPlaybackChanging = true }, track with { Position = track.Duration } })
         {
             snapshot.SetValue(session, other);
             service.RefreshClientFavorite();

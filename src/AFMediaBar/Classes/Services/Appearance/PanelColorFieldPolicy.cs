@@ -16,6 +16,10 @@ public static partial class PanelColorFieldPolicy
 {
     private const int SampleSide = 36;
 
+    // Opposite foreground and surface polarities meet at an unreadable frame.
+    internal static bool CanBlend(in ColorFieldPalette previous, in ColorFieldPalette next) =>
+        previous.IsLightSurface == next.IsLightSurface && previous.UsesCloudPink == next.UsesCloudPink;
+
     /// <summary>完整播放器表面、环境光、歌词与控制区共用的配色。 / Colors shared by the expanded player's surface, ambient lights, lyrics, and controls.</summary>
     public readonly record struct ColorFieldPalette(
         bool IsLightSurface,
@@ -1589,10 +1593,30 @@ public static partial class PanelColorFieldPolicy
 
     internal static ColorFieldPalette ForProjectedLight(ColorFieldPalette field, Color ground)
     {
-        // PlayerExposure limits the uncovered portion of the shader to 0.46.
-        // This protects text on either side when no sleeve occludes the left.
+        // GradFlow caps each channel at .46, but any point can fade to black.
+        // Treat the cap as an upper bound, not a flat gray surface on which
+        // dark ink would also pass. Measure after compositing translucent text.
         var limit = Color.FromRgb(118, 118, 118);
-        Color Ink(Color ink, double minimum = 3) => AccentColorPolicy.Against(ink, limit, minimum);
+        double reference = PanelArtworkPalettePolicy.Luminance(limit) + .05;
+        Color Ink(Color ink, double minimum = 3)
+        {
+            bool Readable(Color sample) =>
+                PanelArtworkPalettePolicy.Luminance(Mix(limit, sample, sample.A / 255d)) + .05 >= minimum * reference;
+            if (Readable(ink)) return ink;
+
+            // Lift toward opaque white just enough to keep previews distinct from sung words.
+            Color Lift(int step) => Alpha(Mix(ink, Colors.White, step / 255d),
+                (byte)Math.Round(ink.A + (255 - ink.A) * step / 255d));
+            int low = 1, high = 255;
+            while (low < high)
+            {
+                int step = (low + high) / 2;
+                if (Readable(Lift(step))) high = step;
+                else low = step + 1;
+            }
+            return Lift(low);
+        }
+
         return field with
         {
             ProjectedLight = true, FieldMid = ground,

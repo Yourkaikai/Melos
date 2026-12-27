@@ -11,6 +11,11 @@ internal static class SodaFavorite
         !string.IsNullOrWhiteSpace(track.Title) &&
         MediaSourceKindPolicy.MatchesSourceId(track.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments);
 
+    // A paused footer or the final clock tick can still belong to the outgoing track.
+    internal static bool CanReadPassively(MediaSnapshot? track) =>
+        track is { IsConnected: true, IsPlaying: true, IsPlaybackChanging: false } &&
+        (track.Duration <= 0 || track.Position < track.Duration - 0.5);
+
     internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
     {
         if (!Supports(track)) return null;

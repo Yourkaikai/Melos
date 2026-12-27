@@ -16,6 +16,38 @@ public sealed class KugouTimelineRecoveryTests
     };
 
     [TestMethod]
+    public void Bug1373_ZeroClockRequiresVerifiedProgressEvenWhenTheArtistIsKnown()
+    {
+        var now = DateTimeOffset.UnixEpoch.AddMinutes(3);
+        const string caption = "Singer - Song (Live) - 酷狗音乐";
+        var track = MissingClock with { Duration = 0, CanSeek = false };
+        Assert.IsNull(KugouClientControls.ConfirmHiddenClock(track, "Singer", caption, now, null, 101, 12));
+        Assert.AreEqual(0d, TaskbarExperiencePolicy.GetLyricPosition(track, now));
+        var sample = KugouClientControls.ConfirmCaptionClock(track, "Singer", caption, 73, 205, now);
+        Assert.IsNotNull(sample);
+        var restored = MediaSessionService.WithKugouTimeline(track, sample);
+        Assert.AreEqual(205d, restored.Duration);
+        Assert.IsFalse(restored.CanSeek);
+        Assert.AreEqual(75d, TaskbarExperiencePolicy.GetLyricPosition(restored, now.AddSeconds(2)));
+        Assert.AreEqual(73d, TaskbarExperiencePolicy.GetLyricPosition(restored with { IsPlaying = false }, now.AddSeconds(2)));
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void Bug1373_CurrentDurationWinsOverAnOlderEditInThePercentCache()
+    {
+        var track = MissingClock with { Title = "Clock test 1373", Duration = 205 };
+        KugouClientControls.RememberTrackDuration(track.Title, track.Artist, 301);
+        try
+        {
+            Assert.AreEqual(205d, KugouClientControls.ResolveFallbackDuration(track, 260));
+            Assert.AreEqual(260d, KugouClientControls.ResolveFallbackDuration(track with { Duration = 0 }, 260));
+            Assert.AreEqual(301d, KugouClientControls.ResolveFallbackDuration(track with { Duration = 0 }, 0));
+        }
+        finally { KugouClientControls.ClearFallbackStateForTests(); }
+    }
+
+    [TestMethod]
     public void Bug936_TrayClockKeepsItsOriginOnlyDuringTheSameRecording()
     {
         var now = DateTimeOffset.UnixEpoch.AddMinutes(3);

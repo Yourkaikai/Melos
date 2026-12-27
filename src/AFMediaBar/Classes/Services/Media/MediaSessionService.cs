@@ -628,6 +628,15 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         var standaloneProvider = GetActiveDisplayedStandaloneProvider(displayed);
         bool standaloneMode = standaloneProvider is not null;
         bool publishedBrowserState = false;
+        bool sodaSkip = name is ("next" or "previous") &&
+            MediaSourceKindPolicy.MatchesSourceId(displayed.SourceId, MediaSourceKindPolicy.SodaMusicIdFragments);
+        if (sodaSkip)
+            AppLogService.Current?.Info("Transport", $"Soda {name} requested standalone={standaloneMode} " +
+                $"changing={displayed.IsPlaybackChanging} playing={displayed.IsPlaying} " +
+                $"atEnd={displayed.Duration > 0 && displayed.Position >= displayed.Duration - 0.5} " +
+                $"accessBusy={SodaClientControls.SharedAccess.CurrentCount == 0}");
+        bool publishedSodaTrack = false;
+        bool SameSkipTarget() => !sodaSkip || CanSkipDisplayedSodaTrack(displayed, CurrentSnapshot);
         var sourceId = standaloneMode ? displayed.SourceId : _selection.SelectedSourceId;
         bool netEase = standaloneProvider is NetEaseMediaProvider || NetEaseTransport.IsSource(sourceId);
         var netEaseSessionId = netEase && _selectedProviderKey is null && NetEaseTransport.IsSource(_selection.SelectedSourceId)
@@ -670,6 +679,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             dispatchAt = Stopwatch.GetTimestamp();
             try
             {
+                if (!SameSkipTarget())
+                {
+                    route = "soda-stale-skip";
+                    return false;
+                }
                 if (netEase)
                 {
                     _netEaseNativeReadback = null;
@@ -716,7 +730,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     route = $"provider:{directProvider.PrimarySourceId}";
                     if (directProvider is SodaMusicMediaProvider or KugouMusicMediaProvider or NetEaseMediaProvider or ITunesMediaProvider)
                     {
-                        // Only read versions on the MSAA thread. Full selection checks stay on the dispatcher.
+                        // Workers use versions and the published immutable snapshot. Selection stays on the dispatcher.
                         bool CanSend() => CanSendTransport(command, sourceVersion, intent);
                         if (!StillSelected()) return false;
                         if (directProvider is NetEaseMediaProvider netEaseProvider)
@@ -729,7 +743,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                                     () => !deadline.IsCancellationRequested && CanSend()),
                                 TimeSpan.FromSeconds(3), SourceCommandToken());
                         var soda = (SodaMusicMediaProvider)directProvider;
-                        return await soda.TryExecuteCommandAsync(command, StillSelected, CanSend).ConfigureAwait(false);
+                        return await soda.TryExecuteCommandAsync(command, StillSelected, () => CanSend() && SameSkipTarget()).ConfigureAwait(false);
                     }
                     var token = SourceCommandToken();
                     if (!StillSelected() || !CanSendTransport(command, sourceVersion, intent)) return false;
@@ -796,10 +810,11 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
                     return await NativeMediaTransport.SendAsync(name, displayed.SourceId, controlSession, send, SameSession,
                         async fresh =>
                         {
-                            publishedBrowserState = await TryPublishNativeReadbackAsync(fresh, SameSession) &&
-                                MediaSourceKindPolicy.IsBrowser(displayed.SourceId);
+                            if (!await TryPublishNativeReadbackAsync(fresh, SameSession)) return;
+                            publishedBrowserState = MediaSourceKindPolicy.IsBrowser(displayed.SourceId);
+                            publishedSodaTrack = sodaSkip && HasNewSodaTrack(displayed, CurrentSnapshot);
                         }, () => CanSendTransport(command, sourceVersion, intent) &&
-                                 _catalog.ConnectionVersion == connectionVersion);
+                                 _catalog.ConnectionVersion == connectionVersion, SameSkipTarget);
                 }
                 return await NativeMediaTransport.SendDirectAsync(displayed.SourceId, name, controlSession,
                     expectedPlaying, send, () => CanSendTransport(command, sourceVersion, intent) &&
@@ -846,7 +861,7 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
             $"dispatchMs={Stopwatch.GetElapsedTime(dispatchAt, replyAt).TotalMilliseconds:0}");
         if (qq && _qqPlayback.IsSelected)
             OnQQPlaybackTick(null, EventArgs.Empty);
-        else if (accepted && !standaloneMode && ShouldRefreshAfterNativeReadback(name, publishedBrowserState))
+        else if (accepted && !standaloneMode && !publishedSodaTrack && ShouldRefreshAfterNativeReadback(name, publishedBrowserState))
             ScheduleRefresh();
 
         if (accepted && !standaloneMode && name is ("next" or "previous") && SpotifyTransport.IsDesktopSource(sourceId))
@@ -856,6 +871,13 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         return accepted;
     }
+
+    internal static bool CanSkipDisplayedSodaTrack(MediaSnapshot before, MediaSnapshot? current) =>
+        current is { IsConnected: true, IsPlaybackChanging: false } && PlaybackIdentity.Matches(before, current);
+
+    internal static bool HasNewSodaTrack(MediaSnapshot before, MediaSnapshot? current) =>
+        current is { IsConnected: true, IsPlaybackChanging: false } && current.SourceId == before.SourceId &&
+        !string.IsNullOrWhiteSpace(current.Title) && current.Title != before.Title;
 
     private int _spotifySkip;
 
@@ -3435,28 +3457,9 @@ public sealed partial class MediaSessionService : IDisposable, IMemoryPrunable, 
         }
         else if (kugou && playStateChanged)
         {
-            var now = DateTimeOffset.UtcNow;
-            if (_kugouState is { Duration: > 0 } currentKugou)
-            {
-                if (!snapshot.IsPlaying)
-                {
-                    var elapsed = currentKugou.UpdatedAt != default ? Math.Max(0, (now - currentKugou.UpdatedAt).TotalSeconds) : 0;
-                    _kugouState = currentKugou with
-                    {
-                        Position = Math.Clamp(currentKugou.Position + elapsed * MediaSessionGuard.Rate(_lastResolvedSnapshot.PlaybackRate), 0, currentKugou.Duration),
-                        UpdatedAt = now
-                    };
-                }
-                else
-                {
-                    _kugouState = currentKugou with { UpdatedAt = now };
-                }
-            }
+            UpdateKugouClockForPlayback(snapshot.IsPlaying, DateTimeOffset.UtcNow);
             if (snapshot.IsPlaying)
-            {
-                _kugouReadAt = default;
                 _dispatcher.BeginInvoke(new Action(() => _ = RefreshPlaybackModeAsync()));
-            }
         }
         UpdateKugouTimelineTimer(kugou, snapshot.IsPlaying);
         var foobarTrackKey = foobarNeedsTimeline

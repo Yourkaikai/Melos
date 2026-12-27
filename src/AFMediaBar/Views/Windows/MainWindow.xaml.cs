@@ -1632,7 +1632,7 @@ namespace AFMediaBar.Views.Windows
                     return exclusive || IsDesktopUnavailable(hwnd, state);
 
                 GetWindowThreadProcessId(hwnd, out var processId);
-                if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+                if (!DisplayMonitorService.IsVisibleOnDesktop(hwnd) || IsIconic(hwnd)) return false;
                 bool isOwnProcess = processId == Environment.ProcessId;
                 var classNameBuilder = new System.Text.StringBuilder(256);
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
@@ -1972,6 +1972,8 @@ namespace AFMediaBar.Views.Windows
                 if (hwnd == IntPtr.Zero)
                     return exclusive || IsDesktopUnavailable(hwnd, state);
 
+                if (!DisplayMonitorService.IsVisibleOnDesktop(hwnd) || IsIconic(hwnd))
+                    return false;
                 GetWindowThreadProcessId(hwnd, out var processId);
                 var classNameBuilder = new System.Text.StringBuilder(256);
                 _ = GetClassName(hwnd, classNameBuilder, classNameBuilder.Capacity);
@@ -1987,9 +1989,6 @@ namespace AFMediaBar.Views.Windows
                         !GetMonitorInfo(exclusiveMonitor, ref exclusiveInfo) ||
                         (exclusiveInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
                 }
-
-                if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
-                    return false;
 
                 bool isOwnProcess = processId == Environment.ProcessId;
                 int style = GetWindowLong(hwnd, -16);

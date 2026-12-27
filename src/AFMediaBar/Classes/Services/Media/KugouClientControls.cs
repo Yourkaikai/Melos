@@ -32,7 +32,7 @@ internal sealed record KugouClientState(
 /// 酷狗客户端单次非阻塞读取结果，区分"锁正被其他酷狗操作占用"与"窗口确实不可读"。
 /// Result of a single non-blocking KuGou read, distinguishing lock contention (<see cref="IsBusy"/>) from an unreadable window.
 /// </summary>
-internal readonly record struct KugouReadOutcome(KugouClientState? State, bool IsBusy);
+internal readonly record struct KugouReadOutcome(KugouClientState? State, bool IsBusy, string? Miss = null);
 
 /// <summary>
 /// 进度滑块百分比回退的平滑锚点：记录同一 1% 区间内的上次采样时刻与估计进度，避免轮询抖动回弹。
@@ -130,11 +130,12 @@ internal static partial class KugouClientControls
             {
                 var state = ReadPlayer(snapshot, deadline, keepModeButton: false, knownDurationSeconds)?.State;
                 deadline.ThrowIfCancellationRequested();
-                state ??= ReadCaptionLyricsClock(snapshot, uniqueNativeSession, deadline, previous);
-                return Task.FromResult<KugouReadOutcome?>(new(state, IsBusy: false));
+                string? miss = null;
+                state ??= ReadCaptionLyricsClock(snapshot, uniqueNativeSession, deadline, previous, out miss);
+                return Task.FromResult<KugouReadOutcome?>(new(state, IsBusy: false, Miss: state is null ? miss : null));
             }, token, TimeSpan.FromSeconds(2), waitForAccess: false,
                 busyResult: new KugouReadOutcome(null, IsBusy: true)).ConfigureAwait(false);
-            return outcome ?? new KugouReadOutcome(null, IsBusy: false);
+            return outcome ?? new KugouReadOutcome(null, IsBusy: false, Miss: "read-timeout");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -294,15 +295,14 @@ internal static partial class KugouClientControls
         return position;
     }
 
-    private static double ResolveFallbackDuration(MediaSnapshot snapshot, double knownDurationSeconds)
+    internal static double ResolveFallbackDuration(MediaSnapshot snapshot, double knownDurationSeconds)
     {
-        if (TryGetRememberedTrackDuration(snapshot.Title, snapshot.Artist, out var cachedDuration))
-            return cachedDuration;
-        if (double.IsFinite(knownDurationSeconds) && knownDurationSeconds > 0)
-            return knownDurationSeconds;
+        // A previous edit of the recording can share the same title and artist.
         if (double.IsFinite(snapshot.Duration) && snapshot.Duration > 0)
             return snapshot.Duration;
-        return 0;
+        if (double.IsFinite(knownDurationSeconds) && knownDurationSeconds > 0)
+            return knownDurationSeconds;
+        return TryGetRememberedTrackDuration(snapshot.Title, snapshot.Artist, out var cached) ? cached : 0;
     }
 
     internal static async Task<KugouClientState?> TrySeekAsync(
@@ -701,7 +701,7 @@ internal static partial class KugouClientControls
         observedAt = DateTimeOffset.UtcNow;
         usedPercentFallback = false;
 
-        if (TryReadClockFromFooter(footer, snapshot, token, acquired, out position, out duration))
+        if (TryReadClockFromFooter(footer, snapshot, token, acquired, out position, out duration, out var conflict))
         {
             var caption = ReadCaption(hwnd);
             if (!MatchesCaption(caption, snapshot.Title, snapshot.Artist))
@@ -718,6 +718,7 @@ internal static partial class KugouClientControls
         // 结合已知/缓存的曲目总时长与 1% 区间内平滑推进，可无缝恢复时间轴、跳转与播放模式控制。
         // On VIP trial tracks KuGou overwrites the footer clock with text such as "限时免费听", while the progress slider
         // still reports a percentage accValue. Combine it with cached/known duration to preserve timeline, seek, and mode control.
+        if (conflict) return false;
         var fallbackCaption = ReadCaption(hwnd);
         if (progressSlider is null ||
             !TryParseSliderPercent(Value(progressSlider), out var fraction) ||
@@ -1031,48 +1032,55 @@ internal static partial class KugouClientControls
         CancellationToken token,
         ICollection<IAccessible> acquired,
         out double position,
-        out double duration)
+        out double duration,
+        out bool conflict)
     {
         position = 0;
         duration = 0;
+        conflict = false;
 
         var groups = Children(footer, acquired);
         foreach (var group in groups)
         {
             token.ThrowIfCancellationRequested();
-            if (Name(group) == "内嵌页")
+            if (OutsideTransport(group))
                 continue;
 
             var groupNodes = Descendants(group, 4, 120, token, acquired).ToArray();
             if (!HasTrack(groupNodes, snapshot))
                 continue;
 
-            foreach (var candidate in groupNodes)
-            {
-                if (Role(candidate) == TextRole && TryReadClock(Name(candidate), out position, out duration))
-                    return true;
-            }
+            if (TryReadUniqueClock(groupNodes, out position, out duration, out conflict)) return true;
+            if (conflict) return false;
         }
 
         // 兜底：若当前窗口标题已严格匹配曲目与歌手，但新版酷狗/皮肤将曲目区与时间区拆分到不同分组，
         // 只要底部控制栏中存在唯一有效的 MM:SS / MM:SS 时钟文本即可安全采用。
         // Fallback: the owning window caption already matched the track, so if a skin separates the title and clock
         // into sibling footer groups, accept the footer's clock when it is unique.
-        return TryReadUniqueClock(footer, token, acquired, out position, out duration, out _);
+        return TryReadUniqueClock(footer, token, acquired, out position, out duration, out conflict);
     }
 
     private static bool TryReadUniqueClock(IAccessible footer, CancellationToken token,
-        ICollection<IAccessible> acquired, out double position, out double duration, out bool conflict)
+        ICollection<IAccessible> acquired, out double position, out double duration, out bool conflict, int maxDepth = 4) =>
+        TryReadUniqueClock(Descendants(footer, maxDepth, MaxFooterScanNodes, token, acquired),
+            out position, out duration, out conflict);
+
+    private static bool TryReadUniqueClock(IEnumerable<IAccessible> nodes,
+        out double position, out double duration, out bool conflict)
     {
         conflict = false;
         position = duration = 0;
         var matchedClockCount = 0;
         double uniquePos = 0;
         double uniqueDur = 0;
-        foreach (var candidate in Descendants(footer, 4, MaxFooterScanNodes, token, acquired))
+        foreach (var candidate in nodes)
         {
-            if (Role(candidate) != TextRole || !TryReadClock(Name(candidate), out var pos, out var dur))
-                continue;
+            if (Role(candidate) != TextRole) continue;
+            var label = Name(candidate);
+            if (!TryReadClock(label, out var pos, out var dur) &&
+                (label is not ("" or "播放时间" or "播放进度" or "时间") ||
+                 !TryReadClock(Value(candidate), out pos, out dur))) continue;
 
             if (matchedClockCount == 0)
             {
@@ -1097,6 +1105,9 @@ internal static partial class KugouClientControls
         return false;
     }
 
+    private static bool OutsideTransport(IAccessible node) =>
+        Name(node) is "内嵌页" or "播放列表" or "播放队列" or "歌曲列表";
+
     private static IEnumerable<IAccessible> Descendants(
         IAccessible root,
         int maxDepth,
@@ -1109,7 +1120,7 @@ internal static partial class KugouClientControls
         var queue = new Queue<(IAccessible Node, int Depth)>();
         foreach (var child in Children(root, acquired))
         {
-            if (Name(child) != "内嵌页")
+            if (!OutsideTransport(child))
                 queue.Enqueue((child, 1));
         }
 
@@ -1126,7 +1137,7 @@ internal static partial class KugouClientControls
 
             foreach (var child in Children(current, acquired))
             {
-                if (Name(child) != "内嵌页")
+                if (!OutsideTransport(child))
                     queue.Enqueue((child, depth + 1));
             }
         }
@@ -1248,7 +1259,7 @@ internal static partial class KugouClientControls
         // so reverse traversal does not spend seconds crawling hundreds of hidden nodes before reaching the footer.
         foreach (var child in children.Reverse())
         {
-            if (Role(child) is ButtonRole or LinkRole or SliderRole or TextRole || Name(child) == "内嵌页")
+            if (Role(child) is ButtonRole or LinkRole or SliderRole or TextRole || OutsideTransport(child))
                 continue;
             if (skipInvisible && (State(child) & StateInvisible) != 0)
                 continue;

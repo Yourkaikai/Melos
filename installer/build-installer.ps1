@@ -11,6 +11,10 @@ param(
     # 可选的数字版本断言。 / Optional assertion of the numeric project version.
     [string]$Version,
 
+    # Opt in to the exact test build number, leaving normal release builds strict.
+    [ValidateRange(1, 2147483647)]
+    [int]$TestBuild,
+
     [string]$Configuration = 'Release',
     [ValidateSet('win-x64')]
     [string]$RuntimeIdentifier = 'win-x64',
@@ -224,6 +228,9 @@ if ($numericVersion.Build -gt 0 -or $numericVersion.Revision -gt 0) {
 }
 if ($numericVersion.Revision -gt 0) {
     $expectedDisplayVersion += ".$($numericVersion.Revision)"
+}
+if ($PSBoundParameters.ContainsKey('TestBuild')) {
+    $expectedDisplayVersion += "-test.$TestBuild"
 }
 if ($numericVersion.Build -lt 0 -or $displayVersion -cne $expectedDisplayVersion) {
     throw "ReleaseDisplayVersion '$displayVersion' does not match Version '$appVersion'."
