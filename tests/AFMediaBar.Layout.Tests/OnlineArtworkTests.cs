@@ -4,6 +4,8 @@
 using System;
 using System.Threading.Tasks;
 using AFMediaBar.Classes.Services;
+using Lyricify.Lyrics.Models;
+using Lyricify.Lyrics.Searchers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AFMediaBar.Layout.Tests;
@@ -24,9 +26,36 @@ public sealed class OnlineArtworkTests
     }
 
     [TestMethod]
+    [DataRow("晴天", "周杰伦")]
+    [DataRow("exile", "Taylor Swift/Bon Iver")]
+    public async Task ArtworkSelectionPrefersTheRequestedPerformersWithoutNetwork(string title, string artist)
+    {
+        var track = new TrackMetadata { Title = title, Artist = artist };
+        var matched = new QQMusicSearchResult(title, artist.Split('/'), "Studio", null, 200000, "101", "correct");
+        var other = new QQMusicSearchResult(title, ["Unrelated"], "Studio", null, 200000, "102", "wrong");
+        var result = await OnlineArtworkService.FindArtworkAsync(track,
+            _ => Task.FromResult<System.Collections.Generic.List<ISearchResult>?>([other, matched]), default);
+        Assert.AreSame(matched, result);
+    }
+
+    // Live catalogs sometimes return no results on a hosted worker. Retry only
+    // that case. Errors and malformed URLs must still fail on the first attempt.
+    private async Task<string?> LiveArtworkUrlAsync(string title, string artist)
+    {
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            var url = await _service.GetArtworkUrlAsync(title, artist, null, default);
+            if (url is not null) return url;
+            Console.WriteLine($"No artwork result for {title} on attempt {attempt}/3.");
+            if (attempt < 3) await Task.Delay(TimeSpan.FromSeconds(attempt));
+        }
+        return null;
+    }
+
+    [TestMethod]
     public async Task TestGetArtworkUrlForExile()
     {
-        var url = await _service.GetArtworkUrlAsync("exile", "Taylor Swift/Bon Iver", null, default);
+        var url = await LiveArtworkUrlAsync("exile", "Taylor Swift/Bon Iver");
         Assert.IsNotNull(url);
         StringAssert.StartsWith(url, "http");
     }
@@ -34,7 +63,7 @@ public sealed class OnlineArtworkTests
     [TestMethod]
     public async Task TestGetArtworkUrlForChineseTrack()
     {
-        var url = await _service.GetArtworkUrlAsync("晴天", "周杰伦", null, default);
+        var url = await LiveArtworkUrlAsync("晴天", "周杰伦");
         Assert.IsNotNull(url);
         StringAssert.StartsWith(url, "http");
     }
