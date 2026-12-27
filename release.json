@@ -1,43 +1,37 @@
 {
-  "version": "V2.0.24",
-  "title": "Melos V2.0.24",
+  "version": "V2.0.25",
+  "title": "Melos V2.0.25",
   "changelog": [
-    "改善汽水音乐在歌曲结束时的切歌响应。切歌前会核对当前歌曲，减少重复跳歌和卡顿。",
-    "改善打开开始菜单、点击任务栏和退出全屏后，胶囊被遮住或没有及时恢复的问题。",
-    "改善酷狗音乐切歌、长时间暂停后歌词停在开头的问题。",
-    "提高深色卡片、纯色背景下歌词和间奏提示的对比度。",
-    "同一句粤语歌词有两种注音时，优先显示不带声调数字的版本。只有一份注音时保留原样。",
-    "改进封面加载。网易云缩略图失效时会尝试原图，仍找不到合适封面时可从 QQ 音乐补查。"
+    "改善点击开始菜单或任务栏图标时胶囊短暂消失的问题，尤其是在高刷新率屏幕上。",
+    "如果弹出菜单后胶囊仍被任务栏遮住，Melos 会重新检查可用空间，尝试自动恢复显示。",
+    "先开 Melos 再开汽水音乐时，Melos 会等几秒再读取播放栏和收藏状态，减少启动时的卡顿。"
   ],
   "englishChangelog": [
-    "Improved track changes in Soda Music at the end of a song. Melos checks which track is still playing before sending a queued skip.",
-    "Improved taskbar capsule visibility after opening Start, clicking the taskbar or leaving full screen.",
-    "Improved lyric timing in KuGou Music after switching tracks or resuming from a long pause.",
-    "Increased contrast for lyrics and interlude cues on dark cards and solid backgrounds.",
-    "When two Cantonese readings are available for a line, Melos prefers the one without tone numbers. A sole reading stays intact.",
-    "Improved cover loading. Melos can try the original NetEase image when a thumbnail fails and look up a matching release on QQ Music if artwork is still missing."
+    "Reduced brief flickers of the capsule when clicking Start or a taskbar icon, especially on high refresh rate displays.",
+    "If the taskbar still obscures the capsule after a menu opens, Melos checks the available space again and tries to bring the capsule back.",
+    "When Soda Music starts while Melos is running, Melos waits a few seconds before reading playback and favorite status to reduce startup stalls."
   ],
-  "installerFilename": "Melos-Setup-V2.0.24.exe",
-  "portableFilename": "Melos-V2.0.24-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.24-source.zip",
+  "installerFilename": "Melos-Setup-V2.0.25.exe",
+  "portableFilename": "Melos-V2.0.25-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.25-source.zip",
   "downloads": {
     "installer": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-Setup-V2.0.24.exe",
-      "size": 129185442,
-      "sha256": "4e02a690efd47b6d5e1db70a3f7c193d9a8d2125da9c20b8fed13778bb1721e1",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.24/Melos-Setup-V2.0.24.exe"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe",
+      "size": 129188651,
+      "sha256": "b3f261f83fa4d325db78d4459b43eba196a5e59a230a9e03c508daf11e3fb689",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-Setup-V2.0.25.exe"
     },
     "portable": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-V2.0.24-win-x64.zip",
-      "size": 153592131,
-      "sha256": "a403c790586351e16d6b4922f17dc2b2061370c5bc8a4f0b1f4a68235e8b676e",
-      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.24/Melos-V2.0.24-win-x64.zip"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip",
+      "size": 153605750,
+      "sha256": "d3bcb82ca598d7c5d8143288ab9633a56127e310465b7fc2e052b97ac3c61388",
+      "domestic": "https://cnb.cool/Yourkaikai/Melos/-/releases/download/V2.0.25/Melos-V2.0.25-win-x64.zip"
     },
     "source": {
-      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/Melos-V2.0.24-source.zip",
-      "size": 84473623,
-      "sha256": "1d71b63654331baf45d46857e2c9138120a26694879b635685407526ed307d1e"
+      "href": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/Melos-V2.0.25-source.zip",
+      "size": 84479030,
+      "sha256": "80e6e1bb36d90eb6818c64ad52d46178912e4fc451b4967b3c884cd8698d3770"
     },
-    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.24/SHA256SUMS.txt"
+    "checksums": "https://github.com/Yourkaikai/Melos/releases/download/V2.0.25/SHA256SUMS.txt"
   }
 }
