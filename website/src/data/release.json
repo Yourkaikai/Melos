@@ -1,29 +1,29 @@
 {
-  "version": "V2.0.22",
-  "title": "Melos V2.0.22",
-  "installerFilename": "Melos-Setup-V2.0.22.exe",
-  "portableFilename": "Melos-V2.0.22-win-x64.zip",
-  "sourceFilename": "Melos-V2.0.22-source.zip",
+  "version": "V2.0.23",
+  "title": "Melos V2.0.23",
+  "installerFilename": "Melos-Setup-V2.0.23.exe",
+  "portableFilename": "Melos-V2.0.23-win-x64.zip",
+  "sourceFilename": "Melos-V2.0.23-source.zip",
   "changelog": [
-    "桌面胶囊可以直接从设置打开。拖到喜欢的位置，右键就能贴靠四角或锁定，双击收回任务栏。",
-    "新增「歌词声纹」。打开后，歌名和歌词下方会随音乐起伏，不挤占文字空间。",
-    "新增「空闲时自动跟随网页」。音乐暂停时跟随有声网页，音乐恢复后切回，手动选择优先。",
-    "支持 MyPlayerGO。播放音乐时可显示歌词，播放视频时不搜词。",
-    "改善酷狗切歌后只显示歌名的问题，补齐部分歌曲缺失的歌手和播放进度。",
-    "优化 Spotify 闲置后的播放控制，减少切歌时歌词与封面错拍、网页播放时封面停在浏览器图标的情况。",
-    "待机卡选好播放器后，可以直接打开对应软件。重新整理了设置页和托盘菜单，频谱调节范围也有了说明。",
-    "改善拖动进度到开头时胶囊短暂消失、全屏切换和多屏缩放时的位置异常。",
-    "更新窗口换成深色磨砂样式。改进下载恢复、安装检查和启动时的焦点处理。"
+    "新增本地歌词。在「设置 → 歌词 → 歌词来源」选择文件夹，播放时优先匹配里面的 LRC 文件，找不到再按原来的顺序搜词。",
+    "改善双语歌词分行、逐字高亮和切歌后的歌词同步。专注模式下，切换背景和移除自选图片也更顺畅。",
+    "改善 Spotify 播客播放和长时间暂停后的恢复，减少 QQ 音乐切歌时红心状态跟错歌曲的情况。",
+    "改善酷狗、汽水音乐和 Apple Music 的歌曲识别与播放控制。多个播放器或网页同时打开时，减少选错窗口和网页播放中途断开的情况。",
+    "改善全屏切换和多屏缩放时的胶囊位置，减少任务栏遮挡、按钮挤占和拖动后按键卡住的情况。",
+    "修复切换语言后字体选项变空白、输入颜色时预览突然变黑等问题。连续滚轮调节可以一次撤销。",
+    "改进睡眠唤醒、下载重试和安装检查，减少后台空转。",
+    "更新包下载完成后，可选「更改安装位置」。换盘时按向导提示卸载旧版，再继续安装。个人设置会保留，之后默认更新到新位置。",
+    "感谢名单新增 5 位支持者。谢谢每一位支持 Melos 的朋友，也谢谢选择匿名的你。"
   ],
   "englishChangelog": [
-    "Open the desktop capsule directly from Settings. Drag it into place, right-click to snap it to a corner or lock it, and double-click to return it to the taskbar.",
-    "Turn on Lyric waveform to see the music pulse behind the text without reducing the space available for lyrics.",
-    "Enable idle browser following to switch to an audible browser session while music is paused. Music takes priority when it resumes, and manual choices are respected.",
-    "MyPlayerGO can now show lyrics for music while skipping lyric searches for video.",
-    "Improved KuGou lyric recovery after track changes when the artist or playback clock is missing.",
-    "Improved Spotify controls after idle periods, kept lyrics and artwork together during track changes, and reduced cases where browser icons persist instead of album art.",
-    "The idle card can launch the selected player. Settings and the tray menu have a cleaner layout, with clearer spectrum limits.",
-    "Reduced capsule flicker when seeking to the beginning and improved placement during full-screen transitions and across displays with different scaling.",
-    "The update window has a new frosted dark appearance. Improved download recovery, installer checks and focus handling on startup."
+    "Use local lyrics across players. Choose a folder under Settings → Lyrics → Lyrics sources. Melos checks it and its subfolders for a matching LRC file before trying your other sources.",
+    "Improved line breaks for bilingual lyrics, word highlighting and lyric timing after track changes. Switching backgrounds and removing custom images in Focus mode is smoother.",
+    "Improved Spotify podcast controls and playback after long pauses. QQ Music favorites are less likely to show the previous track’s status.",
+    "Improved track recognition and playback controls for KuGou, Soda Music and Apple Music. Melos is less likely to pick the wrong window or lose track of an active browser tab.",
+    "Improved capsule placement when switching to full screen or between displays with different scaling. Fixed several cases of overlapping buttons and stuck pressed states.",
+    "Fixed a blank font selection after language changes and a black preview while editing colors. Undo now groups consecutive scroll wheel adjustments.",
+    "Improved wake recovery, download retries and installation checks, and reduced unnecessary work in the background.",
+    "After downloading an update, choose “Change location” to switch drives. Follow Setup to uninstall the previous copy and continue installing. Preferences are kept and future updates use the new folder.",
+    "Five more supporters have joined the credits. Thank you to everyone who supports Melos, including those who prefer to stay anonymous."
   ]
 }
