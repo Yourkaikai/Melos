@@ -11,7 +11,7 @@ namespace AFMediaBar.Classes.Services;
 internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider, IMemoryPrunable, INativeSessionFallback
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
-    private readonly Func<CancellationToken, SodaClientReading?> _read;
+    private readonly Func<CancellationToken, Action<int>, SodaClientReading?> _read;
     private readonly Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> _invoke;
     private readonly SemaphoreSlim _access = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -45,6 +45,10 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
     }
 
     internal SodaMusicMediaProvider(Func<CancellationToken, SodaClientReading?> read,
+        Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> invoke)
+        : this((token, _) => read(token), invoke) { }
+
+    internal SodaMusicMediaProvider(Func<CancellationToken, Action<int>, SodaClientReading?> read,
         Func<MediaTransportCommand, MediaSnapshot, CancellationToken, Func<bool>, bool> invoke)
     {
         _read = read;
@@ -167,11 +171,22 @@ internal sealed class SodaMusicMediaProvider : IControllableMediaSourceProvider,
         async Task<bool> PollAsync(CancellationToken token)
         {
             bool allowed = MediaSourceFilterPolicy.IsAllowed(PrimarySourceId, SettingsManager.Current.SmtcSourceFilter);
+            int defer = 0;
             var read = allowed
-                ? await Task.Run(() => _read(token), token)
+                ? await Task.Run(() => _read(token, ms => defer = ms), token)
                 : null;
             if (_disposed || token.IsCancellationRequested || generation != _generation) return false;
             var now = DateTimeOffset.UtcNow;
+            if (defer > 0)
+            {
+                // Preserve the ordinary document-replacement grace period, but do
+                // not pin the previous song for the length of a fresh startup.
+                _nextPollAt = Environment.TickCount64 + defer;
+                if (now < _lastRead || now - _lastRead + TimeSpan.FromMilliseconds(defer) > TimeSpan.FromSeconds(2))
+                    Clear();
+                ForceRefreshNow();
+                return true;
+            }
             if (read is not null)
             {
                 _lastRead = now;

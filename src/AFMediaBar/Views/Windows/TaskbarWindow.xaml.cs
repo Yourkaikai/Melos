@@ -160,7 +160,7 @@ public partial class TaskbarWindow : Window
     private TaskbarMotionState _taskbarMotionState;
     private IntPtr _taskbarLocationHook;
     private IntPtr _taskbarForegroundHook;
-    private int _dockOrderQueued;
+    private readonly DockOrderQueue _dockOrderQueue = new();
     private IntPtr _hookedTaskbarHandle;
     private WinEventProc? _taskbarLocationCallback;
     private bool _environmentLayoutQueued;
@@ -683,7 +683,7 @@ public partial class TaskbarWindow : Window
                 if (hook != IntPtr.Zero && hook == _taskbarForegroundHook &&
                     objectId == OBJID_WINDOW && childId == 0 &&
                     _independentDock is { } bound && bound.Tray == _hookedTaskbarHandle &&
-                    !IsTaskbarPresentationSuspended && !_isDragging && IsVisible && !_fullscreenCoversTaskbar)
+                    !IsTaskbarPresentationSuspended && !_isDragging && CanRecheckDock(bound) && !_fullscreenCoversTaskbar)
                     BeginDockOrderChecks(bound);
                 return;
             }
@@ -790,28 +790,39 @@ public partial class TaskbarWindow : Window
     private int _dockFramesLeft;
     private long _dockFrameDeadline;
 
-    internal void ObserveTaskbarPress(int x, int y)
+    private bool CanRecheckDock(TaskbarDockService.DockBinding dock) =>
+        TaskbarHostMessagePolicy.CanRecheckDock(IsVisible, _nativePlacement.AwaitingOrder, dock);
+
+    internal void ObserveTaskbarPress(NativeMouseButtonEventArgs press)
     {
         if (_independentDock is not { } dock || HostUnavailable || IsTaskbarPresentationSuspended ||
-            _isDragging || !IsVisible || !_taskbarMotionState.HasObservation ||
-            !DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = x, Y = y }))
+            _isDragging || !CanRecheckDock(dock) || !_taskbarMotionState.HasObservation ||
+            !DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = press.ScreenX, Y = press.ScreenY }))
             return;
 
+        if (_fullscreenCoversTaskbar || IsBackgroundPruned) return;
+        _mouseInputMonitor.WatchTaskbarRelease(press.PressId, (upX, upY) =>
+        {
+            if (_independentDock == dock && _taskbarMotionState.HasObservation &&
+                DesktopPointerAvoidance.ContainsPointer(_taskbarMotionState.LastRect, new POINT { X = upX, Y = upY }))
+                BeginDockOrderChecks(dock);
+        });
         BeginDockOrderChecks(dock);
     }
 
     private void BeginDockOrderChecks(TaskbarDockService.DockBinding dock)
     {
-        if (HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
+        if (HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !CanRecheckDock(dock) ||
             _fullscreenCoversTaskbar || IsBackgroundPruned || _independentDock != dock) return;
         // A second press or a flyout closing just before the deadline needs its own settling time.
         _pressedDock = dock;
         QueueDockOrderRepair(dock);
         // Explorer can raise the tray after the first repair, between timer ticks.
-        // Cover the next two WPF frames only. The timer also detaches if rendering stalls.
+        // Cover the early transition even on high-refresh screens. The timer also
+        // detaches if rendering stalls.
         if (_dockFramesLeft == 0) CompositionTarget.Rendering += CheckDockBeforeRender;
-        _dockFramesLeft = 2;
-        _dockFrameDeadline = Environment.TickCount64 + 48;
+        _dockFramesLeft = TaskbarHostMessagePolicy.DockFrameLimit;
+        _dockFrameDeadline = Environment.TickCount64 + TaskbarHostMessagePolicy.DockFrameWindowMs;
         // A first reorder can precede the final flyout transition. It must not
         // cancel the remaining checks. Bound the whole burst to six ticks.
         _remainingDockPressChecks = 6;
@@ -844,7 +855,7 @@ public partial class TaskbarWindow : Window
     {
         if (Environment.TickCount64 >= _dockFrameDeadline) StopDockFrameChecks();
         if (_pressedDock is { } dock && _independentDock == dock && !HostUnavailable &&
-            !IsTaskbarPresentationSuspended && !_isDragging && IsVisible &&
+            !IsTaskbarPresentationSuspended && !_isDragging && CanRecheckDock(dock) &&
             !_fullscreenCoversTaskbar && !IsBackgroundPruned)
         {
             QueueDockOrderRepair(dock);
@@ -863,19 +874,60 @@ public partial class TaskbarWindow : Window
     // Coalesce callbacks and never reposition inside the hook.
     private void QueueDockOrderRepair(TaskbarDockService.DockBinding dock)
     {
-        if (Interlocked.Exchange(ref _dockOrderQueued, 1) != 0) return;
-        Dispatcher.BeginInvoke(() =>
+        // Check the burst here. Its last timer tick clears _pressedDock before
+        // the posted operation runs, but that final remeasurement is still due.
+        if (_independentDock != dock || (!IsVisible && _pressedDock != dock)) return;
+        _dockOrderQueue.Post(Dispatcher, dock, _pressedDock == dock ? DispatcherPriority.Render : DispatcherPriority.Input,
+            current => RepairDockOrderIfCurrent(current, allowReveal: true));
+    }
+
+    // WinEvent notifications and the posted mouse callback both arrive on this dispatcher.
+    // A pending Input callback must not swallow a subsequent pre-render request.
+    internal sealed class DockOrderQueue
+    {
+        private DispatcherOperation? _pending;
+        private TaskbarDockService.DockBinding _binding;
+
+        internal void Post(Dispatcher dispatcher, TaskbarDockService.DockBinding dock, DispatcherPriority priority,
+            Action<TaskbarDockService.DockBinding> repair)
         {
-            Interlocked.Exchange(ref _dockOrderQueued, 0);
-            RepairDockOrderIfCurrent(dock, allowReveal: true);
-        }, _pressedDock == dock ? DispatcherPriority.Render : DispatcherPriority.Input);
+            if (_pending is { Status: DispatcherOperationStatus.Pending } pending)
+            {
+                if (_binding == dock)
+                {
+                    if (pending.Priority < priority) pending.Priority = priority;
+                    return;
+                }
+                pending.Abort();
+            }
+            _binding = dock;
+            _pending = dispatcher.BeginInvoke(() =>
+            {
+                _pending = null;
+                repair(dock);
+            }, priority);
+        }
+
+        internal void Cancel()
+        {
+            _pending?.Abort();
+            _pending = null;
+        }
     }
 
     private void RepairDockOrderIfCurrent(TaskbarDockService.DockBinding dock, bool allowReveal)
     {
         if (_independentDock != dock || dock.Tray != _lastTaskbarHandle || dock.Child != _windowHandle ||
-            HostUnavailable || IsTaskbarPresentationSuspended || _isDragging || !IsVisible ||
+            HostUnavailable || IsTaskbarPresentationSuspended || _isDragging ||
             _fullscreenCoversTaskbar || IsBackgroundPruned) return;
+        if (!IsVisible)
+        {
+            if (allowReveal && _nativePlacement.AwaitingOrder == dock &&
+                !_hostActions.IsEnvironmentRecovering && SettingsManager.Current.TaskbarBarEnabled &&
+                !HiddenByFloatingCapsule && !MediaControl.ShouldHideTaskbarWindow)
+                CalculateAndSetPosition(dock.Tray, dock.Child);
+            return;
+        }
         if (!IsWindowVisible(dock.Child))
         {
             // Never change visibility or layout from a rendering callback.
@@ -914,6 +966,7 @@ public partial class TaskbarWindow : Window
         WatchForegroundBounds(IntPtr.Zero, 0);
         _visibilityRetryTimer.Stop();
         StopSeekRecovery();
+        _dockOrderQueue.Cancel();
         _dockPressRecheck.Stop();
         StopDockFrameChecks();
         _pressedDock = null;

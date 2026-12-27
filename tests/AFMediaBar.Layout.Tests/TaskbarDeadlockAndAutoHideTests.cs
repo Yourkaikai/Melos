@@ -538,7 +538,8 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         int start = host.IndexOf("private void QueueDockOrderRepair(", StringComparison.Ordinal);
         int end = host.IndexOf("private static bool IsTaskbarLayoutChild(", start, StringComparison.Ordinal);
         string repair = host[start..end];
-        StringAssert.Contains(repair, "Interlocked.Exchange(ref _dockOrderQueued, 1)");
+        StringAssert.Contains(repair, "_dockOrderQueue.Post(Dispatcher, dock");
+        StringAssert.Contains(repair, "if (pending.Priority < priority) pending.Priority = priority;");
         StringAssert.Contains(repair, "_independentDock != dock");
         StringAssert.Contains(repair, "TaskbarDockService.AlignIndependent(dock, default, move: false)");
         StringAssert.Contains(repair, "DispatcherPriority.Input");
@@ -590,6 +591,52 @@ public sealed class TaskbarDeadlockAndAutoHideTests
         Assert.IsTrue(GetWindowRect(popup.Handle, out var after));
         Assert.AreEqual(before, after);
         Assert.AreNotEqual(popup.Handle, GetForegroundWindow());
+    }
+
+    [STATestMethod, DoNotParallelize]
+    [DataRow(86)]
+    [DataRow(1090)]
+    public void Bug1377_RepeatedTrayRaisesKeepBothCapsuleSlotsBelowMenuWithTheSameClip(int left)
+    {
+        using var tray = TestTrayDocking.VisibleTray("Tray", 1600, 84);
+        using var popup = TestTrayDocking.VisibleTray("Capsule", 1600, 84);
+        using var menu = TestTrayDocking.VisibleTray("Menu", 1600, 84);
+        var service = new TaskbarDockService(new DisplayMonitorService());
+        Assert.IsTrue(service.DockAndPump(popup.Handle, tray.Handle));
+        var binding = TaskbarDockService.DockBinding.Capture(popup.Handle, tray.Handle);
+        var clip = new RECT { Left = left, Right = left + 424, Top = 10, Bottom = 72 };
+        Assert.IsTrue(service.ApplyInputRegion(popup.Handle, [clip]));
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var queue = new TaskbarWindow.DockOrderQueue();
+        const uint flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        Assert.IsTrue(SetWindowPos(menu.Handle, -1, 0, 0, 0, 0, flags));
+        for (int raise = 0; raise < 2; ++raise)
+        {
+            Assert.IsTrue(SetWindowPosAfter(tray.Handle, menu.Handle, 0, 0, 0, 0, flags));
+            Assert.IsTrue(SetWindowPosAfter(popup.Handle, tray.Handle, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
+            int calls = 0;
+            void Repair(TaskbarDockService.DockBinding current)
+            {
+                calls++;
+                Assert.IsTrue(TaskbarDockService.AlignIndependent(current, default, move: false));
+            }
+            queue.Post(dispatcher, binding, DispatcherPriority.Input, Repair);
+            queue.Post(dispatcher, binding, DispatcherPriority.Render, Repair);
+            var frame = new DispatcherFrame();
+            dispatcher.BeginInvoke(() => frame.Continue = false, DispatcherPriority.Loaded);
+            Dispatcher.PushFrame(frame);
+            Assert.AreEqual(1, calls);
+            var order = new List<nint>();
+            Assert.IsTrue(EnumWindows((window, _) =>
+            {
+                if (window == tray.Handle || window == popup.Handle || window == menu.Handle) order.Add(window);
+                return true;
+            }, 0));
+            CollectionAssert.AreEqual(new[] { menu.Handle, popup.Handle, tray.Handle }, order);
+            Assert.IsTrue(TaskbarWindow.MatchesNativePaintRegion((popup.Handle, true, left, 10, left + 424, 72)));
+            Assert.IsTrue(IsWindowVisible(popup.Handle));
+            Assert.AreNotEqual(popup.Handle, GetForegroundWindow());
+        }
     }
 
     [STATestMethod, DoNotParallelize]
@@ -731,7 +778,7 @@ public sealed class TaskbarDeadlockAndAutoHideTests
     {
         var root = Path.Combine(ResolveRepositoryRoot(), "src", "AFMediaBar", "Views", "Windows");
         var main = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
-        StringAssert.Contains(main, "window.ObserveTaskbarPress(e.ScreenX, e.ScreenY)");
+        StringAssert.Contains(main, "window.ObserveTaskbarPress(e)");
         var host = File.ReadAllText(Path.Combine(root, "TaskbarWindow.xaml.cs"));
         var press = host.Split("internal void ObserveTaskbarPress(")[1].Split("private void QueueDockOrderRepair(")[0];
         StringAssert.Contains(press, "_independentDock is not { } dock");

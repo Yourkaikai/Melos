@@ -42,9 +42,16 @@ public partial class TaskbarWindow
     {
         var previous = IsVisible && !_isDragging && CanPresentCapsule ? _confirmedTaskbarViewport : null;
         _confirmedTaskbarViewport = null;
-        if (_independentDock is not { } binding || binding.Tray != parent || binding.Child != child ||
-            !_nativePlacement.TryMeasure(_taskBarService, binding, outerBefore, dpiScale, previous, out var viewport, out bool orderDeferred) ||
-            _independentDock != binding || HostUnavailable || IsTaskbarPresentationSuspended || parent != _lastTaskbarHandle || child != _windowHandle)
+        if (_independentDock is not { } binding || binding.Tray != parent || binding.Child != child)
+            return false;
+        if (!_nativePlacement.TryMeasure(_taskBarService, binding, outerBefore, dpiScale, previous, out var viewport, out bool orderDeferred))
+        {
+            if (previous.HasValue && _nativePlacement.AwaitingOrder == binding && _pressedDock != binding)
+                BeginDockOrderChecks(binding);
+            return false;
+        }
+        if (_independentDock != binding || HostUnavailable || IsTaskbarPresentationSuspended ||
+            parent != _lastTaskbarHandle || child != _windowHandle)
             return false;
 
         var measured = new TaskbarClientViewport(child, parent, viewport, dpiScale);
@@ -71,6 +78,7 @@ public partial class TaskbarWindow
     {
         private long _nextRequest;
         internal int Revision { get; private set; }
+        internal TaskbarDockService.DockBinding? AwaitingOrder { get; private set; }
 
         internal Func<TaskbarDockService.DockBinding, RECT, bool, bool> Align { private get; init; } =
             TaskbarDockService.AlignIndependent;
@@ -84,6 +92,7 @@ public partial class TaskbarWindow
 
         internal void Invalidate()
         {
+            AwaitingOrder = null;
             Revision++;
             _nextRequest = 0;
         }
@@ -93,6 +102,8 @@ public partial class TaskbarWindow
         {
             orderDeferred = false;
             viewport = default;
+            bool retry = AwaitingOrder == binding;
+            AwaitingOrder = null;
             var revision = Revision;
             if (!TryReadTaskbarPlacement(service, binding, outerBefore, out var area, out var childBounds) ||
                 revision != Revision)
@@ -101,7 +112,14 @@ public partial class TaskbarWindow
             bool move = !IsChildRectAlignedWithTaskbar(childBounds, area);
             bool defer = !move && !Align(binding, area, false);
             if (defer && (!CanDeferOrder(service, binding, outerBefore, area, dpiScale, previous) || revision != Revision))
+            {
+                // BUG-1377: the tray may switch bands mid-click. Only remember a
+                // reason to remeasure, never authorize a reveal from the old proof.
+                if (revision == Revision && (retry || previous == new TaskbarClientViewport(
+                        binding.Child, binding.Tray, area, dpiScale)) && service.GetTaskbarDpiScale(binding.Tray) == dpiScale)
+                    AwaitingOrder = binding;
                 return false;
+            }
             if (move)
             {
                 long now = Stopwatch.GetTimestamp();

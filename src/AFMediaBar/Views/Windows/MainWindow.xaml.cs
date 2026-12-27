@@ -2276,7 +2276,7 @@ namespace AFMediaBar.Views.Windows
             // Already on the UI dispatcher, outside the native mouse hook.
             if (_isClosing) return;
             foreach (var window in _taskbarWindows)
-                window.ObserveTaskbarPress(e.ScreenX, e.ScreenY);
+                window.ObserveTaskbarPress(e);
 
             // Handle this press against the current cards. Deferring until Background
             // can dismiss a later card instead, or never run under continuous input.

@@ -19,28 +19,28 @@ internal static class SodaFavorite
     internal static async Task<bool?> ApplyAsync(MediaSnapshot track, bool? target, CancellationToken token)
     {
         if (!Supports(track)) return null;
-        int defer = 0;
-        Task<SodaClientReading?> Read(bool? desired, bool? confirmation = null) =>
+        Task<SodaClientReading?> Read(bool? desired, bool? confirmation = null, Action<int>? deferRead = null) =>
             PlayerWindowAccess.ReadBoundedAsync<SodaClientReading>(SodaClientControls.SharedAccess,
                 current =>
                 {
                     // Check after entering the shared reader slot, including a hover
                     // queued while the command was still in flight. Do not hold the
                     // slot asleep if a later command is waiting.
-                    return Task.FromResult(!target.HasValue && (defer = SodaClientControls.PassiveReadDelay()) > 0 ? null :
-                        SodaClientControls.Favorite(track, desired, current, confirmation));
+                    if (deferRead is not null && SodaClientControls.PassiveReadDelay() is > 0 and var delay)
+                    {
+                        deferRead(delay);
+                        return Task.FromResult<SodaClientReading?>(null);
+                    }
+                    return Task.FromResult(SodaClientControls.Favorite(track, desired, current, confirmation,
+                        deferRead: deferRead));
                 },
                 token, TimeSpan.FromSeconds(2));
         if (!target.HasValue && SodaClientControls.PassiveReadDelay() is > 0 and var delay)
             await Task.Delay(delay, token).ConfigureAwait(false);
+        if (!target.HasValue)
+            return (await ReadWhenReadyAsync(defer => Read(null, deferRead: defer), token).ConfigureAwait(false))?.Liked;
         var before = (await Read(target).ConfigureAwait(false))?.Liked;
-        for (int pass = 0; !target.HasValue && defer > 0 && pass < 2; ++pass)
-        {
-            await Task.Delay(defer, token).ConfigureAwait(false);
-            defer = 0;
-            before = (await Read(null).ConfigureAwait(false))?.Liked;
-        }
-        if (!before.HasValue || !target.HasValue || before == target) return before;
+        if (!before.HasValue || before == target) return before;
         // Soda starts the heart animation optimistically. Its own success message appears
         // only after the request finishes; a sign-in prompt or network error cannot confirm it.
         bool confirmed = false;
@@ -51,6 +51,24 @@ internal static class SodaFavorite
             if (current is null) return null;
             confirmed |= current.Confirmed;
             if (confirmed && current.Liked == target) return target;
+        }
+        return null;
+    }
+
+    // A cold process, renderer replacement and command repaint can all defer the same
+    // passive read. Retry only explicit deferrals, never a failed read or write.
+    internal static async Task<SodaClientReading?> ReadWhenReadyAsync(
+        Func<Action<int>, Task<SodaClientReading?>> read, CancellationToken token)
+    {
+        long until = Environment.TickCount64 + 7500;
+        for (int pass = 0; pass < 6; ++pass)
+        {
+            token.ThrowIfCancellationRequested();
+            int defer = 0;
+            var result = await read(ms => defer = ms).ConfigureAwait(false);
+            if (defer <= 0 || result is not null) return result;
+            if (pass == 5 || Environment.TickCount64 + defer > until) return null;
+            await Task.Delay(defer, token).ConfigureAwait(false);
         }
         return null;
     }

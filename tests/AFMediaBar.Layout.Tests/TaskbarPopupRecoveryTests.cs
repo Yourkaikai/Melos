@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
+using AFMediaBar.Views.Windows;
 using AFMediaBar.Classes.Services;
 using AFMediaBar.Classes.Interop;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,6 +12,71 @@ namespace AFMediaBar.Layout.Tests;
 [TestClass]
 public sealed class TaskbarPopupRecoveryTests
 {
+    [STATestMethod]
+    public void Bug1377_PressPromotesPendingRepairAndCancelsStaleBindingBeforeRender()
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var queue = new TaskbarWindow.DockOrderQueue();
+        var dock = new TaskbarDockService.DockBinding(1, 2, 0, 3, 4);
+        List<nint> order = [];
+        void Marker() => dispatcher.BeginInvoke(() => order.Add(0), DispatcherPriority.Loaded);
+        void Pump()
+        {
+            var frame = new DispatcherFrame();
+            dispatcher.BeginInvoke(() => frame.Continue = false, DispatcherPriority.ContextIdle);
+            Dispatcher.PushFrame(frame);
+        }
+        void Repair(TaskbarDockService.DockBinding binding) => order.Add(binding.Tray);
+        queue.Post(dispatcher, dock, DispatcherPriority.Input, Repair);
+        Marker();
+        queue.Post(dispatcher, dock, DispatcherPriority.Render, Repair);
+        queue.Post(dispatcher, dock, DispatcherPriority.Input, Repair);
+        Assert.AreEqual(0, order.Count);
+        Pump();
+        CollectionAssert.AreEqual(new nint[] { 2, 0 }, order);
+        order.Clear();
+        queue.Post(dispatcher, dock, DispatcherPriority.Render, Repair);
+        queue.Post(dispatcher, dock with { Tray = 5 }, DispatcherPriority.Input, Repair);
+        Marker();
+        Pump();
+        CollectionAssert.AreEqual(new nint[] { 0, 5 }, order);
+        order.Clear();
+        queue.Post(dispatcher, dock, DispatcherPriority.Render, Repair);
+        queue.Cancel();
+        Pump();
+        Assert.AreEqual(0, order.Count);
+    }
+
+    [TestMethod]
+    public void Bug1377_OnlyTheMatchingPressRearmsTheEarlyFrameWindow()
+    {
+        var watch = new NativeMouseInputMonitor.TaskbarRelease(4, (_, _) => { });
+        Assert.IsTrue(watch.Matches(9));
+        Assert.IsFalse(watch.Matches(8));
+        Assert.IsFalse(watch.Matches(11));
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../src/AFMediaBar/Classes/Services/Input/NativeMouseInputMonitor.cs"));
+        var up = source.Split("case NativeMethods.WM_LBUTTONUP:")[1].Split("case NativeMethods.WM_RBUTTONDOWN:")[0];
+        StringAssert.Contains(up, "watch.Matches(held)");
+        StringAssert.Contains(up, "LastLeftButtonPressId == watch.PressId");
+        int post = up.IndexOf("Post(", StringComparison.Ordinal);
+        Assert.IsTrue(post >= 0 && post < up.IndexOf("watch.Notify(", StringComparison.Ordinal));
+        StringAssert.Contains(source, "new NativeMouseButtonEventArgs(screenX, screenY) { PressId = pressId }");
+        StringAssert.Contains(source, "if (!watch.Matches(state)) return;");
+        Assert.IsFalse(up.Contains("LeftButtonPressed"));
+        Assert.IsFalse(up.Contains("SetWindowPos"));
+
+        // Replay both observed re-raises relative to foreground change, not trace origin.
+        foreach (int hz in new[] { 90, 120, 144, 165, 240 })
+        foreach (double raisedAt in new[] { 326.82 - 304.34, 338.18 - 304.34 })
+        {
+            double frame = 1000d / hz;
+            Assert.IsTrue(Enumerable.Range(0, TaskbarHostMessagePolicy.DockFrameLimit)
+                .Select(index => index * frame)
+                .Any(time => time >= raisedAt && time < TaskbarHostMessagePolicy.DockFrameWindowMs && time < raisedAt + frame));
+        }
+    }
+
     [TestMethod]
     public void Bug984_ReinstallTheMouseHookOnceWhenDesktopInteractionResumes()
     {
@@ -112,7 +179,15 @@ public sealed class TaskbarPopupRecoveryTests
         StringAssert.Contains(source, "EVENT_OBJECT_HIDE or EVENT_OBJECT_CLOAKED && hwnd == _watchedForeground");
         var checks = source.Split("private void BeginDockOrderChecks(")[1].Split("private static bool IsTaskbarLayoutChild(")[0];
         StringAssert.Contains(checks, "if (_dockFramesLeft == 0) CompositionTarget.Rendering += CheckDockBeforeRender");
-        StringAssert.Contains(checks, "_dockFramesLeft = 2");
+        StringAssert.Contains(checks, "_dockFramesLeft = TaskbarHostMessagePolicy.DockFrameLimit");
+        Assert.AreEqual(12, TaskbarHostMessagePolicy.DockFrameLimit);
+        Assert.AreEqual(48, TaskbarHostMessagePolicy.DockFrameWindowMs);
+        StringAssert.Contains(source, "_mouseInputMonitor.WatchTaskbarRelease(press.PressId,");
+        StringAssert.Contains(checks, "(!IsVisible && _pressedDock != dock)");
+        var repair = checks.Split("private void RepairDockOrderIfCurrent(")[1];
+        StringAssert.Contains(repair, "if (allowReveal && _nativePlacement.AwaitingOrder == dock");
+        Assert.IsFalse(repair.Contains("_pressedDock"));
+        StringAssert.Contains(source, "_dockOrderQueue.Cancel()");
         StringAssert.Contains(checks, "Environment.TickCount64 >= _dockFrameDeadline");
         StringAssert.Contains(checks, "CompositionTarget.Rendering -= CheckDockBeforeRender");
         StringAssert.Contains(checks, "RepairDockOrderIfCurrent(dock, allowReveal: false)");
@@ -129,7 +204,7 @@ public sealed class TaskbarPopupRecoveryTests
         var checks = source.Split("private void BeginDockOrderChecks(")[1].Split("private static bool IsTaskbarLayoutChild(")[0];
         StringAssert.Contains(checks, "TaskbarHostMessagePolicy.DockOrderDelay(_remainingDockPressChecks)");
         StringAssert.Contains(checks, "_pressedDock == dock ? DispatcherPriority.Render : DispatcherPriority.Input");
-        StringAssert.Contains(checks, "Dispatcher.BeginInvoke");
+        StringAssert.Contains(checks, "dispatcher.BeginInvoke");
         Assert.IsFalse(checks.Contains("SetParent("));
         Assert.IsFalse(checks.Contains("SetForegroundWindow("));
         StringAssert.Contains(source, "DisplayMonitorService.TryGetFullscreenOwner(");

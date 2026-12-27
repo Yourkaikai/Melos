@@ -357,9 +357,26 @@ public sealed class TaskbarPlacementRecoveryTests
         Assert.IsTrue(SetWindowPos(child.Handle, -1, 0, 0, 0, 0, flags));
         Assert.IsFalse(TaskbarDockService.SameDockBand(binding));
         // Force the demotion itself to fail. A successful demotion would already be safe.
-        var failed = new TaskbarWindow.NativePlacement { Align = (_, _, _) => false };
+        bool blockOrder = true;
+        var failed = new TaskbarWindow.NativePlacement
+        {
+            Align = (target, bounds, move) => !blockOrder && TaskbarDockService.AlignIndependent(target, bounds, move)
+        };
         Assert.IsFalse(failed.TryMeasure(dock, binding, area, 1, previous, out _, out _));
+        // BUG-1377: a band transition invalidates the geometry proof for display.
+        // Only that binding may schedule remeasurement while the host is collapsed.
+        Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(false, failed.AwaitingOrder, binding));
+        Assert.IsFalse(TaskbarHostMessagePolicy.CanRecheckDock(false, failed.AwaitingOrder, binding with { Tray = menu.Handle }));
         Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_HIDEWINDOW));
+        Assert.IsFalse(failed.TryMeasure(dock, binding, area, 1, null, out _, out _));
+        Assert.AreEqual(binding, failed.AwaitingOrder);
+        blockOrder = false;
+        Assert.IsTrue(failed.TryMeasure(dock, binding, area, 1, null, out var recovered, out var deferred));
+        Assert.IsFalse(deferred);
+        Assert.AreEqual(area, recovered);
+        Assert.IsFalse(IsWindowVisible(child.Handle), "Measurement must not reveal the popup.");
+        Assert.IsFalse(TaskbarHostMessagePolicy.CanRecheckDock(false, failed.AwaitingOrder, binding));
+        Assert.IsTrue(TaskbarHostMessagePolicy.CanRecheckDock(true, null, binding));
         Check(previous, false);
         Assert.IsTrue(SetWindowPos(child.Handle, -2, 0, 0, 0, 0, flags | SWP_SHOWWINDOW));
         deny = false;

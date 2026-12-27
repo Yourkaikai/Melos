@@ -16,7 +16,10 @@ public sealed record TrayWheelEventArgs(int Delta, bool IsShiftDown, bool IsLeft
 }
 
 /// <summary>全局左键事件的屏幕坐标。/ Screen coordinates for a global left-button event.</summary>
-public sealed record NativeMouseButtonEventArgs(int ScreenX, int ScreenY);
+public sealed record NativeMouseButtonEventArgs(int ScreenX, int ScreenY)
+{
+    internal long PressId { get; init; }
+}
 
 /// <summary>
 /// 通过低级鼠标钩子监听托盘滚轮和全局左键，不拦截系统输入。
@@ -79,6 +82,25 @@ public sealed class NativeMouseInputMonitor : IDisposable
     // The low bit records whether the current press is held. The upper bits identify the press.
     private long _leftButtonState;
     private long _rightButtonState;
+    private TaskbarRelease? _taskbarRelease;
+
+    // Only the dock hit on button down can request its matching button up.
+    // Rapid clicks already released before dispatch get the ordinary down check.
+    internal sealed record TaskbarRelease(long PressId, Action<int, int> Notify)
+    {
+        internal bool Matches(long state) => PressId != 0 && state == ((PressId << 1) | 1);
+    }
+
+    internal void WatchTaskbarRelease(long pressId, Action<int, int> notify)
+    {
+        if (_disposed) return;
+        long state = Volatile.Read(ref _leftButtonState);
+        var watch = new TaskbarRelease(pressId, notify);
+        if (!watch.Matches(state)) return;
+        Interlocked.Exchange(ref _taskbarRelease, watch);
+        if (Volatile.Read(ref _leftButtonState) != state)
+            Interlocked.CompareExchange(ref _taskbarRelease, null, watch);
+    }
     internal TrayWheelDispatch TrayWheel { get; }
 
     /// <summary>创建全局鼠标监听器。/ Creates the global mouse monitor.</summary>
@@ -229,8 +251,20 @@ public sealed class NativeMouseInputMonitor : IDisposable
                 switch (message)
                 {
                     case NativeMethods.WM_LBUTTONUP:
-                        Volatile.Write(ref _leftButtonState, _leftButtonState & ~1L);
+                    {
+                        long held = _leftButtonState;
+                        Volatile.Write(ref _leftButtonState, held & ~1L);
+                        if (Interlocked.Exchange(ref _taskbarRelease, null) is { } watch && watch.Matches(held))
+                        {
+                            var point = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam).Point;
+                            Post(() =>
+                            {
+                                if (!_disposed && LastLeftButtonPressId == watch.PressId)
+                                    watch.Notify(point.X, point.Y);
+                            });
+                        }
                         break;
+                    }
 
                     case NativeMethods.WM_RBUTTONDOWN:
                         Volatile.Write(ref _rightButtonState, (_rightButtonState | 1) + 2);
@@ -242,15 +276,17 @@ public sealed class NativeMouseInputMonitor : IDisposable
 
                     case NativeMethods.WM_LBUTTONDOWN:
                     {
+                        Interlocked.Exchange(ref _taskbarRelease, null);
                         var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                         Volatile.Write(ref _leftButtonState, (_leftButtonState | 1) + 2);
                         if (LeftButtonPressed is not null)
                         {
+                            long pressId = _leftButtonState >> 1;
                             var screenX = data.Point.X;
                             var screenY = data.Point.Y;
                             Post(() => LeftButtonPressed?.Invoke(
                                 this,
-                                new NativeMouseButtonEventArgs(screenX, screenY)));
+                                new NativeMouseButtonEventArgs(screenX, screenY) { PressId = pressId }));
                         }
 
                         break;
@@ -329,5 +365,6 @@ public sealed class NativeMouseInputMonitor : IDisposable
 
         WheelChanged = null;
         LeftButtonPressed = null;
+        Interlocked.Exchange(ref _taskbarRelease, null);
     }
 }

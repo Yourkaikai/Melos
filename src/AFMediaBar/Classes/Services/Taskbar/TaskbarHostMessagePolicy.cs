@@ -11,6 +11,13 @@ public static class TaskbarHostMessagePolicy
 {
     private const int ObjIdClient = -4;
 
+    // At 240 Hz two frames cover just 8 ms. Bound both time and work during Shell activation.
+    internal const int DockFrameWindowMs = 48;
+    internal const int DockFrameLimit = 12;
+
+    internal static bool CanRecheckDock(bool visible, TaskbarDockService.DockBinding? awaitingOrder,
+        TaskbarDockService.DockBinding current) => visible || awaitingOrder == current;
+
     // BUG-833: the mouse event can precede Shell's raise. Keep the existing
     // six checks and 288 ms animation tail but sample early frames first.
     internal static TimeSpan DockOrderDelay(int remaining) => TimeSpan.FromMilliseconds(remaining switch

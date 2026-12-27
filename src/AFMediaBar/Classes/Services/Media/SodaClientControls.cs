@@ -12,6 +12,48 @@ internal sealed record SodaClientReading(string Title, string Artist, double? Po
     bool? IsPlaying, double? ProgressFraction = null, bool? Liked = null, bool Confirmed = false,
     IReadOnlyList<string>? ArtistCredits = null);
 
+// BUG-1376: a Chromium host can answer WM_NULL while its first document is still loading.
+// Observations are serialized by SharedAccess. Use wall time only once per process.
+internal sealed class SodaStartupGuard(long melosCreated)
+{
+    private const int StartupMs = 5000;
+    private const int RendererSettleMs = 1000;
+    private (nint Host, nint Renderer, int Pid) _window;
+    private long _created;
+    private long _processReadyAt;
+    private long _readyAt;
+    private bool _traceFirst;
+
+    internal int Observe((nint Host, nint Renderer, int Pid) window, long created, long utcFileTime, long now)
+    {
+        bool newProcess = window.Pid != _window.Pid || created != _created;
+        if (newProcess)
+        {
+            long ageMs = Math.Clamp((utcFileTime - created) / TimeSpan.TicksPerMillisecond, 0, StartupMs);
+            _processReadyAt = now + StartupMs - ageMs;
+            _created = created;
+        }
+        if (newProcess || window != _window)
+        {
+            // An already running player need not wait when Melos opens.
+            bool warm = newProcess && created < melosCreated && now >= _processReadyAt;
+            _readyAt = warm ? now : Math.Max(_processReadyAt, now + RendererSettleMs);
+            _window = window;
+            _traceFirst = true;
+            if (_readyAt > now)
+                AppLogService.Current?.Info("SodaSource", $"Startup: defer footer for {_readyAt - now} ms");
+        }
+        return (int)Math.Max(0, _readyAt - now);
+    }
+
+    internal bool TakeFirstProbe()
+    {
+        bool first = _traceFirst;
+        _traceFirst = false;
+        return first;
+    }
+}
+
 internal static class SodaClientControls
 {
     private const int GroupRole = 20;
@@ -19,6 +61,7 @@ internal static class SodaClientControls
     private const int TextRole = 41;
 
     internal static readonly SemaphoreSlim SharedAccess = new(1, 1);
+    private static readonly SodaStartupGuard Startup = new(PlayerWindowAccess.CreationTime(Environment.ProcessId));
     private static long _passiveReadAfter;
 
     // Releasing the command slot is not evidence that Chromium has repainted.
@@ -42,11 +85,12 @@ internal static class SodaClientControls
             },
             CancellationToken.None, budget ?? TimeSpan.FromSeconds(5));
 
-    internal static SodaClientReading? Read(CancellationToken token) => Access(null, null, token);
+    internal static SodaClientReading? Read(CancellationToken token, Action<int> deferRead) =>
+        Access(null, null, token, deferRead: deferRead);
 
     internal static SodaClientReading? Favorite(MediaSnapshot track, bool? target, CancellationToken token,
-        bool? confirmation = null) =>
-        Access(null, track, token, target, confirmation);
+        bool? confirmation = null, Action<int>? deferRead = null) =>
+        Access(null, track, token, target, confirmation, deferRead: deferRead);
 
     internal static bool CanUseSkipButton(object? state)
     {
@@ -68,19 +112,33 @@ internal static class SodaClientControls
     }
 
     private static SodaClientReading? Access(int? button, MediaSnapshot? expected, CancellationToken token,
-        bool? favoriteTarget = null, bool? confirmation = null, Func<bool>? canSend = null)
+        bool? favoriteTarget = null, bool? confirmation = null, Func<bool>? canSend = null, Action<int>? deferRead = null)
     {
         var acquired = new List<IAccessible>();
         try
         {
             token.ThrowIfCancellationRequested();
-            if (FindPlayer() is not { } player || !PlayerWindowAccess.CanControl(player.Pid) || !Responsive(player))
+            if (FindPlayer(out long created) is not { } player || !PlayerWindowAccess.CanControl(player.Pid))
                 return null;
+            int wait = Startup.Observe(player, created, DateTime.UtcNow.ToFileTimeUtc(), Environment.TickCount64);
+            if (wait > 0)
+            {
+                // Return the slot immediately. Never queue an action for a later song.
+                deferRead?.Invoke(wait);
+                return null;
+            }
+            token.ThrowIfCancellationRequested();
+            if (!Responsive(player) || PlayerWindowAccess.CreationTime(player.Pid) != created) return null;
             token.ThrowIfCancellationRequested();
             var iid = typeof(IAccessible).GUID;
-            if (AccessibleObjectFromWindow(player.Renderer, unchecked((uint)-4), ref iid, out var root) != 0 ||
-                root is null) return null;
-            acquired.Add(root);
+            bool first = Startup.TakeFirstProbe();
+            long start = Environment.TickCount64;
+            if (first) AppLogService.Current?.Info("SodaSource", "First footer accessibility request");
+            int status = AccessibleObjectFromWindow(player.Renderer, unchecked((uint)-4), ref iid, out var root);
+            if (root is not null) acquired.Add(root);
+            if (first) AppLogService.Current?.Info("SodaSource",
+                $"First footer accessibility returned in {Environment.TickCount64 - start} ms, status={status}");
+            if (status != 0 || root is null) return null;
             // Chromium nests the application under the first child of its document wrappers. Extra
             // status nodes can be siblings. Avoid descending into recommendations or scrolling lyrics.
             var layout = new Node(root, acquired, token);
@@ -163,16 +221,19 @@ internal static class SodaClientControls
         BackgroundPlayerWindow.Responsive(player.Host, player.Pid) &&
         BackgroundPlayerWindow.Responsive(player.Renderer, player.Pid);
 
-    private static (nint Host, nint Renderer, int Pid)? FindPlayer()
+    private static (nint Host, nint Renderer, int Pid)? FindPlayer(out long created)
     {
+        created = 0;
         (nint, nint, int)? result = null;
         nint host = 0;
         while ((host = NativeMethods.FindWindowEx(0, host, "Chrome_WidgetWin_1", "汽水音乐")) != 0)
         {
             if (NativeMethods.GetWindowThreadProcessId(host, out int pid) == 0 || pid <= 0) continue;
+            long started;
             try
             {
-                if (PlayerWindowAccess.CreationTime(pid) == 0 || !PlayerWindowAccess.MatchesProcess(pid, "SodaMusic")) continue;
+                started = PlayerWindowAccess.CreationTime(pid);
+                if (started == 0 || !PlayerWindowAccess.MatchesProcess(pid, "SodaMusic")) continue;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
             {
@@ -186,6 +247,7 @@ internal static class SodaClientControls
                 if (previous.Item3 != pid) return null;
                 if (PlayerWindowAccess.Area(previous.Item1) >= PlayerWindowAccess.Area(host)) continue;
             }
+            created = started;
             result = (host, renderer, pid);
         }
         return result;

@@ -16,6 +16,135 @@ namespace AFMediaBar.Layout.Tests;
 public sealed class SodaMusicContentionTests
 {
     [TestMethod]
+    public void Bug1376_WaitForColdProcessAndStableRendererButNotAnAlreadyRunningPlayer()
+    {
+        const long created = 133_000_000_000_000_000L;
+        const long ms = TimeSpan.TicksPerMillisecond;
+        var player = ((nint)1, (nint)2, 3);
+        var warm = new SodaStartupGuard(created + 6000 * ms);
+        Assert.AreEqual(0, warm.Observe(player, created, created + 6100 * ms, 100));
+        Assert.IsTrue(warm.TakeFirstProbe());
+        Assert.IsFalse(warm.TakeFirstProbe());
+
+        var cold = new SodaStartupGuard(created - ms);
+        Assert.AreEqual(3286, cold.Observe(player, created, created + 1714 * ms, 100));
+        // Neither a wall clock jump nor a second caller can shorten or extend the initial deadline.
+        Assert.AreEqual(1, cold.Observe(player, created, created + 99999 * ms, 3385));
+        Assert.AreEqual(0, cold.Observe(player, created, created - ms, 3386));
+        Assert.IsTrue(cold.TakeFirstProbe());
+        Assert.AreEqual(0, cold.Observe(player, created, created + 5200 * ms, 3586));
+        Assert.IsFalse(cold.TakeFirstProbe());
+
+        // Same PID and handles, different creation time. A future timestamp must not block forever.
+        long restarted = created + 7000 * ms;
+        Assert.AreEqual(5000, cold.Observe(player, restarted, created, 4100));
+        Assert.AreEqual(1000, cold.Observe((1, 4, 3), restarted, created, 9040));
+        Assert.AreEqual(0, cold.Observe((1, 4, 3), restarted, created, 10040));
+        Assert.IsTrue(cold.TakeFirstProbe());
+    }
+
+    [TestMethod]
+    public void Bug1376_LateRendererAndSimultaneousStartupStillReceiveProtection()
+    {
+        var guard = new SodaStartupGuard(100);
+        Assert.AreEqual(1000, guard.Observe((1, 2, 3), 200, 200 + TimeSpan.TicksPerSecond * 15, 0));
+        Assert.AreEqual(0, guard.Observe((1, 2, 3), 200, 200, 1000));
+        Assert.AreEqual(5000, guard.Observe((1, 2, 4), 99, 100, 2000));
+        Assert.AreEqual(4800, guard.Observe((1, 5, 4), 99, 100, 2200));
+    }
+
+    [STATestMethod]
+    [DataRow("resume")]
+    [DataRow("native")]
+    [DataRow("display")]
+    public void Bug1376_StartupDeferralFreesAccessAndHonorsSessionOrDisplayChanges(string mode) =>
+        RunWithDispatcher(async () =>
+        {
+            var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls = 0;
+            long readyAt = 0;
+            using var provider = new SodaMusicMediaProvider((token, defer) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    readyAt = Environment.TickCount64 + 350;
+                    defer(350);
+                    first.TrySetResult();
+                    return null;
+                }
+                Assert.IsTrue(Environment.TickCount64 >= readyAt);
+                return new("A", "Artist", 1, 200, true);
+            }, (_, _, _, _) => false);
+            provider.SnapshotChanged += (_, value) => { if (value is not null) published.TrySetResult(); };
+            provider.Start();
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.Delay(65);
+            var gate = HoldRead(provider);
+            gate.Release();
+            provider.ForceRefreshNow();
+            if (mode == "native") provider.UpdateSessionSnapshot(MediaSnapshot.Disconnected with
+                { IsConnected = true, SourceId = provider.PrimarySourceId, Title = "B" });
+            if (mode == "display") provider.Prune(MemoryPruneLevel.DisplayOff);
+            if (mode == "resume")
+                await published.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            else
+            {
+                await Task.Delay(450);
+                Assert.AreEqual(1, Volatile.Read(ref calls));
+                Assert.IsFalse(published.Task.IsCompleted);
+            }
+        });
+
+    [TestMethod]
+    public async Task Bug1376_PassiveHeartSurvivesSequentialDeferralsButNeverRepeatsARealRead()
+    {
+        int calls = 0;
+        var heart = await SodaFavorite.ReadWhenReadyAsync(defer =>
+        {
+            if (++calls <= 3)
+            {
+                defer(10);
+                return Task.FromResult<SodaClientReading?>(null);
+            }
+            return Task.FromResult<SodaClientReading?>(new("A", "Artist", null, null, null, Liked: true));
+        }, CancellationToken.None);
+        Assert.AreEqual(4, calls);
+        Assert.AreEqual(true, heart?.Liked);
+        calls = 0;
+        Assert.IsNull(await SodaFavorite.ReadWhenReadyAsync(_ =>
+        {
+            ++calls;
+            return Task.FromResult<SodaClientReading?>(null);
+        }, CancellationToken.None));
+        Assert.AreEqual(1, calls);
+        using var cancelled = new CancellationTokenSource();
+        await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => SodaFavorite.ReadWhenReadyAsync(defer =>
+        {
+            defer(5000);
+            cancelled.Cancel();
+            return Task.FromResult<SodaClientReading?>(null);
+        }, cancelled.Token));
+    }
+
+    [TestMethod]
+    public void Bug1376_StartupCheckPrecedesWindowMessagesForFooterCommandsAndHearts()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "../../../../../src/AFMediaBar/Classes/Services/Media");
+        string source = File.ReadAllText(Path.Combine(dir, "SodaClientControls.cs"));
+        int access = source.IndexOf("private static SodaClientReading? Access(", StringComparison.Ordinal);
+        int find = source.IndexOf("FindPlayer(", access, StringComparison.Ordinal);
+        int startup = source.IndexOf("Startup.Observe(", access, StringComparison.Ordinal);
+        int probe = source.IndexOf("!Responsive(player)", access, StringComparison.Ordinal);
+        int acquire = source.IndexOf("AccessibleObjectFromWindow(", access, StringComparison.Ordinal);
+        Assert.IsTrue(access < find && find < startup && startup < probe && probe < acquire,
+            "An early WM_NULL reply does not mean Chromium is ready for accessibility.");
+        StringAssert.Contains(source, "previous.Item3 != pid");
+        StringAssert.Contains(source, "PlayerWindowAccess.CreationTime(player.Pid) !=");
+        StringAssert.Contains(File.ReadAllText(Path.Combine(dir, "SodaFavorite.cs")), "deferRead:");
+    }
+
+    [TestMethod]
     public async Task Bug937_NativeCommandCannotOverlapTheStandaloneFooterOrSendAfterReselection()
     {
         var gate = SodaClientControls.SharedAccess;
